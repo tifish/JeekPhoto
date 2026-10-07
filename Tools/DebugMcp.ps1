@@ -45,7 +45,10 @@ try {
     Send @{ jsonrpc = "2.0"; id = 1; method = "initialize"; params = @{ protocolVersion = "2025-06-18"; capabilities = @{}; clientInfo = @{ name = "DebugMcp.ps1"; version = "1" } } }
     [void](Receive 1)
     Send @{ jsonrpc = "2.0"; method = "notifications/initialized" }
-    Send @{ jsonrpc = "2.0"; id = 2; method = "tools/call"; params = @{ name = $Tool; arguments = ($Arguments | ConvertFrom-Json) } }
+    # Embed the arguments verbatim: a ConvertFrom-Json/ConvertTo-Json round trip in Windows
+    # PowerShell unwraps single-element arrays.
+    [void]($Arguments | ConvertFrom-Json)
+    $stdin.WriteLine("{""jsonrpc"":""2.0"",""id"":2,""method"":""tools/call"",""params"":{""name"":$($Tool | ConvertTo-Json),""arguments"":$Arguments}}")
     $response = Receive 2
     if ($response.error) {
         Write-Output "ERROR $($response.error.code): $($response.error.message)"

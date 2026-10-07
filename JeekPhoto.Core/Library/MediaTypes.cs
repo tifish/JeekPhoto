@@ -1,0 +1,77 @@
+namespace JeekPhoto.Core.Library;
+
+public enum MediaKind
+{
+    Photo = 0,
+    Video = 1,
+}
+
+public enum MediaFormat
+{
+    Jpeg,
+    Png,
+    Gif,
+    Bmp,
+    Webp,
+    Heic,
+    Raw,
+    Mp4,
+    Mov,
+    Avi,
+    Mts,
+}
+
+/// <summary>The extension whitelist: only these files are indexed.</summary>
+public static class MediaTypes
+{
+    private static readonly Dictionary<string, MediaFormat> Formats = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".jpg"] = MediaFormat.Jpeg,
+        [".jpeg"] = MediaFormat.Jpeg,
+        [".png"] = MediaFormat.Png,
+        [".gif"] = MediaFormat.Gif,
+        [".bmp"] = MediaFormat.Bmp,
+        [".webp"] = MediaFormat.Webp,
+        [".heic"] = MediaFormat.Heic,
+        [".heif"] = MediaFormat.Heic,
+        [".pef"] = MediaFormat.Raw,
+        [".arw"] = MediaFormat.Raw,
+        [".cr2"] = MediaFormat.Raw,
+        [".dng"] = MediaFormat.Raw,
+        [".nef"] = MediaFormat.Raw,
+        [".mp4"] = MediaFormat.Mp4,
+        [".m4v"] = MediaFormat.Mp4,
+        [".mov"] = MediaFormat.Mov,
+        [".avi"] = MediaFormat.Avi,
+        [".m2ts"] = MediaFormat.Mts,
+        [".mts"] = MediaFormat.Mts,
+    };
+
+    public static bool TryGetFormat(string path, out MediaFormat format) =>
+        Formats.TryGetValue(Path.GetExtension(path), out format);
+
+    public static MediaKind KindOf(MediaFormat format) => format switch
+    {
+        MediaFormat.Mp4 or MediaFormat.Mov or MediaFormat.Avi or MediaFormat.Mts => MediaKind.Video,
+        _ => MediaKind.Photo,
+    };
+
+    /// <summary>Phones play these directly; the others are transcoded to H.264 MP4 first.</summary>
+    public static bool IsDirectlyPlayable(MediaFormat format) => format is MediaFormat.Mp4 or MediaFormat.Mov;
+
+    /// <summary>Formats whose original is converted to JPEG before it is sent to the phone.</summary>
+    public static bool NeedsConvertedOriginal(MediaFormat format) =>
+        format is MediaFormat.Heic or MediaFormat.Raw or MediaFormat.Bmp;
+
+    /// <summary>Directories never scanned: sync metadata, recycle bins, NAS thumbnails.</summary>
+    public static bool IsIgnoredDirectory(string name) =>
+        name.StartsWith('.')
+        || name.StartsWith('$')
+        || name.StartsWith('@')
+        || name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Syncthing writes partial files under these names before renaming them into place.</summary>
+    public static bool IsIgnoredFile(string name) =>
+        name.StartsWith('.')
+        || name.StartsWith("~syncthing~", StringComparison.OrdinalIgnoreCase);
+}

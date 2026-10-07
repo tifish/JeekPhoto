@@ -1,0 +1,454 @@
+using System.Diagnostics;
+using Dapper;
+using JeekTools;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+using ZLogger;
+
+namespace JeekPhoto.Core.Library;
+
+/// <summary>
+/// The index of one photo root. Reconciles the database with the file system by path, size and
+/// modification time: unchanged files are only stat-ed, new or changed files are inspected.
+/// The photo root is never written to.
+/// </summary>
+public sealed partial class PhotoLibrary : IDisposable
+{
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(PhotoLibrary));
+
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly MediaInspector _inspector;
+    private LibraryWatcher? _watcher;
+    private volatile bool _disposed;
+
+    public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector)
+    {
+        Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        Database = database;
+        _inspector = inspector;
+    }
+
+    public string Root { get; }
+
+    public LibraryDatabase Database { get; }
+
+    public ScanState State { get; } = new();
+
+    /// <summary>Raised after media rows were deleted, so generated images can be removed.</summary>
+    public event Action<IReadOnlyCollection<long>>? MediaRemoved;
+
+    /// <summary>Raised after a reconcile changed anything.</summary>
+    public event Action? Changed;
+
+    public int InspectParallelism { get; set; } = 8;
+
+    public void StartWatching()
+    {
+        _watcher?.Dispose();
+        _watcher = new LibraryWatcher(Root, directories => ReconcileAsync(directories, CancellationToken.None));
+    }
+
+    /// <summary>Full reconcile of the whole root.</summary>
+    public Task ScanAsync(CancellationToken cancellationToken = default) => ReconcileAsync(null, cancellationToken);
+
+    /// <summary>
+    /// Reconciles the given directories (relative to the root, each with its subtree), or the
+    /// whole root when null.
+    /// </summary>
+    public async Task ReconcileAsync(IReadOnlyCollection<string>? relativeDirectories, CancellationToken cancellationToken)
+    {
+        if (_disposed)
+            return;
+        await _writeLock.WaitAsync(cancellationToken);
+        var watch = Stopwatch.StartNew();
+        State.Begin(relativeDirectories is null);
+        try
+        {
+            if (!System.IO.Directory.Exists(Root))
+                throw new DirectoryNotFoundException($"Photo root not found: {Root}");
+
+            using var connection = Database.Open();
+            var plan = PlanReconcile(connection, relativeDirectories, cancellationToken);
+            ApplyRemovals(connection, plan);
+            await InspectAndStoreAsync(connection, plan.Pending, cancellationToken);
+            if (plan.HasChanges)
+                UpdateFolderStatistics(connection);
+
+            State.Finish(plan.Pending.Count, plan.RemovedMedia.Count, plan.FilesSeen, null);
+            Log.ZLogInformation($"Reconciled {(relativeDirectories is null ? "library" : string.Join(", ", relativeDirectories))} in {watch.ElapsedMilliseconds} ms: {plan.FilesSeen} files, {plan.Pending.Count} inspected, {plan.RemovedMedia.Count} removed");
+            if (plan.RemovedMedia.Count > 0)
+                MediaRemoved?.Invoke(plan.RemovedMedia);
+            if (plan.HasChanges)
+                Changed?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            State.Finish(0, 0, 0, "已取消");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            State.Finish(0, 0, 0, ex.Message);
+            Log.ZLogError(ex, $"Reconcile failed");
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    #region Planning
+
+    private sealed record FolderRow(long Id, long? ParentId, string RelPath);
+
+    private sealed record ExistingMedia(long Id, string RelPath, long Size, long Mtime, string? Companion);
+
+    internal sealed record PendingFile(
+        string RelPath,
+        string FullPath,
+        long FolderId,
+        string FolderRelPath,
+        MediaFormat Format,
+        long Size,
+        long Mtime,
+        string? Companion);
+
+    private sealed class ReconcilePlan
+    {
+        public List<PendingFile> Pending { get; } = [];
+        public List<long> RemovedMedia { get; } = [];
+        public List<long> RemovedFolders { get; } = [];
+        public List<(long Id, string? Companion)> CompanionUpdates { get; } = [];
+        public bool FoldersAdded { get; set; }
+        public int FilesSeen { get; set; }
+
+        public bool HasChanges => Pending.Count > 0 || RemovedMedia.Count > 0 || RemovedFolders.Count > 0
+                                  || CompanionUpdates.Count > 0 || FoldersAdded;
+    }
+
+    private ReconcilePlan PlanReconcile(SqliteConnection connection, IReadOnlyCollection<string>? relativeDirectories, CancellationToken cancellationToken)
+    {
+        var plan = new ReconcilePlan();
+        var folders = connection.Query<FolderRow>("SELECT id, parent_id AS ParentId, rel_path AS RelPath FROM folders")
+            .ToDictionary(f => f.RelPath, StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var start in NormalizeStarts(relativeDirectories))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var fullStart = ToFullPath(start);
+            if (System.IO.Directory.Exists(fullStart))
+            {
+                EnsureFolder(connection, folders, start, plan);
+                Walk(connection, folders, start, visited, plan, cancellationToken);
+            }
+
+            // Folders below the start that no longer exist on disk.
+            foreach (var folder in folders.Values.Where(f => IsSameOrBelow(f.RelPath, start) && !visited.Contains(f.RelPath)).ToList())
+            {
+                plan.RemovedFolders.Add(folder.Id);
+                plan.RemovedMedia.AddRange(connection.Query<long>("SELECT id FROM media WHERE folder_id = @id", new { id = folder.Id }));
+                folders.Remove(folder.RelPath);
+            }
+        }
+
+        return plan;
+    }
+
+    private void Walk(
+        SqliteConnection connection,
+        Dictionary<string, FolderRow> folders,
+        string start,
+        HashSet<string> visited,
+        ReconcilePlan plan,
+        CancellationToken cancellationToken)
+    {
+        var stack = new Stack<string>();
+        stack.Push(start);
+        while (stack.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var relDir = stack.Pop();
+            visited.Add(relDir);
+            var folderId = EnsureFolder(connection, folders, relDir, plan);
+
+            FileSystemInfo[] entries;
+            try
+            {
+                entries = new DirectoryInfo(ToFullPath(relDir)).GetFileSystemInfos();
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                Log.ZLogWarning($"Cannot list {relDir}: {ex.Message}");
+                continue;
+            }
+
+            var files = new List<(FileInfo File, MediaFormat Format)>();
+            foreach (var entry in entries)
+            {
+                if (entry is DirectoryInfo directory)
+                {
+                    if (!MediaTypes.IsIgnoredDirectory(directory.Name) && !directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        stack.Push(Combine(relDir, directory.Name));
+                }
+                else if (entry is FileInfo file && !MediaTypes.IsIgnoredFile(file.Name) && MediaTypes.TryGetFormat(file.Name, out var format))
+                {
+                    files.Add((file, format));
+                }
+            }
+
+            plan.FilesSeen += files.Count;
+            var existing = connection.Query<ExistingMedia>(
+                    "SELECT id, rel_path AS RelPath, size, mtime, companion FROM media WHERE folder_id = @folderId",
+                    new { folderId })
+                .ToDictionary(m => m.RelPath, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (file, format, companion) in PairRawWithJpeg(files))
+            {
+                var relPath = Combine(relDir, file.Name);
+                var mtime = file.LastWriteTimeUtc.Ticks;
+                if (existing.Remove(relPath, out var known) && known.Size == file.Length && known.Mtime == mtime)
+                {
+                    if (!string.Equals(known.Companion, companion, StringComparison.OrdinalIgnoreCase))
+                        plan.CompanionUpdates.Add((known.Id, companion));
+                    continue;
+                }
+
+                plan.Pending.Add(new PendingFile(relPath, file.FullName, folderId, relDir, format, file.Length, mtime, companion));
+            }
+
+            plan.RemovedMedia.AddRange(existing.Values.Select(m => m.Id));
+        }
+    }
+
+    /// <summary>A RAW file with a same-named JPEG becomes the JPEG's companion instead of its own item.</summary>
+    internal static IEnumerable<(FileInfo File, MediaFormat Format, string? Companion)> PairRawWithJpeg(
+        List<(FileInfo File, MediaFormat Format)> files)
+    {
+        var jpegs = files.Where(f => f.Format == MediaFormat.Jpeg)
+            .GroupBy(f => Path.GetFileNameWithoutExtension(f.File.Name), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().File.Name, StringComparer.OrdinalIgnoreCase);
+        var companions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, format) in files)
+        {
+            if (format == MediaFormat.Raw && jpegs.TryGetValue(Path.GetFileNameWithoutExtension(file.Name), out var jpeg))
+                companions.TryAdd(jpeg, file.Name);
+        }
+
+        foreach (var (file, format) in files)
+        {
+            if (format == MediaFormat.Raw && jpegs.ContainsKey(Path.GetFileNameWithoutExtension(file.Name)))
+                continue;
+            yield return (file, format, companions.GetValueOrDefault(file.Name));
+        }
+    }
+
+    private long EnsureFolder(SqliteConnection connection, Dictionary<string, FolderRow> folders, string relPath, ReconcilePlan plan)
+    {
+        if (folders.TryGetValue(relPath, out var row))
+            return row.Id;
+
+        long? parentId = null;
+        int? parentYear = null;
+        string name;
+        if (relPath.Length == 0)
+        {
+            name = Path.GetFileName(Root);
+        }
+        else
+        {
+            var parentRel = ParentOf(relPath);
+            parentId = EnsureFolder(connection, folders, parentRel, plan);
+            parentYear = parentRel.Length == 0 ? null : FolderNameParser.YearOf(Path.GetFileName(parentRel));
+            name = Path.GetFileName(relPath);
+        }
+
+        var (date, title) = relPath.Length == 0 ? (PartialDate.None, "全部照片") : FolderNameParser.Parse(name, parentYear);
+        var id = connection.ExecuteScalar<long>(
+            "INSERT INTO folders(parent_id, rel_path, name, title, date) VALUES (@parentId, @relPath, @name, @title, @date) RETURNING id",
+            new { parentId, relPath, name, title, date = date.ToString() });
+        folders[relPath] = new FolderRow(id, parentId, relPath);
+        plan.FoldersAdded = true;
+        return id;
+    }
+
+    private static IEnumerable<string> NormalizeStarts(IReadOnlyCollection<string>? relativeDirectories)
+    {
+        if (relativeDirectories is null)
+            return [""];
+
+        var starts = relativeDirectories
+            .Select(d => d.Replace('/', '\\').Trim('\\'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(d => d.Length)
+            .ToList();
+        var result = new List<string>();
+        foreach (var start in starts)
+        {
+            if (!result.Any(existing => IsSameOrBelow(start, existing)))
+                result.Add(start);
+        }
+
+        return result;
+    }
+
+    internal static bool IsSameOrBelow(string path, string ancestor) =>
+        ancestor.Length == 0
+        || path.Equals(ancestor, StringComparison.OrdinalIgnoreCase)
+        || (path.Length > ancestor.Length
+            && path.StartsWith(ancestor, StringComparison.OrdinalIgnoreCase)
+            && path[ancestor.Length] == '\\');
+
+    private static string Combine(string relDir, string name) => relDir.Length == 0 ? name : relDir + "\\" + name;
+
+    private static string ParentOf(string relPath)
+    {
+        var index = relPath.LastIndexOf('\\');
+        return index < 0 ? "" : relPath[..index];
+    }
+
+    public string ToFullPath(string relPath) => relPath.Length == 0 ? Root : Path.Combine(Root, relPath);
+
+    #endregion
+
+    #region Applying
+
+    private static void ApplyRemovals(SqliteConnection connection, ReconcilePlan plan)
+    {
+        if (plan.RemovedMedia.Count == 0 && plan.RemovedFolders.Count == 0 && plan.CompanionUpdates.Count == 0)
+            return;
+
+        using var transaction = connection.BeginTransaction();
+        foreach (var chunk in plan.RemovedMedia.Chunk(500))
+            connection.Execute("DELETE FROM media WHERE id IN @ids", new { ids = chunk }, transaction);
+        foreach (var chunk in plan.RemovedFolders.Chunk(500))
+            connection.Execute("DELETE FROM folders WHERE id IN @ids", new { ids = chunk }, transaction);
+        foreach (var (id, companion) in plan.CompanionUpdates)
+            connection.Execute("UPDATE media SET companion = @companion WHERE id = @id", new { id, companion }, transaction);
+        transaction.Commit();
+    }
+
+    private async Task InspectAndStoreAsync(SqliteConnection connection, List<PendingFile> pending, CancellationToken cancellationToken)
+    {
+        if (pending.Count == 0)
+            return;
+
+        State.SetInspectTotal(pending.Count);
+        var folderDates = new Dictionary<string, PartialDate>(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in pending.Select(p => p.FolderRelPath).Distinct(StringComparer.OrdinalIgnoreCase))
+            folderDates[folder] = FolderDate(folder);
+
+        foreach (var batch in pending.Chunk(400))
+        {
+            var rows = new MediaRow[batch.Length];
+            await Parallel.ForAsync(0, batch.Length, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = InspectParallelism,
+                CancellationToken = cancellationToken,
+            }, (i, _) =>
+            {
+                var file = batch[i];
+                var info = _inspector.Inspect(file.FullPath, file.Format);
+                rows[i] = MediaRow.Create(file, info, folderDates[file.FolderRelPath]);
+                State.Inspected();
+                return ValueTask.CompletedTask;
+            });
+
+            using var transaction = connection.BeginTransaction();
+            connection.Execute(MediaRow.UpsertSql, rows, transaction);
+            transaction.Commit();
+        }
+    }
+
+    /// <summary>The date of the nearest folder (itself or an ancestor) whose name carries one.</summary>
+    private PartialDate FolderDate(string relDir)
+    {
+        var current = relDir;
+        while (current.Length > 0)
+        {
+            var parent = ParentOf(current);
+            var parentYear = parent.Length == 0 ? null : FolderNameParser.YearOf(Path.GetFileName(parent));
+            var (date, _) = FolderNameParser.Parse(Path.GetFileName(current), parentYear);
+            if (date.HasValue)
+                return date;
+            current = parent;
+        }
+
+        return PartialDate.None;
+    }
+
+    private static void UpdateFolderStatistics(SqliteConnection connection)
+    {
+        var folders = connection.Query<(long Id, long? ParentId, string Date)>("SELECT id, parent_id, date FROM folders")
+            .ToDictionary(f => f.Id);
+        var direct = connection.Query<(long FolderId, long Count, string? First, string? Last)>(
+                "SELECT folder_id, COUNT(*), MIN(taken_at), MAX(taken_at) FROM media WHERE width > 0 GROUP BY folder_id")
+            .ToDictionary(r => r.FolderId);
+        // SQLite returns the bare column from the row holding the MIN().
+        var covers = connection.Query<(long FolderId, long MediaId, string Taken)>(
+                "SELECT folder_id, id, MIN(taken_at) FROM media WHERE kind = 0 AND width > 0 GROUP BY folder_id")
+            .ToDictionary(r => r.FolderId);
+        var videoCovers = connection.Query<(long FolderId, long MediaId, string Taken)>(
+                "SELECT folder_id, id, MIN(taken_at) FROM media WHERE kind = 1 AND width > 0 GROUP BY folder_id")
+            .ToDictionary(r => r.FolderId);
+
+        var children = folders.Values.Where(f => f.ParentId is not null).ToLookup(f => f.ParentId!.Value, f => f.Id);
+        var stats = new Dictionary<long, FolderStats>();
+
+        FolderStats Compute(long id)
+        {
+            if (stats.TryGetValue(id, out var cached))
+                return cached;
+            direct.TryGetValue(id, out var own);
+            var result = new FolderStats((int)own.Count, (int)own.Count, own.First, own.Last, null, null);
+            if (covers.TryGetValue(id, out var cover) || videoCovers.TryGetValue(id, out cover))
+                result = result with { CoverId = cover.MediaId, CoverTaken = own.Last };
+
+            foreach (var childId in children[id])
+            {
+                var child = Compute(childId);
+                result = result with
+                {
+                    Total = result.Total + child.Total,
+                    First = Min(result.First, child.First),
+                    Last = Max(result.Last, child.Last),
+                };
+                // A folder without its own photos shows the cover of its most recent child.
+                if (own.Count == 0 && child.CoverId is not null
+                    && (result.CoverTaken is null || string.CompareOrdinal(child.Last, result.CoverTaken) > 0))
+                {
+                    result = result with { CoverId = child.CoverId, CoverTaken = child.Last };
+                }
+            }
+
+            stats[id] = result;
+            return result;
+        }
+
+        using var transaction = connection.BeginTransaction();
+        foreach (var id in folders.Keys)
+        {
+            var s = Compute(id);
+            connection.Execute(
+                "UPDATE folders SET media_count = @Own, total_count = @Total, first_taken = @First, last_taken = @Last, cover_media_id = @CoverId WHERE id = @id",
+                new { s.Own, s.Total, s.First, s.Last, s.CoverId, id }, transaction);
+        }
+
+        transaction.Commit();
+    }
+
+    private sealed record FolderStats(int Own, int Total, string? First, string? Last, long? CoverId, string? CoverTaken);
+
+    private static string? Min(string? a, string? b) => a is null ? b : b is null ? a : string.CompareOrdinal(a, b) <= 0 ? a : b;
+
+    private static string? Max(string? a, string? b) => a is null ? b : b is null ? a : string.CompareOrdinal(a, b) >= 0 ? a : b;
+
+    #endregion
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _watcher?.Dispose();
+        _watcher = null;
+    }
+}

@@ -1,6 +1,7 @@
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using JeekPhoto.Core.Hosting;
+using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Security;
 using JeekTools;
 using Microsoft.AspNetCore.Builder;
@@ -23,6 +24,8 @@ public sealed class PhotoServer : IAsyncDisposable
     private readonly AppPaths _paths;
     private readonly int _defaultPort;
     private WebApplication? _web;
+    private CancellationTokenSource? _libraryCancellation;
+    private Task _scanTask = Task.CompletedTask;
 
     public PhotoServer(AppPaths paths, ServerSettings settings, int defaultPort)
     {
@@ -32,7 +35,13 @@ public sealed class PhotoServer : IAsyncDisposable
         Directory.CreateDirectory(paths.DataDirectory);
         Certificate = ServerCertificate.LoadOrCreate(paths.CertificateFile);
         CertificateFingerprint = ServerCertificate.Fingerprint(Certificate);
+        Ffmpeg = new FfmpegTools(paths.AppDirectory);
     }
+
+    public FfmpegTools Ffmpeg { get; }
+
+    /// <summary>Index of the current photo root; replaced when the root or cache moves.</summary>
+    public PhotoLibrary? Library { get; private set; }
 
     public ServerSettings Settings { get; private set; }
 
@@ -53,16 +62,24 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public async Task StartAsync()
     {
-        Directory.CreateDirectory(CacheDirectory);
+        StartLibrary();
         await StartWebAsync();
     }
 
-    /// <summary>Applies new settings, restarting the HTTPS endpoint when needed.</summary>
+    /// <summary>Applies new settings, restarting the parts they affect.</summary>
     public async Task ApplySettingsAsync(ServerSettings settings)
     {
         var restartWeb = settings.Port != Settings.Port;
+        var restartLibrary = !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase)
+                             || !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
         Settings = settings.Clone();
         Settings.Save(_paths);
+        if (restartLibrary)
+        {
+            await StopLibraryAsync();
+            StartLibrary();
+        }
+
         if (restartWeb)
         {
             await StopWebAsync();
@@ -70,13 +87,69 @@ public sealed class PhotoServer : IAsyncDisposable
         }
     }
 
-    public ServerStatus GetStatus() => new(
-        Settings.ServerName,
-        AppVersion.Current,
-        IsRunning,
-        Port,
-        ListenError,
-        StartedAt);
+    /// <summary>Starts a full reconcile unless one is already running.</summary>
+    public Task RescanAsync()
+    {
+        if (Library is not { } library || !_scanTask.IsCompleted)
+            return _scanTask;
+        _scanTask = Task.Run(() => library.ScanAsync(_libraryCancellation!.Token));
+        return _scanTask;
+    }
+
+    public ServerStatus GetStatus()
+    {
+        var counts = Library?.GetCounts() ?? default;
+        var scan = Library?.State;
+        return new ServerStatus(
+            Settings.ServerName,
+            AppVersion.Current,
+            IsRunning,
+            Port,
+            ListenError,
+            StartedAt,
+            counts.Photos,
+            counts.Videos,
+            counts.Folders,
+            scan?.IsScanning ?? false,
+            scan?.InspectDone ?? 0,
+            scan?.InspectTotal ?? 0,
+            scan?.FinishedAt,
+            scan?.LastError);
+    }
+
+    private void StartLibrary()
+    {
+        var cacheDirectory = CacheDirectory;
+        Directory.CreateDirectory(cacheDirectory);
+        var database = new LibraryDatabase(Path.Combine(cacheDirectory, "Index.db"));
+        var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg));
+        _libraryCancellation = new CancellationTokenSource();
+        var token = _libraryCancellation.Token;
+        Library = library;
+        _scanTask = Task.Run(async () =>
+        {
+            await library.ScanAsync(token);
+            if (!token.IsCancellationRequested && Directory.Exists(library.Root))
+                library.StartWatching();
+        }, token);
+    }
+
+    private async Task StopLibraryAsync()
+    {
+        if (Library is not { } library)
+            return;
+        _libraryCancellation?.Cancel();
+        library.Dispose();
+        try
+        {
+            await _scanTask;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        Library = null;
+    }
 
     private async Task StartWebAsync()
     {
@@ -141,6 +214,7 @@ public sealed class PhotoServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopWebAsync();
+        await StopLibraryAsync();
         Certificate.Dispose();
     }
 }
@@ -151,4 +225,12 @@ public sealed record ServerStatus(
     bool Listening,
     int Port,
     string ListenError,
-    DateTimeOffset StartedAt);
+    DateTimeOffset StartedAt,
+    int PhotoCount,
+    int VideoCount,
+    int FolderCount,
+    bool Scanning,
+    int ScanInspected,
+    int ScanToInspect,
+    DateTimeOffset? LastScanFinished,
+    string? LastScanError);
