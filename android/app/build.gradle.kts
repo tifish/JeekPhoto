@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -44,12 +46,28 @@ android {
         versionName = "0.1"
     }
 
+    // Release signing comes from the shared signing.properties next to the repositories
+    // (STORE_FILE, STORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD); it is never committed.
+    val signingFile = rootProject.file("../../signing.properties")
+    if (signingFile.exists()) {
+        val signing = Properties().apply { signingFile.inputStream().use { load(it) } }
+        signingConfigs {
+            create("release") {
+                storeFile = signingFile.parentFile.resolve(signing.getProperty("STORE_FILE"))
+                storePassword = signing.getProperty("STORE_PASSWORD")
+                keyAlias = signing.getProperty("KEY_ALIAS")
+                keyPassword = signing.getProperty("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
         }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     buildFeatures {

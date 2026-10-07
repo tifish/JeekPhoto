@@ -17,7 +17,10 @@ public partial class App : Application
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(App));
     private bool _exiting;
+    private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(10) };
 
+    /// <summary>Text of the tray icon tooltip, e.g. "JeekPhoto · 生成缩略图，剩余 1,234".</summary>
+    public string TrayText { get; private set; } = "JeekPhoto";
     public AppHost Host { get; private set; } = null!;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -32,6 +35,8 @@ public partial class App : Application
             McpAdapterInstaller.Install();
             DebugMcpServer.Start();
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
+            _statusTimer.Tick += (_, _) => UpdateBackgroundState();
+            _statusTimer.Start();
             _ = StartServerAsync(showWindow: Host.IsFirstRun);
         }
 
@@ -41,6 +46,7 @@ public partial class App : Application
     private async Task StartServerAsync(bool showWindow)
     {
         await Host.StartAsync();
+        UpdateBackgroundState();
         if (showWindow)
             ShowMainWindow();
     }
@@ -70,12 +76,34 @@ public partial class App : Application
         window.Activate();
     }
 
+    /// <summary>Refreshes the tray tooltip and keeps the computer awake while it is needed.</summary>
+    public void UpdateBackgroundState()
+    {
+        var status = Host.Server.GetStatus();
+        var phoneActive = Host.Server.LastPhoneRequest is { } last && DateTimeOffset.Now - last < TimeSpan.FromMinutes(10);
+        SleepGuard.Update(phoneActive || status.ImageWorkers > 0 || status.Scanning);
+
+        TrayText = !status.Listening ? $"JeekPhoto · 未运行：{status.ListenError}"
+            : status.LastScanError is { Length: > 0 } error ? $"JeekPhoto · 扫描出错：{error}"
+            : status.Scanning ? "JeekPhoto · 正在扫描照片"
+            : status.GenerationPaused && status.ImagesPending > 0 ? $"JeekPhoto · 已暂停，缩略图剩余 {status.ImagesPending:N0}"
+            : status.ImagesPending > 0 ? $"JeekPhoto · 生成缩略图，剩余 {status.ImagesPending:N0}"
+            : status.VideosPending > 0 ? $"JeekPhoto · 转换视频，剩余 {status.VideosPending:N0}"
+            : $"JeekPhoto · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}";
+        if (phoneActive)
+            TrayText += "（手机正在访问）";
+        if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } icon)
+            icon.ToolTipText = TrayText;
+    }
+
     public async Task ExitAsync()
     {
         if (_exiting)
             return;
         _exiting = true;
         Log.ZLogInformation($"Exit requested");
+        _statusTimer.Stop();
+        SleepGuard.Update(false);
         DebugMcpServer.Stop();
         Desktop.MainWindow?.Close();
         await Host.StopAsync();

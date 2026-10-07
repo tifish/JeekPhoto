@@ -56,8 +56,10 @@ internal static class PairingApi
 
             var header = context.Request.Headers.Authorization.ToString();
             if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                && server.Devices.Authenticate(header[7..].Trim(), address) is not null)
+                && server.Devices.Authenticate(header[7..].Trim(), address) is { } device)
             {
+                if (device.Id != "ephemeral")
+                    server.MarkPhoneRequest();
                 await next(context);
                 return;
             }

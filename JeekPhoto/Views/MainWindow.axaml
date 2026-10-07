@@ -56,7 +56,7 @@
 
         <TabItem Header="设置">
             <ScrollViewer>
-                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                       Margin="8" RowSpacing="10" ColumnSpacing="10">
                     <TextBlock Grid.Row="0" Text="照片目录" VerticalAlignment="Center" />
                     <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}" />
@@ -82,6 +82,17 @@
                     <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="12">
                         <Button x:Name="SaveSettingsButton" Content="保存" Command="{Binding SaveSettingsCommand}" />
                         <TextBlock x:Name="SettingsMessageText" Text="{Binding SettingsMessage}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="3" Spacing="10" Margin="0,16,0,0">
+                        <TextBlock Text="系统" FontWeight="SemiBold" />
+                        <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}"
+                                  Content="登录 Windows 时自动启动（意外退出后每分钟自动重启）" />
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Button x:Name="FirewallButton" Content="允许通过防火墙…" Command="{Binding AllowFirewallCommand}" />
+                            <TextBlock Text="添加入站规则，让手机能连上监听端口（需要管理员授权）。" VerticalAlignment="Center" Opacity="0.7" />
+                        </StackPanel>
+                        <TextBlock x:Name="SystemMessageText" Text="{Binding SystemMessage}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>

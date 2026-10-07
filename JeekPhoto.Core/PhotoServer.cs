@@ -56,6 +56,14 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public AccessGuard Guard { get; } = new();
 
+    private long _lastPhoneRequestTicks;
+
+    /// <summary>When a paired phone last made a request; drives the sleep guard.</summary>
+    public DateTimeOffset? LastPhoneRequest =>
+        Interlocked.Read(ref _lastPhoneRequestTicks) is var ticks and > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero).ToLocalTime() : null;
+
+    internal void MarkPhoneRequest() => Interlocked.Exchange(ref _lastPhoneRequestTicks, DateTimeOffset.UtcNow.UtcTicks);
+
     /// <summary>
     /// A pairing QR code payload. <paramref name="hosts"/> overrides the advertised addresses
     /// (the Android emulator reaches the host as 10.0.2.2).

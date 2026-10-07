@@ -17,6 +17,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _host = host;
         Title = DebugInstanceContext.DecorateTitle("JeekPhoto 照片服务");
         LoadSettings(host.Server.Settings);
+        _loadingAutoStart = true;
+        AutoStartEnabled = AutoStart.IsEnabled();
+        _loadingAutoStart = false;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
@@ -81,6 +84,35 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _settingsMessage = "";
+
+    [ObservableProperty]
+    private bool _autoStartEnabled;
+
+    [ObservableProperty]
+    private string _systemMessage = "";
+
+    private bool _loadingAutoStart;
+
+    partial void OnAutoStartEnabledChanged(bool value)
+    {
+        if (_loadingAutoStart)
+            return;
+        var error = value ? AutoStart.Enable() : AutoStart.Disable();
+        SystemMessage = error is null
+            ? value ? "已设置：登录 Windows 后自动启动，意外退出时每分钟自动重启。" : "已取消登录时自动启动。"
+            : $"设置失败：{error}";
+        _loadingAutoStart = true;
+        AutoStartEnabled = AutoStart.IsEnabled();
+        _loadingAutoStart = false;
+    }
+
+    [RelayCommand]
+    private async Task AllowFirewallAsync()
+    {
+        SystemMessage = "正在请求管理员权限…";
+        var error = await Firewall.AllowPortAsync(Server.Port);
+        SystemMessage = error is null ? $"已允许 TCP {Server.Port} 端口的入站连接（规则名“{Firewall.RuleName}”）。" : $"未能添加防火墙规则：{error}";
+    }
 
     public string DefaultCacheDirectory => _host.Paths.DefaultCacheDirectory;
 

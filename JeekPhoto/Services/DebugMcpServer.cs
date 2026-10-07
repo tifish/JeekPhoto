@@ -178,6 +178,10 @@ internal static partial class DebugMcpServer
 
     private static object BuildServerSnapshot() => new
     {
+        trayText = CurrentApp.TrayText,
+        keepingAwake = SleepGuard.IsHolding,
+        lastPhoneRequest = Server.LastPhoneRequest,
+        autoStartTask = AutoStart.TaskName,
         status = Server.GetStatus(),
         fingerprint = Server.CertificateFingerprint,
         cacheDirectory = Server.CacheDirectory,
