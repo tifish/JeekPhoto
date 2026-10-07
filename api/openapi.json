@@ -165,7 +165,7 @@
         "tags": [
           "Folders"
         ],
-        "summary": "Items directly in a folder, in shooting order.",
+        "summary": "Items in a folder, in shooting order; recursive=true includes all subfolders.",
         "operationId": "getFolderMedia",
         "parameters": [
           {
@@ -175,6 +175,13 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

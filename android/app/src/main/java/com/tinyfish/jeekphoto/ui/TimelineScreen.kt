@@ -7,6 +7,13 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalContext
+import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -63,6 +70,17 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
         private set
 
     private val loaded = mutableStateMapOf<String, List<MediaItem>>()
+
+    /** Items picked with a long press, to keep offline together. */
+    val selection = mutableStateMapOf<Long, MediaItem>()
+
+    fun toggle(item: MediaItem) {
+        if (selection.remove(item.id) == null) selection[item.id] = item
+    }
+
+    /** All items of a month, fetched if needed. */
+    suspend fun fetchMonth(month: String): List<MediaItem> =
+        loaded[month] ?: (runCatching { connection.timeline.getMonthMedia(month).body()?.items }.getOrNull() ?: emptyList())
     private val requested = mutableSetOf<String>()
 
     /** Index of the first item of each month in the flattened timeline. */
@@ -93,7 +111,7 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
                     error = "加载失败（HTTP ${response.code()}）"
                 }
             } catch (e: Exception) {
-                error = "无法连接服务器：${e.message}"
+                error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
             } finally {
                 loading = false
             }
@@ -135,6 +153,7 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
 @Composable
 fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
     val app = JeekPhotoApp.instance
+    val context = LocalContext.current
     val columns by app.settings.timelineColumns.collectAsState(initial = 4)
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
@@ -163,15 +182,33 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                 ) {
                     months.forEach { month ->
                         item(key = "h${month.month}", span = { GridItemSpan(maxLineSpan) }) {
-                            SectionHeader("${formatMonth(month.month)}  ${month.count} 项")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SectionHeader("${formatMonth(month.month)}  ${month.count} 项", Modifier.weight(1f))
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        keepOffline(context, OfflineKind.MONTH, formatMonth(month.month), "", model.fetchMonth(month.month))
+                                    }
+                                }, modifier = Modifier.testTag("keepMonth_${month.month}")) {
+                                    Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存这个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                         items(month.count, key = { "${month.month}/$it" }) { index ->
                             val item = model.itemsOf(month.month)?.getOrNull(index)
-                            MediaCell(item, onClick = {
-                                ViewerSession.source = model
-                                ViewerSession.startIndex = model.startOf(month.month) + index
-                                onOpenViewer()
-                            })
+                            MediaCell(
+                                item,
+                                selected = item != null && model.selection.containsKey(item.id),
+                                onClick = {
+                                    if (model.selection.isNotEmpty()) {
+                                        item?.let(model::toggle)
+                                    } else {
+                                        ViewerSession.source = model
+                                        ViewerSession.startIndex = model.startOf(month.month) + index
+                                        onOpenViewer()
+                                    }
+                                },
+                                onLongClick = { item?.let(model::toggle) },
+                            )
                         }
                     }
                 }

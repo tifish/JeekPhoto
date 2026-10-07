@@ -12,6 +12,8 @@ import coil3.request.crossfade
 import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.Settings
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.offline.OfflineInterceptor
+import com.tinyfish.jeekphoto.offline.OfflineStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +41,9 @@ class JeekPhotoApp : Application() {
 
     val imageCacheDirectory: File get() = File(cacheDir, "images")
 
+    /** Items the user chose to keep on the phone. */
+    val offline: OfflineStore by lazy { OfflineStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -46,6 +51,7 @@ class JeekPhotoApp : Application() {
         runBlocking { settings.currentPairing() }?.let { connect(it) }
         rebuildImageLoader(runBlocking { settings.cacheSizeMbNow() })
         watchNetwork()
+        if (_connection.value != null && offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
     }
 
     suspend fun pairWith(config: PairingConfig) {
@@ -74,7 +80,10 @@ class JeekPhotoApp : Application() {
         // Requests go through whatever connection is current, so pairing again needs no new loader.
         val callFactory = Call.Factory { request -> (_connection.value?.client ?: fallbackClient).newCall(request) }
         _imageLoader.value = ImageLoader.Builder(this)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { callFactory })) }
+            .components {
+                add(OfflineInterceptor(offline))
+                add(OkHttpNetworkFetcherFactory(callFactory = { callFactory }))
+            }
             .diskCache {
                 DiskCache.Builder()
                     .directory(imageCacheDirectory.toOkioPath())

@@ -88,9 +88,15 @@ class ServerConnection(
     fun originalUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/original?v=$version"
     fun videoUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/video?v=$version"
 
-    /** Starts finding a reachable address in the background. */
+    /** Starts finding a reachable address, and keeps retrying every 10 seconds while offline. */
     fun connect() {
-        scope.launch(Dispatchers.IO) { runCatching { selectHost(force = false) } }
+        scope.launch(Dispatchers.IO) {
+            runCatching { selectHost(force = false) }
+            while (true) {
+                kotlinx.coroutines.delay(10_000)
+                if (_state.value is ConnectionState.Offline) runCatching { selectHost(force = true) }
+            }
+        }
     }
 
     /** Re-races the addresses, e.g. after the network changed. */

@@ -89,7 +89,7 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
                 error = "搜索失败（HTTP ${response.code()}）"
             }
         } catch (e: Exception) {
-            if (e !is kotlinx.coroutines.CancellationException) error = "无法连接服务器：${e.message}"
+            if (e !is kotlinx.coroutines.CancellationException) error = "无法连接服务器 ${connection.config.serverName}。"
         } finally {
             searching = false
         }

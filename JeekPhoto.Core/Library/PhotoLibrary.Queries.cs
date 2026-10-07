@@ -65,16 +65,26 @@ public sealed partial class PhotoLibrary
         return new FolderDetail(folder, children, path);
     }
 
-    /// <summary>Media directly in a folder, in shooting order.</summary>
-    public IReadOnlyList<MediaItem>? GetFolderMedia(long id)
+    /// <summary>Media in a folder (with <paramref name="recursive"/>, also in all subfolders), in shooting order.</summary>
+    public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive = false)
     {
         using var connection = Database.Open();
         if (id == 0)
             id = connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? -1;
-        if (connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE id = @id", new { id }) is null)
+        var relPath = connection.ExecuteScalar<string?>("SELECT rel_path FROM folders WHERE id = @id", new { id });
+        if (relPath is null)
             return null;
+        if (!recursive)
+        {
+            return connection.Query<MediaItem>(
+                $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0 ORDER BY taken_at, file_name", new { id }).ToList();
+        }
+
+        // Below "2026\0809.x": the escaped path, an escaped backslash separator, then anything.
+        var prefix = relPath.Length == 0 ? "%" : EscapeLike(relPath) + @"\\%";
         return connection.Query<MediaItem>(
-            $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0 ORDER BY taken_at, file_name", new { id }).ToList();
+            $"SELECT {ItemColumns} FROM media WHERE (folder_id = @id OR rel_path LIKE @prefix ESCAPE '\\') AND width > 0 ORDER BY taken_at, file_name",
+            new { id, prefix }).ToList();
     }
 
     /// <summary>Number of items per month, newest month first.</summary>

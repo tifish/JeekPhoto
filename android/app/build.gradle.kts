@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.zxing.android.embedded)
+    implementation(libs.work.runtime.ktx)
     debugImplementation(libs.ui.tooling)
     testImplementation(libs.junit)
 }

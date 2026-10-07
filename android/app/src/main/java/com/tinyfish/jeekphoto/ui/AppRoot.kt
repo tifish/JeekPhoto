@@ -25,6 +25,9 @@ object Routes {
     const val FOLDER = "folder/{id}"
     const val VIEWER = "viewer"
     const val SETTINGS = "settings"
+    const val OFFLINE_SET = "offline/{id}"
+
+    fun offlineSet(id: String) = "offline/$id"
 
     fun folder(id: Long) = "folder/$id"
 }
@@ -81,6 +84,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                     onOpenFolder = { navController.navigate(Routes.folder(it)) },
                     onOpenViewer = { navController.navigate(Routes.VIEWER) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    onOpenOfflineSet = { navController.navigate(Routes.offlineSet(it)) },
                 )
             }
             composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -93,6 +97,13 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
             }
             composable(Routes.VIEWER) {
                 ViewerScreen(onClose = { navController.popBackStack() })
+            }
+            composable(Routes.OFFLINE_SET) { entry ->
+                OfflineSetScreen(
+                    setId = entry.arguments?.getString("id") ?: "",
+                    onOpenViewer = { navController.navigate(Routes.VIEWER) },
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(onBack = { navController.popBackStack() })

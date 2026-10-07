@@ -2,6 +2,7 @@ package com.tinyfish.jeekphoto.ui
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DownloadForOffline
@@ -19,12 +20,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.HomeTab
@@ -43,7 +47,7 @@ private val Tabs = listOf(
 /** The four tabs; the selected one is remembered across launches (folders the first time). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSettings: () -> Unit) {
+fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSettings: () -> Unit, onOpenOfflineSet: (String) -> Unit) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
     val tab by app.settings.lastTab.collectAsState(initial = null)
@@ -55,8 +59,34 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
     val timeline: TimelineViewModel = viewModel(key = "timeline") { TimelineViewModel(connection) }
     val search: SearchViewModel = viewModel(key = "search") { SearchViewModel(connection) }
 
+    val context = LocalContext.current
+    LaunchedEffect(state is ConnectionState.Connected) {
+        if (state is ConnectionState.Connected) {
+            if (folders.error != null) folders.refresh()
+            if (timeline.error != null) timeline.refresh()
+        }
+    }
     Scaffold(
         topBar = {
+            if (selected == HomeTab.TIMELINE && timeline.selection.isNotEmpty()) {
+                TopAppBar(
+                    title = { Text("已选 ${timeline.selection.size} 项") },
+                    navigationIcon = {
+                        IconButton(onClick = { timeline.selection.clear() }) { Icon(Icons.Default.Close, contentDescription = "取消选择") }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            val items = timeline.selection.values.sortedByDescending { it.takenAt }
+                            val range = listOf(items.last().takenAt, items.first().takenAt).map { formatTaken(it).substringBefore(' ') }.distinct()
+                            keepOffline(context, OfflineKind.SELECTION, "选中的 ${items.size} 项", range.joinToString(" ~ "), items)
+                            timeline.selection.clear()
+                        }, modifier = Modifier.testTag("keepSelection")) {
+                            Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存")
+                        }
+                    },
+                )
+                return@Scaffold
+            }
             TopAppBar(
                 title = { Text(if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label) },
                 actions = {
@@ -91,7 +121,7 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
             HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, modifier)
             HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier)
             HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, modifier)
-            HomeTab.OFFLINE -> OfflineContent(onOpenViewer, modifier)
+            HomeTab.OFFLINE -> OfflineContent(onOpenOfflineSet, modifier)
         }
     }
 }

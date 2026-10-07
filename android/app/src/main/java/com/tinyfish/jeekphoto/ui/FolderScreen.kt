@@ -10,7 +10,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -63,7 +71,7 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
                     error = "加载失败（HTTP ${folder.code()}）"
                 }
             } catch (e: Exception) {
-                error = "无法连接服务器：${e.message}"
+                error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
             } finally {
                 loading = false
             }
@@ -77,6 +85,11 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
 fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onBack: () -> Unit) {
     val connection = LocalConnection.current
     val model: FolderViewModel = viewModel(key = "folder-$folderId") { FolderViewModel(connection, folderId) }
+    var confirmOffline by remember { mutableStateOf(false) }
+    val connected = connection.state.collectAsState().value is com.tinyfish.jeekphoto.net.ConnectionState.Connected
+    androidx.compose.runtime.LaunchedEffect(connected) { if (connected && model.error != null) model.refresh() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -95,6 +108,30 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+                },
+                actions = {
+                    model.detail?.folder?.let { folder ->
+                        IconButton(onClick = { confirmOffline = true }, modifier = Modifier.testTag("keepOfflineButton")) {
+                            Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存")
+                        }
+                        if (confirmOffline) {
+                            AlertDialog(
+                                onDismissRequest = { confirmOffline = false },
+                                title = { Text("离线保存") },
+                                text = { Text("把“${folder.title}”的 ${folder.totalCount} 项（含子文件夹）下载到手机上？大约需要 ${folder.totalCount * 230 / 1024 + 1} MB。") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        confirmOffline = false
+                                        scope.launch {
+                                            val items = runCatching { connection.folders.getFolderMedia(folderId, recursive = true).body()?.items }.getOrNull()
+                                            keepOffline(context, OfflineKind.FOLDER, folder.title, formatFolderDate(folder.date), items ?: emptyList())
+                                        }
+                                    }, modifier = Modifier.testTag("confirmOffline")) { Text("下载") }
+                                },
+                                dismissButton = { TextButton(onClick = { confirmOffline = false }) { Text("取消") } },
+                            )
+                        }
+                    }
                 },
             )
         },

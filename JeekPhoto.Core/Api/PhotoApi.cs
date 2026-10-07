@@ -21,10 +21,10 @@ internal static class PhotoApi
                 Library(server)?.GetFolder(id) is { } folder ? TypedResults.Ok(folder) : TypedResults.NotFound())
             .WithName("getFolder")
             .WithSummary("A folder with its non-empty subfolders and breadcrumb; id 0 is the library root.");
-        folders.MapGet("/{id:long}/media", Results<Ok<MediaListResponse>, NotFound> (long id) =>
-                Library(server)?.GetFolderMedia(id) is { } items ? TypedResults.Ok(new MediaListResponse(items)) : TypedResults.NotFound())
+        folders.MapGet("/{id:long}/media", Results<Ok<MediaListResponse>, NotFound> (long id, bool? recursive) =>
+                Library(server)?.GetFolderMedia(id, recursive ?? false) is { } items ? TypedResults.Ok(new MediaListResponse(items)) : TypedResults.NotFound())
             .WithName("getFolderMedia")
-            .WithSummary("Items directly in a folder, in shooting order.");
+            .WithSummary("Items in a folder, in shooting order; recursive=true includes all subfolders.");
 
         var timeline = api.MapGroup("/timeline").WithTags("Timeline");
         timeline.MapGet("/months", () => TypedResults.Ok(new MonthListResponse(Library(server)?.GetMonths() ?? [])))

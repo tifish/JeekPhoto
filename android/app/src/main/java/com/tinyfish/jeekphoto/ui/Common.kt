@@ -1,7 +1,11 @@
 package com.tinyfish.jeekphoto.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -87,15 +91,22 @@ fun formatDuration(ms: Long): String {
 }
 
 /** One square cell of a photo grid; videos show their length. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MediaCell(item: MediaItem?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun MediaCell(
+    item: MediaItem?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+) {
     val connection = LocalConnection.current
     Box(
         modifier
             .aspectRatio(1f)
-            .padding(1.dp)
+            .padding(if (selected) 6.dp else 1.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(enabled = item != null, onClick = onClick)
+            .combinedClickable(enabled = item != null, onClick = onClick, onLongClick = onLongClick)
     ) {
         if (item != null) {
             AsyncImage(
@@ -105,6 +116,14 @@ fun MediaCell(item: MediaItem?, onClick: () -> Unit, modifier: Modifier = Modifi
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (selected) {
+                Icon(
+                    Icons.Default.CheckCircle,
+                    contentDescription = "已选",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp).background(Color.White, CircleShape),
+                )
+            }
             if (item.kind == MediaKind.VIDEO) {
                 Text(
                     formatDuration(item.durationMs),
