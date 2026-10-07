@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "jeekphoto-debug": {
+      "command": "cmd",
+      "args": ["/c", "JeekPhotoDebugMcp.cmd"]
+    }
+  }
+}

@@ -1,3 +1,20 @@
+## Project
+
+Design docs live in `docs/` (Chinese): requirements, technology selection, design, implementation plan. Read the relevant one before changing a mechanism and update it when intent or a constraint changes.
+
+| Path | Purpose |
+|---|---|
+| `JeekPhoto/` | Avalonia tray app: tray, management window, Debug MCP host. |
+| `JeekPhoto.Core/` | Server: index, imaging, HTTPS API. Must not reference Avalonia. |
+| `Tools/JeekPhotoMcp/` | Debug MCP stdio adapter. |
+| `Tests/JeekPhoto.Tests/` | Unit tests. |
+| `android/` | Android client (Kotlin + Jetpack Compose). |
+| `api/openapi.json` | API contract generated from the server; the Android client is generated from it. |
+
+- `Run.cmd` builds Debug and calls `Launch.cmd`; `Launch.cmd` only (re)starts this worktree's `bin\JeekPhoto.exe` through WMI. `Build.cmd` is the Release ship script and never touches `bin\Data` or `bin\Cache`.
+- Without an MCP client in the session, call a Debug MCP tool with `Tools\DebugMcp.ps1 <tool> '<json args>'` (it goes through `JeekPhotoDebugMcp.cmd`). `api_request` calls the running server's HTTPS API with the certificate pinned.
+- Android: build with `android\gradlew.bat assembleDebug`, test on the `Pixel_10` emulator through adb (`install`, `am start`, `screencap`, `uiautomator dump`).
+
 ## Rules
 
 - After finishing a feature or fixing a bug

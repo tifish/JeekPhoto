@@ -1,0 +1,58 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:JeekPhoto.ViewModels"
+        x:Class="JeekPhoto.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Icon="/Assets/Icon.ico"
+        Title="{Binding Title}"
+        Width="760" Height="620"
+        MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterScreen">
+
+    <TabControl x:Name="Tabs" Margin="8">
+        <TabItem Header="状态">
+            <ScrollViewer>
+                <StackPanel Spacing="10" Margin="8">
+                    <TextBlock x:Name="EndpointText" Text="{Binding EndpointText}" FontSize="16" />
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="证书指纹（SHA-256）" Opacity="0.7" />
+                        <SelectableTextBlock x:Name="FingerprintText" Text="{Binding FingerprintText}" FontFamily="Consolas" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+
+        <TabItem Header="设置">
+            <ScrollViewer>
+                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                      Margin="8" RowSpacing="10" ColumnSpacing="10">
+                    <TextBlock Grid.Row="0" Text="照片目录" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}" />
+                    <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Click="OnBrowsePhotoRoot" />
+
+                    <TextBlock Grid.Row="1" Text="缓存目录" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="CacheDirectoryBox" Text="{Binding CacheDirectory}"
+                             PlaceholderText="{Binding DefaultCacheDirectory}" />
+                    <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Click="OnBrowseCacheDirectory" />
+
+                    <TextBlock Grid.Row="2" Text="监听端口" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="2" Grid.Column="1" x:Name="PortBox" Text="{Binding Port}" PlaceholderText="留空使用默认端口" />
+
+                    <TextBlock Grid.Row="3" Text="对外域名" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="3" Grid.Column="1" x:Name="PublicHostBox" Text="{Binding PublicHost}" PlaceholderText="动态域名，例如 photo.example.com" />
+
+                    <TextBlock Grid.Row="4" Text="对外端口" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="4" Grid.Column="1" x:Name="PublicPortBox" Text="{Binding PublicPort}" PlaceholderText="路由器映射的端口，留空表示与监听端口相同" />
+
+                    <TextBlock Grid.Row="5" Text="服务器名称" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="5" Grid.Column="1" x:Name="ServerNameBox" Text="{Binding ServerName}" />
+
+                    <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                        <Button x:Name="SaveSettingsButton" Content="保存" Command="{Binding SaveSettingsCommand}" />
+                        <TextBlock x:Name="SettingsMessageText" Text="{Binding SettingsMessage}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
+        </TabItem>
+    </TabControl>
+</Window>

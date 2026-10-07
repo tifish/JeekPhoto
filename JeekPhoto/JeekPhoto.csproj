@@ -1,0 +1,68 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>App.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Icon.ico</ApplicationIcon>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <RootNamespace>JeekPhoto</RootNamespace>
+    <AssemblyName>JeekPhoto</AssemblyName>
+    <!-- Dev builds are always 0.0.0.0; CI overrides with /p:Version=<commit count>. -->
+    <Version>0.0.0.0</Version>
+    <OutDir>..\bin</OutDir>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishDir>$(OutDir)</PublishDir>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="JeekPhoto.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JeekPhoto.Core\JeekPhoto.Core.csproj" />
+    <ProjectReference Include="..\JeekTools.NET\JeekTools.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.3" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.3" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="QRCoder" Version="1.8.0" />
+  </ItemGroup>
+
+  <!--
+    JeekPhotoMcp is the Debug MCP stdio adapter. Agents launch the fixed per-user copy under
+    LocalAppData through the repo-root JeekPhotoDebugMcp.cmd; the file next to the app is only
+    build output that the app installs to the fixed path on startup, not during the build.
+    Rename an existing exe before overwriting (Windows allows renaming a running image) so a
+    leftover adapter process cannot fail the build.
+  -->
+  <Target Name="PublishJeekPhotoMcpAfterBuild" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <JeekPhotoMcpBuildDir>$([System.IO.Path]::GetFullPath('$(OutDir)', '$(MSBuildProjectDirectory)'))</JeekPhotoMcpBuildDir>
+      <_McpUnlockExe>$([System.IO.Path]::Combine('$(JeekPhotoMcpBuildDir)', 'JeekPhotoMcp.exe'))</_McpUnlockExe>
+      <_McpUnlockStamp>$([System.DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff'))</_McpUnlockStamp>
+    </PropertyGroup>
+    <Exec Condition="Exists('$(_McpUnlockExe)')" Command="move /Y &quot;$(_McpUnlockExe)&quot; &quot;$(_McpUnlockExe).$(_McpUnlockStamp).old&quot;" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" />
+    <ItemGroup>
+      <_McpUnlockOld Include="$(JeekPhotoMcpBuildDir)\JeekPhotoMcp.exe.*.old" />
+    </ItemGroup>
+    <Delete Files="@(_McpUnlockOld)" TreatErrorsAsWarnings="true" ContinueOnError="true" />
+    <MSBuild Projects="..\Tools\JeekPhotoMcp\JeekPhotoMcp.csproj" Targets="Restore;Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=false;PublishSingleFile=true;PublishDir=$(JeekPhotoMcpBuildDir)" />
+  </Target>
+
+</Project>

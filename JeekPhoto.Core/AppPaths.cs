@@ -1,0 +1,27 @@
+namespace JeekPhoto.Core;
+
+/// <summary>
+/// Files that belong to one deployment. Everything lives next to the executable, so a Debug
+/// build in a worktree's bin\ never shares state with another worktree or the installed copy.
+/// </summary>
+public sealed class AppPaths(string appDirectory)
+{
+    public string AppDirectory { get; } = Path.GetFullPath(appDirectory);
+
+    /// <summary>State that cannot be rebuilt: settings, server certificate, paired devices.</summary>
+    public string DataDirectory => Path.Combine(AppDirectory, "Data");
+
+    public string SettingsFile => Path.Combine(DataDirectory, "Settings.json");
+
+    public string CertificateFile => Path.Combine(DataDirectory, "Server.pfx");
+
+    public string DevicesFile => Path.Combine(DataDirectory, "Devices.json");
+
+    public string DefaultCacheDirectory => Path.Combine(AppDirectory, "Cache");
+
+    /// <summary>Index database and generated images; everything here can be rebuilt.</summary>
+    public string ResolveCacheDirectory(ServerSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.CacheDirectory)
+            ? DefaultCacheDirectory
+            : Path.GetFullPath(settings.CacheDirectory);
+}

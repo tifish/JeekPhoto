@@ -1,0 +1,53 @@
+using JeekPhoto.Core;
+using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
+
+namespace JeekPhoto.Services;
+
+/// <summary>Owns the server for the lifetime of the tray app.</summary>
+public sealed class AppHost
+{
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(AppHost));
+
+    public AppHost()
+    {
+        Paths = new AppPaths(AppContext.BaseDirectory);
+        IsFirstRun = !File.Exists(Paths.SettingsFile);
+        var settings = ServerSettings.Load(Paths);
+        if (IsFirstRun)
+            settings.Save(Paths);
+        Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort);
+    }
+
+    public AppPaths Paths { get; }
+
+    public PhotoServer Server { get; }
+
+    /// <summary>No settings file existed before this run.</summary>
+    public bool IsFirstRun { get; }
+
+    public async Task StartAsync()
+    {
+        try
+        {
+            await Server.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogError(ex, $"Server failed to start");
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        try
+        {
+            await Server.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Server failed to stop cleanly");
+        }
+    }
+}
