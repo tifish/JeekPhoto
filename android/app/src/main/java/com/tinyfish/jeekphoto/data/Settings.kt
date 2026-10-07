@@ -1,0 +1,127 @@
+package com.tinyfish.jeekphoto.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "settings")
+
+/** The server this phone is paired with. The token is only ever stored here. */
+data class PairingConfig(
+    val serverName: String,
+    val hosts: List<String>,
+    val fingerprint: String,
+    val token: String,
+    val deviceId: String,
+)
+
+enum class HomeTab { FOLDERS, TIMELINE, SEARCH, OFFLINE }
+
+class Settings(private val context: Context) {
+    private object Keys {
+        val serverName = stringPreferencesKey("server_name")
+        val hosts = stringPreferencesKey("hosts")
+        val fingerprint = stringPreferencesKey("fingerprint")
+        val token = stringPreferencesKey("token")
+        val deviceId = stringPreferencesKey("device_id")
+        val lastHost = stringPreferencesKey("last_host")
+        val lastTab = stringPreferencesKey("last_tab")
+        val timelineColumns = intPreferencesKey("timeline_columns")
+        val cacheSizeMb = intPreferencesKey("cache_size_mb")
+        val recentSearches = stringPreferencesKey("recent_searches")
+    }
+
+    private val data: Flow<Preferences> get() = context.dataStore.data
+
+    val pairing: Flow<PairingConfig?> = data.map { it.toPairing() }
+
+    suspend fun currentPairing(): PairingConfig? = data.first().toPairing()
+
+    suspend fun savePairing(config: PairingConfig) {
+        context.dataStore.edit {
+            it[Keys.serverName] = config.serverName
+            it[Keys.hosts] = config.hosts.joinToString(",")
+            it[Keys.fingerprint] = config.fingerprint
+            it[Keys.token] = config.token
+            it[Keys.deviceId] = config.deviceId
+            it.remove(Keys.lastHost)
+        }
+    }
+
+    suspend fun clearPairing() {
+        context.dataStore.edit {
+            it.remove(Keys.serverName)
+            it.remove(Keys.hosts)
+            it.remove(Keys.fingerprint)
+            it.remove(Keys.token)
+            it.remove(Keys.deviceId)
+            it.remove(Keys.lastHost)
+        }
+    }
+
+    suspend fun lastHost(): String? = data.first()[Keys.lastHost]
+
+    suspend fun setLastHost(host: String) {
+        context.dataStore.edit { it[Keys.lastHost] = host }
+    }
+
+    val lastTab: Flow<HomeTab> = data.map { prefs ->
+        prefs[Keys.lastTab]?.let { name -> HomeTab.entries.firstOrNull { it.name == name } } ?: HomeTab.FOLDERS
+    }
+
+    suspend fun setLastTab(tab: HomeTab) {
+        context.dataStore.edit { it[Keys.lastTab] = tab.name }
+    }
+
+    val timelineColumns: Flow<Int> = data.map { it[Keys.timelineColumns] ?: 4 }
+
+    suspend fun setTimelineColumns(columns: Int) {
+        context.dataStore.edit { it[Keys.timelineColumns] = columns }
+    }
+
+    val cacheSizeMb: Flow<Int> = data.map { it[Keys.cacheSizeMb] ?: DEFAULT_CACHE_MB }
+
+    suspend fun cacheSizeMbNow(): Int = cacheSizeMb.first()
+
+    suspend fun setCacheSizeMb(sizeMb: Int) {
+        context.dataStore.edit { it[Keys.cacheSizeMb] = sizeMb }
+    }
+
+    val recentSearches: Flow<List<String>> = data.map { prefs ->
+        prefs[Keys.recentSearches]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.recentSearches]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
+            prefs[Keys.recentSearches] = (listOf(trimmed) + existing.filter { it != trimmed }).take(12).joinToString("\n")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.dataStore.edit { it.remove(Keys.recentSearches) }
+    }
+
+    private fun Preferences.toPairing(): PairingConfig? {
+        val token = this[Keys.token] ?: return null
+        return PairingConfig(
+            serverName = this[Keys.serverName] ?: "",
+            hosts = this[Keys.hosts]?.split(',')?.filter { it.isNotBlank() } ?: emptyList(),
+            fingerprint = this[Keys.fingerprint] ?: "",
+            token = token,
+            deviceId = this[Keys.deviceId] ?: "",
+        )
+    }
+
+    companion object {
+        const val DEFAULT_CACHE_MB = 2048
+    }
+}

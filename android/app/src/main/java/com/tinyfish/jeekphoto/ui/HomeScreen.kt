@@ -1,0 +1,97 @@
+package com.tinyfish.jeekphoto.ui
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.data.HomeTab
+import com.tinyfish.jeekphoto.net.ConnectionState
+import kotlinx.coroutines.launch
+
+private data class TabInfo(val tab: HomeTab, val label: String, val icon: ImageVector)
+
+private val Tabs = listOf(
+    TabInfo(HomeTab.FOLDERS, "文件夹", Icons.Default.Folder),
+    TabInfo(HomeTab.TIMELINE, "时间", Icons.Default.PhotoLibrary),
+    TabInfo(HomeTab.SEARCH, "搜索", Icons.Default.Search),
+    TabInfo(HomeTab.OFFLINE, "离线", Icons.Default.DownloadForOffline),
+)
+
+/** The four tabs; the selected one is remembered across launches (folders the first time). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSettings: () -> Unit) {
+    val app = JeekPhotoApp.instance
+    val connection = LocalConnection.current
+    val tab by app.settings.lastTab.collectAsState(initial = null)
+    val state by connection.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val selected = tab ?: return
+
+    val folders: FolderViewModel = viewModel(key = "folder-0") { FolderViewModel(connection, 0) }
+    val timeline: TimelineViewModel = viewModel(key = "timeline") { TimelineViewModel(connection) }
+    val search: SearchViewModel = viewModel(key = "search") { SearchViewModel(connection) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label) },
+                actions = {
+                    val (icon, tint) = when (state) {
+                        is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary
+                        is ConnectionState.Offline -> Icons.Default.CloudOff to MaterialTheme.colorScheme.error
+                        ConnectionState.Connecting -> Icons.Default.CloudOff to MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    IconButton(onClick = { connection.reconnect() }) { Icon(icon, contentDescription = "连接状态", tint = tint) }
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("settingsButton")) {
+                        Icon(Icons.Default.Settings, contentDescription = "设置")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                Tabs.forEach { info ->
+                    NavigationBarItem(
+                        selected = selected == info.tab,
+                        onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
+                        icon = { Icon(info.icon, contentDescription = null) },
+                        label = { Text(info.label) },
+                        modifier = Modifier.testTag("tab_${info.tab.name}"),
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        val modifier = Modifier.padding(padding)
+        when (selected) {
+            HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, modifier)
+            HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier)
+            HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, modifier)
+            HomeTab.OFFLINE -> OfflineContent(onOpenViewer, modifier)
+        }
+    }
+}

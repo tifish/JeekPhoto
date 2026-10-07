@@ -261,6 +261,9 @@ public sealed class PhotoServer : IAsyncDisposable
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            // Numbers are numbers: the web default also accepts strings, which turns every
+            // number in the OpenAPI document into "integer or string".
+            options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
             // A JSON API, never embedded in HTML: keep Chinese titles readable and compact.
             options.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
         });
@@ -280,6 +283,22 @@ public sealed class PhotoServer : IAsyncDisposable
             {
                 // 3.0 rather than 3.1: openapi-generator's Kotlin client is most reliable with it.
                 options.OpenApiVersion = Microsoft.OpenApi.OpenApiSpecVersion.OpenApi3_0;
+                // Non-nullable properties are always present; mark them required so generated
+                // clients get non-null fields.
+                options.AddSchemaTransformer((schema, context, _) =>
+                {
+                    if (context.JsonTypeInfo.Kind == System.Text.Json.Serialization.Metadata.JsonTypeInfoKind.Object
+                        && schema.Properties is { Count: > 0 } properties)
+                    {
+                        foreach (var property in context.JsonTypeInfo.Properties)
+                        {
+                            if (!property.IsGetNullable && properties.ContainsKey(property.Name))
+                                (schema.Required ??= new HashSet<string>()).Add(property.Name);
+                        }
+                    }
+
+                    return Task.CompletedTask;
+                });
                 options.AddDocumentTransformer((document, _, _) =>
             {
                 document.Info.Title = "JeekPhoto API";

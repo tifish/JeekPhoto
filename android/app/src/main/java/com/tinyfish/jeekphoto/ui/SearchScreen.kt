@@ -1,0 +1,175 @@
+package com.tinyfish.jeekphoto.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.api.models.SearchResult
+import com.tinyfish.jeekphoto.net.ServerConnection
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
+    var query by mutableStateOf("")
+        private set
+    var result by mutableStateOf<SearchResult?>(null)
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var job: Job? = null
+
+    fun onQueryChange(text: String) {
+        query = text
+        job?.cancel()
+        if (text.isBlank()) {
+            result = null
+            return
+        }
+        job = viewModelScope.launch {
+            delay(400)
+            search(text)
+        }
+    }
+
+    fun submit(text: String = query) {
+        query = text
+        job?.cancel()
+        job = viewModelScope.launch {
+            search(text)
+            JeekPhotoApp.instance.settings.addRecentSearch(text)
+        }
+    }
+
+    private suspend fun search(text: String) {
+        searching = true
+        try {
+            val response = connection.search.search(text.trim())
+            if (response.isSuccessful) {
+                result = response.body()
+                error = null
+            } else {
+                error = "搜索失败（HTTP ${response.code()}）"
+            }
+        } catch (e: Exception) {
+            if (e !is kotlinx.coroutines.CancellationException) error = "无法连接服务器：${e.message}"
+        } finally {
+            searching = false
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
+    val app = JeekPhotoApp.instance
+    val recent by app.settings.recentSearches.collectAsState(initial = emptyList())
+    val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    Column(modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = model.query,
+            onValueChange = model::onQueryChange,
+            singleLine = true,
+            placeholder = { Text("文件夹、地点、日期（2007.5）、相机型号") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (model.query.isNotEmpty()) {
+                    IconButton(onClick = { model.onQueryChange("") }) { Icon(Icons.Default.Clear, contentDescription = "清除") }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                model.submit()
+                focus.clearFocus()
+            }),
+            modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("searchField"),
+        )
+        if (model.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        model.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+
+        val result = model.result
+        if (model.query.isBlank() || result == null) {
+            if (recent.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("最近搜索", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { scope.launch { app.settings.clearRecentSearches() } }) { Text("清除") }
+                }
+                FlowRow(Modifier.padding(horizontal = 12.dp)) {
+                    recent.forEach { text ->
+                        AssistChip(onClick = { model.submit(text) }, label = { Text(text) }, modifier = Modifier.padding(end = 8.dp))
+                    }
+                }
+            }
+            return@Column
+        }
+
+        if (result.folders.isEmpty() && result.media.isEmpty()) {
+            CenterMessage("没有找到“${model.query}”。")
+            return@Column
+        }
+
+        LazyVerticalGrid(columns = GridCells.Fixed(6), modifier = Modifier.fillMaxSize().testTag("searchResults")) {
+            if (result.folders.isNotEmpty()) {
+                item(key = "foldersHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("文件夹  ${result.folders.size}") }
+                items(result.folders, key = { "f${it.id}" }, span = { GridItemSpan(3) }) { folder ->
+                    FolderCard(folder, onClick = {
+                        model.submit()
+                        onOpenFolder(folder.id)
+                    })
+                }
+            }
+            if (result.media.isNotEmpty()) {
+                item(key = "mediaHeader", span = { GridItemSpan(maxLineSpan) }) {
+                    val shown = if (result.mediaTotal > result.media.size) "（显示最新 ${result.media.size} 项）" else ""
+                    SectionHeader("照片和视频  ${result.mediaTotal}$shown")
+                }
+                items(result.media.size, key = { "m${result.media[it].id}" }, span = { GridItemSpan(2) }) { index ->
+                    MediaCell(result.media[index], onClick = {
+                        model.submit()
+                        ViewerSession.source = ListMediaSource(result.media)
+                        ViewerSession.startIndex = index
+                        onOpenViewer()
+                    })
+                }
+            }
+        }
+    }
+}

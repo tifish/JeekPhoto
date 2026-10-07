@@ -1,0 +1,2 @@
+# ApiClient pulls in logging and call adapter dependencies; the app builds its own Retrofit.
+**/infrastructure/ApiClient.kt

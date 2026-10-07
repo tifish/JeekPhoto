@@ -1,0 +1,186 @@
+package com.tinyfish.jeekphoto.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.ImageLoader
+import coil3.compose.AsyncImage
+import com.tinyfish.jeekphoto.api.models.FolderSummary
+import com.tinyfish.jeekphoto.api.models.MediaItem
+import com.tinyfish.jeekphoto.api.models.MediaKind
+import com.tinyfish.jeekphoto.net.ServerConnection
+
+val LocalImageLoader = compositionLocalOf<ImageLoader> { error("No image loader") }
+val LocalConnection = compositionLocalOf<ServerConnection> { error("Not paired") }
+
+/** The items a viewer pages through: a folder, the whole timeline or search results. */
+interface MediaSource {
+    val count: Int
+
+    /** The item at [index], or null while its page of data is still loading. */
+    fun itemAt(index: Int): MediaItem?
+}
+
+class ListMediaSource(private val items: List<MediaItem>) : MediaSource {
+    override val count get() = items.size
+    override fun itemAt(index: Int) = items.getOrNull(index)
+}
+
+/** Hands the clicked list to the viewer screen. */
+object ViewerSession {
+    var source: MediaSource = ListMediaSource(emptyList())
+    var startIndex by mutableIntStateOf(0)
+}
+
+/** "2026-08-08T10:11:12" → "2026年8月8日 10:11". */
+fun formatTaken(takenAt: String): String {
+    if (takenAt.length < 10) return takenAt
+    val year = takenAt.substring(0, 4)
+    val month = takenAt.substring(5, 7).trimStart('0')
+    val day = takenAt.substring(8, 10).trimStart('0')
+    val time = if (takenAt.length >= 16) " " + takenAt.substring(11, 16) else ""
+    return "${year}年${month}月${day}日$time"
+}
+
+/** "2026-08" → "2026年8月". */
+fun formatMonth(month: String): String =
+    if (month.length >= 7) "${month.substring(0, 4)}年${month.substring(5, 7).trimStart('0')}月" else month
+
+/** Folder date "2005", "2005-10" or "2005-10-02" in Chinese. */
+fun formatFolderDate(date: String): String = when (date.length) {
+    4 -> "${date}年"
+    7 -> formatMonth(date)
+    10 -> formatTaken(date)
+    else -> ""
+}
+
+fun formatDuration(ms: Long): String {
+    val seconds = ms / 1000
+    return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+    else "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+/** One square cell of a photo grid; videos show their length. */
+@Composable
+fun MediaCell(item: MediaItem?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val connection = LocalConnection.current
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .padding(1.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = item != null, onClick = onClick)
+    ) {
+        if (item != null) {
+            AsyncImage(
+                model = connection.thumbUrl(item.id, item.version),
+                imageLoader = LocalImageLoader.current,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (item.kind == MediaKind.VIDEO) {
+                Text(
+                    formatDuration(item.durationMs),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .background(Color(0x88000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+                Icon(
+                    Icons.Default.PlayCircle,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.align(Alignment.Center).size(28.dp),
+                )
+            }
+        }
+    }
+}
+
+/** An album card: cover, title, date and number of items. */
+@Composable
+fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val connection = LocalConnection.current
+    Column(modifier.padding(6.dp).clickable(onClick = onClick)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            folder.coverId?.let { coverId ->
+                AsyncImage(
+                    model = connection.thumbUrl(coverId, folder.coverVersion),
+                    imageLoader = LocalImageLoader.current,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Text(
+            folder.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        // "2026" folders need no "2026年" under the title.
+        val date = formatFolderDate(folder.date).takeIf { folder.title != folder.date } ?: ""
+        Text(
+            listOf(date, "${folder.totalCount} 项").filter { it.isNotEmpty() }.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+fun CenterMessage(text: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

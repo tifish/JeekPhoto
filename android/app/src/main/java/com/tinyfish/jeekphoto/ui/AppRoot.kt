@@ -1,0 +1,102 @@
+package com.tinyfish.jeekphoto.ui
+
+import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.data.PairingUri
+import com.tinyfish.jeekphoto.net.PairingClient
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val HOME = "home"
+    const val FOLDER = "folder/{id}"
+    const val VIEWER = "viewer"
+    const val SETTINGS = "settings"
+
+    fun folder(id: Long) = "folder/$id"
+}
+
+/** Pairing until a server is paired; then the gallery. */
+@Composable
+fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
+    val app = JeekPhotoApp.instance
+    val connection by app.connection.collectAsState()
+    val imageLoader by app.imageLoader.collectAsState()
+    val scope = rememberCoroutineScope()
+    var pairing by remember { mutableStateOf(false) }
+    var pairError by remember { mutableStateOf<String?>(null) }
+
+    fun pair(link: String) {
+        val uri = PairingUri.parse(link)
+        if (uri == null) {
+            pairError = "这不是 JeekPhoto 的配对二维码。"
+            return
+        }
+        pairing = true
+        pairError = null
+        scope.launch {
+            try {
+                val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+                app.pairWith(PairingClient.pair(uri, deviceName))
+            } catch (e: Exception) {
+                pairError = e.message ?: e.toString()
+            } finally {
+                pairing = false
+            }
+        }
+    }
+
+    LaunchedEffect(pendingPairLink) {
+        if (pendingPairLink != null) {
+            onPairLinkConsumed()
+            pair(pendingPairLink)
+        }
+    }
+
+    val current = connection
+    val loader = imageLoader
+    if (current == null || loader == null) {
+        PairScreen(busy = pairing, error = pairError, onScanned = ::pair)
+        return
+    }
+
+    CompositionLocalProvider(LocalConnection provides current, LocalImageLoader provides loader) {
+        val navController = rememberNavController()
+        NavHost(navController, startDestination = Routes.HOME) {
+            composable(Routes.HOME) {
+                HomeScreen(
+                    onOpenFolder = { navController.navigate(Routes.folder(it)) },
+                    onOpenViewer = { navController.navigate(Routes.VIEWER) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                )
+            }
+            composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                FolderScreen(
+                    folderId = entry.arguments?.getLong("id") ?: 0,
+                    onOpenFolder = { navController.navigate(Routes.folder(it)) },
+                    onOpenViewer = { navController.navigate(Routes.VIEWER) },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(Routes.VIEWER) {
+                ViewerScreen(onClose = { navController.popBackStack() })
+            }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(onBack = { navController.popBackStack() })
+            }
+        }
+    }
+}

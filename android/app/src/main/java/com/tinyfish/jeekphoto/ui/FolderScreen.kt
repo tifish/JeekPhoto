@@ -1,0 +1,142 @@
+package com.tinyfish.jeekphoto.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tinyfish.jeekphoto.api.models.FolderDetail
+import com.tinyfish.jeekphoto.api.models.MediaItem
+import com.tinyfish.jeekphoto.net.ServerConnection
+import kotlinx.coroutines.launch
+
+class FolderViewModel(private val connection: ServerConnection, private val folderId: Long) : ViewModel() {
+    var detail by mutableStateOf<FolderDetail?>(null)
+        private set
+    var items by mutableStateOf<List<MediaItem>>(emptyList())
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            loading = true
+            try {
+                val folder = connection.folders.getFolder(folderId)
+                val media = connection.folders.getFolderMedia(folderId)
+                if (folder.isSuccessful && media.isSuccessful) {
+                    detail = folder.body()
+                    items = media.body()?.items ?: emptyList()
+                    error = null
+                } else {
+                    error = "加载失败（HTTP ${folder.code()}）"
+                }
+            } catch (e: Exception) {
+                error = "无法连接服务器：${e.message}"
+            } finally {
+                loading = false
+            }
+        }
+    }
+}
+
+/** A folder pushed onto the navigation stack, with a back button. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onBack: () -> Unit) {
+    val connection = LocalConnection.current
+    val model: FolderViewModel = viewModel(key = "folder-$folderId") { FolderViewModel(connection, folderId) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(model.detail?.folder?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        model.detail?.folder?.let { folder ->
+                            val date = formatFolderDate(folder.date)
+                            Text(
+                                listOf(date, "${folder.totalCount} 项").filter { it.isNotEmpty() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+                },
+            )
+        },
+    ) { padding ->
+        FolderContent(model, onOpenFolder, onOpenViewer, Modifier.padding(padding))
+    }
+}
+
+/** Subfolders as album cards, then the folder's own items as a grid. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
+    val detail = model.detail
+    PullToRefreshBox(isRefreshing = model.loading && detail != null, onRefresh = model::refresh, modifier = modifier.fillMaxSize()) {
+        when {
+            detail == null && model.error != null -> CenterMessage(model.error!!)
+            detail == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(6),
+                modifier = Modifier.fillMaxSize().testTag("folderGrid"),
+            ) {
+                items(detail.children, key = { "f${it.id}" }, span = { GridItemSpan(3) }) { child ->
+                    FolderCard(child, onClick = { onOpenFolder(child.id) })
+                }
+                if (model.items.isNotEmpty()) {
+                    if (detail.children.isNotEmpty()) {
+                        item(key = "mediaHeader", span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader("${model.items.size} 张照片和视频")
+                        }
+                    }
+                    items(model.items.size, key = { "m${model.items[it].id}" }, span = { GridItemSpan(2) }) { index ->
+                        MediaCell(model.items[index], onClick = {
+                            ViewerSession.source = ListMediaSource(model.items)
+                            ViewerSession.startIndex = index
+                            onOpenViewer()
+                        })
+                    }
+                }
+                if (detail.children.isEmpty() && model.items.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("这个文件夹是空的。") }
+                }
+            }
+        }
+    }
+}
