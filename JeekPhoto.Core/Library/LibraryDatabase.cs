@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
 
     private readonly string _connectionString;
 

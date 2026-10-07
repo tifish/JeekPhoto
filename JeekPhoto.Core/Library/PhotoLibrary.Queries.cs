@@ -1,11 +1,25 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using Dapper;
+using JeekPhoto.Core.Api;
 
 namespace JeekPhoto.Core.Library;
 
 public readonly record struct LibraryCounts(int Photos, int Videos, int Folders);
 
+/// <summary>Read side of the index. Hidden (unreadable) files have width 0 and never appear.</summary>
 public sealed partial class PhotoLibrary
 {
+    private const string FolderColumns = """
+        id AS Id, name AS Name, title AS Title, date AS Date, media_count AS MediaCount,
+        total_count AS TotalCount, cover_media_id AS CoverId, first_taken AS FirstTaken, last_taken AS LastTaken
+        """;
+
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs";
+
+    /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
+    private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
+
     public LibraryCounts GetCounts()
     {
         using var connection = Database.Open();
@@ -15,4 +29,217 @@ public sealed partial class PhotoLibrary
                    (SELECT COUNT(*) FROM folders) AS Folders
             """);
     }
+
+    public long RootFolderId()
+    {
+        using var connection = Database.Open();
+        return connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? 0;
+    }
+
+    /// <summary>A folder with its non-empty subfolders and breadcrumb; id 0 is the root.</summary>
+    public FolderDetail? GetFolder(long id)
+    {
+        using var connection = Database.Open();
+        if (id == 0)
+            id = connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? -1;
+        var folder = connection.QuerySingleOrDefault<FolderSummary>($"SELECT {FolderColumns} FROM folders WHERE id = @id", new { id });
+        if (folder is null)
+            return null;
+
+        var children = connection.Query<FolderSummary>(
+            $"SELECT {FolderColumns} FROM folders WHERE parent_id = @id AND total_count > 0 ORDER BY {FolderOrder}", new { id }).ToList();
+
+        var path = new List<FolderCrumb>();
+        long? current = connection.ExecuteScalar<long?>("SELECT parent_id FROM folders WHERE id = @id", new { id });
+        while (current is { } parentId)
+        {
+            var crumb = connection.QuerySingleOrDefault<(long Id, string Title, long? ParentId)>(
+                "SELECT id, title, parent_id FROM folders WHERE id = @parentId", new { parentId });
+            if (crumb == default)
+                break;
+            path.Insert(0, new FolderCrumb(crumb.Id, crumb.Title));
+            current = crumb.ParentId;
+        }
+
+        return new FolderDetail(folder, children, path);
+    }
+
+    /// <summary>Media directly in a folder, in shooting order.</summary>
+    public IReadOnlyList<MediaItem>? GetFolderMedia(long id)
+    {
+        using var connection = Database.Open();
+        if (id == 0)
+            id = connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? -1;
+        if (connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE id = @id", new { id }) is null)
+            return null;
+        return connection.Query<MediaItem>(
+            $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0 ORDER BY taken_at, file_name", new { id }).ToList();
+    }
+
+    /// <summary>Number of items per month, newest month first.</summary>
+    public IReadOnlyList<MonthBucket> GetMonths()
+    {
+        using var connection = Database.Open();
+        return connection.Query<MonthBucket>(
+            "SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0 GROUP BY 1 ORDER BY 1 DESC").ToList();
+    }
+
+    /// <summary>Items of one month ("2026-08"), newest first.</summary>
+    public IReadOnlyList<MediaItem> GetMonthMedia(string month)
+    {
+        using var connection = Database.Open();
+        return connection.Query<MediaItem>(
+            $"SELECT {ItemColumns} FROM media WHERE taken_at >= @from AND taken_at < @to AND width > 0 ORDER BY taken_at DESC, id DESC",
+            new { from = month + "-01", to = month + "-32" }).ToList();
+    }
+
+    public MediaDetail? GetMediaDetail(long id)
+    {
+        using var connection = Database.Open();
+        var row = connection.QuerySingleOrDefault<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE id = @id", new { id });
+        if (row is null)
+            return null;
+        var folderTitle = connection.ExecuteScalar<string>("SELECT title FROM folders WHERE id = @FolderId", row);
+        return new MediaDetail(
+            row.Id,
+            (MediaKind)row.Kind,
+            ((MediaFormat)row.Format).ToString(),
+            row.FileName,
+            row.FolderId,
+            folderTitle ?? "",
+            row.RelPath,
+            row.Size,
+            row.Width,
+            row.Height,
+            row.TakenAt,
+            ((TakenSource)row.TakenSource).ToString(),
+            row.DurationMs,
+            row.Make,
+            row.Model,
+            row.Lens,
+            row.FNumber,
+            row.ExposureTime,
+            row.Iso,
+            row.FocalLength,
+            row.Latitude,
+            row.Longitude,
+            row.Companion);
+    }
+
+    /// <summary>Row with everything the image and video services need.</summary>
+    public MediaRecord? GetMediaRecord(long id)
+    {
+        using var connection = Database.Open();
+        return connection.QuerySingleOrDefault<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE id = @id", new { id });
+    }
+
+    /// <summary>
+    /// Every whitespace-separated term must match. Folders match by title or path; media by file
+    /// name or camera; a date term ("2007", "2007.05", "2007-05-19") matches both by date.
+    /// </summary>
+    public SearchResult Search(string query, int folderLimit = 200, int mediaLimit = 500)
+    {
+        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Take(8).ToList();
+        if (terms.Count == 0)
+            return new SearchResult([], [], 0);
+
+        var folderWhere = new StringBuilder("total_count > 0");
+        var mediaWhere = new StringBuilder("width > 0");
+        var parameters = new DynamicParameters();
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var like = "%" + EscapeLike(terms[i]) + "%";
+            parameters.Add($"t{i}", like);
+            if (NormalizeDateTerm(terms[i]) is { } date)
+            {
+                parameters.Add($"d{i}", date + "%");
+                folderWhere.Append($" AND (title LIKE @t{i} ESCAPE '\\' OR rel_path LIKE @t{i} ESCAPE '\\' OR date LIKE @d{i})");
+                mediaWhere.Append($" AND (file_name LIKE @t{i} ESCAPE '\\' OR taken_at LIKE @d{i})");
+            }
+            else
+            {
+                folderWhere.Append($" AND (title LIKE @t{i} ESCAPE '\\' OR rel_path LIKE @t{i} ESCAPE '\\')");
+                mediaWhere.Append($" AND (file_name LIKE @t{i} ESCAPE '\\' OR make LIKE @t{i} ESCAPE '\\' OR model LIKE @t{i} ESCAPE '\\' OR lens LIKE @t{i} ESCAPE '\\')");
+            }
+        }
+
+        using var connection = Database.Open();
+        var folders = connection.Query<FolderSummary>(
+            $"SELECT {FolderColumns} FROM folders WHERE {folderWhere} ORDER BY {FolderOrder} LIMIT {folderLimit}", parameters).ToList();
+        var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM media WHERE {mediaWhere}", parameters);
+        var media = connection.Query<MediaItem>(
+            $"SELECT {ItemColumns} FROM media WHERE {mediaWhere} ORDER BY taken_at DESC, id DESC LIMIT {mediaLimit}", parameters).ToList();
+        return new SearchResult(folders, media, total);
+    }
+
+    private static string EscapeLike(string term) =>
+        term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    [GeneratedRegex(@"^(?<y>(?:19|20)\d{2})(?:[.\-/年](?<m>\d{1,2})月?(?:[.\-/](?<d>\d{1,2})日?)?)?$")]
+    private static partial Regex DateTerm();
+
+    /// <summary>"2007" → "2007", "2007.5" → "2007-05", "2007-05-19" → "2007-05-19"; null when not a date.</summary>
+    internal static string? NormalizeDateTerm(string term)
+    {
+        var match = DateTerm().Match(term);
+        if (!match.Success)
+            return null;
+        var result = match.Groups["y"].Value;
+        if (match.Groups["m"].Success)
+        {
+            var month = int.Parse(match.Groups["m"].Value);
+            if (month is < 1 or > 12)
+                return null;
+            result += $"-{month:D2}";
+            if (match.Groups["d"].Success)
+            {
+                var day = int.Parse(match.Groups["d"].Value);
+                if (day is < 1 or > 31)
+                    return null;
+                result += $"-{day:D2}";
+            }
+        }
+
+        return result;
+    }
+}
+
+/// <summary>Full media row for the image and video services.</summary>
+public sealed class MediaRecord
+{
+    public const string Columns = """
+        id AS Id, folder_id AS FolderId, rel_path AS RelPath, file_name AS FileName, format AS Format, kind AS Kind,
+        size AS Size, mtime AS Mtime, width AS Width, height AS Height, orientation AS Orientation, taken_at AS TakenAt,
+        taken_source AS TakenSource, duration_ms AS DurationMs, make AS Make, model AS Model, lens AS Lens,
+        f_number AS FNumber, exposure_time AS ExposureTime, iso AS Iso, focal_length AS FocalLength,
+        latitude AS Latitude, longitude AS Longitude, companion AS Companion, thumb_stamp AS ThumbStamp
+        """;
+
+    public long Id { get; init; }
+    public long FolderId { get; init; }
+    public string RelPath { get; init; } = "";
+    public string FileName { get; init; } = "";
+    public int Format { get; init; }
+    public int Kind { get; init; }
+    public long Size { get; init; }
+    public long Mtime { get; init; }
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public int Orientation { get; init; }
+    public string TakenAt { get; init; } = "";
+    public int TakenSource { get; init; }
+    public long DurationMs { get; init; }
+    public string? Make { get; init; }
+    public string? Model { get; init; }
+    public string? Lens { get; init; }
+    public double? FNumber { get; init; }
+    public string? ExposureTime { get; init; }
+    public int? Iso { get; init; }
+    public double? FocalLength { get; init; }
+    public double? Latitude { get; init; }
+    public double? Longitude { get; init; }
+    public string? Companion { get; init; }
+    public long ThumbStamp { get; init; }
+
+    public MediaFormat MediaFormat => (MediaFormat)Format;
 }

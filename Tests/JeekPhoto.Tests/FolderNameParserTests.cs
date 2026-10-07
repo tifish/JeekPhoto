@@ -15,6 +15,7 @@ public class FolderNameParserTests
     [InlineData("0620~0624寨子", 2010, "2010-06-20", "寨子")]
     [InlineData("2016合照", null, "2016", "合照")]
     [InlineData("2004", null, "2004", "2004")]
+    [InlineData("202608.贡嘎", null, "2026-08", "贡嘎")]
     [InlineData("Camera", null, "", "Camera")]
     [InlineData("100CANON", 2007, "", "100CANON")]
     [InlineData("0230.错误日期", 2007, "", "0230.错误日期")]

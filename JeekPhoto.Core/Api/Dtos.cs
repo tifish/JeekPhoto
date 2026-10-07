@@ -1,0 +1,93 @@
+using JeekPhoto.Core.Library;
+
+namespace JeekPhoto.Core.Api;
+
+// Wire types of the HTTPS API. Built from explicit columns, never by serializing a model, so a
+// column added later cannot leak. api/openapi.json is generated from these.
+
+public sealed class FolderSummary
+{
+    public long Id { get; init; }
+
+    /// <summary>Folder name on disk.</summary>
+    public string Name { get; init; } = "";
+
+    /// <summary>Display title: the name without its date prefix.</summary>
+    public string Title { get; init; } = "";
+
+    /// <summary>"2005", "2005-10" or "2005-10-02" parsed from the name; empty when none.</summary>
+    public string Date { get; init; } = "";
+
+    /// <summary>Items directly in this folder.</summary>
+    public int MediaCount { get; init; }
+
+    /// <summary>Items in this folder and all subfolders.</summary>
+    public int TotalCount { get; init; }
+
+    public long? CoverId { get; init; }
+
+    public string? FirstTaken { get; init; }
+
+    public string? LastTaken { get; init; }
+}
+
+public sealed record FolderCrumb(long Id, string Title);
+
+public sealed record FolderDetail(FolderSummary Folder, IReadOnlyList<FolderSummary> Children, IReadOnlyList<FolderCrumb> Path);
+
+/// <summary>Grid item: just enough to lay out a cell before the thumbnail arrives.</summary>
+public sealed class MediaItem
+{
+    public long Id { get; init; }
+
+    public MediaKind Kind { get; init; }
+
+    /// <summary>Displayed width (already rotated by the EXIF orientation).</summary>
+    public int Width { get; init; }
+
+    public int Height { get; init; }
+
+    /// <summary>Local shooting time, "yyyy-MM-ddTHH:mm:ss".</summary>
+    public string TakenAt { get; init; } = "";
+
+    public long DurationMs { get; init; }
+}
+
+public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
+
+public sealed class MonthBucket
+{
+    /// <summary>"yyyy-MM".</summary>
+    public string Month { get; init; } = "";
+
+    public int Count { get; init; }
+}
+
+public sealed record MonthListResponse(IReadOnlyList<MonthBucket> Months);
+
+public sealed record MediaDetail(
+    long Id,
+    MediaKind Kind,
+    string Format,
+    string FileName,
+    long FolderId,
+    string FolderTitle,
+    string Path,
+    long Size,
+    int Width,
+    int Height,
+    string TakenAt,
+    string TakenSource,
+    long DurationMs,
+    string? Make,
+    string? Model,
+    string? Lens,
+    double? FNumber,
+    string? ExposureTime,
+    int? Iso,
+    double? FocalLength,
+    double? Latitude,
+    double? Longitude,
+    string? RawFile);
+
+public sealed record SearchResult(IReadOnlyList<FolderSummary> Folders, IReadOnlyList<MediaItem> Media, int MediaTotal);

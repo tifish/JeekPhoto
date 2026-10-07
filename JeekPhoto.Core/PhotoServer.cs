@@ -1,5 +1,11 @@
+using System.IO.Compression;
+using System.Net;
 using System.Security.Authentication;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Security.Cryptography.X509Certificates;
+using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Hosting;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Security;
@@ -7,7 +13,9 @@ using JeekTools;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -153,6 +161,34 @@ public sealed class PhotoServer : IAsyncDisposable
 
     private async Task StartWebAsync()
     {
+        var web = BuildWebApplication(kestrel => kestrel.ListenAnyIP(Port, listen =>
+        {
+            listen.Protocols = HttpProtocols.Http1AndHttp2;
+            listen.UseHttps(https =>
+            {
+                https.ServerCertificate = Certificate;
+                https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+            });
+        }), exposeOpenApi: false);
+
+        try
+        {
+            await web.StartAsync();
+            _web = web;
+            ListenError = "";
+            Log.ZLogInformation($"HTTPS listening on port {Port}");
+        }
+        catch (Exception ex)
+        {
+            ListenError = ex.Message;
+            Log.ZLogError(ex, $"Could not listen on port {Port}");
+            await web.DisposeAsync();
+        }
+    }
+
+    /// <summary>The request pipeline, shared by the HTTPS endpoint and the OpenAPI export.</summary>
+    private WebApplication BuildWebApplication(Action<KestrelServerOptions> listen, bool exposeOpenApi)
+    {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             ApplicationName = "JeekPhoto",
@@ -166,31 +202,68 @@ public sealed class PhotoServer : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
-            kestrel.ListenAnyIP(Port, listen =>
-            {
-                listen.Protocols = HttpProtocols.Http1AndHttp2;
-                listen.UseHttps(https =>
-                {
-                    https.ServerCertificate = Certificate;
-                    https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
-                });
-            });
+            listen(kestrel);
         });
+        builder.Services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            // A JSON API, never embedded in HTML: keep Chinese titles readable and compact.
+            options.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+        });
+        builder.Services.AddResponseCompression(options =>
+        {
+            // Only list bodies are compressed; images and video are already compressed.
+            options.EnableForHttps = true;
+            options.MimeTypes = ["application/json"];
+            options.Providers.Add<BrotliCompressionProvider>();
+            options.Providers.Add<GzipCompressionProvider>();
+        });
+        builder.Services.Configure<BrotliCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
+        builder.Services.Configure<GzipCompressionProviderOptions>(options => options.Level = CompressionLevel.Fastest);
+        if (exposeOpenApi)
+        {
+            builder.Services.AddOpenApi("v1", options =>
+            {
+                // 3.0 rather than 3.1: openapi-generator's Kotlin client is most reliable with it.
+                options.OpenApiVersion = Microsoft.OpenApi.OpenApiSpecVersion.OpenApi3_0;
+                options.AddDocumentTransformer((document, _, _) =>
+            {
+                document.Info.Title = "JeekPhoto API";
+                document.Info.Version = "v1";
+                document.Servers?.Clear();
+                return Task.CompletedTask;
+            });
+            });
+        }
 
         var web = builder.Build();
-        web.MapGet("/api/v1/status", () => GetStatus());
+        web.UseResponseCompression();
+        PhotoApi.Map(web, this);
+        if (exposeOpenApi)
+            web.MapOpenApi("/openapi/{documentName}.json");
+        return web;
+    }
 
+    /// <summary>Writes the OpenAPI document of the API to a file (api/openapi.json).</summary>
+    public async Task ExportOpenApiAsync(string outputPath)
+    {
+        var web = BuildWebApplication(kestrel => kestrel.Listen(IPAddress.Loopback, 0), exposeOpenApi: true);
+        await web.StartAsync();
         try
         {
-            await web.StartAsync();
-            _web = web;
-            ListenError = "";
-            Log.ZLogInformation($"HTTPS listening on port {Port}");
+            using var client = new HttpClient { BaseAddress = new Uri(web.Urls.First()) };
+            var json = await client.GetStringAsync("/openapi/v1.json");
+            var formatted = JsonNode.Parse(json)!.ToJsonString(new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            });
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
+            await File.WriteAllTextAsync(outputPath, formatted.ReplaceLineEndings("\n") + "\n");
         }
-        catch (Exception ex)
+        finally
         {
-            ListenError = ex.Message;
-            Log.ZLogError(ex, $"Could not listen on port {Port}");
+            await web.StopAsync();
             await web.DisposeAsync();
         }
     }

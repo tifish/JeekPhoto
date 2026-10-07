@@ -26,7 +26,11 @@ namespace JeekPhoto.Services;
 internal static partial class DebugMcpServer
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(DebugMcpServer));
-    private static readonly JsonSerializerOptions PrettyOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions PrettyOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private static readonly ObjectGraph Graph = new(new ObjectGraphOptions
     {
@@ -277,7 +281,7 @@ internal static partial class DebugMcpServer
         var method = new HttpMethod(args["method"]?.GetValue<string>() ?? "GET");
         var auth = args["auth"]?.GetValue<bool>() ?? true;
 
-        using var handler = new SocketsHttpHandler();
+        using var handler = new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
         var fingerprint = Server.CertificateFingerprint;
         handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
             certificate is not null && Convert.ToHexString(

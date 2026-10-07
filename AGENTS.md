@@ -9,7 +9,7 @@ Design docs live in `docs/` (Chinese): requirements, technology selection, desig
 | `Tools/JeekPhotoMcp/` | Debug MCP stdio adapter. |
 | `Tests/JeekPhoto.Tests/` | Unit tests. |
 | `android/` | Android client (Kotlin + Jetpack Compose). |
-| `api/openapi.json` | API contract generated from the server; the Android client is generated from it. |
+| `api/openapi.json` | API contract generated from the server (`dotnet run --project Tools/OpenApiExport -- api/openapi.json`); the Android client is generated from it. Regenerate and commit it with every API change. |
 
 - `Run.cmd` builds Debug and calls `Launch.cmd`; `Launch.cmd` only (re)starts this worktree's `bin\JeekPhoto.exe` through WMI. `Build.cmd` is the Release ship script and never touches `bin\Data` or `bin\Cache`.
 - Without an MCP client in the session, call a Debug MCP tool with `Tools\DebugMcp.ps1 <tool> '<json args>'` (it goes through `JeekPhotoDebugMcp.cmd`). `api_request` calls the running server's HTTPS API with the certificate pinned.

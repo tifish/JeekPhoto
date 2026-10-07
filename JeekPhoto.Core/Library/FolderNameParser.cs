@@ -47,6 +47,9 @@ public static partial class FolderNameParser
     [GeneratedRegex(@"^(?<y>\d{4})" + Separator + @"(?<m>\d{1,2})(?!\d)" + Separator + @"*(?<t>.*)$")]
     private static partial Regex YearMonth();
 
+    [GeneratedRegex(@"^(?<y>\d{4})(?<m>\d{2})(?!\d)" + Separator + @"*(?<t>.*)$")]
+    private static partial Regex CompactYearMonth();
+
     [GeneratedRegex(@"^(?<m>\d{2})(?<d>\d{2})(?!\d)" + Separator + @"*(?<t>.*)$")]
     private static partial Regex MonthDay();
 
@@ -63,7 +66,7 @@ public static partial class FolderNameParser
                 return (date, TitleOrName(match, name));
         }
 
-        if ((match = YearMonth().Match(name)).Success)
+        if ((match = YearMonth().Match(name)).Success || (match = CompactYearMonth().Match(name)).Success)
         {
             var date = Make(Int(match, "y"), Int(match, "m"), 1, DatePrecision.Month);
             if (date.HasValue)
