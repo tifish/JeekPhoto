@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Security.Cryptography.X509Certificates;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Hosting;
+using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Security;
 using JeekTools;
@@ -50,6 +51,29 @@ public sealed class PhotoServer : IAsyncDisposable
 
     /// <summary>Index of the current photo root; replaced when the root or cache moves.</summary>
     public PhotoLibrary? Library { get; private set; }
+
+    /// <summary>Generated images of the current library.</summary>
+    public ImageService? Images { get; private set; }
+
+    /// <summary>Throttles background generation by user activity; set by the host before StartAsync.</summary>
+    public IWorkloadGovernor Governor { get; set; } = new FixedGovernor();
+
+    private bool _generationPaused;
+
+    /// <summary>Pauses background generation (requests from phones are still served).</summary>
+    public bool GenerationPaused
+    {
+        get => _generationPaused;
+        set
+        {
+            _generationPaused = value;
+            if (Images is { } images)
+            {
+                images.Paused = value;
+                images.Wake();
+            }
+        }
+    }
 
     public ServerSettings Settings { get; private set; }
 
@@ -122,7 +146,12 @@ public sealed class PhotoServer : IAsyncDisposable
             scan?.InspectDone ?? 0,
             scan?.InspectTotal ?? 0,
             scan?.FinishedAt,
-            scan?.LastError);
+            scan?.LastError,
+            Images?.CountPending() ?? 0,
+            Images?.GeneratedCount ?? 0,
+            Images?.FailedCount ?? 0,
+            Images?.RunningWorkers ?? 0,
+            GenerationPaused);
     }
 
     private void StartLibrary()
@@ -131,14 +160,22 @@ public sealed class PhotoServer : IAsyncDisposable
         Directory.CreateDirectory(cacheDirectory);
         var database = new LibraryDatabase(Path.Combine(cacheDirectory, "Index.db"));
         var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg));
+        var images = new ImageService(cacheDirectory, library, new ImageRenderer(Ffmpeg), Governor, () => Settings.MaxParallelism)
+        {
+            Paused = GenerationPaused,
+        };
         _libraryCancellation = new CancellationTokenSource();
         var token = _libraryCancellation.Token;
         Library = library;
+        Images = images;
         _scanTask = Task.Run(async () =>
         {
             await library.ScanAsync(token);
-            if (!token.IsCancellationRequested && Directory.Exists(library.Root))
+            if (token.IsCancellationRequested)
+                return;
+            if (Directory.Exists(library.Root))
                 library.StartWatching();
+            images.Start();
         }, token);
     }
 
@@ -147,6 +184,8 @@ public sealed class PhotoServer : IAsyncDisposable
         if (Library is not { } library)
             return;
         _libraryCancellation?.Cancel();
+        Images?.Dispose();
+        Images = null;
         library.Dispose();
         try
         {
@@ -239,6 +278,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var web = builder.Build();
         web.UseResponseCompression();
         PhotoApi.Map(web, this);
+        MediaFileApi.Map(web, this);
         if (exposeOpenApi)
             web.MapOpenApi("/openapi/{documentName}.json");
         return web;
@@ -306,4 +346,9 @@ public sealed record ServerStatus(
     int ScanInspected,
     int ScanToInspect,
     DateTimeOffset? LastScanFinished,
-    string? LastScanError);
+    string? LastScanError,
+    int ImagesPending,
+    long ImagesGenerated,
+    long ImagesFailed,
+    int ImageWorkers,
+    bool GenerationPaused);

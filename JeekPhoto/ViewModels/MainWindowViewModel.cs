@@ -51,6 +51,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _fingerprintText = "";
 
     [ObservableProperty]
+    private string _libraryText = "";
+
+    [ObservableProperty]
+    private string _scanText = "";
+
+    [ObservableProperty]
+    private string _imagesText = "";
+
+    [ObservableProperty]
     private string _settingsMessage = "";
 
     public string DefaultCacheDirectory => _host.Paths.DefaultCacheDirectory;
@@ -72,6 +81,16 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             ? $"HTTPS 端口 {status.Port}（运行中）"
             : $"HTTPS 端口 {status.Port} 未运行：{status.ListenError}";
         FingerprintText = Server.CertificateFingerprint;
+        LibraryText = $"照片 {status.PhotoCount:N0} 张，视频 {status.VideoCount:N0} 个，目录 {status.FolderCount:N0} 个";
+        ScanText = status.Scanning
+            ? $"正在扫描：已读取 {status.ScanInspected:N0} / {status.ScanToInspect:N0}"
+            : status.LastScanError is { Length: > 0 } error
+                ? $"扫描出错：{error}"
+                : status.LastScanFinished is { } finished ? $"索引已是最新（{finished:MM-dd HH:mm:ss} 扫描完成）" : "等待扫描";
+        var activity = status.GenerationPaused ? "已手动暂停" : _host.Governor.Describe();
+        ImagesText = status.ImagesPending > 0
+            ? $"缩略图：待生成 {status.ImagesPending:N0}，本次已生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}，{status.ImageWorkers} 个线程（{activity}）"
+            : $"缩略图：全部生成完毕（本次生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}）";
     }
 
     [RelayCommand]

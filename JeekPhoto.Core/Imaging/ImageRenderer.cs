@@ -1,0 +1,203 @@
+using System.Diagnostics;
+using ImageMagick;
+using JeekPhoto.Core.Library;
+using NetVips;
+using Image = NetVips.Image;
+
+namespace JeekPhoto.Core.Imaging;
+
+/// <summary>
+/// Decodes any indexed format into an upright sRGB image no larger than the preview size, then
+/// encodes the preview and the grid thumbnail from it, so every original is decoded once.
+/// </summary>
+public sealed class ImageRenderer
+{
+    public const int PreviewSize = 1920;
+    public const int ThumbShortSide = 360;
+    public const int ThumbLongSide = 1080;
+
+    private readonly FfmpegTools _ffmpeg;
+
+    static ImageRenderer()
+    {
+        // The operation cache keeps source files open, which would block Syncthing from
+        // replacing or deleting them; every image is decoded only once anyway.
+        Cache.Max = 0;
+        Cache.MaxFiles = 0;
+        NetVips.NetVips.Concurrency = 2;
+        ResourceLimits.Thread = 2;
+    }
+
+    public ImageRenderer(FfmpegTools ffmpeg) => _ffmpeg = ffmpeg;
+
+    /// <summary>Writes the preview and thumbnail WebP files for one item.</summary>
+    public void RenderPreviewAndThumb(MediaRecord media, string fullPath, string previewPath, string thumbPath)
+    {
+        using var preview = LoadUpright(media, fullPath, PreviewSize);
+        Directory.CreateDirectory(Path.GetDirectoryName(previewPath)!);
+        WriteAtomic(previewPath, preview.WebpsaveBuffer(q: 80, effort: 2));
+
+        var shortSide = Math.Min(preview.Width, preview.Height);
+        var scale = Math.Min(1.0, Math.Min((double)ThumbShortSide / shortSide, (double)ThumbLongSide / Math.Max(preview.Width, preview.Height)));
+        using var thumb = scale < 1 ? preview.Resize(scale, kernel: Enums.Kernel.Linear) : preview.Copy();
+        WriteAtomic(thumbPath, thumb.WebpsaveBuffer(q: 72, effort: 2));
+    }
+
+    /// <summary>
+    /// Full-size JPEG for formats phones cannot show (HEIC, RAW, BMP): HEIC and BMP through
+    /// ImageMagick, RAW from its embedded preview turned upright.
+    /// </summary>
+    public void RenderOriginalJpeg(MediaRecord media, string fullPath, string outputPath)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        if (media.MediaFormat == MediaFormat.Raw)
+        {
+            var jpeg = RawPreview.Extract(fullPath) ?? throw new InvalidDataException("No embedded preview in RAW file.");
+            if (media.Orientation is 1 or 0)
+            {
+                WriteAtomic(outputPath, jpeg);
+                return;
+            }
+
+            using var image = Image.NewFromBuffer(jpeg);
+            using var upright = Orient(image, media.Orientation);
+            WriteAtomic(outputPath, upright.JpegsaveBuffer(q: 90));
+            return;
+        }
+
+        using var magick = new MagickImage(fullPath);
+        magick.AutoOrient();
+        magick.Quality = 90;
+        WriteAtomic(outputPath, magick.ToByteArray(MagickFormat.Jpeg));
+    }
+
+    private Image LoadUpright(MediaRecord media, string fullPath, int size)
+    {
+        var image = media.MediaFormat switch
+        {
+            MediaFormat.Raw => LoadRaw(media, fullPath, size),
+            MediaFormat.Heic or MediaFormat.Bmp => LoadWithMagick(fullPath, size),
+            _ when media.Kind == (int)MediaKind.Video => LoadVideoFrame(media, fullPath, size),
+            _ => LoadWithVips(fullPath, size),
+        };
+        return ToDisplayable(image);
+    }
+
+    private static Image LoadWithVips(string fullPath, int size)
+    {
+        try
+        {
+            using var stream = Image.Thumbnail(fullPath, size, height: size, size: Enums.Size.Down);
+            return stream.CopyMemory();
+        }
+        catch (VipsException)
+        {
+            // Formats libvips does not read (and odd files) still have a chance with ImageMagick.
+            return LoadWithMagick(fullPath, size);
+        }
+    }
+
+    private static Image LoadRaw(MediaRecord media, string fullPath, int size)
+    {
+        var jpeg = RawPreview.Extract(fullPath) ?? throw new InvalidDataException("No embedded preview in RAW file.");
+        // The embedded preview carries no orientation of its own; the RAW's tag applies.
+        using var stream = Image.ThumbnailBuffer(jpeg, size, height: size, size: Enums.Size.Down, noRotate: true);
+        using var memory = stream.CopyMemory();
+        return Orient(memory, media.Orientation);
+    }
+
+    private static Image LoadWithMagick(string fullPath, int size)
+    {
+        using var magick = new MagickImage(fullPath);
+        magick.AutoOrient();
+        if (magick.Width > size || magick.Height > size)
+            magick.Thumbnail(new MagickGeometry((uint)size, (uint)size));
+        magick.ColorSpace = ColorSpace.sRGB;
+        magick.Alpha(AlphaOption.Remove);
+        var pixels = magick.GetPixelsUnsafe().ToByteArray(PixelMapping.RGB)
+                     ?? throw new InvalidDataException("ImageMagick returned no pixels.");
+        return Image.NewFromMemoryCopy(pixels, (int)magick.Width, (int)magick.Height, 3, Enums.BandFormat.Uchar);
+    }
+
+    private Image LoadVideoFrame(MediaRecord media, string fullPath, int size)
+    {
+        if (_ffmpeg.FfmpegPath is not { } ffmpeg)
+            throw new InvalidOperationException("ffmpeg not found.");
+
+        var seek = media.DurationMs > 2000 ? 1.0 : 0;
+        var start = new ProcessStartInfo(ffmpeg)
+        {
+            ArgumentList =
+            {
+                "-hide_banner", "-loglevel", "error", "-ss", seek.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-i", fullPath, "-frames:v", "1",
+                "-vf", $"scale=w='min({size},iw)':h='min({size},ih)':force_original_aspect_ratio=decrease",
+                "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3", "-",
+            },
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var process = Process.Start(start)!;
+        using var output = new MemoryStream();
+        var copy = process.StandardOutput.BaseStream.CopyToAsync(output);
+        var error = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(60000))
+        {
+            process.Kill();
+            throw new TimeoutException("ffmpeg timed out extracting a frame.");
+        }
+
+        copy.Wait();
+        if (output.Length == 0)
+            throw new InvalidDataException($"ffmpeg produced no frame: {error.Result.Trim()}");
+        using var image = Image.NewFromBuffer(output.ToArray());
+        return image.CopyMemory();
+    }
+
+    /// <summary>Applies an EXIF orientation (1-8) to pixels that are stored unrotated.</summary>
+    internal static Image Orient(Image image, int orientation) => orientation switch
+    {
+        2 => image.FlipHor(),
+        3 => image.Rot180(),
+        4 => image.FlipVer(),
+        5 => Apply(image.Rot90(), i => i.FlipHor()),
+        6 => image.Rot90(),
+        7 => Apply(image.Rot270(), i => i.FlipHor()),
+        8 => image.Rot270(),
+        _ => image.Copy(),
+    };
+
+    private static Image Apply(Image first, Func<Image, Image> next)
+    {
+        using (first)
+            return next(first);
+    }
+
+    /// <summary>8-bit sRGB with at most an alpha band: what WebP and phones expect.</summary>
+    private static Image ToDisplayable(Image image)
+    {
+        var result = image;
+        if (result.Interpretation is not (Enums.Interpretation.Srgb or Enums.Interpretation.Bw or Enums.Interpretation.Multiband))
+            result = Replace(result, result.Colourspace(Enums.Interpretation.Srgb));
+        if (result.Format != Enums.BandFormat.Uchar)
+            result = Replace(result, result.Cast(Enums.BandFormat.Uchar, shift: result.Format is Enums.BandFormat.Ushort or Enums.BandFormat.Short));
+        if (result.Bands == 2 || result.Bands > 4)
+            result = Replace(result, result.ExtractBand(0, result.Bands == 2 ? 1 : 3));
+        return result;
+    }
+
+    private static Image Replace(Image old, Image replacement)
+    {
+        old.Dispose();
+        return replacement;
+    }
+
+    internal static void WriteAtomic(string path, byte[] bytes)
+    {
+        var temp = path + ".tmp";
+        File.WriteAllBytes(temp, bytes);
+        File.Move(temp, path, overwrite: true);
+    }
+}

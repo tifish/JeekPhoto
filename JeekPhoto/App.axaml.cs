@@ -94,4 +94,20 @@ public partial class App : Application
     }
 
     private void OnExitClicked(object? sender, EventArgs e) => _ = ExitAsync();
+
+    private void OnPauseClicked(object? sender, EventArgs e)
+    {
+        if (sender is NativeMenuItem item)
+            SetGenerationPaused(!Host.Server.GenerationPaused, item);
+    }
+
+    /// <summary>Pauses or resumes background image generation and keeps the tray check mark in sync.</summary>
+    public void SetGenerationPaused(bool paused, NativeMenuItem? item = null)
+    {
+        Host.Server.GenerationPaused = paused;
+        item ??= TrayIcon.GetIcons(this)?.FirstOrDefault()?.Menu?.Items.OfType<NativeMenuItem>()
+            .FirstOrDefault(i => i.Header == "暂停后台生成");
+        if (item is not null)
+            item.IsChecked = paused;
+    }
 }

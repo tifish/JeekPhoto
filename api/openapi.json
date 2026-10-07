@@ -218,6 +218,141 @@
           }
         }
       }
+    },
+    "/api/v1/media/{id}/thumb": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Grid thumbnail (WebP, short side 360).",
+        "operationId": "getThumb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/media/{id}/preview": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Preview image (WebP, long side 1920).",
+        "operationId": "getPreview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/media/{id}/original": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "The original file; HEIC, RAW and BMP are converted to a full-size JPEG. Supports Range.",
+        "operationId": "getOriginal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -338,6 +473,18 @@
             "format": "int64",
             "nullable": true
           },
+          "coverVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
           "firstTaken": {
             "type": "string",
             "nullable": true
@@ -351,6 +498,7 @@
       "MediaDetail": {
         "required": [
           "id",
+          "version",
           "kind",
           "format",
           "fileName",
@@ -377,6 +525,18 @@
         "type": "object",
         "properties": {
           "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
+          "version": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "anyOf": [
               {
@@ -642,6 +802,18 @@
               }
             ],
             "format": "int64"
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
           }
         }
       },
@@ -748,7 +920,12 @@
           "scanInspected",
           "scanToInspect",
           "lastScanFinished",
-          "lastScanError"
+          "lastScanError",
+          "imagesPending",
+          "imagesGenerated",
+          "imagesFailed",
+          "imageWorkers",
+          "generationPaused"
         ],
         "type": "object",
         "properties": {
@@ -851,6 +1028,57 @@
           "lastScanError": {
             "type": "string",
             "nullable": true
+          },
+          "imagesPending": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int32"
+          },
+          "imagesGenerated": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
+          "imagesFailed": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
+          "imageWorkers": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int32"
+          },
+          "generationPaused": {
+            "type": "boolean"
           }
         }
       }

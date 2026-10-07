@@ -26,6 +26,9 @@ public sealed class FolderSummary
 
     public long? CoverId { get; init; }
 
+    /// <summary>Version of the cover image, passed as ?v= so the thumbnail can be cached forever.</summary>
+    public long CoverVersion { get; init; }
+
     public string? FirstTaken { get; init; }
 
     public string? LastTaken { get; init; }
@@ -51,6 +54,9 @@ public sealed class MediaItem
     public string TakenAt { get; init; } = "";
 
     public long DurationMs { get; init; }
+
+    /// <summary>File version, passed as ?v= on image URLs so they can be cached forever.</summary>
+    public long Version { get; init; }
 }
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
@@ -67,6 +73,7 @@ public sealed record MonthListResponse(IReadOnlyList<MonthBucket> Months);
 
 public sealed record MediaDetail(
     long Id,
+    long Version,
     MediaKind Kind,
     string Format,
     string FileName,

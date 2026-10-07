@@ -1,0 +1,273 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Dapper;
+using JeekPhoto.Core.Library;
+using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
+
+namespace JeekPhoto.Core.Imaging;
+
+/// <summary>Decides how many background generation workers may run right now.</summary>
+public interface IWorkloadGovernor
+{
+    /// <summary>0 pauses background work; requests from phones are always served.</summary>
+    int AllowedParallelism(int configuredMaximum);
+}
+
+public sealed class FixedGovernor : IWorkloadGovernor
+{
+    public int AllowedParallelism(int configuredMaximum) => configuredMaximum;
+}
+
+public enum ImageVariant
+{
+    Thumb,
+    Preview,
+}
+
+/// <summary>
+/// Generated images of one library: background generation newest-first, on-demand generation
+/// for requests that arrive before the background reached them, and cleanup of removed items.
+/// An item's images belong to the file version (mtime) recorded in thumb_stamp.
+/// </summary>
+public sealed class ImageService : IDisposable
+{
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(ImageService));
+
+    private readonly PhotoLibrary _library;
+    private readonly ImageRenderer _renderer;
+    private readonly IWorkloadGovernor _governor;
+    private readonly Func<int> _maxParallelism;
+    private readonly ConcurrentDictionary<long, Task<bool>> _inFlight = new();
+    private readonly SemaphoreSlim _onDemand = new(6, 6);
+    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+    private readonly CancellationTokenSource _stop = new();
+    private Task _background = Task.CompletedTask;
+    private long _generated;
+    private long _failed;
+    private int _running;
+
+    public ImageService(string cacheDirectory, PhotoLibrary library, ImageRenderer renderer, IWorkloadGovernor governor, Func<int> maxParallelism)
+    {
+        Root = Path.Combine(cacheDirectory, "Images");
+        OriginalsRoot = Path.Combine(cacheDirectory, "Originals");
+        _library = library;
+        _renderer = renderer;
+        _governor = governor;
+        _maxParallelism = maxParallelism;
+        library.Changed += Wake;
+        library.MediaRemoved += DeleteGenerated;
+    }
+
+    public string Root { get; }
+
+    public string OriginalsRoot { get; }
+
+    /// <summary>Set from the tray menu; on-demand requests are still served.</summary>
+    public bool Paused { get; set; }
+
+    public long GeneratedCount => Interlocked.Read(ref _generated);
+
+    public long FailedCount => Interlocked.Read(ref _failed);
+
+    public int RunningWorkers => Volatile.Read(ref _running);
+
+    public void Start() => _background = Task.Run(() => BackgroundLoopAsync(_stop.Token));
+
+    public void Wake() => _wake.Release();
+
+    public string PathOf(long id, ImageVariant variant) =>
+        Path.Combine(Root, Bucket(id), $"{id}.{(variant == ImageVariant.Thumb ? "t" : "p")}.webp");
+
+    public string OriginalPathOf(long id) => Path.Combine(OriginalsRoot, Bucket(id), $"{id}.jpg");
+
+    private static string Bucket(long id) => (id % 1000).ToString("D3");
+
+    /// <summary>Items whose images are missing or belong to an older version of the file.</summary>
+    public int CountPending()
+    {
+        using var connection = _library.Database.Open();
+        return connection.ExecuteScalar<int>("SELECT COUNT(*) FROM media WHERE thumb_stamp != mtime AND width > 0");
+    }
+
+    /// <summary>Path of a generated image, generating it first when needed; null when the item cannot be rendered.</summary>
+    public async Task<string?> GetImageAsync(MediaRecord media, ImageVariant variant, CancellationToken cancellationToken)
+    {
+        var path = PathOf(media.Id, variant);
+        if (media.ThumbStamp == media.Mtime && File.Exists(path))
+            return path;
+
+        await _onDemand.WaitAsync(cancellationToken);
+        try
+        {
+            var ok = await GenerateAsync(media.Id);
+            return ok && File.Exists(path) ? path : null;
+        }
+        finally
+        {
+            _onDemand.Release();
+        }
+    }
+
+    /// <summary>Full-size JPEG of a HEIC, RAW or BMP original, converted on first request.</summary>
+    public async Task<string> GetConvertedOriginalAsync(MediaRecord media, string fullPath)
+    {
+        var path = OriginalPathOf(media.Id);
+        if (File.Exists(path) && File.GetLastWriteTimeUtc(path).Ticks >= media.Mtime)
+            return path;
+
+        await _onDemand.WaitAsync();
+        try
+        {
+            await Task.Run(() => _renderer.RenderOriginalJpeg(media, fullPath, path));
+            return path;
+        }
+        finally
+        {
+            _onDemand.Release();
+        }
+    }
+
+    /// <summary>Generates one item's images once even when several callers ask at the same time.</summary>
+    private Task<bool> GenerateAsync(long id)
+    {
+        var task = _inFlight.GetOrAdd(id, key => Task.Run(() => GenerateCore(key)));
+        _ = task.ContinueWith(_ => _inFlight.TryRemove(new KeyValuePair<long, Task<bool>>(id, task)), TaskScheduler.Default);
+        return task;
+    }
+
+    private bool GenerateCore(long id)
+    {
+        var media = _library.GetMediaRecord(id);
+        if (media is null)
+            return false;
+        if (media.ThumbStamp == media.Mtime && File.Exists(PathOf(id, ImageVariant.Thumb)))
+            return true;
+
+        var watch = Stopwatch.StartNew();
+        string? error = null;
+        try
+        {
+            _renderer.RenderPreviewAndThumb(media, _library.ToFullPath(media.RelPath), PathOf(id, ImageVariant.Preview), PathOf(id, ImageVariant.Thumb));
+            Interlocked.Increment(ref _generated);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+            Interlocked.Increment(ref _failed);
+            Log.ZLogWarning($"Could not render {media.RelPath}: {error}");
+        }
+
+        using var connection = _library.Database.Open();
+        // Only mark the version that was rendered: the file may have changed meanwhile.
+        connection.Execute("UPDATE media SET thumb_stamp = @Mtime, thumb_error = @error WHERE id = @Id AND mtime = @Mtime",
+            new { media.Id, media.Mtime, error });
+        if (watch.ElapsedMilliseconds > 10000)
+            Log.ZLogInformation($"Rendering {media.RelPath} took {watch.ElapsedMilliseconds} ms");
+        return error is null;
+    }
+
+    private async Task BackgroundLoopAsync(CancellationToken cancellationToken)
+    {
+        var workers = new List<Task>();
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var allowed = Paused ? 0 : _governor.AllowedParallelism(Math.Max(1, _maxParallelism()));
+                if (allowed == 0)
+                {
+                    await WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+                    continue;
+                }
+
+                List<long> batch;
+                using (var connection = _library.Database.Open())
+                {
+                    batch = connection.Query<long>(
+                        "SELECT id FROM media WHERE thumb_stamp != mtime AND width > 0 ORDER BY taken_at DESC LIMIT @limit",
+                        new { limit = allowed * 8 }).ToList();
+                }
+
+                if (batch.Count == 0)
+                {
+                    await WaitAsync(TimeSpan.FromMinutes(5), cancellationToken);
+                    continue;
+                }
+
+                var queue = new ConcurrentQueue<long>(batch);
+                workers.Clear();
+                for (var i = 0; i < Math.Min(allowed, batch.Count); i++)
+                {
+                    workers.Add(Task.Run(async () =>
+                    {
+                        Interlocked.Increment(ref _running);
+                        try
+                        {
+                            while (!cancellationToken.IsCancellationRequested && !Paused && queue.TryDequeue(out var id))
+                                await GenerateAsync(id);
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref _running);
+                        }
+                    }, cancellationToken));
+                }
+
+                await Task.WhenAll(workers);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogError(ex, $"Background generation failed");
+                await WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+        }
+    }
+
+    private async Task WaitAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _wake.WaitAsync(timeout, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void DeleteGenerated(IReadOnlyCollection<long> ids)
+    {
+        foreach (var id in ids)
+        {
+            foreach (var path in new[] { PathOf(id, ImageVariant.Thumb), PathOf(id, ImageVariant.Preview), OriginalPathOf(id) })
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _library.Changed -= Wake;
+        _library.MediaRemoved -= DeleteGenerated;
+        _stop.Cancel();
+        try
+        {
+            _background.Wait(TimeSpan.FromSeconds(10));
+        }
+        catch (AggregateException)
+        {
+        }
+    }
+}

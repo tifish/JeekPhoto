@@ -17,8 +17,10 @@ public sealed class AppHost
         var settings = ServerSettings.Load(Paths);
         if (IsFirstRun)
             settings.Save(Paths);
-        Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort);
+        Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
     }
+
+    public ActivityGovernor Governor { get; } = new();
 
     public AppPaths Paths { get; }
 

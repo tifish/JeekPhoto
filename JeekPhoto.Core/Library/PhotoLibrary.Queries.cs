@@ -12,10 +12,11 @@ public sealed partial class PhotoLibrary
 {
     private const string FolderColumns = """
         id AS Id, name AS Name, title AS Title, date AS Date, media_count AS MediaCount,
-        total_count AS TotalCount, cover_media_id AS CoverId, first_taken AS FirstTaken, last_taken AS LastTaken
+        total_count AS TotalCount, cover_media_id AS CoverId, first_taken AS FirstTaken, last_taken AS LastTaken,
+        COALESCE((SELECT mtime FROM media WHERE media.id = folders.cover_media_id), 0) / 10000000 AS CoverVersion
         """;
 
-    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs";
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version";
 
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
@@ -102,6 +103,7 @@ public sealed partial class PhotoLibrary
         var folderTitle = connection.ExecuteScalar<string>("SELECT title FROM folders WHERE id = @FolderId", row);
         return new MediaDetail(
             row.Id,
+            row.Mtime / TimeSpan.TicksPerSecond,
             (MediaKind)row.Kind,
             ((MediaFormat)row.Format).ToString(),
             row.FileName,
