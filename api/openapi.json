@@ -5,6 +5,40 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/pair": {
+      "post": {
+        "tags": [
+          "Pairing"
+        ],
+        "summary": "Exchanges the one-time code from the pairing QR code for this phone's own token.",
+        "operationId": "pair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/status": {
       "get": {
         "tags": [
@@ -871,6 +905,40 @@
           }
         }
       },
+      "PairRequest": {
+        "required": [
+          "code",
+          "deviceName"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          }
+        }
+      },
+      "PairResponse": {
+        "required": [
+          "deviceId",
+          "token",
+          "serverName"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "serverName": {
+            "type": "string"
+          }
+        }
+      },
       "SearchResult": {
         "required": [
           "folders",
@@ -1085,6 +1153,9 @@
     }
   },
   "tags": [
+    {
+      "name": "Pairing"
+    },
     {
       "name": "Server"
     },

@@ -31,6 +31,20 @@ public static class DebugMcpContract
         Tool("screenshot", "Render a window to PNG (the main window unless a path to another window is given).",
             new() { ["path"] = Prop("string", "Window path (default MainWindow).") }),
         Tool("show_main_window", "Open (or activate) the management window.", new()),
+        Tool("show_pairing_window", "Open the management window and the pairing QR code window.", new()),
+        Tool("pairing_check",
+            "End-to-end pairing self test over HTTPS: create a code, pair a throwaway device, verify its token works, revoke it, " +
+            "verify it is rejected, and verify a wrong code is refused. Reports PASS/FAIL only; no secret leaves the app.",
+            new()),
+        Tool("pair_android_device",
+            "Pair the debug Android app over adb: creates a one-time code and opens the jeekphoto://pair deep link on the device. " +
+            "The code goes straight to adb and is never returned. The emulator reaches this computer as 10.0.2.2.",
+            new()
+            {
+                ["host"] = Prop("string", "Host the phone should use (default 10.0.2.2, the emulator's alias of this computer)."),
+                ["serial"] = Prop("string", "adb device serial (default: the only device)."),
+                ["package"] = Prop("string", "Android package (default com.tinyfish.jeekphoto.debug)."),
+            }),
         Tool("read_logs", "Read the current app log tail.",
             new() { ["lines"] = Prop("integer", "Lines, 1-2000 (default 200)."), ["filter"] = Prop("string", "Case-insensitive filter.") }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),

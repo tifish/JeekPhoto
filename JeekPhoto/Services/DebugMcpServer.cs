@@ -10,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using JeekPhoto.Core;
+using JeekPhoto.Core.Security;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -79,6 +80,13 @@ internal static partial class DebugMcpServer
             });
             return ToolText("Main window shown.");
         });
+        host.AddTool("show_pairing_window", async _ =>
+        {
+            await OnUiAsync(() => CurrentApp.ShowPairing() is not null);
+            return ToolText("Pairing window shown.");
+        });
+        host.AddTool("pairing_check", _ => PairingCheckAsync());
+        host.AddTool("pair_android_device", PairAndroidDeviceAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
         host.AddTool("api_request", ApiRequestAsync);
@@ -337,7 +345,103 @@ internal static partial class DebugMcpServer
         return ToolText(sb.ToString());
     }
 
-    private static string? DebugDeviceToken() => null;
+    private static string? _debugToken;
+
+    /// <summary>In-memory token of the Debug MCP itself; never persisted, never returned.</summary>
+    private static string DebugDeviceToken() => _debugToken ??= Server.Devices.AddEphemeral("Debug MCP");
+
+    private static HttpClient CreatePinnedClient()
+    {
+        var handler = new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
+        var fingerprint = Server.CertificateFingerprint;
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+            certificate is not null && Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(certificate.GetRawCertData())) == fingerprint;
+        return new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{Server.Port}") };
+    }
+
+    private static async Task<JsonObject> PairingCheckAsync()
+    {
+        var report = new StringBuilder();
+        var passed = true;
+
+        void Check(bool condition, string what)
+        {
+            passed &= condition;
+            report.AppendLine($"{(condition ? "PASS" : "FAIL")}: {what}");
+        }
+
+        using var client = CreatePinnedClient();
+        var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
+        var code = System.Web.HttpUtility.ParseQueryString(new Uri(offer.Uri).Query)["c"] ?? "";
+        Check(offer.Uri.Contains("fp=" + Server.CertificateFingerprint), "QR payload carries the certificate fingerprint");
+
+        var unauthenticated = await client.GetAsync("/api/v1/status");
+        Check(unauthenticated.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"no token -> 401 (got {(int)unauthenticated.StatusCode})");
+
+        var pair = await client.PostAsync("/api/v1/pair", JsonContent(new { code, deviceName = "pairing_check" }));
+        Check(pair.IsSuccessStatusCode, $"valid code pairs (got {(int)pair.StatusCode})");
+        var body = JsonNode.Parse(await pair.Content.ReadAsStringAsync());
+        var token = body?["token"]?.GetValue<string>() ?? "";
+        var deviceId = body?["deviceId"]?.GetValue<string>() ?? "";
+        Check(token.Length >= 40, "token is at least 256 bits");
+
+        var reuse = await client.PostAsync("/api/v1/pair", JsonContent(new { code, deviceName = "pairing_check reuse" }));
+        Check(reuse.StatusCode == System.Net.HttpStatusCode.Forbidden, $"a used code is refused (got {(int)reuse.StatusCode})");
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            var response = await client.SendAsync(request);
+            Check(response.IsSuccessStatusCode, $"paired token works (got {(int)response.StatusCode})");
+        }
+
+        Check(Server.Devices.Revoke(deviceId), "device can be revoked");
+        using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            var response = await client.SendAsync(request);
+            Check(response.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"revoked token -> 401 (got {(int)response.StatusCode})");
+        }
+
+        Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
+        var wrong = await client.PostAsync("/api/v1/pair", JsonContent(new { code = "wrong-code", deviceName = "x" }));
+        Check(wrong.StatusCode == System.Net.HttpStatusCode.Forbidden, $"wrong code -> 403 (got {(int)wrong.StatusCode})");
+        Server.Pairing.Cancel();
+
+        return ToolText((passed ? "ALL PASS\n" : "FAILED\n") + report, isError: !passed);
+    }
+
+    private static StringContent JsonContent(object value) =>
+        new(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");
+
+    private static async Task<JsonObject> PairAndroidDeviceAsync(JsonObject args)
+    {
+        var host = args["host"]?.GetValue<string>() ?? "10.0.2.2";
+        if (!host.Contains(':'))
+            host += $":{Server.Port}";
+        var package = args["package"]?.GetValue<string>() ?? "com.tinyfish.jeekphoto.debug";
+        var serial = args["serial"]?.GetValue<string>();
+        var offer = Server.CreatePairingOffer([host]);
+
+        var start = new ProcessStartInfo("adb") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        if (serial is { Length: > 0 })
+        {
+            start.ArgumentList.Add("-s");
+            start.ArgumentList.Add(serial);
+        }
+
+        // adb joins the arguments into one remote shell command line, so quote the URI for that shell.
+        foreach (var argument in new[] { "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "'" + offer.Uri + "'", package })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = await process.StandardOutput.ReadToEndAsync() + await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        // The deep link carries the code; strip it from anything echoed back.
+        output = output.Replace(offer.Uri, "<pairing uri>");
+        return ToolText($"adb exited with {process.ExitCode}; pairing code for {host} is valid for {PairingService.Lifetime.TotalMinutes} minutes.\n{output.Trim()}",
+            isError: process.ExitCode != 0);
+    }
 
     #endregion
 }

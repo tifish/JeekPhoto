@@ -1,0 +1,79 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using JeekPhoto.Core;
+using JeekPhoto.Core.Security;
+using QRCoder;
+
+namespace JeekPhoto.Views;
+
+/// <summary>Shows a one-time pairing QR code; closing the window invalidates the code.</summary>
+public partial class PairingWindow : Window
+{
+    private readonly PhotoServer? _server;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private PairingOffer? _offer;
+    private int _pairedCountAtStart;
+
+    public PairingWindow()
+    {
+        InitializeComponent();
+    }
+
+    public PairingWindow(PhotoServer server) : this()
+    {
+        _server = server;
+        _timer.Tick += (_, _) => Tick();
+        Opened += (_, _) =>
+        {
+            Generate();
+            _timer.Start();
+        };
+        Closed += (_, _) =>
+        {
+            _timer.Stop();
+            server.Pairing.Cancel();
+        };
+    }
+
+    /// <summary>Set when a phone paired while this window was open.</summary>
+    public bool Paired { get; private set; }
+
+    private void Generate()
+    {
+        if (_server is null)
+            return;
+        _offer = _server.CreatePairingOffer();
+        _pairedCountAtStart = _server.Devices.List().Count;
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(_offer.Uri, QRCodeGenerator.ECCLevel.M);
+        var png = new PngByteQRCode(data).GetGraphic(8);
+        using var stream = new MemoryStream(png);
+        QrImage.Source = new Bitmap(stream);
+        HostsText.Text = _offer.Hosts.Count > 0 ? string.Join(Environment.NewLine, _offer.Hosts) : "（没有可用的网络地址）";
+        Tick();
+    }
+
+    private void Tick()
+    {
+        if (_offer is null || _server is null)
+            return;
+        if (_server.Devices.List().Count > _pairedCountAtStart && !_server.Pairing.HasActiveCode)
+        {
+            Paired = true;
+            ExpiryText.Text = "配对成功！";
+            _timer.Stop();
+            return;
+        }
+
+        var left = _offer.ExpiresAt - DateTimeOffset.Now;
+        ExpiryText.Text = left > TimeSpan.Zero && _server.Pairing.HasActiveCode
+            ? $"剩余有效时间 {left:mm\\:ss}"
+            : "二维码已失效，请重新生成";
+    }
+
+    private void OnRegenerate(object? sender, RoutedEventArgs e) => Generate();
+
+    private void OnClose(object? sender, RoutedEventArgs e) => Close();
+}

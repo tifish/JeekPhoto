@@ -14,6 +14,26 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
+    private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
+
+    /// <summary>Opens the pairing QR code window (also used by the tray menu and Debug MCP).</summary>
+    public PairingWindow ShowPairing()
+    {
+        var window = new PairingWindow(App.Host.Server);
+        window.Show(this);
+        return window;
+    }
+
+    private async void OnRevokeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
+            return;
+        if (await ConfirmDialog.ShowAsync(this, "吊销设备", $"吊销“{device.Name}”后，这台手机需要重新扫码配对才能访问。确定吊销吗？", "吊销"))
+            App.Host.Server.Devices.Revoke(id);
+    }
+
+    private static App App => (App)Avalonia.Application.Current!;
+
     private async void OnBrowsePhotoRoot(object? sender, RoutedEventArgs e)
     {
         if (Vm is { } vm && await PickFolderAsync("选择照片目录", vm.PhotoRoot) is { } path)

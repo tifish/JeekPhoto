@@ -11,6 +11,7 @@
                 <TrayIcon.Menu>
                     <NativeMenu>
                         <NativeMenuItem Header="打开管理窗口" Click="OnOpenClicked" />
+                        <NativeMenuItem Header="配对手机…" Click="OnPairClicked" />
                         <NativeMenuItem Header="暂停后台生成" ToggleType="CheckBox" Click="OnPauseClicked" />
                         <NativeMenuItem Header="打开日志目录" Click="OnOpenLogsClicked" />
                         <NativeMenuItemSeparator />

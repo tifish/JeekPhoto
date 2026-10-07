@@ -82,6 +82,15 @@ public partial class App : Application
         Desktop.Shutdown();
     }
 
+    /// <summary>Opens the management window with the pairing QR code on top.</summary>
+    public PairingWindow? ShowPairing()
+    {
+        ShowMainWindow();
+        return (Desktop.MainWindow as MainWindow)?.ShowPairing();
+    }
+
+    private void OnPairClicked(object? sender, EventArgs e) => ShowPairing();
+
     private void OnTrayIconClicked(object? sender, EventArgs e) => ShowMainWindow();
 
     private void OnOpenClicked(object? sender, EventArgs e) => ShowMainWindow();

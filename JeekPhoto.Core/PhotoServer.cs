@@ -45,7 +45,22 @@ public sealed class PhotoServer : IAsyncDisposable
         Certificate = ServerCertificate.LoadOrCreate(paths.CertificateFile);
         CertificateFingerprint = ServerCertificate.Fingerprint(Certificate);
         Ffmpeg = new FfmpegTools(paths.AppDirectory);
+        Devices = new DeviceStore(paths.DevicesFile);
+        Pairing = new PairingService(Devices);
     }
+
+    public DeviceStore Devices { get; }
+
+    public PairingService Pairing { get; }
+
+    public AccessGuard Guard { get; } = new();
+
+    /// <summary>
+    /// A pairing QR code payload. <paramref name="hosts"/> overrides the advertised addresses
+    /// (the Android emulator reaches the host as 10.0.2.2).
+    /// </summary>
+    public PairingOffer CreatePairingOffer(IReadOnlyList<string>? hosts = null) =>
+        Pairing.CreateOffer(Settings.ServerName, hosts ?? PairingService.CandidateHosts(Settings, Port), CertificateFingerprint);
 
     public FfmpegTools Ffmpeg { get; }
 
@@ -276,7 +291,9 @@ public sealed class PhotoServer : IAsyncDisposable
         }
 
         var web = builder.Build();
+        PairingApi.UseTokenCheck(web, this);
         web.UseResponseCompression();
+        PairingApi.Map(web, this);
         PhotoApi.Map(web, this);
         MediaFileApi.Map(web, this);
         if (exposeOpenApi)

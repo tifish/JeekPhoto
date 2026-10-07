@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="JeekPhoto.Views.PairingWindow"
+        Icon="/Assets/Icon.ico"
+        Title="配对手机"
+        Width="460" SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20" Spacing="12">
+        <TextBlock Text="在手机上打开 JeekPhoto，点“扫码配对”，扫描下面的二维码。" TextWrapping="Wrap" />
+        <Border Background="White" Padding="12" HorizontalAlignment="Center" CornerRadius="6">
+            <Image x:Name="QrImage" Width="320" Height="320" RenderOptions.BitmapInterpolationMode="None" />
+        </Border>
+        <TextBlock x:Name="ExpiryText" HorizontalAlignment="Center" />
+        <TextBlock Text="二维码里的服务器地址（手机会依次尝试）：" Opacity="0.7" />
+        <TextBlock x:Name="HostsText" TextWrapping="Wrap" FontFamily="Consolas" />
+        <TextBlock Text="二维码只能使用一次，10 分钟内有效。可以截图发给家人扫描。" TextWrapping="Wrap" Opacity="0.7" />
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button x:Name="RegenerateButton" Content="重新生成" Click="OnRegenerate" />
+            <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
+        </StackPanel>
+    </StackPanel>
+</Window>

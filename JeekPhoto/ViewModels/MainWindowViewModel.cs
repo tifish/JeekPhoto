@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -20,6 +21,25 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
         RefreshStatus();
+        RefreshDevices();
+        host.Server.Devices.Changed += OnDevicesChanged;
+    }
+
+    public ObservableCollection<DeviceRow> Devices { get; } = [];
+
+    private void OnDevicesChanged() => Dispatcher.UIThread.Post(RefreshDevices);
+
+    public void RefreshDevices()
+    {
+        Devices.Clear();
+        foreach (var device in Server.Devices.List().OrderByDescending(d => d.LastSeenAt ?? d.CreatedAt))
+        {
+            Devices.Add(new DeviceRow(
+                device.Id,
+                device.Name,
+                $"配对于 {device.CreatedAt:yyyy-MM-dd HH:mm}",
+                device.LastSeenAt is { } seen ? $"最近访问 {seen:yyyy-MM-dd HH:mm}，来自 {device.LastAddress}" : "尚未访问"));
+        }
     }
 
     public string Title { get; }
@@ -130,5 +150,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         return int.TryParse(text.Trim(), out port) && port is > 0 and < 65536;
     }
 
-    public void Dispose() => _timer.Stop();
+    public void Dispose()
+    {
+        _timer.Stop();
+        Server.Devices.Changed -= OnDevicesChanged;
+    }
 }
+
+public sealed record DeviceRow(string Id, string Name, string PairedText, string SeenText);
