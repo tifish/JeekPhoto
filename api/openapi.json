@@ -322,6 +322,52 @@
         }
       }
     },
+    "/api/v1/media/{id}/video": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "A playable MP4 stream with Range support. Videos phones cannot play are converted first: until then this returns 202 with the conversion progress; poll again.",
+        "operationId": "getVideo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/v1/media/{id}/original": {
       "get": {
         "tags": [
@@ -749,7 +795,8 @@
           "imagesGenerated",
           "imagesFailed",
           "imageWorkers",
-          "generationPaused"
+          "generationPaused",
+          "videosPending"
         ],
         "type": "object",
         "properties": {
@@ -823,6 +870,26 @@
           },
           "generationPaused": {
             "type": "boolean"
+          },
+          "videosPending": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "VideoState": {
+        "required": [
+          "status",
+          "progress"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "number",
+            "format": "double"
           }
         }
       }

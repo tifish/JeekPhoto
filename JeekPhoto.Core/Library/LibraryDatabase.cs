@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 3;
+    private const int SchemaVersion = 4;
 
     private readonly string _connectionString;
 
@@ -43,6 +43,21 @@ public sealed class LibraryDatabase
         var version = connection.ExecuteScalar<long>("PRAGMA user_version");
         if (version == SchemaVersion)
             return;
+
+        if (version == 3)
+        {
+            // Codec columns for video playback; re-inspect only the videos (mtime 0 never
+            // matches the file), keeping every generated thumbnail.
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute("""
+                ALTER TABLE media ADD COLUMN video_codec TEXT;
+                ALTER TABLE media ADD COLUMN audio_codec TEXT;
+                UPDATE media SET mtime = 0 WHERE kind = 1;
+                PRAGMA user_version = 4;
+                """, transaction: upgrade);
+            upgrade.Commit();
+            return;
+        }
 
         using var transaction = connection.BeginTransaction();
         connection.Execute("""
@@ -87,6 +102,8 @@ public sealed class LibraryDatabase
                 latitude REAL,
                 longitude REAL,
                 companion TEXT,
+                video_codec TEXT,
+                audio_codec TEXT,
                 thumb_stamp INTEGER NOT NULL DEFAULT 0,
                 thumb_error TEXT
             );

@@ -173,14 +173,22 @@ private fun ViewerPage(
         }
         FlickToDismiss(state = flickState) {
             if (item.kind == MediaKind.VIDEO) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AsyncImage(
-                        model = connection.previewUrl(item.id, item.version),
-                        imageLoader = loader,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Icon(Icons.Default.PlayCircle, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(72.dp))
+                var playing by remember(item.id) { mutableStateOf(false) }
+                if (!isCurrent) playing = false
+                if (playing) {
+                    VideoPlayer(item)
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        AsyncImage(
+                            model = connection.previewUrl(item.id, item.version),
+                            imageLoader = loader,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        IconButton(onClick = { playing = true }, modifier = Modifier.size(96.dp).testTag("playButton")) {
+                            Icon(Icons.Default.PlayCircle, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(80.dp))
+                        }
+                    }
                 }
             } else {
                 val previewUrl = connection.previewUrl(item.id, item.version)

@@ -29,6 +29,11 @@ public sealed class MediaInfo
 
     public long DurationMs { get; set; }
 
+    /// <summary>ffprobe codec names, e.g. "h264" and "aac"; null for photos or a missing stream.</summary>
+    public string? VideoCodec { get; set; }
+
+    public string? AudioCodec { get; set; }
+
     public string? Make { get; set; }
 
     public string? Model { get; set; }

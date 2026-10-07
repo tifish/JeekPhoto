@@ -214,7 +214,8 @@ public sealed class MediaRecord
         size AS Size, mtime AS Mtime, width AS Width, height AS Height, orientation AS Orientation, taken_at AS TakenAt,
         taken_source AS TakenSource, duration_ms AS DurationMs, make AS Make, model AS Model, lens AS Lens,
         f_number AS FNumber, exposure_time AS ExposureTime, iso AS Iso, focal_length AS FocalLength,
-        latitude AS Latitude, longitude AS Longitude, companion AS Companion, thumb_stamp AS ThumbStamp
+        latitude AS Latitude, longitude AS Longitude, companion AS Companion, thumb_stamp AS ThumbStamp,
+        video_codec AS VideoCodec, audio_codec AS AudioCodec
         """;
 
     public long Id { get; init; }
@@ -242,6 +243,8 @@ public sealed class MediaRecord
     public double? Longitude { get; init; }
     public string? Companion { get; init; }
     public long ThumbStamp { get; init; }
+    public string? VideoCodec { get; init; }
+    public string? AudioCodec { get; init; }
 
     public MediaFormat MediaFormat => (MediaFormat)Format;
 }

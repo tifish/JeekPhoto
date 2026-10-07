@@ -154,15 +154,22 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
         {
             foreach (var stream in streams.EnumerateArray())
             {
-                if (stream.GetProperty("codec_type").GetString() != "video" || IsAttachedPicture(stream))
+                var codecType = stream.GetProperty("codec_type").GetString();
+                if (codecType == "audio")
+                {
+                    info.AudioCodec ??= stream.TryGetProperty("codec_name", out var audioCodec) ? audioCodec.GetString() : null;
                     continue;
+                }
+
+                if (codecType != "video" || IsAttachedPicture(stream) || info.VideoCodec is not null)
+                    continue;
+                info.VideoCodec = stream.TryGetProperty("codec_name", out var videoCodec) ? videoCodec.GetString() : null;
                 info.Width = stream.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
                 info.Height = stream.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
                 var rotation = VideoRotation(stream);
                 if (Math.Abs(rotation) % 180 == 90)
                     (info.Width, info.Height) = (info.Height, info.Width);
                 info.VideoCreated ??= CreationTime(stream);
-                break;
             }
         }
 

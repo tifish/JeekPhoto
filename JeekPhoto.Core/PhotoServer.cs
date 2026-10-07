@@ -9,6 +9,7 @@ using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Hosting;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Media;
 using JeekPhoto.Core.Security;
 using JeekTools;
 using Microsoft.AspNetCore.Builder;
@@ -70,6 +71,9 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Generated images of the current library.</summary>
     public ImageService? Images { get; private set; }
 
+    /// <summary>Conversion of videos phones cannot play.</summary>
+    public VideoService? Videos { get; private set; }
+
     /// <summary>Throttles background generation by user activity; set by the host before StartAsync.</summary>
     public IWorkloadGovernor Governor { get; set; } = new FixedGovernor();
 
@@ -86,6 +90,12 @@ public sealed class PhotoServer : IAsyncDisposable
             {
                 images.Paused = value;
                 images.Wake();
+            }
+
+            if (Videos is { } videos)
+            {
+                videos.Paused = value;
+                videos.Wake();
             }
         }
     }
@@ -166,7 +176,8 @@ public sealed class PhotoServer : IAsyncDisposable
             Images?.GeneratedCount ?? 0,
             Images?.FailedCount ?? 0,
             Images?.RunningWorkers ?? 0,
-            GenerationPaused);
+            GenerationPaused,
+            Videos?.CountPending() ?? 0);
     }
 
     private void StartLibrary()
@@ -179,10 +190,12 @@ public sealed class PhotoServer : IAsyncDisposable
         {
             Paused = GenerationPaused,
         };
+        var videos = new VideoService(cacheDirectory, library, Ffmpeg, Governor) { Paused = GenerationPaused };
         _libraryCancellation = new CancellationTokenSource();
         var token = _libraryCancellation.Token;
         Library = library;
         Images = images;
+        Videos = videos;
         _scanTask = Task.Run(async () =>
         {
             await library.ScanAsync(token);
@@ -191,6 +204,7 @@ public sealed class PhotoServer : IAsyncDisposable
             if (Directory.Exists(library.Root))
                 library.StartWatching();
             images.Start();
+            videos.Start();
         }, token);
     }
 
@@ -201,6 +215,8 @@ public sealed class PhotoServer : IAsyncDisposable
         _libraryCancellation?.Cancel();
         Images?.Dispose();
         Images = null;
+        Videos?.Dispose();
+        Videos = null;
         library.Dispose();
         try
         {
@@ -387,4 +403,5 @@ public sealed record ServerStatus(
     long ImagesGenerated,
     long ImagesFailed,
     int ImageWorkers,
-    bool GenerationPaused);
+    bool GenerationPaused,
+    int VideosPending);

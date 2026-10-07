@@ -1,5 +1,6 @@
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Media;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -35,6 +36,14 @@ internal static class MediaFileApi
             .WithName("getPreview")
             .WithSummary("Preview image (WebP, long side 1920).")
             .Produces(StatusCodes.Status200OK, contentType: "image/webp")
+            .Produces(StatusCodes.Status404NotFound);
+
+        media.MapGet("/{id:long}/video", (long id, long? v, HttpContext context) => ServeVideo(server, id, v, context))
+            .WithName("getVideo")
+            .WithSummary("A playable MP4 stream with Range support. Videos phones cannot play are converted first: " +
+                         "until then this returns 202 with the conversion progress; poll again.")
+            .Produces(StatusCodes.Status200OK, contentType: "video/mp4")
+            .Produces<VideoState>(StatusCodes.Status202Accepted)
             .Produces(StatusCodes.Status404NotFound);
 
         media.MapGet("/{id:long}/original", (long id, long? v, HttpContext context) => ServeOriginalAsync(server, id, v, context))
@@ -88,6 +97,33 @@ internal static class MediaFileApi
 
         SetCaching(context, media, version);
         return TypedResults.PhysicalFile(path, contentType, entityTag: ETag(media, "original"), enableRangeProcessing: true);
+    }
+
+    private static IResult ServeVideo(PhotoServer server, long id, long? version, HttpContext context)
+    {
+        if (server.Library is not { } library || library.GetMediaRecord(id) is not { Kind: (int)MediaKind.Video, Width: > 0 } media
+            || server.Videos is not { } videos)
+        {
+            return TypedResults.NotFound();
+        }
+
+        if (VideoService.PlanFor(media) == VideoPlan.Direct)
+        {
+            var fullPath = library.ToFullPath(media.RelPath);
+            if (!File.Exists(fullPath))
+                return TypedResults.NotFound();
+            SetCaching(context, media, version);
+            return TypedResults.PhysicalFile(fullPath, ContentType(media.MediaFormat), entityTag: ETag(media, "video"), enableRangeProcessing: true);
+        }
+
+        if (!videos.IsReady(media))
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return TypedResults.Json(videos.Request(media), statusCode: StatusCodes.Status202Accepted);
+        }
+
+        SetCaching(context, media, version);
+        return TypedResults.PhysicalFile(videos.PathOf(media.Id), "video/mp4", entityTag: ETag(media, "video"), enableRangeProcessing: true);
     }
 
     internal static string ContentType(MediaFormat format) => format switch

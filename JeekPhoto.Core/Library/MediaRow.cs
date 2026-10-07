@@ -11,10 +11,10 @@ internal sealed class MediaRow
     public const string UpsertSql = """
         INSERT INTO media(folder_id, rel_path, file_name, format, kind, size, mtime, width, height, orientation,
                           taken_at, taken_source, duration_ms, make, model, lens, f_number, exposure_time, iso,
-                          focal_length, latitude, longitude, companion)
+                          focal_length, latitude, longitude, companion, video_codec, audio_codec)
         VALUES (@FolderId, @RelPath, @FileName, @Format, @Kind, @Size, @Mtime, @Width, @Height, @Orientation,
                 @TakenAt, @TakenSource, @DurationMs, @Make, @Model, @Lens, @FNumber, @ExposureTime, @Iso,
-                @FocalLength, @Latitude, @Longitude, @Companion)
+                @FocalLength, @Latitude, @Longitude, @Companion, @VideoCodec, @AudioCodec)
         ON CONFLICT(rel_path) DO UPDATE SET
             folder_id = excluded.folder_id, file_name = excluded.file_name, format = excluded.format,
             kind = excluded.kind, size = excluded.size, mtime = excluded.mtime, width = excluded.width,
@@ -23,6 +23,7 @@ internal sealed class MediaRow
             model = excluded.model, lens = excluded.lens, f_number = excluded.f_number,
             exposure_time = excluded.exposure_time, iso = excluded.iso, focal_length = excluded.focal_length,
             latitude = excluded.latitude, longitude = excluded.longitude, companion = excluded.companion,
+            video_codec = excluded.video_codec, audio_codec = excluded.audio_codec,
             thumb_error = NULL
         """;
 
@@ -49,6 +50,8 @@ internal sealed class MediaRow
     public double? Latitude { get; init; }
     public double? Longitude { get; init; }
     public string? Companion { get; init; }
+    public string? VideoCodec { get; init; }
+    public string? AudioCodec { get; init; }
 
     public static MediaRow Create(PhotoLibrary.PendingFile file, MediaInfo info, PartialDate folderDate)
     {
@@ -79,6 +82,8 @@ internal sealed class MediaRow
             Latitude = info.Latitude,
             Longitude = info.Longitude,
             Companion = file.Companion,
+            VideoCodec = info.VideoCodec,
+            AudioCodec = info.AudioCodec,
         };
     }
 
