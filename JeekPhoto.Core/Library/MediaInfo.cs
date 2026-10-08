@@ -34,6 +34,9 @@ public sealed class MediaInfo
 
     public string? AudioCodec { get; set; }
 
+    /// <summary>An Ultra HDR JPEG: an SDR image with a gain map for HDR screens.</summary>
+    public bool Hdr { get; set; }
+
     public string? Make { get; set; }
 
     public string? Model { get; set; }

@@ -57,6 +57,9 @@ public sealed class MediaItem
 
     /// <summary>File version, passed as ?v= on image URLs so they can be cached forever.</summary>
     public long Version { get; init; }
+
+    /// <summary>Ultra HDR photo: its preview and original carry a gain map for HDR screens.</summary>
+    public bool Hdr { get; init; }
 }
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
@@ -95,6 +98,7 @@ public sealed record MediaDetail(
     double? FocalLength,
     double? Latitude,
     double? Longitude,
-    string? RawFile);
+    string? RawFile,
+    bool Hdr);
 
 public sealed record SearchResult(IReadOnlyList<FolderSummary> Folders, IReadOnlyList<MediaItem> Media, int MediaTotal);

@@ -30,6 +30,7 @@ data class OfflineEntry(
     val takenAt: String,
     val durationMs: Long,
     val done: Boolean = false,
+    val hdr: Boolean = false,
 ) {
     fun toMediaItem() = MediaItem(
         id = id,
@@ -39,6 +40,7 @@ data class OfflineEntry(
         takenAt = takenAt,
         durationMs = durationMs,
         version = version,
+        hdr = hdr,
     )
 }
 
@@ -85,7 +87,7 @@ class OfflineStore(private val context: Context) {
             createdAt = System.currentTimeMillis(),
             entries = items.map {
                 val done = thumbFile(it.id, it.version).exists() && previewFile(it.id, it.version).exists()
-                OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, done)
+                OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, done, it.hdr)
             },
         )
         synchronized(lock) {

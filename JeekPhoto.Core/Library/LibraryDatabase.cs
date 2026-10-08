@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 4;
+    private const int SchemaVersion = 5;
 
     private readonly string _connectionString;
 
@@ -44,16 +44,29 @@ public sealed class LibraryDatabase
         if (version == SchemaVersion)
             return;
 
+        // Incremental upgrades keep every generated thumbnail; mtime 0 never matches the file,
+        // so the next reconcile re-inspects just the rows a new column needs.
         if (version == 3)
         {
-            // Codec columns for video playback; re-inspect only the videos (mtime 0 never
-            // matches the file), keeping every generated thumbnail.
             using var upgrade = connection.BeginTransaction();
             connection.Execute("""
                 ALTER TABLE media ADD COLUMN video_codec TEXT;
                 ALTER TABLE media ADD COLUMN audio_codec TEXT;
                 UPDATE media SET mtime = 0 WHERE kind = 1;
                 PRAGMA user_version = 4;
+                """, transaction: upgrade);
+            upgrade.Commit();
+            version = 4;
+        }
+
+        if (version == 4)
+        {
+            // Ultra HDR flag; the format only exists since 2023 (Android 14).
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute("""
+                ALTER TABLE media ADD COLUMN hdr INTEGER NOT NULL DEFAULT 0;
+                UPDATE media SET mtime = 0 WHERE format = 0 AND taken_at >= '2023';
+                PRAGMA user_version = 5;
                 """, transaction: upgrade);
             upgrade.Commit();
             return;
@@ -104,6 +117,7 @@ public sealed class LibraryDatabase
                 companion TEXT,
                 video_codec TEXT,
                 audio_codec TEXT,
+                hdr INTEGER NOT NULL DEFAULT 0,
                 thumb_stamp INTEGER NOT NULL DEFAULT 0,
                 thumb_error TEXT
             );

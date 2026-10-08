@@ -84,6 +84,8 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
             info.Longitude = location.Longitude;
         }
 
+        if (format == MediaFormat.Jpeg)
+            info.Hdr = Imaging.UltraHdr.IsUltraHdrJpeg(path);
         ApplyOrientation(info);
         return info;
     }

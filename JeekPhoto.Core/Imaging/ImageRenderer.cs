@@ -30,12 +30,25 @@ public sealed class ImageRenderer
 
     public ImageRenderer(FfmpegTools ffmpeg) => _ffmpeg = ffmpeg;
 
-    /// <summary>Writes the preview and thumbnail WebP files for one item.</summary>
+    /// <summary>
+    /// Writes the preview and thumbnail of one item. A ".jpg" preview path means an Ultra HDR
+    /// photo: libvips scales the gain map together with the image, and the preview is saved as
+    /// an Ultra HDR JPEG so HDR screens show it in HDR. Thumbnails are always SDR WebP.
+    /// </summary>
     public void RenderPreviewAndThumb(MediaRecord media, string fullPath, string previewPath, string thumbPath)
     {
         using var preview = LoadUpright(media, fullPath, PreviewSize);
         Directory.CreateDirectory(Path.GetDirectoryName(previewPath)!);
-        WriteAtomic(previewPath, preview.WebpsaveBuffer(q: 80, effort: 2));
+        if (previewPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+        {
+            // Autorotation would turn the image but not its gain map; such files stay SDR.
+            var keepGainMap = preview.Gainmap is not null && media.Orientation is 0 or 1;
+            WriteAtomic(previewPath, keepGainMap ? preview.UhdrsaveBuffer(q: 85) : preview.JpegsaveBuffer(q: 85));
+        }
+        else
+        {
+            WriteAtomic(previewPath, preview.WebpsaveBuffer(q: 80, effort: 2));
+        }
 
         var shortSide = Math.Min(preview.Width, preview.Height);
         var scale = Math.Min(1.0, Math.Min((double)ThumbShortSide / shortSide, (double)ThumbLongSide / Math.Max(preview.Width, preview.Height)));

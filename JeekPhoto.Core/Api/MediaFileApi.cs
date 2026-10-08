@@ -34,8 +34,8 @@ internal static class MediaFileApi
         media.MapGet("/{id:long}/preview", (long id, long? v, HttpContext context, CancellationToken cancellationToken) =>
                 ServeGeneratedAsync(server, id, v, ImageVariant.Preview, context, cancellationToken))
             .WithName("getPreview")
-            .WithSummary("Preview image (WebP, long side 1920).")
-            .Produces(StatusCodes.Status200OK, contentType: "image/webp")
+            .WithSummary("Preview image, long side 1920: WebP, or an Ultra HDR JPEG for HDR photos.")
+            .Produces(StatusCodes.Status200OK, contentType: "image/webp", additionalContentTypes: "image/jpeg")
             .Produces(StatusCodes.Status404NotFound);
 
         media.MapGet("/{id:long}/video", (long id, long? v, HttpContext context) => ServeVideo(server, id, v, context))
@@ -62,7 +62,8 @@ internal static class MediaFileApi
         if (path is null)
             return TypedResults.NotFound();
         SetCaching(context, media, version);
-        return TypedResults.PhysicalFile(path, "image/webp", entityTag: ETag(media, variant.ToString()));
+        var contentType = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ? "image/jpeg" : "image/webp";
+        return TypedResults.PhysicalFile(path, contentType, entityTag: ETag(media, variant.ToString()));
     }
 
     private static async Task<IResult> ServeOriginalAsync(PhotoServer server, long id, long? version, HttpContext context)

@@ -298,7 +298,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Preview image (WebP, long side 1920).",
+        "summary": "Preview image, long side 1920: WebP, or an Ultra HDR JPEG for HDR photos.",
         "operationId": "getPreview",
         "parameters": [
           {
@@ -532,7 +532,8 @@
           "focalLength",
           "latitude",
           "longitude",
-          "rawFile"
+          "rawFile",
+          "hdr"
         ],
         "type": "object",
         "properties": {
@@ -629,6 +630,9 @@
           "rawFile": {
             "type": "string",
             "nullable": true
+          },
+          "hdr": {
+            "type": "boolean"
           }
         }
       },
@@ -640,7 +644,8 @@
           "height",
           "takenAt",
           "durationMs",
-          "version"
+          "version",
+          "hdr"
         ],
         "type": "object",
         "properties": {
@@ -669,6 +674,9 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          },
+          "hdr": {
+            "type": "boolean"
           }
         }
       },

@@ -16,7 +16,7 @@ public sealed partial class PhotoLibrary
         COALESCE((SELECT mtime FROM media WHERE media.id = folders.cover_media_id), 0) / 10000000 AS CoverVersion
         """;
 
-    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version";
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr";
 
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
@@ -135,7 +135,8 @@ public sealed partial class PhotoLibrary
             row.FocalLength,
             row.Latitude,
             row.Longitude,
-            row.Companion);
+            row.Companion,
+            row.Hdr);
     }
 
     /// <summary>Row with everything the image and video services need.</summary>
@@ -225,7 +226,7 @@ public sealed class MediaRecord
         taken_source AS TakenSource, duration_ms AS DurationMs, make AS Make, model AS Model, lens AS Lens,
         f_number AS FNumber, exposure_time AS ExposureTime, iso AS Iso, focal_length AS FocalLength,
         latitude AS Latitude, longitude AS Longitude, companion AS Companion, thumb_stamp AS ThumbStamp,
-        video_codec AS VideoCodec, audio_codec AS AudioCodec
+        video_codec AS VideoCodec, audio_codec AS AudioCodec, hdr AS Hdr
         """;
 
     public long Id { get; init; }
@@ -255,6 +256,7 @@ public sealed class MediaRecord
     public long ThumbStamp { get; init; }
     public string? VideoCodec { get; init; }
     public string? AudioCodec { get; init; }
+    public bool Hdr { get; init; }
 
     public MediaFormat MediaFormat => (MediaFormat)Format;
 }

@@ -1,6 +1,9 @@
 package com.tinyfish.jeekphoto.ui
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.os.Build
+import com.tinyfish.jeekphoto.BuildConfig
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -81,6 +84,7 @@ fun ViewerScreen(onClose: () -> Unit) {
     var originalRequests by remember { mutableIntStateOf(0) }
 
     ImmersiveMode(enabled = !chromeVisible)
+    HdrMode(enabled = source.itemAt(pager.currentPage)?.hdr == true)
     BackHandler(onBack = onClose)
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { ViewerSession.startIndex = it } }
 
@@ -196,6 +200,7 @@ private fun ViewerPage(
                     .data(if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl)
                     .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrl(item.id, item.version))
                     .crossfade(false)
+                    .apply { if (BuildConfig.DEBUG && item.hdr) listener(onSuccess = { _, result -> logGainmap(item.id, result) }) }
                     .build()
                 ZoomableAsyncImage(
                     model = model,
@@ -256,6 +261,29 @@ private fun InfoLine(label: String, value: String) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp).width(72.dp))
         Text(value, modifier = Modifier.weight(1f))
     }
+}
+
+/**
+ * Lets HDR screens show an Ultra HDR photo's gain map (Android 14+). Only switched on while an
+ * HDR photo is on screen: some phones dim the rest of the interface in HDR mode.
+ */
+@Composable
+private fun HdrMode(enabled: Boolean) {
+    val activity = LocalContext.current as? Activity ?: return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    LaunchedEffect(enabled) {
+        activity.window.colorMode = if (enabled) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { activity.window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT }
+    }
+}
+
+/** Debug builds log whether a decoded HDR image kept its gain map. */
+private fun logGainmap(id: Long, result: coil3.request.SuccessResult) {
+    val bitmap = (result.image as? coil3.BitmapImage)?.bitmap
+    val hasGainmap = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && bitmap?.hasGainmap() == true
+    android.util.Log.d("JeekPhotoHdr", "media $id decoded ${bitmap?.width}x${bitmap?.height} config=${bitmap?.config} gainmap=$hasGainmap")
 }
 
 /** Hides the system bars while the viewer chrome is hidden. */
