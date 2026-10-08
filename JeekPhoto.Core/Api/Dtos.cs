@@ -74,6 +74,16 @@ public sealed class MonthBucket
 
 public sealed record MonthListResponse(IReadOnlyList<MonthBucket> Months);
 
+public sealed class DayBucket
+{
+    /// <summary>"yyyy-MM-dd".</summary>
+    public string Day { get; init; } = "";
+
+    public int Count { get; init; }
+}
+
+public sealed record DayListResponse(IReadOnlyList<DayBucket> Days);
+
 public sealed record MediaDetail(
     long Id,
     long Version,

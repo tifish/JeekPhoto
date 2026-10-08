@@ -223,6 +223,27 @@
         }
       }
     },
+    "/api/v1/timeline/days": {
+      "get": {
+        "tags": [
+          "Timeline"
+        ],
+        "summary": "Item count per day, newest first; the timeline is laid out from it and filled month by month.",
+        "operationId": "getDays",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/timeline/months/{month}": {
       "get": {
         "tags": [
@@ -481,6 +502,36 @@
           },
           "sha256": {
             "type": "string"
+          }
+        }
+      },
+      "DayBucket": {
+        "required": [
+          "day",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "DayListResponse": {
+        "required": [
+          "days"
+        ],
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayBucket"
+            }
           }
         }
       },

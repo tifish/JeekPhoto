@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-enum class OfflineKind { FOLDER, MONTH, SELECTION }
+enum class OfflineKind { FOLDER, MONTH, DAY, SELECTION }
 
 @Serializable
 data class OfflineEntry(

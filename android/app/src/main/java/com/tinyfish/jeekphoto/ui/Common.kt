@@ -76,6 +76,14 @@ fun formatTaken(takenAt: String): String {
     return "${year}年${month}月${day}日$time"
 }
 
+/** "2026-08-12" → "8月12日 周三", with the year when it is not this year. */
+fun formatDay(day: String): String {
+    val date = runCatching { java.time.LocalDate.parse(day) }.getOrNull() ?: return day
+    val weekday = "一二三四五六日"[date.dayOfWeek.value - 1]
+    val year = if (date.year == java.time.LocalDate.now().year) "" else "${date.year}年"
+    return "$year${date.monthValue}月${date.dayOfMonth}日 周$weekday"
+}
+
 /** "2026-08" → "2026年8月". */
 fun formatMonth(month: String): String =
     if (month.length >= 7) "${month.substring(0, 4)}年${month.substring(5, 7).trimStart('0')}月" else month

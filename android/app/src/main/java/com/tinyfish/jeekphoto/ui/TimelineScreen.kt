@@ -52,24 +52,29 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaItem
-import com.tinyfish.jeekphoto.api.models.MonthBucket
+import com.tinyfish.jeekphoto.api.models.DayBucket
 import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * The whole library by month. Only the month list is fetched up front; each month's items
- * are fetched when one of its cells (or a viewer page) first needs them.
+ * The whole library by day. The day list (with counts) is fetched up front so the grid can be
+ * laid out at once; items are fetched a month at a time when one of the month's cells (or a
+ * viewer page) first needs them.
  */
 class TimelineViewModel(private val connection: ServerConnection) : ViewModel(), MediaSource {
-    var months by mutableStateOf<List<MonthBucket>>(emptyList())
+    var days by mutableStateOf<List<DayBucket>>(emptyList())
         private set
     var error by mutableStateOf<String?>(null)
         private set
     var loading by mutableStateOf(false)
         private set
 
-    private val loaded = mutableStateMapOf<String, List<MediaItem>>()
+    /** Items of each loaded month, split by day ("yyyy-MM-dd"). */
+    private val loadedDays = mutableStateMapOf<String, List<MediaItem>>()
+    // Snapshot state, so cells waiting for a month recompose when it arrives.
+    private val loadedMonths = mutableStateMapOf<String, Boolean>()
+    private val requested = mutableSetOf<String>()
 
     /** Items picked with a long press, to keep offline together. */
     val selection = mutableStateMapOf<Long, MediaItem>()
@@ -78,15 +83,10 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
         if (selection.remove(item.id) == null) selection[item.id] = item
     }
 
-    /** All items of a month, fetched if needed. */
-    suspend fun fetchMonth(month: String): List<MediaItem> =
-        loaded[month] ?: (runCatching { connection.timeline.getMonthMedia(month).body()?.items }.getOrNull() ?: emptyList())
-    private val requested = mutableSetOf<String>()
-
-    /** Index of the first item of each month in the flattened timeline. */
+    /** Index of the first item of each day in the flattened timeline. */
     private var starts = IntArray(0)
 
-    override val count: Int get() = months.sumOf { it.count }
+    override val count: Int get() = days.sumOf { it.count }
 
     init {
         refresh()
@@ -96,16 +96,17 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
         viewModelScope.launch {
             loading = true
             try {
-                val response = connection.timeline.getMonths()
+                val response = connection.timeline.getDays()
                 if (response.isSuccessful) {
-                    val newMonths = response.body()?.months ?: emptyList()
-                    starts = IntArray(newMonths.size).also { array ->
+                    val newDays = response.body()?.days ?: emptyList()
+                    starts = IntArray(newDays.size).also { array ->
                         var total = 0
-                        newMonths.forEachIndexed { index, month -> array[index] = total; total += month.count }
+                        newDays.forEachIndexed { index, day -> array[index] = total; total += day.count }
                     }
-                    loaded.clear()
+                    loadedDays.clear()
+                    loadedMonths.clear()
                     requested.clear()
-                    months = newMonths
+                    days = newDays
                     error = null
                 } else {
                     error = "加载失败（HTTP ${response.code()}）"
@@ -118,30 +119,44 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
         }
     }
 
-    fun itemsOf(month: String): List<MediaItem>? {
-        val items = loaded[month]
-        if (items == null) request(month)
-        return items
+    /** A day's items, or null while its month is loading. */
+    fun itemsOf(day: String): List<MediaItem>? {
+        val month = day.take(7)
+        if (loadedMonths[month] != true) {
+            request(month)
+            return null
+        }
+        return loadedDays[day] ?: emptyList()
     }
+
+    /** All items of a day, fetched if needed (for keeping it offline). */
+    suspend fun fetchDay(day: String): List<MediaItem> =
+        itemsOf(day) ?: (runCatching { connection.timeline.getMonthMedia(day.take(7)).body()?.items }.getOrNull()
+            ?.filter { it.takenAt.startsWith(day) } ?: emptyList())
 
     override fun itemAt(index: Int): MediaItem? {
-        if (months.isEmpty() || index < 0) return null
-        var monthIndex = starts.binarySearch(index)
-        if (monthIndex < 0) monthIndex = -monthIndex - 2
-        val month = months.getOrNull(monthIndex) ?: return null
-        return itemsOf(month.month)?.getOrNull(index - starts[monthIndex])
+        if (days.isEmpty() || index < 0) return null
+        var dayIndex = starts.binarySearch(index)
+        if (dayIndex < 0) dayIndex = -dayIndex - 2
+        val day = days.getOrNull(dayIndex) ?: return null
+        return itemsOf(day.day)?.getOrNull(index - starts[dayIndex])
     }
 
-    /** Position of a month's first item in the flattened timeline. */
-    fun startOf(month: String): Int = months.indexOfFirst { it.month == month }.let { if (it < 0) 0 else starts[it] }
+    /** Position of a day's first item in the flattened timeline. */
+    fun startOf(day: String): Int = days.indexOfFirst { it.day == day }.let { if (it < 0) 0 else starts[it] }
 
     private fun request(month: String) {
         if (!requested.add(month)) return
         viewModelScope.launch {
             try {
                 val response = connection.timeline.getMonthMedia(month)
-                if (response.isSuccessful) loaded[month] = response.body()?.items ?: emptyList()
-                else requested.remove(month)
+                if (response.isSuccessful) {
+                    // Newest first within the month, so each day's slice keeps the timeline order.
+                    (response.body()?.items ?: emptyList()).groupBy { it.takenAt.take(10) }.forEach { (day, items) -> loadedDays[day] = items }
+                    loadedMonths[month] = true
+                } else {
+                    requested.remove(month)
+                }
             } catch (_: Exception) {
                 requested.remove(month)
             }
@@ -157,20 +172,20 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
     val columns by app.settings.timelineColumns.collectAsState(initial = 4)
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
-    val months = model.months
+    val days = model.days
 
-    // Grid index of each month's header: one header item followed by the month's cells.
-    val headerIndexes = remember(months) {
+    // Grid index of each day's header: one header item followed by the day's cells.
+    val headerIndexes = remember(days) {
         var index = 0
-        months.map { month -> index.also { index += 1 + month.count } }
+        days.map { day -> index.also { index += 1 + day.count } }
     }
-    val totalItems = headerIndexes.lastOrNull()?.let { it + 1 + months.last().count } ?: 0
+    val totalItems = headerIndexes.lastOrNull()?.let { it + 1 + days.last().count } ?: 0
 
-    PullToRefreshBox(isRefreshing = model.loading && months.isNotEmpty(), onRefresh = model::refresh, modifier = modifier.fillMaxSize()) {
+    PullToRefreshBox(isRefreshing = model.loading && days.isNotEmpty(), onRefresh = model::refresh, modifier = modifier.fillMaxSize()) {
         when {
-            months.isEmpty() && model.error != null -> CenterMessage(model.error!!)
-            months.isEmpty() && model.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            months.isEmpty() -> CenterMessage("还没有照片。")
+            days.isEmpty() && model.error != null -> CenterMessage(model.error!!)
+            days.isEmpty() && model.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            days.isEmpty() -> CenterMessage("还没有照片。")
             else -> Box(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -180,21 +195,21 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                         .testTag("timelineGrid")
                         .pinchToChangeColumns(columns) { scope.launch { app.settings.setTimelineColumns(it) } },
                 ) {
-                    months.forEach { month ->
-                        item(key = "h${month.month}", span = { GridItemSpan(maxLineSpan) }) {
+                    days.forEach { day ->
+                        item(key = "h${day.day}", span = { GridItemSpan(maxLineSpan) }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                SectionHeader("${formatMonth(month.month)}  ${month.count} 项", Modifier.weight(1f))
+                                SectionHeader("${formatDay(day.day)}  ${day.count} 项", Modifier.weight(1f))
                                 IconButton(onClick = {
                                     scope.launch {
-                                        keepOffline(context, OfflineKind.MONTH, formatMonth(month.month), "", model.fetchMonth(month.month))
+                                        keepOffline(context, OfflineKind.DAY, formatDay(day.day), "", model.fetchDay(day.day))
                                     }
-                                }, modifier = Modifier.testTag("keepMonth_${month.month}")) {
-                                    Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存这个月", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }, modifier = Modifier.testTag("keepDay_${day.day}")) {
+                                    Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存这一天", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
-                        items(month.count, key = { "${month.month}/$it" }) { index ->
-                            val item = model.itemsOf(month.month)?.getOrNull(index)
+                        items(day.count, key = { "${day.day}/$it" }) { index ->
+                            val item = model.itemsOf(day.day)?.getOrNull(index)
                             MediaCell(
                                 item,
                                 selected = item != null && model.selection.containsKey(item.id),
@@ -203,7 +218,7 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                                         item?.let(model::toggle)
                                     } else {
                                         ViewerSession.source = model
-                                        ViewerSession.startIndex = model.startOf(month.month) + index
+                                        ViewerSession.startIndex = model.startOf(day.day) + index
                                         onOpenViewer()
                                     }
                                 },
@@ -217,13 +232,13 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                     firstVisible = { gridState.firstVisibleItemIndex },
                     labelAt = { fraction ->
                         val target = (fraction * totalItems).toInt()
-                        val monthIndex = headerIndexes.indexOfLast { it <= target }.coerceAtLeast(0)
-                        formatMonth(months[monthIndex].month)
+                        val dayIndex = headerIndexes.indexOfLast { it <= target }.coerceAtLeast(0)
+                        formatMonth(days[dayIndex].day.take(7))
                     },
                     onScrollTo = { fraction ->
                         val target = (fraction * totalItems).toInt()
-                        val monthIndex = headerIndexes.indexOfLast { it <= target }.coerceAtLeast(0)
-                        scope.launch { gridState.scrollToItem(headerIndexes[monthIndex]) }
+                        val dayIndex = headerIndexes.indexOfLast { it <= target }.coerceAtLeast(0)
+                        scope.launch { gridState.scrollToItem(headerIndexes[dayIndex]) }
                     },
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )

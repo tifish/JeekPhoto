@@ -95,6 +95,14 @@ public sealed partial class PhotoLibrary
             "SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0 GROUP BY 1 ORDER BY 1 DESC").ToList();
     }
 
+    /// <summary>Number of items per day, newest day first.</summary>
+    public IReadOnlyList<DayBucket> GetDays()
+    {
+        using var connection = Database.Open();
+        return connection.Query<DayBucket>(
+            "SELECT substr(taken_at, 1, 10) AS Day, COUNT(*) AS Count FROM media WHERE width > 0 GROUP BY 1 ORDER BY 1 DESC").ToList();
+    }
+
     /// <summary>Items of one month ("2026-08"), newest first.</summary>
     public IReadOnlyList<MediaItem> GetMonthMedia(string month)
     {

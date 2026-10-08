@@ -30,6 +30,9 @@ internal static class PhotoApi
         timeline.MapGet("/months", () => TypedResults.Ok(new MonthListResponse(Library(server)?.GetMonths() ?? [])))
             .WithName("getMonths")
             .WithSummary("Item count per month, newest first.");
+        timeline.MapGet("/days", () => TypedResults.Ok(new DayListResponse(Library(server)?.GetDays() ?? [])))
+            .WithName("getDays")
+            .WithSummary("Item count per day, newest first; the timeline is laid out from it and filled month by month.");
         timeline.MapGet("/months/{month}", Results<Ok<MediaListResponse>, BadRequest> (string month) =>
                 IsMonth(month)
                     ? TypedResults.Ok(new MediaListResponse(Library(server)?.GetMonthMedia(month) ?? []))
