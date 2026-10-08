@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -114,26 +116,37 @@ fun ViewerScreen(onClose: () -> Unit) {
         }
 
         val current = source.itemAt(pager.currentPage)
-        AnimatedVisibility(chromeVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+        // One compact row at the bottom, so it covers as little of the photo as possible.
+        AnimatedVisibility(chromeVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Row(
-                Modifier.fillMaxWidth().background(Color(0x66000000)).statusBarsPadding().padding(4.dp),
+                Modifier.fillMaxWidth().background(Color(0x66000000)).navigationBarsPadding().height(44.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White) }
-                Column(Modifier.weight(1f)) {
-                    Text(current?.let { formatTaken(it.takenAt) } ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                    Text("${pager.currentPage + 1} / ${source.count}", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
+                Text(
+                    (current?.let { formatTaken(it.takenAt) + "  ·  " } ?: "") + "${pager.currentPage + 1} / ${source.count}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp).testTag("viewerTitle"),
+                )
                 if (current != null && current.kind == MediaKind.PHOTO && maxOf(current.width, current.height) > PreviewSize
                     && !JeekPhotoApp.instance.isUnmetered()
                 ) {
-                    TextButton(onClick = { originalRequests++ }, modifier = Modifier.testTag("originalButton")) {
-                        Icon(Icons.Default.HighQuality, contentDescription = null, tint = Color.White)
-                        Text(" 原图", color = Color.White)
+                    TextButton(
+                        onClick = { originalRequests++ },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(40.dp).testTag("originalButton"),
+                    ) {
+                        Icon(Icons.Default.HighQuality, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Text(" 原图", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                IconButton(onClick = { infoFor = current }, enabled = current != null, modifier = Modifier.testTag("infoButton")) {
-                    Icon(Icons.Default.Info, contentDescription = "信息", tint = Color.White)
+                IconButton(onClick = { infoFor = current }, enabled = current != null, modifier = Modifier.size(40.dp).testTag("infoButton")) {
+                    Icon(Icons.Default.Info, contentDescription = "信息", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
         }
