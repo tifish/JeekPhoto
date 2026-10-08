@@ -777,7 +777,8 @@
           "takenAt",
           "durationMs",
           "version",
-          "hdr"
+          "hdr",
+          "size"
         ],
         "type": "object",
         "properties": {
@@ -809,6 +810,10 @@
           },
           "hdr": {
             "type": "boolean"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

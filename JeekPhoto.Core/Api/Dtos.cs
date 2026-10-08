@@ -63,6 +63,9 @@ public sealed class MediaItem
 
     /// <summary>Ultra HDR photo: its preview and original carry a gain map for HDR screens.</summary>
     public bool Hdr { get; init; }
+
+    /// <summary>Size of the original file in bytes, for download size estimates.</summary>
+    public long Size { get; init; }
 }
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);

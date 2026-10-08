@@ -4,11 +4,12 @@ import coil3.intercept.Interceptor
 import coil3.request.ImageResult
 
 /**
- * Serves thumbnails and previews of kept-offline items from local files, so they show without
- * a network. The memory cache key stays the URL, so placeholders and caching behave as online.
+ * Serves thumbnails, previews and originals of downloaded items from local files, so they show
+ * without a network. Coil does not write file loads to its disk cache, so a downloaded item is
+ * never cached a second time. The memory cache key stays the URL, so placeholders behave as online.
  */
 class OfflineInterceptor(private val store: OfflineStore) : Interceptor {
-    private val pattern = Regex("""/api/v1/media/(\d+)/(thumb|preview)\?v=(\d+)(&hdr=(?:1|true))?$""")
+    private val pattern = Regex("""/api/v1/media/(\d+)/(thumb|preview|original)\?v=(\d+)(&hdr=(?:1|true))?$""")
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val url = chain.request.data as? String ?: return chain.proceed()
@@ -18,6 +19,7 @@ class OfflineInterceptor(private val store: OfflineStore) : Interceptor {
         val hdr = match.groupValues[4].isNotEmpty()
         val file = when {
             match.groupValues[2] == "preview" -> store.previewFile(id, version, hdr)
+            match.groupValues[2] == "original" -> store.originalFile(id, version)
             // Sets kept before HDR thumbnails existed only have the SDR one until it is fetched.
             hdr -> store.hdrThumbFile(id, version).takeIf { it.exists() } ?: store.thumbFile(id, version)
             else -> store.thumbFile(id, version)

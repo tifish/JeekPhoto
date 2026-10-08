@@ -17,7 +17,7 @@ public sealed partial class PhotoLibrary
         COALESCE((SELECT hdr FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverHdr
         """;
 
-    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr";
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr, size AS Size";
 
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";

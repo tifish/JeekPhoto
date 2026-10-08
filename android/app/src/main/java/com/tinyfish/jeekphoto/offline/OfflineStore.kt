@@ -31,6 +31,8 @@ data class OfflineEntry(
     val durationMs: Long,
     val done: Boolean = false,
     val hdr: Boolean = false,
+    /** Size of the original file; 0 for entries kept before sizes were known. */
+    val size: Long = 0,
 ) {
     fun toMediaItem() = MediaItem(
         id = id,
@@ -41,6 +43,7 @@ data class OfflineEntry(
         durationMs = durationMs,
         version = version,
         hdr = hdr,
+        propertySize = size,
     )
 }
 
@@ -60,9 +63,11 @@ data class OfflineSet(
 }
 
 /**
- * Kept-offline items, one JSON file per set, with their thumbnails and previews in
- * files/offline/media. Unlike the automatic cache these are never evicted; the user deletes
- * them in the offline tab.
+ * Kept-offline (downloaded) items, one JSON file per set, with a complete copy of each item in
+ * files/offline/media: thumbnail, preview and, for photos, the original. Unlike the automatic
+ * cache these are never evicted; the user deletes them in the offline tab. Downloaded items are
+ * never also kept in the automatic cache: the download moves cached copies over, and loads of
+ * downloaded items read these files, which Coil does not cache on disk.
  */
 class OfflineStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -79,10 +84,14 @@ class OfflineStore(private val context: Context) {
     /** HDR photos also keep their Ultra HDR thumbnail, for the "缩略图显示 HDR" setting. */
     fun hdrThumbFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.hdr.t.jpg")
 
+    /** The original as the server sends it (RAW files as their full-size JPEG); not for videos. */
+    fun originalFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.o")
+
     /** Whether everything an entry needs is on the phone. */
     private fun isComplete(entry: OfflineEntry) =
         thumbFile(entry.id, entry.version).exists() && previewFile(entry.id, entry.version, entry.hdr).exists() &&
-            (!entry.hdr || hdrThumbFile(entry.id, entry.version).exists())
+            (!entry.hdr || hdrThumbFile(entry.id, entry.version).exists()) &&
+            (entry.video || originalFile(entry.id, entry.version).exists())
 
     /** HDR previews (Ultra HDR JPEGs) have their own file, like their own URL. */
     fun previewFile(id: Long, version: Long, hdr: Boolean) =
@@ -96,7 +105,7 @@ class OfflineStore(private val context: Context) {
             subtitle = subtitle,
             createdAt = System.currentTimeMillis(),
             entries = items.map {
-                val entry = OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, false, it.hdr)
+                val entry = OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, false, it.hdr, it.propertySize)
                 entry.copy(done = isComplete(entry))
             },
         )
@@ -121,6 +130,7 @@ class OfflineStore(private val context: Context) {
                 hdrThumbFile(it.id, it.version).delete()
                 previewFile(it.id, it.version, hdr = false).delete()
                 previewFile(it.id, it.version, hdr = true).delete()
+                originalFile(it.id, it.version).delete()
             }
         }
     }
@@ -144,15 +154,15 @@ class OfflineStore(private val context: Context) {
     }
 
     /**
-     * HDR items kept by older versions lack the HDR preview or thumbnail; marking them not done
-     * makes the download worker fetch what is missing.
+     * Items kept by older versions lack what was added since (originals, HDR previews and
+     * thumbnails); marking them not done makes the download worker fetch what is missing.
      */
     private fun load(): List<OfflineSet> =
         setsDir.listFiles { file -> file.extension == "json" }
             ?.mapNotNull { runCatching { json.decodeFromString(OfflineSet.serializer(), it.readText()) }.getOrNull() }
             ?.map { set ->
-                if (set.entries.none { it.done && it.hdr && !isComplete(it) }) set
-                else set.copy(entries = set.entries.map { if (it.done && it.hdr && !isComplete(it)) it.copy(done = false) else it }).also(::save)
+                if (set.entries.none { it.done && !isComplete(it) }) set
+                else set.copy(entries = set.entries.map { if (it.done && !isComplete(it)) it.copy(done = false) else it }).also(::save)
             }
             ?.sortedByDescending { it.createdAt }
             ?: emptyList()

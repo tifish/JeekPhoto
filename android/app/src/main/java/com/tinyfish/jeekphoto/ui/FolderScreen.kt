@@ -115,18 +115,22 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                             Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存")
                         }
                         if (confirmOffline) {
+                            // The list (with sizes) is fetched first, so the dialog can say how much will be downloaded.
+                            val items by androidx.compose.runtime.produceState<List<MediaItem>?>(null, folderId) {
+                                value = runCatching { connection.folders.getFolderMedia(folderId, recursive = true).body()?.items }.getOrNull() ?: emptyList()
+                            }
                             AlertDialog(
                                 onDismissRequest = { confirmOffline = false },
                                 title = { Text("离线保存") },
-                                text = { Text("把“${folder.title}”的 ${folder.totalCount} 项（含子文件夹）下载到手机上？大约需要 ${folder.totalCount * 230 / 1024 + 1} MB。") },
+                                text = {
+                                    Text(items?.let { "把“${folder.title}”的 ${it.size} 项（含子文件夹，照片含原图）下载到手机上？大约需要 ${formatBytes(downloadSize(it))}。" }
+                                        ?: "正在计算大小…")
+                                },
                                 confirmButton = {
                                     TextButton(onClick = {
                                         confirmOffline = false
-                                        scope.launch {
-                                            val items = runCatching { connection.folders.getFolderMedia(folderId, recursive = true).body()?.items }.getOrNull()
-                                            keepOffline(context, OfflineKind.FOLDER, folder.title, formatFolderDate(folder.date), items ?: emptyList())
-                                        }
-                                    }, modifier = Modifier.testTag("confirmOffline")) { Text("下载") }
+                                        keepOffline(context, OfflineKind.FOLDER, folder.title, formatFolderDate(folder.date), items ?: emptyList())
+                                    }, enabled = items != null, modifier = Modifier.testTag("confirmOffline")) { Text("下载") }
                                 },
                                 dismissButton = { TextButton(onClick = { confirmOffline = false }) { Text("取消") } },
                             )

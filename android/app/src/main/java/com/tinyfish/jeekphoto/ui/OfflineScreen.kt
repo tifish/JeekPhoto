@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaItem
+import com.tinyfish.jeekphoto.api.models.MediaKind
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import com.tinyfish.jeekphoto.offline.OfflineSet
 
@@ -155,5 +156,14 @@ fun keepOffline(context: android.content.Context, kind: OfflineKind, title: Stri
         return
     }
     JeekPhotoApp.instance.offline.add(kind, title, subtitle, items)
-    Toast.makeText(context, "已加入离线下载：${items.size} 项", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, "已加入离线下载：${items.size} 项，约 ${formatBytes(downloadSize(items))}", Toast.LENGTH_SHORT).show()
+}
+
+/** Rough download size: originals of photos plus about 300 KB of thumbnail and preview per item. */
+fun downloadSize(items: List<MediaItem>): Long =
+    items.sumOf { (if (it.kind == MediaKind.PHOTO) it.propertySize else 0L) + 300L * 1024 }
+
+fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / 1024.0 / 1024 / 1024)
+    else -> "${(bytes / 1024 / 1024).coerceAtLeast(1)} MB"
 }

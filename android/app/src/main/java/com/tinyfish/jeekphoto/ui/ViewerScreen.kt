@@ -154,7 +154,10 @@ private fun ViewerPage(
 
     val zoomState = rememberZoomableImageState()
     val wantsOriginal = item.kind == MediaKind.PHOTO && maxOf(item.width, item.height) > PreviewSize
-    var useOriginal by remember(item.id) { mutableStateOf(false) }
+    // A downloaded original is on the phone, so it is shown at once.
+    var useOriginal by remember(item.id) {
+        mutableStateOf(wantsOriginal && JeekPhotoApp.instance.offline.originalFile(item.id, item.version).exists())
+    }
     if (originalRequested && wantsOriginal) useOriginal = true
     LaunchedEffect(item.id, isCurrent) {
         if (!wantsOriginal || !isCurrent) return@LaunchedEffect

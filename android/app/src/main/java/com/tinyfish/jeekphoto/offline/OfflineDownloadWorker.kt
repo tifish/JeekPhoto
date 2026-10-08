@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import coil3.disk.DiskCache
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import java.io.File
 import java.io.IOException
@@ -18,15 +19,26 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Downloads the thumbnails and previews of kept-offline items. Every finished item is recorded,
- * so an interrupted run (network lost, phone restarted) resumes where it stopped.
+ * Downloads kept-offline items: thumbnail, preview and, for photos, the original. A file the
+ * automatic cache already holds (same URL, so the same version) is moved over instead of
+ * downloaded again, and once an item is complete the cache keeps nothing of it, so no item is
+ * stored twice. Every finished item is recorded, so an interrupted run (network lost, phone
+ * restarted) resumes where it stopped.
  */
 class OfflineDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext as JeekPhotoApp
         val connection = app.connection.value ?: return@withContext Result.failure()
         val store = app.offline
+        val thumbCache = app.imageLoader.value?.thumbs?.diskCache
+        val fullCache = app.imageLoader.value?.full?.diskCache
         store.mediaDir.mkdirs()
+
+        fun fetch(url: String, target: File, cache: DiskCache?) {
+            if (target.exists()) return
+            if (cache != null && moveFromCache(cache, url, target)) return
+            download(connection.client, url, target)
+        }
         val gate = Semaphore(4)
         var failures = 0
 
@@ -39,11 +51,17 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                         async {
                             gate.withPermit {
                                 try {
-                                    download(connection.client, connection.thumbUrl(entry.id, entry.version), store.thumbFile(entry.id, entry.version))
-                                    if (entry.hdr) download(connection.client, connection.thumbUrl(entry.id, entry.version, hdr = true), store.hdrThumbFile(entry.id, entry.version))
-                                    download(connection.client, connection.previewUrl(entry.id, entry.version, entry.hdr), store.previewFile(entry.id, entry.version, entry.hdr))
+                                    val (id, version) = entry.id to entry.version
+                                    fetch(connection.thumbUrl(id, version), store.thumbFile(id, version), thumbCache)
+                                    if (entry.hdr) fetch(connection.thumbUrl(id, version, hdr = true), store.hdrThumbFile(id, version), thumbCache)
+                                    fetch(connection.previewUrl(id, version, entry.hdr), store.previewFile(id, version, entry.hdr), fullCache)
+                                    if (!entry.video) fetch(connection.originalUrl(id, version), store.originalFile(id, version), fullCache)
                                     // An SDR preview kept before HDR previews existed is no longer used.
-                                    if (entry.hdr) store.previewFile(entry.id, entry.version, hdr = false).delete()
+                                    if (entry.hdr) store.previewFile(id, version, hdr = false).delete()
+                                    // Whatever else the automatic cache has of this item (other variants) is now redundant.
+                                    listOf(connection.thumbUrl(id, version), connection.thumbUrl(id, version, hdr = true)).forEach { thumbCache?.remove(it) }
+                                    listOf(connection.previewUrl(id, version, false), connection.previewUrl(id, version, true), connection.originalUrl(id, version))
+                                        .forEach { fullCache?.remove(it) }
                                     entry.id
                                 } catch (_: IOException) {
                                     failures++
@@ -61,6 +79,20 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
         }
 
         if (failures > 0) Result.retry() else Result.success()
+    }
+
+    /** Takes the cached copy of [url] (Coil stores the response body as is) and drops it from the cache. */
+    private fun moveFromCache(cache: DiskCache, url: String, target: File): Boolean {
+        val snapshot = cache.openSnapshot(url) ?: return false
+        val copied = snapshot.use {
+            runCatching {
+                val temp = File(target.path + ".tmp")
+                it.data.toFile().copyTo(temp, overwrite = true)
+                temp.renameTo(target)
+            }.getOrDefault(false)
+        }
+        if (copied) cache.remove(url)
+        return copied
     }
 
     private fun download(client: OkHttpClient, url: String, target: File) {
