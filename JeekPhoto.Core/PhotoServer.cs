@@ -190,7 +190,7 @@ public sealed class PhotoServer : IAsyncDisposable
             Images?.RunningWorkers ?? 0,
             GenerationPaused,
             Videos?.CountPending() ?? 0,
-            AppUpdates.Current() is { } app ? $"{app.Release.VersionName} ({app.Release.VersionCode})" : null);
+            AppUpdates.Current() is { } app ? app.Release.VersionCode.ToString() : null);
     }
 
     private void StartLibrary()

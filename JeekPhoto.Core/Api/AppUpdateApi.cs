@@ -25,7 +25,7 @@ internal static class AppUpdateApi
                 return TypedResults.PhysicalFile(
                     current.ApkPath,
                     "application/vnd.android.package-archive",
-                    fileDownloadName: $"JeekPhoto-{current.Release.VersionName}.apk",
+                    fileDownloadName: $"JeekPhoto-{current.Release.VersionCode}.apk",
                     entityTag: new EntityTagHeaderValue($"\"{current.Release.Sha256}\""),
                     enableRangeProcessing: true);
             })

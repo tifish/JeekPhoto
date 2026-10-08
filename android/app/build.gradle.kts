@@ -34,8 +34,8 @@ openApiGenerate {
     globalProperties.set(mapOf("apiDocs" to "false", "modelDocs" to "false", "apiTests" to "false", "modelTests" to "false"))
 }
 
-// Every commit gets a higher version, so phones can tell a newer APK from the server apart.
-// -PversionCodeOverride=N builds a specific version (for testing updates).
+// The version is a single number, the git commit count: every commit gets a higher one, so phones
+// can tell a newer APK on the server apart. -PversionCodeOverride=N builds a specific version (for testing updates).
 val gitCommitCount: Int = (findProperty("versionCodeOverride") as String?)?.toInt()
     ?: providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
 
@@ -48,7 +48,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = gitCommitCount
-        versionName = "1.0.$gitCommitCount"
+        versionName = "$gitCommitCount"
     }
 
     // Release signing comes from the shared signing.properties next to the repositories

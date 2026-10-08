@@ -39,7 +39,7 @@ object AppUpdater {
 
     private var checkedThisRun = false
 
-    val currentVersion: String get() = "${BuildConfig.VERSION_NAME}"
+    val currentVersion: Int get() = BuildConfig.VERSION_CODE
 
     /** Checks once per app run, quietly; a manual check also reports "up to date" and errors. */
     suspend fun check(context: Context, connection: ServerConnection, manual: Boolean) {

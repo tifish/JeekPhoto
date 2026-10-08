@@ -35,7 +35,7 @@ fun UpdatePrompt() {
             onDismissRequest = AppUpdater::dismiss,
             title = { Text("发现新版本") },
             text = {
-                Text("服务器上有新版本 ${s.release.versionName}（当前 ${AppUpdater.currentVersion}），" +
+                Text("服务器上有新版本 ${s.release.versionCode}（当前 ${AppUpdater.currentVersion}），" +
                     "大小 ${"%.1f".format(s.release.propertySize / 1024.0 / 1024.0)} MB。现在更新吗？")
             },
             confirmButton = {
