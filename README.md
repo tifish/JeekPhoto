@@ -17,6 +17,7 @@ The server is a tray app built with .NET 10, ASP.NET Core and Avalonia. The clie
 - Full-size originals on demand: automatically when zooming in on Wi-Fi, with a button on mobile data.
 - Automatic cache on the phone, plus folders, months or selections kept offline.
 - HTTPS with a self-signed certificate pinned by the app; one-time QR code pairing; a token per phone that can be revoked.
+- The app updates itself from the server.
 
 ## Requirements
 
@@ -29,7 +30,7 @@ The server is a tray app built with .NET 10, ASP.NET Core and Avalonia. The clie
 
 1. Build with `Build.cmd` (Release, into `bin\`) and run `bin\JeekPhoto.exe`. It lives in the tray.
 2. In the management window, set the photo folder and, for remote access, your domain and the router's public port. Optionally click *Allow through firewall* and enable *Start when I log on*.
-3. Build the app with `android\gradlew.bat assembleRelease` and install `android\app\build\outputs\apk\release\app-release.apk`.
+3. Install the app once from `bin\Android\app-release.apk` (`Build.cmd` builds it when the Android SDK is installed). Later versions deployed there are offered to paired phones as updates.
 4. Choose *Pair phone* in the tray menu and scan the QR code with the app. The code works once and expires in ten minutes.
 
 ## Development

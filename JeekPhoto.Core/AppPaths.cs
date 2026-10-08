@@ -19,6 +19,9 @@ public sealed class AppPaths(string appDirectory)
 
     public string DefaultCacheDirectory => Path.Combine(AppDirectory, "Cache");
 
+    /// <summary>The Android release APK offered to phones for self-update (put there by Build.cmd).</summary>
+    public string AndroidDirectory => Path.Combine(AppDirectory, "Android");
+
     /// <summary>Index database and generated images; everything here can be rebuilt.</summary>
     public string ResolveCacheDirectory(ServerSettings settings) =>
         string.IsNullOrWhiteSpace(settings.CacheDirectory)

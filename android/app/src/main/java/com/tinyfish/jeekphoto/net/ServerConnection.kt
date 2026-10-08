@@ -1,5 +1,6 @@
 package com.tinyfish.jeekphoto.net
 
+import com.tinyfish.jeekphoto.api.apis.AppApi
 import com.tinyfish.jeekphoto.api.apis.FoldersApi
 import com.tinyfish.jeekphoto.api.apis.MediaApi
 import com.tinyfish.jeekphoto.api.apis.SearchApi
@@ -82,6 +83,7 @@ class ServerConnection(
     val media: MediaApi = retrofit.create(MediaApi::class.java)
     val search: SearchApi = retrofit.create(SearchApi::class.java)
     val server: ServerApi = retrofit.create(ServerApi::class.java)
+    val app: AppApi = retrofit.create(AppApi::class.java)
 
     fun thumbUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/thumb?v=$version"
     fun previewUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/preview?v=$version"

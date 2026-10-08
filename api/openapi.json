@@ -410,10 +410,80 @@
           }
         }
       }
+    },
+    "/api/v1/app": {
+      "get": {
+        "tags": [
+          "App"
+        ],
+        "summary": "The Android app version this server offers; 404 when none is deployed.",
+        "operationId": "getAppRelease",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppRelease"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/app/apk": {
+      "get": {
+        "tags": [
+          "App"
+        ],
+        "summary": "Downloads the offered APK (supports Range).",
+        "operationId": "getAppApk",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AppRelease": {
+        "required": [
+          "applicationId",
+          "versionCode",
+          "versionName",
+          "size",
+          "sha256"
+        ],
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string"
+          },
+          "versionCode": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      },
       "FolderCrumb": {
         "required": [
           "id",
@@ -811,7 +881,8 @@
           "imagesFailed",
           "imageWorkers",
           "generationPaused",
-          "videosPending"
+          "videosPending",
+          "offeredAppVersion"
         ],
         "type": "object",
         "properties": {
@@ -889,6 +960,10 @@
           "videosPending": {
             "type": "integer",
             "format": "int32"
+          },
+          "offeredAppVersion": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -928,6 +1003,9 @@
     },
     {
       "name": "Timeline"
+    },
+    {
+      "name": "App"
     }
   ]
 }

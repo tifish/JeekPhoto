@@ -34,6 +34,11 @@ openApiGenerate {
     globalProperties.set(mapOf("apiDocs" to "false", "modelDocs" to "false", "apiTests" to "false", "modelTests" to "false"))
 }
 
+// Every commit gets a higher version, so phones can tell a newer APK from the server apart.
+// -PversionCodeOverride=N builds a specific version (for testing updates).
+val gitCommitCount: Int = (findProperty("versionCodeOverride") as String?)?.toInt()
+    ?: providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
+
 android {
     namespace = "com.tinyfish.jeekphoto"
     compileSdk = 37
@@ -42,8 +47,8 @@ android {
         applicationId = "com.tinyfish.jeekphoto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = gitCommitCount
+        versionName = "1.0.$gitCommitCount"
     }
 
     // Release signing comes from the shared signing.properties next to the repositories

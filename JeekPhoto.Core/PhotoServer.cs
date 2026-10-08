@@ -47,10 +47,14 @@ public sealed class PhotoServer : IAsyncDisposable
         CertificateFingerprint = ServerCertificate.Fingerprint(Certificate);
         Ffmpeg = new FfmpegTools(paths.AppDirectory);
         Devices = new DeviceStore(paths.DevicesFile);
+        AppUpdates = new AppUpdates(paths.AndroidDirectory);
         Pairing = new PairingService(Devices);
     }
 
     public DeviceStore Devices { get; }
+
+    /// <summary>The Android app offered to phones for self-update.</summary>
+    public AppUpdates AppUpdates { get; }
 
     public PairingService Pairing { get; }
 
@@ -185,7 +189,8 @@ public sealed class PhotoServer : IAsyncDisposable
             Images?.FailedCount ?? 0,
             Images?.RunningWorkers ?? 0,
             GenerationPaused,
-            Videos?.CountPending() ?? 0);
+            Videos?.CountPending() ?? 0,
+            AppUpdates.Current() is { } app ? $"{app.Release.VersionName} ({app.Release.VersionCode})" : null);
     }
 
     private void StartLibrary()
@@ -339,6 +344,7 @@ public sealed class PhotoServer : IAsyncDisposable
         PairingApi.Map(web, this);
         PhotoApi.Map(web, this);
         MediaFileApi.Map(web, this);
+        AppUpdateApi.Map(web, this);
         if (exposeOpenApi)
             web.MapOpenApi("/openapi/{documentName}.json");
         return web;
@@ -412,4 +418,5 @@ public sealed record ServerStatus(
     long ImagesFailed,
     int ImageWorkers,
     bool GenerationPaused,
-    int VideosPending);
+    int VideosPending,
+    string? OfferedAppVersion);

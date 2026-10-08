@@ -19,6 +19,24 @@ if errorlevel 1 (
 
 del /q /s bin\*.pdb 2>nul
 
+rem Android release APK for phones' self-update: bin\Android holds the APK and Gradle's
+rem output-metadata.json (application id and version). Skipped when the Android SDK is missing.
+if exist "%~dp0android\gradlew.bat" if defined ANDROID_HOME (
+    pushd "%~dp0android"
+    call gradlew.bat assembleRelease --console=plain -q
+    set "GRADLE_RESULT=%ERRORLEVEL%"
+    popd
+    if not "%GRADLE_RESULT%"=="0" (
+        echo.
+        echo Android build FAILED.
+        exit /b 1
+    )
+    if not exist "bin\Android" mkdir "bin\Android"
+    copy /y "android\app\build\outputs\apk\release\app-release.apk" "bin\Android\" >nul
+    copy /y "android\app\build\outputs\apk\release\output-metadata.json" "bin\Android\" >nul
+    echo Android app -^> "%~dp0bin\Android"
+)
+
 echo.
 echo Build succeeded -^> "%~dp0bin"
 endlocal

@@ -109,5 +109,6 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                 SettingsScreen(onBack = { navController.popBackStack() })
             }
         }
+        UpdatePrompt()
     }
 }

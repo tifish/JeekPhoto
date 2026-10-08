@@ -15,7 +15,8 @@ Design docs live in `docs/` (Chinese): requirements, technology selection, desig
 - Without an MCP client in the session, call a Debug MCP tool with `Tools\DebugMcp.ps1 <tool> '<json args>'` (it goes through `JeekPhotoDebugMcp.cmd`). `api_request` calls the running server's HTTPS API with the certificate pinned.
 - Android: dot-source `Tools\Android.ps1` for `Deploy` (build, install, restart), `Ui` (texts and test tags with coordinates), `TapOn <regex>`, `Tap`, `Swipe`, `Shot <name>`. Test on the `Pixel_10` emulator. Compose test tags are exposed as resource ids; dialogs are separate windows, so tap their buttons by text.
 - Pair the emulator with the Debug MCP tool `pair_android_device` (the emulator reaches the PC as 10.0.2.2), or push a screenshot-like QR picture with `push_pairing_qr_image` to test pairing from a picture; the one-time code goes straight to adb and is never returned.
-- Release APK: `android\gradlew.bat assembleRelease`, signed with `..\signing.properties` (outside the repo) when present.
+- Release APK: `android\gradlew.bat assembleRelease`, signed with `..\signing.properties` (outside the repo) when present. versionCode is the git commit count, so build after committing. Phones self-update from `bin\Android\` (APK plus `output-metadata.json`); `Build.cmd` fills it, or copy both files there by hand.
+- Testing self-update on the Play emulator: Play Protect blocks app-initiated installs ("App not installed"); `adb shell pm disable-user --user 0 com.android.vending` during the test, `pm enable` afterwards. `-PversionCodeOverride=1` builds an old version to update from.
 
 ## Rules
 

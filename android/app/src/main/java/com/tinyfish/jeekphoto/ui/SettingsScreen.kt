@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.net.ConnectionState
+import com.tinyfish.jeekphoto.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,6 +56,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val connection = LocalConnection.current
     val loader = LocalImageLoader.current
     val thumbLoader = LocalThumbLoader.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val state by connection.state.collectAsState()
     val cacheMb by app.settings.cacheSizeMb.collectAsState(initial = 0)
     val scope = rememberCoroutineScope()
@@ -144,6 +146,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                     thumbBytes = 0
                 }
             }) { Text("清空自动缓存") }
+
+            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            Text("版本", style = MaterialTheme.typography.titleMedium)
+            Text("当前版本 ${AppUpdater.currentVersion}；电脑上部署了新版本时，App 启动会提示更新。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(
+                onClick = { scope.launch { AppUpdater.check(context, connection, manual = true) } },
+                modifier = Modifier.testTag("checkUpdateButton"),
+            ) { Text("检查更新") }
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("配对", style = MaterialTheme.typography.titleMedium)

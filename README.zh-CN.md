@@ -17,6 +17,7 @@
 - 原图按需加载：Wi-Fi 下放大时自动加载，移动网络下点按钮加载。
 - 手机端自动缓存；文件夹、月份或选中的照片可以离线保存。
 - HTTPS 自签名证书，App 固定证书指纹；一次性二维码配对；每台手机独立令牌，可单独吊销。
+- App 从服务器自动更新。
 
 ## 运行要求
 
@@ -29,7 +30,7 @@
 
 1. 用 `Build.cmd` 构建（Release，输出到 `bin\`），运行 `bin\JeekPhoto.exe`，程序常驻托盘。
 2. 在管理窗口里设置照片目录；需要外网访问时，填写对外域名和路由器映射的端口。可以点“允许通过防火墙”，并勾选“登录 Windows 时自动启动”。
-3. 用 `android\gradlew.bat assembleRelease` 构建 App，安装 `android\app\build\outputs\apk\release\app-release.apk`。
+3. 第一次手动安装 `bin\Android\app-release.apk`（装有 Android SDK 时 `Build.cmd` 会构建它）。之后部署到那里的新版本，已配对的手机会提示更新。
 4. 在托盘菜单里选“配对手机…”，用 App 扫描二维码。二维码只能使用一次，10 分钟内有效。
 
 ## 开发
