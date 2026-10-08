@@ -29,6 +29,9 @@ public sealed class FolderSummary
     /// <summary>Version of the cover image, passed as ?v= so the thumbnail can be cached forever.</summary>
     public long CoverVersion { get; init; }
 
+    /// <summary>Whether the cover is an Ultra HDR photo, which has an HDR thumbnail.</summary>
+    public bool CoverHdr { get; init; }
+
     public string? FirstTaken { get; init; }
 
     public string? LastTaken { get; init; }

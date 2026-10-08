@@ -180,8 +180,9 @@ fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = 
         ) {
             folder.coverId?.let { coverId ->
                 AsyncImage(
-                    model = connection.thumbUrl(coverId, folder.coverVersion),
+                    model = connection.thumbUrl(coverId, folder.coverVersion, folder.coverHdr && LocalHdrThumbs.current),
                     imageLoader = LocalThumbLoader.current,
+                    onSuccess = if (com.tinyfish.jeekphoto.BuildConfig.DEBUG && folder.coverHdr) { state -> logGainmap(coverId, state.result) } else null,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

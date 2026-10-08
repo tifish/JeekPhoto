@@ -13,7 +13,8 @@ public sealed partial class PhotoLibrary
     private const string FolderColumns = """
         id AS Id, name AS Name, title AS Title, date AS Date, media_count AS MediaCount,
         total_count AS TotalCount, cover_media_id AS CoverId, first_taken AS FirstTaken, last_taken AS LastTaken,
-        COALESCE((SELECT mtime FROM media WHERE media.id = folders.cover_media_id), 0) / 10000000 AS CoverVersion
+        COALESCE((SELECT mtime FROM media WHERE media.id = folders.cover_media_id), 0) / 10000000 AS CoverVersion,
+        COALESCE((SELECT hdr FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverHdr
         """;
 
     private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr";

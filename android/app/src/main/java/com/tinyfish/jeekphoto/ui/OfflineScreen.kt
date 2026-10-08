@@ -77,7 +77,7 @@ fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier = Modifier) {
                 Box(Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                     set.cover?.let { cover ->
                         AsyncImage(
-                            model = LocalConnection.current.thumbUrl(cover.id, cover.version),
+                            model = LocalConnection.current.thumbUrl(cover.id, cover.version, cover.hdr && LocalHdrThumbs.current),
                             imageLoader = LocalThumbLoader.current,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,

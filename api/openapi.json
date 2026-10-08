@@ -591,7 +591,8 @@
           "date",
           "mediaCount",
           "totalCount",
-          "coverVersion"
+          "coverVersion",
+          "coverHdr"
         ],
         "type": "object",
         "properties": {
@@ -624,6 +625,9 @@
           "coverVersion": {
             "type": "integer",
             "format": "int64"
+          },
+          "coverHdr": {
+            "type": "boolean"
           },
           "firstTaken": {
             "type": "string",
