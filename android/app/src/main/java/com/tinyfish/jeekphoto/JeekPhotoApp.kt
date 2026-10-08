@@ -12,6 +12,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.Settings
+import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.offline.OfflineInterceptor
 import com.tinyfish.jeekphoto.offline.OfflineStore
@@ -48,6 +49,9 @@ class JeekPhotoApp : Application() {
     /** Items the user chose to keep on the phone. */
     val offline: OfflineStore by lazy { OfflineStore(this) }
 
+    /** Last answers of list requests, for browsing what was seen before without a network. */
+    val apiCache: OfflineApiCache by lazy { OfflineApiCache(java.io.File(filesDir, "api-cache")) }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -71,6 +75,7 @@ class JeekPhotoApp : Application() {
 
     suspend fun unpair() {
         settings.clearPairing()
+        apiCache.clear()
         _connection.value?.close()
         _connection.value = null
         _imageLoader.value?.let { loaders ->
@@ -82,7 +87,7 @@ class JeekPhotoApp : Application() {
 
     private fun connect(config: PairingConfig) {
         _connection.value?.close()
-        val connection = ServerConnection(config, settings, scope)
+        val connection = ServerConnection(config, settings, scope, apiCache)
         _connection.value = connection
         connection.connect()
     }

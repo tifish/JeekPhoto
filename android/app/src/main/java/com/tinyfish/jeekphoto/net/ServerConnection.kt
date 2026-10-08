@@ -52,6 +52,7 @@ class ServerConnection(
     val config: PairingConfig,
     private val settings: Settings,
     private val scope: CoroutineScope,
+    val apiCache: OfflineApiCache,
 ) {
     private val selectMutex = Mutex()
 
@@ -69,6 +70,7 @@ class ServerConnection(
 
     /** Shared by Retrofit, Coil and ExoPlayer, so they reuse one HTTP/2 connection. */
     val client: OkHttpClient = pinnedClientBuilder(config.fingerprint)
+        .addInterceptor(apiCache)
         .addInterceptor(HostRewriteInterceptor())
         .build()
 
@@ -184,6 +186,9 @@ class ServerConnection(
             val original = chain.request()
             if (original.url.host != PLACEHOLDER_HOST) return chain.proceed(original)
 
+            // While offline, fail at once (offline copies take over); the background loop and
+            // network changes reconnect, instead of every request racing the addresses again.
+            if (currentHost == null && _state.value is ConnectionState.Offline) throw IOException("Offline")
             val host = currentHost ?: runBlocking { selectHost(force = false) }
             try {
                 return chain.proceed(rewrite(original, host))
