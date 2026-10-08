@@ -40,7 +40,11 @@ import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.MediaKind
 import com.tinyfish.jeekphoto.net.ServerConnection
 
+/** Previews and originals. */
 val LocalImageLoader = compositionLocalOf<ImageLoader> { error("No image loader") }
+
+/** Grid thumbnails, cached apart from large images so those never evict them. */
+val LocalThumbLoader = compositionLocalOf<ImageLoader> { error("No image loader") }
 val LocalConnection = compositionLocalOf<ServerConnection> { error("Not paired") }
 
 /** The items a viewer pages through: a folder, the whole timeline or search results. */
@@ -111,7 +115,7 @@ fun MediaCell(
         if (item != null) {
             AsyncImage(
                 model = connection.thumbUrl(item.id, item.version),
-                imageLoader = LocalImageLoader.current,
+                imageLoader = LocalThumbLoader.current,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -161,7 +165,7 @@ fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = 
             folder.coverId?.let { coverId ->
                 AsyncImage(
                     model = connection.thumbUrl(coverId, folder.coverVersion),
-                    imageLoader = LocalImageLoader.current,
+                    imageLoader = LocalThumbLoader.current,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

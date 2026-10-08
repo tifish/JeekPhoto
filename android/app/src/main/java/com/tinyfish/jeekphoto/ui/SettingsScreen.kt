@@ -54,15 +54,22 @@ fun SettingsScreen(onBack: () -> Unit) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
     val loader = LocalImageLoader.current
+    val thumbLoader = LocalThumbLoader.current
     val state by connection.state.collectAsState()
     val cacheMb by app.settings.cacheSizeMb.collectAsState(initial = 0)
     val scope = rememberCoroutineScope()
     var usedBytes by remember { mutableLongStateOf(0L) }
+    var thumbBytes by remember { mutableLongStateOf(0L) }
     var confirmUnpair by remember { mutableStateOf(false) }
 
     var editingCustom by remember { mutableStateOf(false) }
 
-    LaunchedEffect(cacheMb) { usedBytes = loader.diskCache?.size ?: 0 }
+    LaunchedEffect(cacheMb) {
+        withContext(Dispatchers.IO) {
+            thumbBytes = thumbLoader.diskCache?.size ?: 0
+            usedBytes = thumbBytes + (loader.diskCache?.size ?: 0)
+        }
+    }
 
     suspend fun applyCacheSize(sizeMb: Int) {
         app.settings.setCacheSizeMb(sizeMb)
@@ -105,8 +112,10 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("自动缓存", style = MaterialTheme.typography.titleMedium)
-            Text("看过的缩略图和大图保存在手机上，超过上限时先删最久没看的。已用 ${usedBytes / 1024 / 1024} MB。",
+            Text("看过的缩略图、大图和原图保存在手机上，超过上限时先删最久没看的。缩略图优先：大图和原图只用缩略图剩下的空间（至少 200 MB），不会把缩略图挤掉。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("已用：缩略图 ${thumbBytes / 1024 / 1024} MB，大图和原图 ${(usedBytes - thumbBytes) / 1024 / 1024} MB",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("cacheUsage"))
             CacheSizes.forEach { size ->
                 Row(
                     Modifier.fillMaxWidth().selectable(selected = cacheMb == size, onClick = { scope.launch { applyCacheSize(size) } }),
@@ -126,9 +135,13 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             OutlinedButton(onClick = {
                 scope.launch {
-                    withContext(Dispatchers.IO) { loader.diskCache?.clear() }
+                    withContext(Dispatchers.IO) {
+                        loader.diskCache?.clear()
+                        thumbLoader.diskCache?.clear()
+                    }
                     loader.memoryCache?.clear()
                     usedBytes = 0
+                    thumbBytes = 0
                 }
             }) { Text("清空自动缓存") }
 

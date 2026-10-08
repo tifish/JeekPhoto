@@ -76,7 +76,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
         return
     }
 
-    CompositionLocalProvider(LocalConnection provides current, LocalImageLoader provides loader) {
+    CompositionLocalProvider(LocalConnection provides current, LocalImageLoader provides loader.full, LocalThumbLoader provides loader.thumbs) {
         val navController = rememberNavController()
         NavHost(navController, startDestination = Routes.HOME) {
             composable(Routes.HOME) {

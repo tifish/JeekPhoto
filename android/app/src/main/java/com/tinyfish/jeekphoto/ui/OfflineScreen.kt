@@ -78,7 +78,7 @@ fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier = Modifier) {
                     set.cover?.let { cover ->
                         AsyncImage(
                             model = LocalConnection.current.thumbUrl(cover.id, cover.version),
-                            imageLoader = LocalImageLoader.current,
+                            imageLoader = LocalThumbLoader.current,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

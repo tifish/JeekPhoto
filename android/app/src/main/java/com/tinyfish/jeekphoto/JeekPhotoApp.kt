@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import coil3.ImageLoader
 import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.tinyfish.jeekphoto.data.PairingConfig
@@ -34,12 +35,15 @@ class JeekPhotoApp : Application() {
     private val _connection = MutableStateFlow<ServerConnection?>(null)
     val connection: StateFlow<ServerConnection?> = _connection
 
-    private val _imageLoader = MutableStateFlow<ImageLoader?>(null)
-    val imageLoader: StateFlow<ImageLoader?> = _imageLoader
+    private val _imageLoader = MutableStateFlow<ImageLoaders?>(null)
+    val imageLoader: StateFlow<ImageLoaders?> = _imageLoader
 
     private val fallbackClient by lazy { OkHttpClient() }
 
+    /** Previews and originals. */
     val imageCacheDirectory: File get() = File(cacheDir, "images")
+
+    val thumbCacheDirectory: File get() = File(cacheDir, "thumbs")
 
     /** Items the user chose to keep on the phone. */
     val offline: OfflineStore by lazy { OfflineStore(this) }
@@ -62,9 +66,10 @@ class JeekPhotoApp : Application() {
     suspend fun unpair() {
         settings.clearPairing()
         _connection.value = null
-        _imageLoader.value?.let { loader ->
-            loader.memoryCache?.clear()
-            loader.diskCache?.clear()
+        _imageLoader.value?.let { loaders ->
+            loaders.full.memoryCache?.clear()
+            loaders.thumbs.diskCache?.clear()
+            loaders.full.diskCache?.clear()
         }
     }
 
@@ -74,22 +79,41 @@ class JeekPhotoApp : Application() {
         connection.connect()
     }
 
-    /** Recreates the loader with a new disk cache limit; the cached files stay. */
+    /**
+     * Recreates the loaders with a new cache limit; the cached files stay. Thumbnails come first:
+     * they have their own disk cache that may use the whole limit except [MIN_FULL_CACHE_MB], and
+     * previews and originals get what thumbnails leave (at least [MIN_FULL_CACHE_MB]). So viewing
+     * large images never evicts the grid's thumbnails.
+     */
     fun rebuildImageLoader(cacheSizeMb: Int) {
-        _imageLoader.value?.shutdown()
+        _imageLoader.value?.let {
+            it.thumbs.shutdown()
+            it.full.shutdown()
+        }
+        val totalBytes = cacheSizeMb.toLong() * MB
+        val thumbDisk = DiskCache.Builder()
+            .directory(thumbCacheDirectory.toOkioPath())
+            .maxSizeBytes((totalBytes - MIN_FULL_CACHE_MB * MB).coerceAtLeast(MIN_THUMB_CACHE_MB * MB))
+            .build()
+        val fullDisk = DiskCache.Builder()
+            .directory(imageCacheDirectory.toOkioPath())
+            .maxSizeBytes((totalBytes - thumbDisk.size).coerceAtLeast(MIN_FULL_CACHE_MB * MB))
+            .build()
+        // One memory cache, so the viewer can show a grid thumbnail while its preview loads.
+        val memory = MemoryCache.Builder().maxSizePercent(this, 0.25).build()
+        _imageLoader.value = ImageLoaders(thumbs = buildLoader(thumbDisk, memory), full = buildLoader(fullDisk, memory))
+    }
+
+    private fun buildLoader(disk: DiskCache, memory: MemoryCache): ImageLoader {
         // Requests go through whatever connection is current, so pairing again needs no new loader.
         val callFactory = Call.Factory { request -> (_connection.value?.client ?: fallbackClient).newCall(request) }
-        _imageLoader.value = ImageLoader.Builder(this)
+        return ImageLoader.Builder(this)
             .components {
                 add(OfflineInterceptor(offline))
                 add(OkHttpNetworkFetcherFactory(callFactory = { callFactory }))
             }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(imageCacheDirectory.toOkioPath())
-                    .maxSizeBytes(cacheSizeMb.toLong() * 1024 * 1024)
-                    .build()
-            }
+            .diskCache { disk }
+            .memoryCache { memory }
             .crossfade(true)
             .build()
     }
@@ -117,5 +141,12 @@ class JeekPhotoApp : Application() {
     companion object {
         lateinit var instance: JeekPhotoApp
             private set
+
+        private const val MB = 1024L * 1024
+        const val MIN_FULL_CACHE_MB = 200L
+        const val MIN_THUMB_CACHE_MB = 100L
     }
 }
+
+/** Grid thumbnails and full-size images (previews, originals) are cached separately. */
+data class ImageLoaders(val thumbs: ImageLoader, val full: ImageLoader)
