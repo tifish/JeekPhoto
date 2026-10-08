@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -78,35 +80,46 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
 
     CompositionLocalProvider(LocalConnection provides current, LocalImageLoader provides loader.full, LocalThumbLoader provides loader.thumbs) {
         val navController = rememberNavController()
+
+        // While a screen animates in or out it still takes taps: tapping a folder right after going
+        // back would hit the departing screen and open one of its subfolders, and a quick second
+        // back would pop twice. Only the screen that is fully shown (resumed) may navigate.
+        fun NavBackStackEntry.go(route: String) {
+            if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.navigate(route)
+        }
+        fun NavBackStackEntry.back() {
+            if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.popBackStack()
+        }
+
         NavHost(navController, startDestination = Routes.HOME) {
-            composable(Routes.HOME) {
+            composable(Routes.HOME) { entry ->
                 HomeScreen(
-                    onOpenFolder = { navController.navigate(Routes.folder(it)) },
-                    onOpenViewer = { navController.navigate(Routes.VIEWER) },
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                    onOpenOfflineSet = { navController.navigate(Routes.offlineSet(it)) },
+                    onOpenFolder = { entry.go(Routes.folder(it)) },
+                    onOpenViewer = { entry.go(Routes.VIEWER) },
+                    onOpenSettings = { entry.go(Routes.SETTINGS) },
+                    onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
                 )
             }
             composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 FolderScreen(
                     folderId = entry.arguments?.getLong("id") ?: 0,
-                    onOpenFolder = { navController.navigate(Routes.folder(it)) },
-                    onOpenViewer = { navController.navigate(Routes.VIEWER) },
-                    onBack = { navController.popBackStack() },
+                    onOpenFolder = { entry.go(Routes.folder(it)) },
+                    onOpenViewer = { entry.go(Routes.VIEWER) },
+                    onBack = { entry.back() },
                 )
             }
-            composable(Routes.VIEWER) {
-                ViewerScreen(onClose = { navController.popBackStack() })
+            composable(Routes.VIEWER) { entry ->
+                ViewerScreen(onClose = { entry.back() })
             }
             composable(Routes.OFFLINE_SET) { entry ->
                 OfflineSetScreen(
                     setId = entry.arguments?.getString("id") ?: "",
-                    onOpenViewer = { navController.navigate(Routes.VIEWER) },
-                    onBack = { navController.popBackStack() },
+                    onOpenViewer = { entry.go(Routes.VIEWER) },
+                    onBack = { entry.back() },
                 )
             }
-            composable(Routes.SETTINGS) {
-                SettingsScreen(onBack = { navController.popBackStack() })
+            composable(Routes.SETTINGS) { entry ->
+                SettingsScreen(onBack = { entry.back() })
             }
         }
         UpdatePrompt()
