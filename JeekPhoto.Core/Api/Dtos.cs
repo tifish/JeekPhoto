@@ -61,7 +61,10 @@ public sealed class MediaItem
 
     public long DurationMs { get; init; }
 
-    /// <summary>File version, passed as ?v= on image URLs so they can be cached forever.</summary>
+    /// <summary>
+    /// File version, passed as ?v= on image URLs so they can be cached forever: the file time in
+    /// seconds plus how often the photo was rotated (rotation keeps the file time).
+    /// </summary>
     public long Version { get; init; }
 
     /// <summary>Ultra HDR photo: its preview and original carry a gain map for HDR screens.</summary>
@@ -79,6 +82,9 @@ public sealed class MediaItem
 }
 
 public sealed record MediaLookupRequest(IReadOnlyList<long> Ids);
+
+/// <summary>Clockwise, a multiple of 90; negative turns counterclockwise.</summary>
+public sealed record RotateRequest(int Degrees);
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
 

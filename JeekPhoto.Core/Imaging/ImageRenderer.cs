@@ -40,8 +40,9 @@ public sealed class ImageRenderer
     {
         using var preview = LoadUpright(media, fullPath, PreviewSize);
         Directory.CreateDirectory(Path.GetDirectoryName(previewPath)!);
-        // Autorotation would turn the image but not its gain map; such files stay SDR.
-        var keepGainMap = preview.Gainmap is not null && media.Orientation is 0 or 1;
+        // libvips turns the gain map with the image (since 8.18); should it ever not, the shapes
+        // differ and the photo stays SDR rather than getting a misplaced gain map.
+        var keepGainMap = preview.Gainmap is { } gainmap && gainmap.Width > gainmap.Height == preview.Width > preview.Height;
         if (previewPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
         {
             WriteAtomic(previewPath, keepGainMap ? preview.UhdrsaveBuffer(q: 85) : preview.JpegsaveBuffer(q: 85));

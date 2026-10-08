@@ -104,6 +104,9 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Conversion of videos phones cannot play.</summary>
     public VideoService? Videos { get; private set; }
 
+    /// <summary>Lossless rotation of photos in the current library.</summary>
+    public PhotoRotator? Rotator { get; private set; }
+
     /// <summary>Throttles background generation by user activity; set by the host before StartAsync.</summary>
     public IWorkloadGovernor Governor { get; set; } = new FixedGovernor();
 
@@ -227,6 +230,7 @@ public sealed class PhotoServer : IAsyncDisposable
         Library = library;
         Images = images;
         Videos = videos;
+        Rotator = new PhotoRotator(library, images);
         _scanTask = Task.Run(async () =>
         {
             await library.ScanAsync(token);
@@ -244,6 +248,7 @@ public sealed class PhotoServer : IAsyncDisposable
         if (Library is not { } library)
             return;
         _libraryCancellation?.Cancel();
+        Rotator = null;
         Images?.Dispose();
         Images = null;
         Videos?.Dispose();

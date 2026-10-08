@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 7;
+    private const int SchemaVersion = 8;
 
     private readonly string _connectionString;
 
@@ -89,6 +89,16 @@ public sealed class LibraryDatabase
                 ALTER TABLE media ADD COLUMN image_rev INTEGER NOT NULL DEFAULT 0;
                 PRAGMA user_version = 7;
                 """);
+            version = 7;
+        }
+
+        if (version == 7)
+        {
+            // How often the file was rotated in place; part of its version, as its time stays.
+            connection.Execute("""
+                ALTER TABLE media ADD COLUMN edit_count INTEGER NOT NULL DEFAULT 0;
+                PRAGMA user_version = 8;
+                """);
             return;
         }
 
@@ -140,7 +150,8 @@ public sealed class LibraryDatabase
                 hdr INTEGER NOT NULL DEFAULT 0,
                 thumb_stamp INTEGER NOT NULL DEFAULT 0,
                 thumb_error TEXT,
-                image_rev INTEGER NOT NULL DEFAULT 0
+                image_rev INTEGER NOT NULL DEFAULT 0,
+                edit_count INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX media_folder ON media(folder_id, taken_at, id);
             CREATE INDEX media_taken ON media(taken_at DESC, id DESC);

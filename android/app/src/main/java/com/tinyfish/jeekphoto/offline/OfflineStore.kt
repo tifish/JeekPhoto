@@ -135,6 +135,12 @@ class OfflineStore(private val context: Context) {
             if (!response.isSuccessful) return
             response.body()?.items?.forEach { current[it.id] = it }
         }
+        update(current.values)
+    }
+
+    /** Brings downloaded copies of these items up to their current state (e.g. after rotating one). */
+    fun update(items: Collection<MediaItem>) {
+        val current = items.associateBy { it.id }
         var changed = false
         synchronized(lock) {
             _sets.value = _sets.value.map { set ->

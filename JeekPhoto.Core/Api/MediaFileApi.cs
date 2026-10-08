@@ -170,15 +170,13 @@ internal static class MediaFileApi
         return null;
     }
 
-    internal static long VersionOf(MediaRecord media) => media.Mtime / TimeSpan.TicksPerSecond;
-
     private static EntityTagHeaderValue ETag(MediaRecord media, string variant) =>
-        new($"\"{media.Id}-{VersionOf(media)}-{variant}\"");
+        new($"\"{media.Id}-{media.Version}-{variant}\"");
 
     private static void SetCaching(HttpContext context, MediaRecord media, long? version)
     {
         // Versioned URLs never change content; unversioned ones are revalidated daily.
-        context.Response.Headers.CacheControl = version == VersionOf(media)
+        context.Response.Headers.CacheControl = version == media.Version
             ? "private, max-age=31536000, immutable"
             : "private, max-age=86400";
     }

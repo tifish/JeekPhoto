@@ -13,12 +13,16 @@ public sealed partial class PhotoLibrary
     private const string FolderColumns = """
         id AS Id, name AS Name, title AS Title, date AS Date, media_count AS MediaCount,
         total_count AS TotalCount, cover_media_id AS CoverId, first_taken AS FirstTaken, last_taken AS LastTaken,
-        COALESCE((SELECT mtime FROM media WHERE media.id = folders.cover_media_id), 0) / 10000000 AS CoverVersion,
+        COALESCE((SELECT mtime / 10000000 + edit_count FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverVersion,
         COALESCE((SELECT hdr FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverHdr,
         COALESCE((SELECT image_rev FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverImageRev
         """;
 
-    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr, size AS Size, image_rev AS ImageRev";
+    /// <summary>
+    /// An item's version is its file time in seconds plus how often it was rotated in place (which
+    /// keeps the file time): every change to the file gives its URLs a new ?v=.
+    /// </summary>
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 + edit_count AS Version, hdr AS Hdr, size AS Size, image_rev AS ImageRev";
 
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
@@ -134,7 +138,7 @@ public sealed partial class PhotoLibrary
         var folderTitle = connection.ExecuteScalar<string>("SELECT title FROM folders WHERE id = @FolderId", row);
         return new MediaDetail(
             row.Id,
-            row.Mtime / TimeSpan.TicksPerSecond,
+            row.Version,
             (MediaKind)row.Kind,
             ((MediaFormat)row.Format).ToString(),
             row.FileName,
@@ -247,7 +251,7 @@ public sealed class MediaRecord
         taken_source AS TakenSource, duration_ms AS DurationMs, make AS Make, model AS Model, lens AS Lens,
         f_number AS FNumber, exposure_time AS ExposureTime, iso AS Iso, focal_length AS FocalLength,
         latitude AS Latitude, longitude AS Longitude, companion AS Companion, thumb_stamp AS ThumbStamp,
-        video_codec AS VideoCodec, audio_codec AS AudioCodec, hdr AS Hdr
+        video_codec AS VideoCodec, audio_codec AS AudioCodec, hdr AS Hdr, edit_count AS EditCount
         """;
 
     public long Id { get; init; }
@@ -279,5 +283,11 @@ public sealed class MediaRecord
     public string? AudioCodec { get; init; }
     public bool Hdr { get; init; }
 
+    /// <summary>How often the file was rotated in place, keeping its time.</summary>
+    public int EditCount { get; init; }
+
     public MediaFormat MediaFormat => (MediaFormat)Format;
+
+    /// <summary>The ?v= of its URLs: changes whenever the file does (see ItemColumns).</summary>
+    public long Version => Mtime / TimeSpan.TicksPerSecond + EditCount;
 }

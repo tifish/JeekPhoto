@@ -103,6 +103,33 @@ internal static partial class DebugMcpServer
             var rev = Server.Library!.GetMediaItems([id]).FirstOrDefault()?.ImageRev;
             return ToolText(ok ? $"Rendered media {id} again; imageRev is now {rev}." : $"Rendering media {id} failed.", isError: !ok);
         });
+        host.AddTool("media_file_state", args =>
+        {
+            var id = args["id"]?.GetValue<long>() ?? 0;
+            if (Server.Library is not { } library || library.GetMediaRecord(id) is not { } media)
+                return Task.FromResult(ToolText($"No media {id}.", isError: true));
+            var path = library.ToFullPath(media.RelPath);
+            var bytes = File.ReadAllBytes(path);
+            var item = library.GetMediaItems([id]).FirstOrDefault();
+            var state = new JsonObject
+            {
+                ["path"] = media.RelPath,
+                ["fileOrientation"] = JeekPhoto.Core.Imaging.LosslessRotation.ReadOrientation(bytes),
+                ["fileSize"] = bytes.Length,
+                ["created"] = File.GetCreationTime(path).ToString("O"),
+                ["modified"] = File.GetLastWriteTime(path).ToString("O"),
+                ["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16],
+                ["indexOrientation"] = media.Orientation,
+                ["indexSize"] = media.Size,
+                ["indexMtimeMatches"] = media.Mtime == File.GetLastWriteTimeUtc(path).Ticks,
+                ["width"] = media.Width,
+                ["height"] = media.Height,
+                ["version"] = item?.Version,
+                ["imageRev"] = item?.ImageRev,
+                ["companion"] = media.Companion,
+            };
+            return Task.FromResult(ToolText(state.ToJsonString(PrettyOptions)));
+        });
         return host;
     }
 

@@ -32,7 +32,8 @@ public enum ImageVariant
 /// <summary>
 /// Generated images of one library: background generation newest-first, on-demand generation
 /// for requests that arrive before the background reached them, and cleanup of removed items.
-/// An item's images belong to the file version (mtime) recorded in thumb_stamp.
+/// An item's images belong to the file version (mtime) recorded in thumb_stamp; rotating a file
+/// keeps its mtime, so rotation resets thumb_stamp itself.
 /// </summary>
 public sealed class ImageService : IDisposable
 {
@@ -107,12 +108,18 @@ public sealed class ImageService : IDisposable
     public void Wake() => _wake.Release();
 
     /// <summary>Renders one item's images again now (as after a change in rendering); true when it worked.</summary>
-    public Task<bool> RerenderAsync(long id)
+    public async Task<bool> RerenderAsync(long id)
     {
+        // A render already running may have read the item before the change; let it finish first.
+        if (_inFlight.TryGetValue(id, out var running))
+            await running;
         using (var connection = _library.Database.Open())
             connection.Execute("UPDATE media SET thumb_stamp = 0 WHERE id = @id", new { id });
-        return GenerateAsync(id);
+        return await GenerateAsync(id);
     }
+
+    /// <summary>Deletes the converted original of a RAW file whose content changed without its time changing.</summary>
+    public void ForgetConvertedOriginal(long id) => TryDelete(OriginalPathOf(id));
 
     /// <summary>
     /// Thumbnails and SDR previews are WebP; previews of Ultra HDR photos are Ultra HDR JPEGs, and
@@ -218,10 +225,10 @@ public sealed class ImageService : IDisposable
         }
 
         using var connection = _library.Database.Open();
-        // Only mark the version that was rendered: the file may have changed meanwhile.
+        // Only mark the version that was rendered: the file may have changed (or been rotated) meanwhile.
         connection.Execute(
-            "UPDATE media SET thumb_stamp = @Mtime, thumb_error = @error, image_rev = image_rev + @bump WHERE id = @Id AND mtime = @Mtime",
-            new { media.Id, media.Mtime, error, bump = rerender && error is null ? 1 : 0 });
+            "UPDATE media SET thumb_stamp = @Mtime, thumb_error = @error, image_rev = image_rev + @bump WHERE id = @Id AND mtime = @Mtime AND edit_count = @EditCount",
+            new { media.Id, media.Mtime, media.EditCount, error, bump = rerender && error is null ? 1 : 0 });
         if (watch.ElapsedMilliseconds > 10000)
             Log.ZLogInformation($"Rendering {media.RelPath} took {watch.ElapsedMilliseconds} ms");
         return error is null;

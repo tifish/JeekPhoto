@@ -1,4 +1,7 @@
 using JeekPhoto.Core.Library;
+using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -6,9 +9,11 @@ using Microsoft.AspNetCore.Routing;
 
 namespace JeekPhoto.Core.Api;
 
-/// <summary>Browse endpoints: folders, timeline, media details and search.</summary>
+/// <summary>Browse endpoints: folders, timeline, media details and search; and rotating a photo.</summary>
 internal static class PhotoApi
 {
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(PhotoApi));
+
     public static void Map(IEndpointRouteBuilder app, PhotoServer server)
     {
         var api = app.MapGroup("/api/v1");
@@ -51,9 +56,39 @@ internal static class PhotoApi
             .WithSummary("Current state (version, render count) of the given items, so phones can refresh downloaded copies; " +
                          "items that no longer exist are left out.");
 
+        api.MapPost("/media/{id:long}/rotate", (long id, RotateRequest request) => RotateAsync(server, id, request))
+            .WithName("rotateMedia").WithTags("Media")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithSummary("Rotates a photo losslessly (JPEG and RAW: the EXIF orientation is rewritten, the file keeps its time). " +
+                         "Returns the item with its new version and size; 422 when the format cannot be rotated, " +
+                         "409 when the file could not be changed.");
+
         api.MapGet("/search", (string q) => TypedResults.Ok(Library(server)?.Search(q) ?? new SearchResult([], [], 0)))
             .WithName("search").WithTags("Search")
             .WithSummary("Text search over folder titles and paths, file names, dates and cameras.");
+    }
+
+    private static async Task<Results<Ok<MediaItem>, NotFound, ProblemHttpResult>> RotateAsync(PhotoServer server, long id, RotateRequest request)
+    {
+        if (server.Rotator is not { } rotator)
+            return TypedResults.NotFound();
+        if (request.Degrees % 90 != 0)
+            return TypedResults.Problem("Degrees must be a multiple of 90.", statusCode: StatusCodes.Status400BadRequest);
+        try
+        {
+            return await rotator.RotateAsync(id, request.Degrees) is { } item ? TypedResults.Ok(item) : TypedResults.NotFound();
+        }
+        catch (NotSupportedException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log.ZLogWarning($"Could not rotate media {id}: {ex.Message}");
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
     }
 
     private static PhotoLibrary? Library(PhotoServer server) => server.Library;

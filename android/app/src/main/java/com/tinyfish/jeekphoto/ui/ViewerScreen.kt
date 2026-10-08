@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -61,6 +62,14 @@ import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaDetail
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.MediaKind
+import com.tinyfish.jeekphoto.api.models.RotateRequest
+import com.tinyfish.jeekphoto.net.ServerConnection
+import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,15 +101,24 @@ fun ViewerScreen(onClose: () -> Unit) {
     var chromeVisible by remember { mutableStateOf(false) }
     var infoFor by remember { mutableStateOf<MediaItem?>(null) }
     var originalRequests by remember { mutableIntStateOf(0) }
+    val rotation = remember { Rotation() }
+    val connection = LocalConnection.current
+    val itemAt = { index: Int -> source.itemAt(index)?.let(MediaUpdates::latest) }
 
     ImmersiveMode(enabled = !chromeVisible)
-    HdrMode(enabled = source.itemAt(pager.currentPage)?.hdr == true)
+    HdrMode(enabled = itemAt(pager.currentPage)?.hdr == true)
     BackHandler(onBack = onClose)
-    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { ViewerSession.startIndex = it } }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage }.collect {
+            ViewerSession.startIndex = it
+            // Turns of the photo left behind are not dropped by turning the next one.
+            rotation.sendNow()
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black).testTag("viewer")) {
         HorizontalPager(state = pager, beyondViewportPageCount = 1, key = { source.itemAt(it)?.id ?: -it.toLong() - 1 }) { page ->
-            val item = source.itemAt(page)
+            val item = itemAt(page)
             if (item == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             } else {
@@ -111,11 +129,15 @@ fun ViewerScreen(onClose: () -> Unit) {
                     onTap = { chromeVisible = !chromeVisible },
                     onDismiss = onClose,
                     onShowInfo = { infoFor = item },
+                    turn = if (rotation.id == item.id) rotation.degrees else 0,
+                    snapTurn = rotation.snap,
+                    keepPlaceholder = rotation.busy && rotation.id == item.id,
+                    onShown = rotation::shown,
                 )
             }
         }
 
-        val current = source.itemAt(pager.currentPage)
+        val current = itemAt(pager.currentPage)
         // One compact row at the bottom, so it covers as little of the photo as possible.
         AnimatedVisibility(chromeVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Row(
@@ -145,6 +167,15 @@ fun ViewerScreen(onClose: () -> Unit) {
                         Text(" 原图", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+                if (current?.kind == MediaKind.PHOTO) {
+                    IconButton(
+                        onClick = { rotation.turn(current, connection) },
+                        enabled = !rotation.busy,
+                        modifier = Modifier.size(40.dp).testTag("rotateButton"),
+                    ) {
+                        Icon(Icons.Default.RotateRight, contentDescription = "旋转", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
                 IconButton(onClick = { infoFor = current }, enabled = current != null, modifier = Modifier.size(40.dp).testTag("infoButton")) {
                     Icon(Icons.Default.Info, contentDescription = "信息", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
@@ -166,6 +197,10 @@ private fun ViewerPage(
     onTap: () -> Unit,
     onDismiss: () -> Unit,
     onShowInfo: () -> Unit,
+    turn: Int,
+    snapTurn: Boolean,
+    keepPlaceholder: Boolean,
+    onShown: (MediaItem) -> Unit,
 ) {
     val connection = LocalConnection.current
     val loader = LocalImageLoader.current
@@ -206,21 +241,129 @@ private fun ViewerPage(
             }
         } else {
             val previewUrl = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev)
+            val url = if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl
+            // While a rotation waits for the server's new image, the old one stays (turned) in its place.
+            var shownUrl by remember(item.id) { mutableStateOf<String?>(null) }
             val model = ImageRequest.Builder(context)
-                .data(if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl)
-                .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrlOf(item))
+                .data(url)
+                .placeholderMemoryCacheKey(shownUrl.takeIf { keepPlaceholder } ?: if (useOriginal) previewUrl else connection.thumbUrlOf(item))
                 .crossfade(false)
-                .apply { if (BuildConfig.DEBUG && item.hdr) listener(onSuccess = { _, result -> logGainmap(item.id, result) }) }
+                .listener(onSuccess = { _, result ->
+                    shownUrl = url
+                    onShown(item)
+                    if (BuildConfig.DEBUG && item.hdr) logGainmap(item.id, result)
+                })
                 .build()
+            val angle = remember(item.id) { Animatable(turn.toFloat()) }
+            LaunchedEffect(turn) { if (snapTurn) angle.snapTo(turn.toFloat()) else angle.animateTo(turn.toFloat()) }
             ZoomableAsyncImage(
                 model = model,
                 imageLoader = loader,
                 contentDescription = null,
                 state = zoomState,
-                modifier = Modifier.fillMaxSize().testTag(if (useOriginal) "imageOriginal" else "imagePreview"),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // A quarter turn swaps the sides, so the photo is scaled to fit the screen again.
+                        val w = item.width.coerceAtLeast(1).toFloat()
+                        val h = item.height.coerceAtLeast(1).toFloat()
+                        val fit = minOf(size.width / w, size.height / h)
+                        val turnedFit = minOf(size.width / h, size.height / w)
+                        val scale = 1f + (turnedFit / fit - 1f) * abs(sin(Math.toRadians(angle.value.toDouble()))).toFloat()
+                        rotationZ = angle.value
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .testTag(if (useOriginal) "imageOriginal" else "imagePreview"),
                 onClick = { onTap() },
             )
         }
+    }
+}
+
+/**
+ * Rotating in the viewer. Each tap turns the photo a quarter clockwise on screen at once; when
+ * the taps stop, the total goes to the server, which rotates the file losslessly. The view stays
+ * turned until the server's new (upright) image is on screen, so it never jumps back in between.
+ * The request runs in the app's scope, so closing the viewer right after tapping still sends it.
+ */
+private class Rotation {
+    /** The item being turned. */
+    var id by mutableStateOf<Long?>(null)
+
+    /** Clockwise turn shown on top of the item's current image. */
+    var degrees by mutableIntStateOf(0)
+
+    /** The next change of [degrees] jumps instead of animating (the image itself changed). */
+    var snap by mutableStateOf(false)
+
+    /** Sent to the server; waiting for its new image. */
+    var busy by mutableStateOf(false)
+
+    private var newVersion = -1L
+    private var pending: Job? = null
+    private var queued: (suspend () -> Unit)? = null
+
+    fun turn(item: MediaItem, connection: ServerConnection) {
+        if (busy) return
+        if (id != item.id) set(item.id, 0, snap = true)
+        set(item.id, degrees + 90, snap = false)
+        queued = { send(item, connection) }
+        schedule(800)
+    }
+
+    /** Sends turns still waiting for more taps. */
+    fun sendNow() {
+        if (!busy && queued != null) schedule(0)
+    }
+
+    private fun schedule(delayMs: Long) {
+        pending?.cancel()
+        pending = JeekPhotoApp.instance.scope.launch(Dispatchers.Main) {
+            delay(delayMs)
+            val action = queued ?: return@launch
+            queued = null
+            action()
+        }
+    }
+
+    private suspend fun send(item: MediaItem, connection: ServerConnection) {
+        val clockwise = degrees % 360
+        // Four taps: back where it was.
+        if (clockwise == 0) return set(null, 0, snap = true)
+        busy = true
+        val response = runCatching { connection.media.rotateMedia(item.id, RotateRequest(clockwise)) }.getOrNull()
+        val updated = response?.takeIf { it.isSuccessful }?.body()
+        if (updated == null) {
+            val message = when (response?.code()) {
+                422 -> "这种格式不能无损旋转"
+                null -> "旋转失败：连不上服务器"
+                else -> "旋转失败"
+            }
+            Toast.makeText(JeekPhotoApp.instance, message, Toast.LENGTH_SHORT).show()
+            busy = false
+            return set(null, 0, snap = false)
+        }
+        newVersion = updated.version
+        MediaUpdates.put(updated)
+        JeekPhotoApp.instance.offline.update(listOf(updated))
+        // [shown] normally ends it; should the new image never load, stop turning the old one.
+        delay(15_000)
+        shown(updated)
+    }
+
+    /** The viewer shows [item]'s image: once that is the rotated one, the on-screen turn is no longer needed. */
+    fun shown(item: MediaItem) {
+        if (busy && id == item.id && item.version == newVersion) {
+            busy = false
+            set(null, 0, snap = true)
+        }
+    }
+
+    private fun set(id: Long?, degrees: Int, snap: Boolean) {
+        this.snap = snap
+        this.id = id
+        this.degrees = degrees
     }
 }
 

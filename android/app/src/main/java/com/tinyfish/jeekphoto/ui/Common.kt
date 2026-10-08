@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,32 @@ interface MediaSource {
 class ListMediaSource(private val items: List<MediaItem>) : MediaSource {
     override val count get() = items.size
     override fun itemAt(index: Int) = items.getOrNull(index)
+}
+
+/**
+ * Items this phone changed on the server (rotated) in this session. Lists loaded before still
+ * hold the old version; showing the newer state keeps their thumbnails right without reloading.
+ */
+object MediaUpdates {
+    private val items = mutableStateMapOf<Long, MediaItem>()
+
+    fun put(item: MediaItem) {
+        items[item.id] = item
+    }
+
+    /** [item], or the newer state of it this phone got from the server. */
+    fun latest(item: MediaItem): MediaItem {
+        val newer = items[item.id] ?: return item
+        return if (newer.version > item.version || (newer.version == item.version && newer.imageRev > item.imageRev)) newer else item
+    }
+
+    /** A folder whose cover was rotated shows the new thumbnail. */
+    fun latestCover(folder: FolderSummary): FolderSummary {
+        val newer = folder.coverId?.let { items[it] } ?: return folder
+        return if (newer.version > folder.coverVersion || (newer.version == folder.coverVersion && newer.imageRev > folder.coverImageRev))
+            folder.copy(coverVersion = newer.version, coverImageRev = newer.imageRev, coverHdr = newer.hdr)
+        else folder
+    }
 }
 
 /** Hands the clicked list to the viewer screen. */
@@ -119,6 +146,7 @@ fun MediaCell(
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val item = item?.let(MediaUpdates::latest)
     val connection = LocalConnection.current
     Box(
         modifier
@@ -169,6 +197,7 @@ fun MediaCell(
 /** An album card: cover, title, date and number of items. */
 @Composable
 fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val folder = MediaUpdates.latestCover(folder)
     val connection = LocalConnection.current
     Column(modifier.padding(6.dp).clickable(onClick = onClick)) {
         Box(
