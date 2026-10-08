@@ -79,7 +79,8 @@ private const val PreviewSize = 1920
 fun ViewerScreen(onClose: () -> Unit) {
     val source = remember { ViewerSession.source }
     val pager = rememberPagerState(initialPage = ViewerSession.startIndex) { source.count }
-    var chromeVisible by remember { mutableStateOf(true) }
+    // Opens with just the photo; a tap shows the top bar.
+    var chromeVisible by remember { mutableStateOf(false) }
     var infoFor by remember { mutableStateOf<MediaItem?>(null) }
     var originalRequests by remember { mutableIntStateOf(0) }
 
