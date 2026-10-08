@@ -1,6 +1,11 @@
 package com.tinyfish.jeekphoto.ui
 
+import android.os.StatFs
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,7 +60,26 @@ fun SettingsScreen(onBack: () -> Unit) {
     var usedBytes by remember { mutableLongStateOf(0L) }
     var confirmUnpair by remember { mutableStateOf(false) }
 
+    var editingCustom by remember { mutableStateOf(false) }
+
     LaunchedEffect(cacheMb) { usedBytes = loader.diskCache?.size ?: 0 }
+
+    suspend fun applyCacheSize(sizeMb: Int) {
+        app.settings.setCacheSizeMb(sizeMb)
+        app.rebuildImageLoader(sizeMb)
+    }
+
+    if (editingCustom) {
+        CustomCacheSizeDialog(
+            currentMb = cacheMb,
+            usedBytes = usedBytes,
+            onDismiss = { editingCustom = false },
+            onConfirm = { sizeMb ->
+                editingCustom = false
+                scope.launch { applyCacheSize(sizeMb) }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -85,17 +109,20 @@ fun SettingsScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             CacheSizes.forEach { size ->
                 Row(
-                    Modifier.fillMaxWidth().selectable(selected = cacheMb == size, onClick = {
-                        scope.launch {
-                            app.settings.setCacheSizeMb(size)
-                            app.rebuildImageLoader(size)
-                        }
-                    }),
+                    Modifier.fillMaxWidth().selectable(selected = cacheMb == size, onClick = { scope.launch { applyCacheSize(size) } }),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = cacheMb == size, onClick = null)
-                    Text(if (size >= 1024) "${size / 1024} GB" else "$size MB", Modifier.padding(start = 8.dp))
+                    Text(formatCacheSize(size), Modifier.padding(start = 8.dp))
                 }
+            }
+            val custom = cacheMb > 0 && cacheMb !in CacheSizes
+            Row(
+                Modifier.fillMaxWidth().selectable(selected = custom, onClick = { editingCustom = true }).testTag("customCacheSize"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = custom, onClick = null)
+                Text(if (custom) "自定义：${formatCacheSize(cacheMb)}" else "自定义…", Modifier.padding(start = 8.dp))
             }
             OutlinedButton(onClick = {
                 scope.launch {
@@ -127,3 +154,53 @@ fun SettingsScreen(onBack: () -> Unit) {
         )
     }
 }
+
+private fun formatCacheSize(sizeMb: Int): String = when {
+    sizeMb < 1024 -> "$sizeMb MB"
+    sizeMb % 1024 == 0 -> "${sizeMb / 1024} GB"
+    else -> "%.1f GB".format(sizeMb / 1024.0)
+}
+
+/** Any cache limit in GB, from 0.1 GB up to what the phone's storage can hold. */
+@Composable
+private fun CustomCacheSizeDialog(currentMb: Int, usedBytes: Long, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    val freeBytes = remember { StatFs(JeekPhotoApp.instance.cacheDir.path).availableBytes }
+    val maxMb = ((freeBytes + usedBytes) / 1024 / 1024).toInt().coerceAtLeast(MinCustomMb)
+    var text by remember { mutableStateOf(if (currentMb > 0) "%.1f".format(currentMb / 1024.0).removeSuffix(".0") else "") }
+    val sizeMb = text.trim().replace('，', '.').toDoubleOrNull()?.let { (it * 1024).roundToInt() }
+    val error = when {
+        sizeMb == null -> "请输入数字"
+        sizeMb < MinCustomMb -> "至少 0.1 GB"
+        sizeMb > maxMb -> "手机最多还能用 ${formatCacheSize(maxMb)}"
+        else -> null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义缓存上限") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    suffix = { Text("GB") },
+                    isError = text.isNotBlank() && error != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.testTag("customCacheField"),
+                )
+                Text(
+                    if (text.isNotBlank() && error != null) error else "手机剩余空间 ${formatCacheSize((freeBytes / 1024 / 1024).toInt())}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (text.isNotBlank() && error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { sizeMb?.let(onConfirm) }, enabled = error == null) { Text("确定") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+private const val MinCustomMb = 100
