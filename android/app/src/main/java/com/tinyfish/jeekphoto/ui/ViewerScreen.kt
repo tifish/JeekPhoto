@@ -233,6 +233,7 @@ private fun MediaInfoSheet(item: MediaItem) {
         InfoLine("路径", d.path.replace('\\', '/'))
         InfoLine("尺寸", "${d.width} × ${d.height}，${"%.1f".format(d.propertySize / 1024.0 / 1024.0)} MB")
         if (d.kind == MediaKind.VIDEO) InfoLine("时长", formatDuration(d.durationMs))
+        if (d.kind == MediaKind.PHOTO) InfoLine("HDR", if (item.hdr) "Ultra HDR（带增益图，支持 HDR 的屏幕上更亮）" else "无")
         listOfNotNull(d.make, d.model).joinToString(" ").takeIf { it.isNotBlank() }?.let { InfoLine("相机", it) }
         d.lens?.let { InfoLine("镜头", it) }
         listOfNotNull(
