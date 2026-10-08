@@ -91,6 +91,15 @@ internal static partial class DebugMcpServer
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
         host.AddTool("api_request", ApiRequestAsync);
+        host.AddTool("rerender_media", async args =>
+        {
+            var id = args["id"]?.GetValue<long>() ?? 0;
+            if (Server.Images is not { } images || Server.Library?.GetMediaRecord(id) is null)
+                return ToolText($"No media {id}.", isError: true);
+            var ok = await images.RerenderAsync(id);
+            var rev = Server.Library!.GetMediaItems([id]).FirstOrDefault()?.ImageRev;
+            return ToolText(ok ? $"Rendered media {id} again; imageRev is now {rev}." : $"Rendering media {id} failed.", isError: !ok);
+        });
         return host;
     }
 

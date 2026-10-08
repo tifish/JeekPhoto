@@ -32,6 +32,9 @@ public sealed class FolderSummary
     /// <summary>Whether the cover is an Ultra HDR photo, which has an HDR thumbnail.</summary>
     public bool CoverHdr { get; init; }
 
+    /// <summary>Render count of the cover's images, passed as &amp;r= when not 0 (see <see cref="MediaItem.ImageRev"/>).</summary>
+    public int CoverImageRev { get; init; }
+
     public string? FirstTaken { get; init; }
 
     public string? LastTaken { get; init; }
@@ -66,7 +69,16 @@ public sealed class MediaItem
 
     /// <summary>Size of the original file in bytes, for download size estimates.</summary>
     public long Size { get; init; }
+
+    /// <summary>
+    /// How often the thumbnail and preview were rendered again without the file changing (new
+    /// rendering, rebuilt cache). Passed as &amp;r= on their URLs when not 0, so cached copies of
+    /// earlier renders are not used.
+    /// </summary>
+    public int ImageRev { get; init; }
 }
+
+public sealed record MediaLookupRequest(IReadOnlyList<long> Ids);
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
 

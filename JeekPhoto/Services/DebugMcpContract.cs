@@ -56,6 +56,9 @@ public static class DebugMcpContract
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
             }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
+        Tool("rerender_media",
+            "Render one item's thumbnail and preview again, as after a change in rendering; its imageRev goes up, so phones fetch the new images.",
+            new() { ["id"] = Prop("integer", "Media id.") }, ["id"]),
         Tool("api_request",
             "Send an HTTPS request to this instance's own API as a built-in debug device, pinning the server certificate. " +
             "JSON responses are returned as text; binary responses report status, content type, length and image size.",

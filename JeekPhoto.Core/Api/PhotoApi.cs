@@ -45,6 +45,12 @@ internal static class PhotoApi
             .WithName("getMedia").WithTags("Media")
             .WithSummary("Details and camera data of one item.");
 
+        api.MapPost("/media/lookup", (MediaLookupRequest request) =>
+                TypedResults.Ok(new MediaListResponse(Library(server)?.GetMediaItems(request.Ids) ?? [])))
+            .WithName("lookupMedia").WithTags("Media")
+            .WithSummary("Current state (version, render count) of the given items, so phones can refresh downloaded copies; " +
+                         "items that no longer exist are left out.");
+
         api.MapGet("/search", (string q) => TypedResults.Ok(Library(server)?.Search(q) ?? new SearchResult([], [], 0)))
             .WithName("search").WithTags("Search")
             .WithSummary("Text search over folder titles and paths, file names, dates and cameras.");

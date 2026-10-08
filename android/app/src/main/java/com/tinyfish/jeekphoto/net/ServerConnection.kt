@@ -88,15 +88,22 @@ class ServerConnection(
     val server: ServerApi = retrofit.create(ServerApi::class.java)
     val app: AppApi = retrofit.create(AppApi::class.java)
 
-    /** With [hdr], HDR photos get their Ultra HDR thumbnail (the "缩略图显示 HDR" setting). */
-    fun thumbUrl(id: Long, version: Long, hdr: Boolean = false) =
-        "${BASE_URL}api/v1/media/$id/thumb?v=$version" + if (hdr) "&hdr=true" else ""
-    /**
-     * HDR previews replaced the earlier SDR ones without the photo's version changing, so they
-     * get their own URL (and cache key); otherwise phones would keep showing the cached SDR copy.
+    /*
+     * Thumbnail and preview URLs are cached forever, so everything that changes the image is in
+     * them: the file version, and [rev], how often the server rendered them again without the
+     * file changing (new rendering, rebuilt cache). rev 0 adds nothing, so URLs cached before it
+     * existed stay valid.
      */
-    fun previewUrl(id: Long, version: Long, hdr: Boolean) =
-        "${BASE_URL}api/v1/media/$id/preview?v=$version" + if (hdr) "&hdr=1" else ""
+
+    /** With [hdr], HDR photos get their Ultra HDR thumbnail (the "缩略图显示 HDR" setting). */
+    fun thumbUrl(id: Long, version: Long, hdr: Boolean = false, rev: Int = 0) =
+        "${BASE_URL}api/v1/media/$id/thumb?v=$version" + (if (hdr) "&hdr=true" else "") + revParam(rev)
+
+    /** HDR previews got their own URL when they replaced SDR ones, before render counts existed. */
+    fun previewUrl(id: Long, version: Long, hdr: Boolean, rev: Int = 0) =
+        "${BASE_URL}api/v1/media/$id/preview?v=$version" + (if (hdr) "&hdr=1" else "") + revParam(rev)
+
+    private fun revParam(rev: Int) = if (rev > 0) "&r=$rev" else ""
     fun originalUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/original?v=$version"
     fun videoUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/video?v=$version"
 

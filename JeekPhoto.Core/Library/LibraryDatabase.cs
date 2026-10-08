@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 6;
+    private const int SchemaVersion = 7;
 
     private readonly string _connectionString;
 
@@ -79,6 +79,16 @@ public sealed class LibraryDatabase
                 UPDATE media SET thumb_stamp = 0 WHERE hdr = 1;
                 PRAGMA user_version = 6;
                 """);
+            version = 6;
+        }
+
+        if (version == 6)
+        {
+            // How often an item's images were rendered again; part of their URLs.
+            connection.Execute("""
+                ALTER TABLE media ADD COLUMN image_rev INTEGER NOT NULL DEFAULT 0;
+                PRAGMA user_version = 7;
+                """);
             return;
         }
 
@@ -129,7 +139,8 @@ public sealed class LibraryDatabase
                 audio_codec TEXT,
                 hdr INTEGER NOT NULL DEFAULT 0,
                 thumb_stamp INTEGER NOT NULL DEFAULT 0,
-                thumb_error TEXT
+                thumb_error TEXT,
+                image_rev INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX media_folder ON media(folder_id, taken_at, id);
             CREATE INDEX media_taken ON media(taken_at DESC, id DESC);

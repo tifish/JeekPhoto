@@ -52,7 +52,7 @@ val LocalHdrThumbs = compositionLocalOf { false }
 
 /** Thumbnail URL of an item as the grid shows it; the viewer uses the same one as its placeholder. */
 @Composable
-fun ServerConnection.thumbUrlOf(item: MediaItem) = thumbUrl(item.id, item.version, item.hdr && LocalHdrThumbs.current)
+fun ServerConnection.thumbUrlOf(item: MediaItem) = thumbUrl(item.id, item.version, item.hdr && LocalHdrThumbs.current, item.imageRev)
 
 /** The items a viewer pages through: a folder, the whole timeline or search results. */
 interface MediaSource {
@@ -180,7 +180,7 @@ fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = 
         ) {
             folder.coverId?.let { coverId ->
                 AsyncImage(
-                    model = connection.thumbUrl(coverId, folder.coverVersion, folder.coverHdr && LocalHdrThumbs.current),
+                    model = connection.thumbUrl(coverId, folder.coverVersion, folder.coverHdr && LocalHdrThumbs.current, folder.coverImageRev),
                     imageLoader = LocalThumbLoader.current,
                     onSuccess = if (com.tinyfish.jeekphoto.BuildConfig.DEBUG && folder.coverHdr) { state -> logGainmap(coverId, state.result) } else null,
                     contentDescription = null,

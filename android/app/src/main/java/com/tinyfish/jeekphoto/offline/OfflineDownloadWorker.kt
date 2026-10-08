@@ -51,16 +51,16 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                         async {
                             gate.withPermit {
                                 try {
-                                    val (id, version) = entry.id to entry.version
-                                    fetch(connection.thumbUrl(id, version), store.thumbFile(id, version), thumbCache)
-                                    if (entry.hdr) fetch(connection.thumbUrl(id, version, hdr = true), store.hdrThumbFile(id, version), thumbCache)
-                                    fetch(connection.previewUrl(id, version, entry.hdr), store.previewFile(id, version, entry.hdr), fullCache)
+                                    val (id, version, rev) = Triple(entry.id, entry.version, entry.imageRev)
+                                    fetch(connection.thumbUrl(id, version, rev = rev), store.thumbFile(id, version, rev), thumbCache)
+                                    if (entry.hdr) fetch(connection.thumbUrl(id, version, hdr = true, rev = rev), store.hdrThumbFile(id, version, rev), thumbCache)
+                                    fetch(connection.previewUrl(id, version, entry.hdr, rev), store.previewFile(id, version, entry.hdr, rev), fullCache)
                                     if (!entry.video) fetch(connection.originalUrl(id, version), store.originalFile(id, version), fullCache)
-                                    // An SDR preview kept before HDR previews existed is no longer used.
-                                    if (entry.hdr) store.previewFile(id, version, hdr = false).delete()
+                                    // Files of an older version or render (and SDR previews from before HDR ones) are no longer used.
+                                    store.deleteObsoleteFiles(entry)
                                     // Whatever else the automatic cache has of this item (other variants) is now redundant.
-                                    listOf(connection.thumbUrl(id, version), connection.thumbUrl(id, version, hdr = true)).forEach { thumbCache?.remove(it) }
-                                    listOf(connection.previewUrl(id, version, false), connection.previewUrl(id, version, true), connection.originalUrl(id, version))
+                                    listOf(connection.thumbUrl(id, version, rev = rev), connection.thumbUrl(id, version, hdr = true, rev = rev)).forEach { thumbCache?.remove(it) }
+                                    listOf(connection.previewUrl(id, version, false, rev), connection.previewUrl(id, version, true, rev), connection.originalUrl(id, version))
                                         .forEach { fullCache?.remove(it) }
                                     entry.id
                                 } catch (_: IOException) {

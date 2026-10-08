@@ -9,6 +9,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.MediaKind
+import com.tinyfish.jeekphoto.api.models.MediaLookupRequest
+import com.tinyfish.jeekphoto.net.ServerConnection
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -33,6 +35,8 @@ data class OfflineEntry(
     val hdr: Boolean = false,
     /** Size of the original file; 0 for entries kept before sizes were known. */
     val size: Long = 0,
+    /** Render count of the thumbnail and preview, part of their URLs and file names. */
+    val imageRev: Int = 0,
 ) {
     fun toMediaItem() = MediaItem(
         id = id,
@@ -44,6 +48,7 @@ data class OfflineEntry(
         version = version,
         hdr = hdr,
         propertySize = size,
+        imageRev = imageRev,
     )
 }
 
@@ -79,23 +84,75 @@ class OfflineStore(private val context: Context) {
     private val _sets = MutableStateFlow(load())
     val sets: StateFlow<List<OfflineSet>> = _sets
 
-    fun thumbFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.t.webp")
+    /*
+     * File names follow the URLs: id and file version, plus the render count ("r2") for the
+     * thumbnails and previews when it is not 0. The original only depends on the file version.
+     */
+    private fun base(id: Long, version: Long, rev: Int) = "${id}_$version" + if (rev > 0) "r$rev" else ""
+
+    fun thumbFile(id: Long, version: Long, rev: Int = 0) = File(mediaDir, "${base(id, version, rev)}.t.webp")
 
     /** HDR photos also keep their Ultra HDR thumbnail, for the "缩略图显示 HDR" setting. */
-    fun hdrThumbFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.hdr.t.jpg")
+    fun hdrThumbFile(id: Long, version: Long, rev: Int = 0) = File(mediaDir, "${base(id, version, rev)}.hdr.t.jpg")
+
+    /** HDR previews (Ultra HDR JPEGs) have their own file, like their own URL. */
+    fun previewFile(id: Long, version: Long, hdr: Boolean, rev: Int = 0) =
+        File(mediaDir, base(id, version, rev) + if (hdr) ".hdr.p.jpg" else ".p.webp")
 
     /** The original as the server sends it (RAW files as their full-size JPEG); not for videos. */
     fun originalFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.o")
 
-    /** Whether everything an entry needs is on the phone. */
-    private fun isComplete(entry: OfflineEntry) =
-        thumbFile(entry.id, entry.version).exists() && previewFile(entry.id, entry.version, entry.hdr).exists() &&
-            (!entry.hdr || hdrThumbFile(entry.id, entry.version).exists()) &&
-            (entry.video || originalFile(entry.id, entry.version).exists())
+    /** Every file a complete entry has. */
+    private fun filesOf(entry: OfflineEntry): List<File> = with(entry) {
+        listOfNotNull(
+            thumbFile(id, version, imageRev),
+            if (hdr) hdrThumbFile(id, version, imageRev) else null,
+            previewFile(id, version, hdr, imageRev),
+            if (video) null else originalFile(id, version),
+        )
+    }
 
-    /** HDR previews (Ultra HDR JPEGs) have their own file, like their own URL. */
-    fun previewFile(id: Long, version: Long, hdr: Boolean) =
-        File(mediaDir, if (hdr) "${id}_$version.hdr.p.jpg" else "${id}_$version.p.webp")
+    /** Whether everything an entry needs is on the phone. */
+    private fun isComplete(entry: OfflineEntry) = filesOf(entry).all { it.exists() }
+
+    /** Deletes an entry's files from older versions or renders, once the current ones are there. */
+    fun deleteObsoleteFiles(entry: OfflineEntry) {
+        val keep = filesOf(entry).map { it.name }.toSet()
+        mediaDir.listFiles { f -> f.name.startsWith("${entry.id}_") && f.name !in keep && !f.name.endsWith(".tmp") }?.forEach { it.delete() }
+    }
+
+    /**
+     * Compares the downloaded items with the server: an item whose file changed or whose images
+     * were rendered again is downloaded anew (the worker then deletes the old files). Items the
+     * server no longer has are kept as they are.
+     */
+    suspend fun refresh(connection: ServerConnection) {
+        val ids = _sets.value.flatMap { set -> set.entries.map { it.id } }.distinct()
+        if (ids.isEmpty()) return
+        val current = HashMap<Long, MediaItem>()
+        for (chunk in ids.chunked(500)) {
+            val response = runCatching { connection.media.lookupMedia(MediaLookupRequest(chunk)) }.getOrNull() ?: return
+            if (!response.isSuccessful) return
+            response.body()?.items?.forEach { current[it.id] = it }
+        }
+        var changed = false
+        synchronized(lock) {
+            _sets.value = _sets.value.map { set ->
+                var setChanged = false
+                val entries = set.entries.map { entry ->
+                    val now = current[entry.id]
+                    if (now == null || (now.version == entry.version && now.imageRev == entry.imageRev && now.hdr == entry.hdr)) entry
+                    else {
+                        setChanged = true
+                        entry.copy(version = now.version, imageRev = now.imageRev, hdr = now.hdr, size = now.propertySize,
+                            width = now.width, height = now.height, takenAt = now.takenAt, done = false)
+                    }
+                }
+                if (setChanged) set.copy(entries = entries).also { save(it); changed = true } else set
+            }
+        }
+        if (changed) scheduleDownload(context)
+    }
 
     fun add(kind: OfflineKind, title: String, subtitle: String, items: List<MediaItem>): OfflineSet {
         val set = OfflineSet(
@@ -105,7 +162,7 @@ class OfflineStore(private val context: Context) {
             subtitle = subtitle,
             createdAt = System.currentTimeMillis(),
             entries = items.map {
-                val entry = OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, false, it.hdr, it.propertySize)
+                val entry = OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, false, it.hdr, it.propertySize, it.imageRev)
                 entry.copy(done = isComplete(entry))
             },
         )
@@ -124,14 +181,10 @@ class OfflineStore(private val context: Context) {
             val remaining = _sets.value.filter { it.id != setId }
             File(setsDir, "$setId.json").delete()
             _sets.value = remaining
-            val stillUsed = remaining.flatMap { set -> set.entries.map { it.id to it.version } }.toSet()
-            removed.entries.filter { (it.id to it.version) !in stillUsed }.forEach {
-                thumbFile(it.id, it.version).delete()
-                hdrThumbFile(it.id, it.version).delete()
-                previewFile(it.id, it.version, hdr = false).delete()
-                previewFile(it.id, it.version, hdr = true).delete()
-                originalFile(it.id, it.version).delete()
-            }
+            // Sets share an item's files; refresh() keeps every set at the same version of it.
+            val stillUsed = remaining.flatMap { set -> set.entries.map { it.id } }.toSet()
+            val gone = removed.entries.map { it.id }.filter { it !in stillUsed }.toSet()
+            mediaDir.listFiles { f -> f.name.substringBefore('_').toLongOrNull() in gone }?.forEach { it.delete() }
         }
     }
 

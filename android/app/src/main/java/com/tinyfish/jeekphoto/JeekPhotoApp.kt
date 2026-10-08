@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -85,11 +86,25 @@ class JeekPhotoApp : Application() {
         }
     }
 
+    private var offlineRefresh: kotlinx.coroutines.Job? = null
+    private var lastOfflineRefresh = 0L
+
     private fun connect(config: PairingConfig) {
         _connection.value?.close()
         val connection = ServerConnection(config, settings, scope, apiCache)
         _connection.value = connection
         connection.connect()
+        // Whenever the server is reachable (at most hourly), bring downloaded items up to date.
+        offlineRefresh?.cancel()
+        offlineRefresh = scope.launch {
+            connection.state.collect { state ->
+                val now = System.currentTimeMillis()
+                if (state is com.tinyfish.jeekphoto.net.ConnectionState.Connected && now - lastOfflineRefresh > 60 * 60 * 1000L) {
+                    lastOfflineRefresh = now
+                    offline.refresh(connection)
+                }
+            }
+        }
     }
 
     /**

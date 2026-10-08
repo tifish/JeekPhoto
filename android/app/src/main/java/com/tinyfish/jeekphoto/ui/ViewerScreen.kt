@@ -187,7 +187,7 @@ private fun ViewerPage(
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         AsyncImage(
-                            model = connection.previewUrl(item.id, item.version, item.hdr),
+                            model = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev),
                             imageLoader = loader,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
@@ -198,7 +198,7 @@ private fun ViewerPage(
                     }
                 }
             } else {
-                val previewUrl = connection.previewUrl(item.id, item.version, item.hdr)
+                val previewUrl = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev)
                 val model = ImageRequest.Builder(context)
                     .data(if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl)
                     .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrlOf(item))

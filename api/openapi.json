@@ -94,6 +94,37 @@
         }
       }
     },
+    "/api/v1/media/lookup": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Current state (version, render count) of the given items, so phones can refresh downloaded copies; items that no longer exist are left out.",
+        "operationId": "lookupMedia",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/search": {
       "get": {
         "tags": [
@@ -592,7 +623,8 @@
           "mediaCount",
           "totalCount",
           "coverVersion",
-          "coverHdr"
+          "coverHdr",
+          "coverImageRev"
         ],
         "type": "object",
         "properties": {
@@ -628,6 +660,10 @@
           },
           "coverHdr": {
             "type": "boolean"
+          },
+          "coverImageRev": {
+            "type": "integer",
+            "format": "int32"
           },
           "firstTaken": {
             "type": "string",
@@ -778,7 +814,8 @@
           "durationMs",
           "version",
           "hdr",
-          "size"
+          "size",
+          "imageRev"
         ],
         "type": "object",
         "properties": {
@@ -814,6 +851,10 @@
           "size": {
             "type": "integer",
             "format": "int64"
+          },
+          "imageRev": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -833,6 +874,21 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MediaItem"
+            }
+          }
+        }
+      },
+      "MediaLookupRequest": {
+        "required": [
+          "ids"
+        ],
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
             }
           }
         }

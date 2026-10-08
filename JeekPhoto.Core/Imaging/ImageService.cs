@@ -106,6 +106,14 @@ public sealed class ImageService : IDisposable
 
     public void Wake() => _wake.Release();
 
+    /// <summary>Renders one item's images again now (as after a change in rendering); true when it worked.</summary>
+    public Task<bool> RerenderAsync(long id)
+    {
+        using (var connection = _library.Database.Open())
+            connection.Execute("UPDATE media SET thumb_stamp = 0 WHERE id = @id", new { id });
+        return GenerateAsync(id);
+    }
+
     /// <summary>
     /// Thumbnails and SDR previews are WebP; previews of Ultra HDR photos are Ultra HDR JPEGs, and
     /// those photos also get an Ultra HDR JPEG thumbnail next to the WebP one.
@@ -187,6 +195,11 @@ public sealed class ImageService : IDisposable
 
         var watch = Stopwatch.StartNew();
         string? error = null;
+        // Rendering again over earlier output (a new way of rendering, a rebuilt cache, a fixed
+        // error) may change the images without the file changing: counting it in image_rev gives
+        // them new URLs, so phones fetch them instead of keeping their cached copies.
+        var rerender = File.Exists(PathOf(media, ImageVariant.Thumb)) || File.Exists(PathOf(media.Id, ImageVariant.Preview, false))
+            || File.Exists(PathOf(media.Id, ImageVariant.Preview, true));
         try
         {
             _renderer.RenderPreviewAndThumb(media, _library.ToFullPath(media.RelPath), PathOf(media, ImageVariant.Preview), PathOf(media, ImageVariant.Thumb),
@@ -206,8 +219,9 @@ public sealed class ImageService : IDisposable
 
         using var connection = _library.Database.Open();
         // Only mark the version that was rendered: the file may have changed meanwhile.
-        connection.Execute("UPDATE media SET thumb_stamp = @Mtime, thumb_error = @error WHERE id = @Id AND mtime = @Mtime",
-            new { media.Id, media.Mtime, error });
+        connection.Execute(
+            "UPDATE media SET thumb_stamp = @Mtime, thumb_error = @error, image_rev = image_rev + @bump WHERE id = @Id AND mtime = @Mtime",
+            new { media.Id, media.Mtime, error, bump = rerender && error is null ? 1 : 0 });
         if (watch.ElapsedMilliseconds > 10000)
             Log.ZLogInformation($"Rendering {media.RelPath} took {watch.ElapsedMilliseconds} ms");
         return error is null;

@@ -14,10 +14,11 @@ public sealed partial class PhotoLibrary
         id AS Id, name AS Name, title AS Title, date AS Date, media_count AS MediaCount,
         total_count AS TotalCount, cover_media_id AS CoverId, first_taken AS FirstTaken, last_taken AS LastTaken,
         COALESCE((SELECT mtime FROM media WHERE media.id = folders.cover_media_id), 0) / 10000000 AS CoverVersion,
-        COALESCE((SELECT hdr FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverHdr
+        COALESCE((SELECT hdr FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverHdr,
+        COALESCE((SELECT image_rev FROM media WHERE media.id = folders.cover_media_id), 0) AS CoverImageRev
         """;
 
-    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr, size AS Size";
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 AS Version, hdr AS Hdr, size AS Size, image_rev AS ImageRev";
 
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
@@ -111,6 +112,17 @@ public sealed partial class PhotoLibrary
         return connection.Query<MediaItem>(
             $"SELECT {ItemColumns} FROM media WHERE taken_at >= @from AND taken_at < @to AND width > 0 ORDER BY taken_at DESC, id DESC",
             new { from = month + "-01", to = month + "-32" }).ToList();
+    }
+
+    /// <summary>The current state of the given items; ids that no longer exist are left out.</summary>
+    public IReadOnlyList<MediaItem> GetMediaItems(IReadOnlyList<long> ids)
+    {
+        using var connection = Database.Open();
+        var items = new List<MediaItem>(ids.Count);
+        // SQLite limits the number of parameters, so look them up in chunks.
+        foreach (var chunk in ids.Distinct().Chunk(500))
+            items.AddRange(connection.Query<MediaItem>($"SELECT {ItemColumns} FROM media WHERE id IN @chunk AND width > 0", new { chunk }));
+        return items;
     }
 
     public MediaDetail? GetMediaDetail(long id)
