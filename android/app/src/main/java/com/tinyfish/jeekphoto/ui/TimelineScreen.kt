@@ -197,7 +197,8 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                 ) {
                     days.forEach { day ->
                         item(key = "h${day.day}", span = { GridItemSpan(maxLineSpan) }) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Keep the button clear of the fast scroller's strip, which takes taps on the right edge.
+                            Row(Modifier.padding(end = FastScrollerStripWidth), verticalAlignment = Alignment.CenterVertically) {
                                 SectionHeader("${formatDay(day.day)}  ${day.count} 项", Modifier.weight(1f))
                                 IconButton(onClick = {
                                     scope.launch {
@@ -273,6 +274,9 @@ fun Modifier.pinchToChangeColumns(columns: Int, onChange: (Int) -> Unit): Modifi
 }
 
 /** A draggable thumb on the right edge that jumps by month and shows the month while dragging. */
+/** Width of the fast scroller's draggable strip along the right edge. */
+val FastScrollerStripWidth = 28.dp
+
 @Composable
 fun FastScroller(
     totalItems: Int,
@@ -293,7 +297,7 @@ fun FastScroller(
         Box(
             Modifier
                 .fillMaxHeight()
-                .width(28.dp)
+                .width(FastScrollerStripWidth)
                 .align(Alignment.CenterEnd)
                 .pointerInput(totalItems) {
                     detectVerticalDragGestures(

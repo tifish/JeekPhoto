@@ -76,7 +76,9 @@ class OfflineStore(private val context: Context) {
 
     fun thumbFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.t.webp")
 
-    fun previewFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.p.webp")
+    /** HDR previews (Ultra HDR JPEGs) have their own file, like their own URL. */
+    fun previewFile(id: Long, version: Long, hdr: Boolean) =
+        File(mediaDir, if (hdr) "${id}_$version.hdr.p.jpg" else "${id}_$version.p.webp")
 
     fun add(kind: OfflineKind, title: String, subtitle: String, items: List<MediaItem>): OfflineSet {
         val set = OfflineSet(
@@ -86,7 +88,7 @@ class OfflineStore(private val context: Context) {
             subtitle = subtitle,
             createdAt = System.currentTimeMillis(),
             entries = items.map {
-                val done = thumbFile(it.id, it.version).exists() && previewFile(it.id, it.version).exists()
+                val done = thumbFile(it.id, it.version).exists() && previewFile(it.id, it.version, it.hdr).exists()
                 OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, done, it.hdr)
             },
         )
@@ -108,7 +110,8 @@ class OfflineStore(private val context: Context) {
             val stillUsed = remaining.flatMap { set -> set.entries.map { it.id to it.version } }.toSet()
             removed.entries.filter { (it.id to it.version) !in stillUsed }.forEach {
                 thumbFile(it.id, it.version).delete()
-                previewFile(it.id, it.version).delete()
+                previewFile(it.id, it.version, hdr = false).delete()
+                previewFile(it.id, it.version, hdr = true).delete()
             }
         }
     }
@@ -131,9 +134,19 @@ class OfflineStore(private val context: Context) {
         temp.renameTo(File(setsDir, "${set.id}.json"))
     }
 
+    /**
+     * HDR items kept before HDR previews had their own file only have the SDR preview; marking
+     * them not done makes the download worker fetch the HDR one.
+     */
     private fun load(): List<OfflineSet> =
         setsDir.listFiles { file -> file.extension == "json" }
             ?.mapNotNull { runCatching { json.decodeFromString(OfflineSet.serializer(), it.readText()) }.getOrNull() }
+            ?.map { set ->
+                if (set.entries.none { it.done && it.hdr && !previewFile(it.id, it.version, hdr = true).exists() }) set
+                else set.copy(entries = set.entries.map {
+                    if (it.done && it.hdr && !previewFile(it.id, it.version, hdr = true).exists()) it.copy(done = false) else it
+                }).also(::save)
+            }
             ?.sortedByDescending { it.createdAt }
             ?: emptyList()
 

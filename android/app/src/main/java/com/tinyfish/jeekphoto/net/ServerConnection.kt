@@ -87,7 +87,12 @@ class ServerConnection(
     val app: AppApi = retrofit.create(AppApi::class.java)
 
     fun thumbUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/thumb?v=$version"
-    fun previewUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/preview?v=$version"
+    /**
+     * HDR previews replaced the earlier SDR ones without the photo's version changing, so they
+     * get their own URL (and cache key); otherwise phones would keep showing the cached SDR copy.
+     */
+    fun previewUrl(id: Long, version: Long, hdr: Boolean) =
+        "${BASE_URL}api/v1/media/$id/preview?v=$version" + if (hdr) "&hdr=1" else ""
     fun originalUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/original?v=$version"
     fun videoUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/video?v=$version"
 

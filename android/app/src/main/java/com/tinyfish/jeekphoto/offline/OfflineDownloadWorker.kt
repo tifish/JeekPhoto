@@ -40,7 +40,9 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                             gate.withPermit {
                                 try {
                                     download(connection.client, connection.thumbUrl(entry.id, entry.version), store.thumbFile(entry.id, entry.version))
-                                    download(connection.client, connection.previewUrl(entry.id, entry.version), store.previewFile(entry.id, entry.version))
+                                    download(connection.client, connection.previewUrl(entry.id, entry.version, entry.hdr), store.previewFile(entry.id, entry.version, entry.hdr))
+                                    // An SDR preview kept before HDR previews existed is no longer used.
+                                    if (entry.hdr) store.previewFile(entry.id, entry.version, hdr = false).delete()
                                     entry.id
                                 } catch (_: IOException) {
                                     failures++
