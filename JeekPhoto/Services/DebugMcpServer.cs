@@ -86,6 +86,9 @@ internal static partial class DebugMcpServer
             return ToolText("Pairing window shown.");
         });
         host.AddTool("pairing_check", _ => PairingCheckAsync());
+        host.AddTool("download_link_check", _ => DownloadLinkCheckAsync());
+        host.AddTool("show_download_link_window", async _ =>
+            ToolText(await OnUiAsync(() => CurrentApp.ShowDownloadLink() is not null) ? "Opened the download link window." : "No main window."));
         host.AddTool("pair_android_device", PairAndroidDeviceAsync);
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
@@ -372,6 +375,43 @@ internal static partial class DebugMcpServer
             certificate is not null && Convert.ToHexString(
                 System.Security.Cryptography.SHA256.HashData(certificate.GetRawCertData())) == fingerprint;
         return new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{Server.Port}") };
+    }
+
+    /// <summary>Exercises the app download page through a new link; the link itself is never returned.</summary>
+    private static async Task<JsonObject> DownloadLinkCheckAsync()
+    {
+        var report = new StringBuilder();
+        var passed = true;
+
+        void Check(bool condition, string what)
+        {
+            passed &= condition;
+            report.AppendLine($"{(condition ? "PASS" : "FAIL")}: {what}");
+        }
+
+        using var client = CreatePinnedClient();
+        var (link, publicUrl, lanUrls) = Server.CreateDownloadLink();
+        report.AppendLine($"Public link: {(publicUrl is null ? "none (no public host)" : "yes")}, LAN addresses: {lanUrls.Count}, expires {link.ExpiresAt:yyyy-MM-dd HH:mm}");
+        var release = Server.AppUpdates.Current()?.Release;
+
+        var page = await client.GetAsync($"/d/{link.Token}");
+        var html = await page.Content.ReadAsStringAsync();
+        Check(page.IsSuccessStatusCode && page.Content.Headers.ContentType?.MediaType == "text/html", $"page through the link: HTTP {(int)page.StatusCode}");
+        Check(release is null || html.Contains($"版本 {release.VersionCode}"), "page shows the offered version");
+
+        var apk = await client.GetAsync($"/d/{link.Token}/JeekPhoto.apk", HttpCompletionOption.ResponseHeadersRead);
+        Check(apk.IsSuccessStatusCode && apk.Content.Headers.ContentLength == release?.Size,
+            $"APK through the link: HTTP {(int)apk.StatusCode}, {apk.Content.Headers.ContentLength} bytes, {apk.Content.Headers.ContentType?.MediaType}");
+
+        var wrong = await client.GetAsync("/d/not-a-real-link");
+        Check(wrong.StatusCode == System.Net.HttpStatusCode.NotFound, $"wrong link: HTTP {(int)wrong.StatusCode}");
+        var lan = await client.GetAsync("/download");
+        Check(lan.IsSuccessStatusCode, $"LAN page from this computer: HTTP {(int)lan.StatusCode}");
+        var api = await client.GetAsync("/api/v1/status");
+        Check(api.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"API still needs a token: HTTP {(int)api.StatusCode}");
+
+        report.Insert(0, passed ? "All download page checks passed.\n" : "Some download page checks FAILED.\n");
+        return ToolText(report.ToString(), isError: !passed);
     }
 
     private static async Task<JsonObject> PairingCheckAsync()

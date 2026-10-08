@@ -33,7 +33,7 @@ internal static class PairingApi
     }
 
     /// <summary>
-    /// Everything except pairing needs "Authorization: Bearer &lt;token&gt;". Failures get a bare
+    /// Everything except pairing and the download page needs "Authorization: Bearer &lt;token&gt;". Failures get a bare
     /// 401 and count towards a temporary ban of the address.
     /// </summary>
     public static void UseTokenCheck(WebApplication web, PhotoServer server)
@@ -48,7 +48,8 @@ internal static class PairingApi
             }
 
             var path = context.Request.Path;
-            if (path.StartsWithSegments(PairPath) || path.StartsWithSegments("/openapi"))
+            // The download page checks its own access (home network or a temporary link).
+            if (path.StartsWithSegments(PairPath) || path.StartsWithSegments("/openapi") || DownloadPageApi.IsPagePath(path))
             {
                 await next(context);
                 return;

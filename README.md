@@ -30,7 +30,7 @@ The server is a tray app built with .NET 10, ASP.NET Core and Avalonia. The clie
 
 1. Build with `Build.cmd` (Release, into `bin\`) and run `bin\JeekPhoto.exe`. It lives in the tray.
 2. In the management window, set the photo folder and, for remote access, your domain and the router's public port. Optionally click *Allow through firewall* and enable *Start when I log on*.
-3. Install the app once from `bin\Android\app-release.apk` (`Build.cmd` builds it when the Android SDK is installed). Later versions deployed there are offered to paired phones as updates.
+3. Install the app on a phone: in the management window choose *Devices → Phone download link* and scan the QR code with the phone. It opens a page offering `bin\Android\app-release.apk`; the link works from anywhere for 24 hours, and the LAN address always works at home. `Build.cmd` builds the APK when the Android SDK is installed. Later versions deployed there are offered to paired phones as updates.
 4. Choose *Pair phone* in the tray menu and scan the QR code with the app. The code works once and expires in ten minutes.
 
 ## Development

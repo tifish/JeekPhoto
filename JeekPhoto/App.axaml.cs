@@ -119,6 +119,13 @@ public partial class App : Application
 
     private void OnPairClicked(object? sender, EventArgs e) => ShowPairing();
 
+    /// <summary>Opens the management window with a new app download link on top.</summary>
+    public DownloadLinkWindow? ShowDownloadLink()
+    {
+        ShowMainWindow();
+        return (Desktop.MainWindow as MainWindow)?.ShowDownloadLink();
+    }
+
     private void OnTrayIconClicked(object? sender, EventArgs e) => ShowMainWindow();
 
     private void OnOpenClicked(object? sender, EventArgs e) => ShowMainWindow();

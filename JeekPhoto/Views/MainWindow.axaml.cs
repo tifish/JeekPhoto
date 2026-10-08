@@ -16,6 +16,16 @@ public partial class MainWindow : Window
 
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
 
+    private void OnDownloadLinkClicked(object? sender, RoutedEventArgs e) => ShowDownloadLink();
+
+    /// <summary>Makes a new download page link and shows it as a QR code (also used by Debug MCP).</summary>
+    public DownloadLinkWindow ShowDownloadLink()
+    {
+        var window = new DownloadLinkWindow(App.Host.Server);
+        window.Show(this);
+        return window;
+    }
+
     private PairingWindow? _pairing;
 
     /// <summary>

@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="JeekPhoto.Views.DownloadLinkWindow"
+        Icon="/Assets/Icon.ico"
+        Title="手机下载链接"
+        Width="460" SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20" Spacing="12">
+        <TextBlock Text="还没装 JeekPhoto 的手机，用相机或浏览器扫描下面的二维码，打开下载页安装。装好后再扫配对二维码。" TextWrapping="Wrap" />
+        <Border Background="White" Padding="12" HorizontalAlignment="Center" CornerRadius="6">
+            <Image x:Name="QrImage" Width="320" Height="320" RenderOptions.BitmapInterpolationMode="None" />
+        </Border>
+        <TextBlock x:Name="ExpiryText" HorizontalAlignment="Center" />
+        <TextBlock x:Name="UrlsText" TextWrapping="Wrap" FontFamily="Consolas" />
+        <TextBlock Text="浏览器会提示证书不安全（服务器用的是自签名证书），选择“高级 → 继续访问”即可。外网链接 24 小时内有效，可以发给家人；在家里连着 Wi-Fi 时，局域网地址一直可以打开。"
+                   TextWrapping="Wrap" Opacity="0.7" />
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <Button x:Name="CopyButton" Content="复制链接" Click="OnCopy" />
+            <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
+        </StackPanel>
+    </StackPanel>
+</Window>

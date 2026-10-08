@@ -56,6 +56,10 @@ public static class DebugMcpContract
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
             }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
+        Tool("download_link_check",
+            "Create an app download link and check the download page: page and APK through the link, a wrong link gets 404, " +
+            "the LAN page opens from this computer, the API still needs a token. The link itself is not returned.", new()),
+        Tool("show_download_link_window", "Open the management window's download link window (QR code of a new link).", new()),
         Tool("rerender_media",
             "Render one item's thumbnail and preview again, as after a change in rendering; its imageRev goes up, so phones fetch the new images.",
             new() { ["id"] = Prop("integer", "Media id.") }, ["id"]),

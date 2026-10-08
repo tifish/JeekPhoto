@@ -49,6 +49,24 @@ public sealed class PhotoServer : IAsyncDisposable
         Devices = new DeviceStore(paths.DevicesFile);
         AppUpdates = new AppUpdates(paths.AndroidDirectory);
         Pairing = new PairingService(Devices);
+        DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
+    }
+
+    /// <summary>Temporary links to the app download page for phones outside the home network.</summary>
+    public DownloadLinks DownloadLinks { get; }
+
+    /// <summary>
+    /// A new download page link and the URLs to show: through the public host when one is set
+    /// (works anywhere), and through this computer's LAN addresses (always open at home).
+    /// </summary>
+    public (DownloadLink Link, string? PublicUrl, IReadOnlyList<string> LanUrls) CreateDownloadLink()
+    {
+        var link = DownloadLinks.Create();
+        var hosts = PairingService.CandidateHosts(Settings, Port);
+        var hasPublic = !string.IsNullOrWhiteSpace(Settings.PublicHost);
+        var publicUrl = hasPublic ? $"https://{hosts[0]}{DownloadPageApi.LinkPath}/{link.Token}" : null;
+        var lanUrls = hosts.Skip(hasPublic ? 1 : 0).Select(h => $"https://{h}{DownloadPageApi.LanPath}").ToList();
+        return (link, publicUrl, lanUrls);
     }
 
     public DeviceStore Devices { get; }
@@ -345,6 +363,7 @@ public sealed class PhotoServer : IAsyncDisposable
         PhotoApi.Map(web, this);
         MediaFileApi.Map(web, this);
         AppUpdateApi.Map(web, this);
+        DownloadPageApi.Map(web, this);
         if (exposeOpenApi)
             web.MapOpenApi("/openapi/{documentName}.json");
         return web;
