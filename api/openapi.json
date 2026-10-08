@@ -380,7 +380,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "The original file; HEIC, RAW and BMP are converted to a full-size JPEG. Supports Range.",
+        "summary": "The original file; RAW files are sent as their full-size embedded JPEG. Supports Range.",
         "operationId": "getOriginal",
         "parameters": [
           {

@@ -48,7 +48,7 @@ internal static class MediaFileApi
 
         media.MapGet("/{id:long}/original", (long id, long? v, HttpContext context) => ServeOriginalAsync(server, id, v, context))
             .WithName("getOriginal")
-            .WithSummary("The original file; HEIC, RAW and BMP are converted to a full-size JPEG. Supports Range.")
+            .WithSummary("The original file; RAW files are sent as their full-size embedded JPEG. Supports Range.")
             .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
             .Produces(StatusCodes.Status404NotFound);
     }

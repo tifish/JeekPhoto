@@ -73,7 +73,33 @@ public sealed class ImageService : IDisposable
 
     public int RunningWorkers => Volatile.Read(ref _running);
 
-    public void Start() => _background = Task.Run(() => BackgroundLoopAsync(_stop.Token));
+    public void Start() => _background = Task.Run(async () =>
+    {
+        DeleteObsoleteOriginals();
+        await BackgroundLoopAsync(_stop.Token);
+    });
+
+    /// <summary>HEIC and BMP originals used to be converted too; only RAW ones are needed now.</summary>
+    private void DeleteObsoleteOriginals()
+    {
+        if (!Directory.Exists(OriginalsRoot))
+            return;
+        using var connection = _library.Database.Open();
+        var raw = connection.Query<long>("SELECT id FROM media WHERE format = @format", new { format = (int)MediaFormat.Raw }).ToHashSet();
+        foreach (var file in Directory.EnumerateFiles(OriginalsRoot, "*.jpg", SearchOption.AllDirectories))
+        {
+            if (long.TryParse(Path.GetFileNameWithoutExtension(file), out var id) && !raw.Contains(id))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+    }
 
     public void Wake() => _wake.Release();
 
@@ -110,7 +136,7 @@ public sealed class ImageService : IDisposable
         }
     }
 
-    /// <summary>Full-size JPEG of a HEIC, RAW or BMP original, converted on first request.</summary>
+    /// <summary>Full-size JPEG of a RAW original, extracted on first request.</summary>
     public async Task<string> GetConvertedOriginalAsync(MediaRecord media, string fullPath)
     {
         var path = OriginalPathOf(media.Id);

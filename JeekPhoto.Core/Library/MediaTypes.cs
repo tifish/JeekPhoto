@@ -59,9 +59,11 @@ public static class MediaTypes
     /// <summary>Phones play these directly; the others are transcoded to H.264 MP4 first.</summary>
     public static bool IsDirectlyPlayable(MediaFormat format) => format is MediaFormat.Mp4 or MediaFormat.Mov;
 
-    /// <summary>Formats whose original is converted to JPEG before it is sent to the phone.</summary>
-    public static bool NeedsConvertedOriginal(MediaFormat format) =>
-        format is MediaFormat.Heic or MediaFormat.Raw or MediaFormat.Bmp;
+    /// <summary>
+    /// Formats whose original is converted to JPEG before it is sent to the phone: only RAW, sent
+    /// as its embedded preview. Phones decode everything else themselves (HEIC from Android 9).
+    /// </summary>
+    public static bool NeedsConvertedOriginal(MediaFormat format) => format == MediaFormat.Raw;
 
     /// <summary>Directories never scanned: sync metadata, recycle bins, NAS thumbnails.</summary>
     public static bool IsIgnoredDirectory(string name) =>

@@ -43,32 +43,22 @@ public sealed class ImageRenderer
         WriteAtomic(thumbPath, thumb.WebpsaveBuffer(q: 72, effort: 2));
     }
 
-    /// <summary>
-    /// Full-size JPEG for formats phones cannot show (HEIC, RAW, BMP): HEIC and BMP through
-    /// ImageMagick, RAW from its embedded preview turned upright.
-    /// </summary>
+    /// <summary>The full-size original of a RAW file: its embedded JPEG preview, turned upright.</summary>
     public void RenderOriginalJpeg(MediaRecord media, string fullPath, string outputPath)
     {
+        if (media.MediaFormat != MediaFormat.Raw)
+            throw new InvalidOperationException($"Only RAW originals are converted, not {media.MediaFormat}.");
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-        if (media.MediaFormat == MediaFormat.Raw)
+        var jpeg = RawPreview.Extract(fullPath) ?? throw new InvalidDataException("No embedded preview in RAW file.");
+        if (media.Orientation is 1 or 0)
         {
-            var jpeg = RawPreview.Extract(fullPath) ?? throw new InvalidDataException("No embedded preview in RAW file.");
-            if (media.Orientation is 1 or 0)
-            {
-                WriteAtomic(outputPath, jpeg);
-                return;
-            }
-
-            using var image = Image.NewFromBuffer(jpeg);
-            using var upright = Orient(image, media.Orientation);
-            WriteAtomic(outputPath, upright.JpegsaveBuffer(q: 90));
+            WriteAtomic(outputPath, jpeg);
             return;
         }
 
-        using var magick = new MagickImage(fullPath);
-        magick.AutoOrient();
-        magick.Quality = 90;
-        WriteAtomic(outputPath, magick.ToByteArray(MagickFormat.Jpeg));
+        using var image = Image.NewFromBuffer(jpeg);
+        using var upright = Orient(image, media.Orientation);
+        WriteAtomic(outputPath, upright.JpegsaveBuffer(q: 90));
     }
 
     private Image LoadUpright(MediaRecord media, string fullPath, int size)
