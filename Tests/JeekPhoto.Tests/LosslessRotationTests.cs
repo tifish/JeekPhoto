@@ -164,8 +164,57 @@ public class LosslessRotationTests : IDisposable
     {
         var png = Image.Black(8, 8).PngsaveBuffer();
         Assert.Throws<NotSupportedException>(() => LosslessRotation.RotateFile(Write("a.png", png), MediaFormat.Png, 90));
+        Assert.Throws<NotSupportedException>(() => LosslessRotation.RotateFile(Write("c.heic", png), MediaFormat.Heic, 90));
         // WeChat saves PNG as ".jpg".
         Assert.Throws<NotSupportedException>(() => LosslessRotation.RotateFile(Write("b.jpg", png), MediaFormat.Jpeg, 90));
+    }
+
+    [Fact]
+    public void Turns_a_heif_for_libheif_and_for_phones()
+    {
+        // White on the left, black on the right; meta before mdat, so the image data moves.
+        using var left = Image.Black(32, 32) + 255;
+        using var right = Image.Black(32, 32);
+        using var gray = left.Join(right, NetVips.Enums.Direction.Horizontal).Cast(NetVips.Enums.BandFormat.Uchar);
+        using var rgb = gray.Bandjoin(gray, gray).Copy(interpretation: NetVips.Enums.Interpretation.Srgb);
+        using var tagged = rgb.Mutate(m => m.Set(NetVips.GValue.GIntType, "orientation", 1));
+        var path = Write("photo.heic", tagged.HeifsaveBuffer(compression: NetVips.Enums.ForeignHeifCompression.Av1, effort: 0, lossless: true));
+
+        Assert.Equal(6, LosslessRotation.RotateFile(path, MediaFormat.Heic, 90));
+
+        var rotated = File.ReadAllBytes(path);
+        Assert.Equal(6, LosslessRotation.ReadOrientation(rotated, MediaFormat.Heic));
+        Assert.Equal(6, LosslessRotation.ReadHeifExifOrientation(rotated));
+        AssertTimesKept(path);
+        // libheif (the server's renderer) applies irot: turned clockwise, white ends up on top.
+        using (var shown = new MagickImage(path))
+        {
+            Assert.Equal((32u, 64u), (shown.Width, shown.Height));
+            Assert.True(shown.GetPixels().GetPixel(16, 8).GetChannel(0) > 200);
+            Assert.True(shown.GetPixels().GetPixel(16, 56).GetChannel(0) < 50);
+        }
+
+        // Now irot exists and is changed in place.
+        for (var i = 0; i < 3; i++)
+            LosslessRotation.RotateFile(path, MediaFormat.Heic, 90);
+        var back = File.ReadAllBytes(path);
+        Assert.Equal(rotated.Length, back.Length);
+        Assert.Equal(1, LosslessRotation.ReadOrientation(back, MediaFormat.Heic));
+        Assert.Equal(1, LosslessRotation.ReadHeifExifOrientation(back));
+        using var upright = new MagickImage(path);
+        Assert.Equal((64u, 32u), (upright.Width, upright.Height));
+    }
+
+    [Fact]
+    public void Refuses_a_heif_without_an_exif_orientation()
+    {
+        using var black = Image.Black(16, 16);
+        using var rgb = black.Bandjoin(black, black).Cast(NetVips.Enums.BandFormat.Uchar).Copy(interpretation: NetVips.Enums.Interpretation.Srgb);
+        var original = rgb.HeifsaveBuffer(compression: NetVips.Enums.ForeignHeifCompression.Av1, effort: 0, keep: NetVips.Enums.ForeignKeep.None);
+        var path = Write("bare.heic", original);
+
+        Assert.Throws<NotSupportedException>(() => LosslessRotation.RotateFile(path, MediaFormat.Heic, 90));
+        Assert.Equal(original, File.ReadAllBytes(path));
     }
 
     private static byte[] Jpeg(int orientation = 0, NetVips.Enums.ForeignKeep keep = NetVips.Enums.ForeignKeep.All)
@@ -211,5 +260,6 @@ public class LosslessRotationTests : IDisposable
     private static ExifIfd0Directory? ReadIfd0(string path) =>
         ImageMetadataReader.ReadMetadata(path).OfType<ExifIfd0Directory>().FirstOrDefault();
 
-    private static int Orientation(string path) => LosslessRotation.ReadOrientation(File.ReadAllBytes(path));
+    private static int Orientation(string path) =>
+        LosslessRotation.ReadOrientation(File.ReadAllBytes(path), MediaTypes.TryGetFormat(path, out var format) ? format : MediaFormat.Jpeg);
 }

@@ -114,7 +114,10 @@ internal static partial class DebugMcpServer
             var state = new JsonObject
             {
                 ["path"] = media.RelPath,
-                ["fileOrientation"] = JeekPhoto.Core.Imaging.LosslessRotation.ReadOrientation(bytes),
+                ["fileOrientation"] = JeekPhoto.Core.Imaging.LosslessRotation.ReadOrientation(bytes, media.MediaFormat),
+                ["fileExifOrientation"] = media.MediaFormat == JeekPhoto.Core.Library.MediaFormat.Heic
+                    ? JeekPhoto.Core.Imaging.LosslessRotation.ReadHeifExifOrientation(bytes)
+                    : null,
                 ["fileSize"] = bytes.Length,
                 ["created"] = File.GetCreationTime(path).ToString("O"),
                 ["modified"] = File.GetLastWriteTime(path).ToString("O"),

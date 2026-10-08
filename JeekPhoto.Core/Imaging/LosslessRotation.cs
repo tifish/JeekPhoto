@@ -7,12 +7,11 @@ using MetadataExtractor.Formats.Exif;
 namespace JeekPhoto.Core.Imaging;
 
 /// <summary>
-/// Turns photos without touching their pixels, by rewriting the EXIF orientation tag that every
-/// viewer applies. JPEG: the tag in the Exif segment is changed in place; when IFD0 has none, a
+/// Turns photos without touching their pixels, by rewriting the orientation that viewers apply. JPEG: the tag in the Exif segment is changed in place; when IFD0 has none, a
 /// copy of IFD0 with the tag is appended to the segment (nothing else moves inside it); without
 /// an Exif segment a minimal one is inserted. An XMP tiff:Orientation is kept in step. TIFF-based
-/// RAW (PEF, ARW, CR2, NEF, DNG): the IFD0 tag is changed in place. The file keeps its creation
-/// and modification times.
+/// RAW (PEF, ARW, CR2, NEF, DNG): the IFD0 tag is changed in place. HEIC: the irot property and
+/// the EXIF tag (see <see cref="HeifOrientation"/>). The file keeps its creation and modification times.
 /// </summary>
 public static class LosslessRotation
 {
@@ -23,7 +22,7 @@ public static class LosslessRotation
     private static readonly byte[] XmpSignature = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray();
     private static readonly byte[] XmpOrientation = "tiff:Orientation"u8.ToArray();
 
-    public static bool Supports(MediaFormat format) => format is MediaFormat.Jpeg or MediaFormat.Raw;
+    public static bool Supports(MediaFormat format) => format is MediaFormat.Jpeg or MediaFormat.Raw or MediaFormat.Heic;
 
     /// <summary>
     /// The EXIF orientation (1-8) after turning the displayed image a further
@@ -64,7 +63,7 @@ public static class LosslessRotation
         var modified = file.LastWriteTimeUtc;
 
         var data = File.ReadAllBytes(path);
-        var orientation = Rotate(ReadOrientation(data), clockwiseDegrees);
+        var orientation = Rotate(ReadOrientation(data, format), clockwiseDegrees);
         var patches = new List<(int Offset, int Length)>();
         var rewritten = format switch
         {
@@ -72,11 +71,12 @@ public static class LosslessRotation
             MediaFormat.Raw => EditTiff(data, 0, data.Length, orientation, patches)
                 ? null
                 : throw new NotSupportedException("The RAW file has no orientation tag to change."),
+            MediaFormat.Heic => HeifOrientation.Write(data, orientation, patches),
             _ => throw new UnreachableException(),
         };
 
         var result = rewritten ?? data;
-        if (ReadOrientation(result) != orientation)
+        if (ReadOrientation(result, format) != orientation || (format == MediaFormat.Heic && HeifOrientation.ReadExif(result) != orientation))
             throw new InvalidDataException("The edited file does not read back with the new orientation.");
 
         if (rewritten is not null)
@@ -111,13 +111,21 @@ public static class LosslessRotation
         return orientation;
     }
 
-    /// <summary>The IFD0 orientation of an image as the indexer reads it; 1 when there is none.</summary>
-    public static int ReadOrientation(byte[] data)
+    /// <summary>
+    /// The orientation of an image as the server renders it: IFD0 for JPEG and RAW, irot for HEIC;
+    /// 1 when there is none.
+    /// </summary>
+    public static int ReadOrientation(byte[] data, MediaFormat format)
     {
+        if (format == MediaFormat.Heic)
+            return HeifOrientation.Read(data);
         using var stream = new MemoryStream(data, writable: false);
         var ifd0 = ImageMetadataReader.ReadMetadata(stream).OfType<ExifIfd0Directory>().FirstOrDefault();
         return ifd0 is not null && ifd0.TryGetInt32(ExifDirectoryBase.TagOrientation, out var value) && value is >= 1 and <= 8 ? value : 1;
     }
+
+    /// <summary>The EXIF orientation tag inside a HEIC file, which phones use; null without one.</summary>
+    public static int? ReadHeifExifOrientation(byte[] data) => HeifOrientation.ReadExif(data);
 
     /// <summary>
     /// Sets the orientation of a JPEG held in <paramref name="data"/>. Changes made in place are

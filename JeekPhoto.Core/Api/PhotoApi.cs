@@ -61,7 +61,7 @@ internal static class PhotoApi
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
-            .WithSummary("Rotates a photo losslessly (JPEG and RAW: the EXIF orientation is rewritten, the file keeps its time). " +
+            .WithSummary("Rotates a photo losslessly (JPEG, RAW and HEIC: the orientation is rewritten, the file keeps its time). " +
                          "Returns the item with its new version and size; 422 when the format cannot be rotated, " +
                          "409 when the file could not be changed.");
 

@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 8;
+    private const int SchemaVersion = 9;
 
     private readonly string _connectionString;
 
@@ -98,6 +98,16 @@ public sealed class LibraryDatabase
             connection.Execute("""
                 ALTER TABLE media ADD COLUMN edit_count INTEGER NOT NULL DEFAULT 0;
                 PRAGMA user_version = 8;
+                """);
+            version = 8;
+        }
+
+        if (version == 8)
+        {
+            // HEIC orientation comes from irot, and its size was swapped a second time: inspect again.
+            connection.Execute("""
+                UPDATE media SET mtime = 0 WHERE format = 5;
+                PRAGMA user_version = 9;
                 """);
             return;
         }

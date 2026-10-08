@@ -64,7 +64,7 @@ public static class DebugMcpContract
             "Render one item's thumbnail and preview again, as after a change in rendering; its imageRev goes up, so phones fetch the new images.",
             new() { ["id"] = Prop("integer", "Media id.") }, ["id"]),
         Tool("media_file_state",
-            "One item's file on disk next to its index row: orientation read from the file, size, creation and modification times, " +
+            "One item's file on disk next to its index row: orientation read from the file (HEIC: irot, plus its EXIF tag), size, creation and modification times, " +
             "SHA-256 prefix; and the index's orientation, size, version and imageRev. For checking rotation (POST /api/v1/media/{id}/rotate).",
             new() { ["id"] = Prop("integer", "Media id.") }, ["id"]),
         Tool("api_request",

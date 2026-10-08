@@ -122,8 +122,16 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
             }
         }
 
-        // Magick reports the coded size of HEIC; the pixels are rotated by the orientation tag.
-        ApplyOrientation(info);
+        // libheif turns the image by its irot property (and ignores the EXIF tag), so Magick already
+        // reports the displayed size; the orientation that counts is the one irot gives.
+        try
+        {
+            info.Orientation = Imaging.HeifOrientation.Read(File.ReadAllBytes(path));
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
+        {
+        }
+
         return info;
     }
 
