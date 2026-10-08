@@ -59,10 +59,17 @@ import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaDetail
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.MediaKind
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 import me.saket.telephoto.ExperimentalTelephotoApi
-import me.saket.telephoto.flick.FlickToDismiss
-import me.saket.telephoto.flick.FlickToDismissState
-import me.saket.telephoto.flick.rememberFlickToDismissState
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 
@@ -150,8 +157,6 @@ private fun ViewerPage(
     val connection = LocalConnection.current
     val loader = LocalImageLoader.current
     val context = LocalContext.current
-    // A fresh flick state after an upward flick brings the image back instead of closing.
-    var flickGeneration by remember { mutableIntStateOf(0) }
 
     val zoomState = rememberZoomableImageState()
     val wantsOriginal = item.kind == MediaKind.PHOTO && maxOf(item.width, item.height) > PreviewSize
@@ -167,57 +172,110 @@ private fun ViewerPage(
         }
     }
 
-    androidx.compose.runtime.key(flickGeneration) {
-        val flickState = rememberFlickToDismissState(dismissThresholdRatio = 0.12f, rotateOnDrag = false)
-        LaunchedEffect(flickState.gestureState) {
-            if (flickState.gestureState is FlickToDismissState.GestureState.Dismissing) {
-                if (flickState.offset.y < 0) {
-                    onShowInfo()
-                    flickGeneration++
-                } else {
-                    onDismiss()
-                }
-            }
-        }
-        FlickToDismiss(state = flickState) {
-            if (item.kind == MediaKind.VIDEO) {
-                var playing by remember(item.id) { mutableStateOf(false) }
-                if (!isCurrent) playing = false
-                if (playing) {
-                    VideoPlayer(item)
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        AsyncImage(
-                            model = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev),
-                            imageLoader = loader,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        IconButton(onClick = { playing = true }, modifier = Modifier.size(96.dp).testTag("playButton")) {
-                            Icon(Icons.Default.PlayCircle, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(80.dp))
-                        }
+    VerticalSwipe(onDismiss = onDismiss, onShowInfo = onShowInfo) {
+        if (item.kind == MediaKind.VIDEO) {
+            var playing by remember(item.id) { mutableStateOf(false) }
+            if (!isCurrent) playing = false
+            if (playing) {
+                VideoPlayer(item)
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AsyncImage(
+                        model = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev),
+                        imageLoader = loader,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    IconButton(onClick = { playing = true }, modifier = Modifier.size(96.dp).testTag("playButton")) {
+                        Icon(Icons.Default.PlayCircle, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(80.dp))
                     }
                 }
-            } else {
-                val previewUrl = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev)
-                val model = ImageRequest.Builder(context)
-                    .data(if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl)
-                    .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrlOf(item))
-                    .crossfade(false)
-                    .apply { if (BuildConfig.DEBUG && item.hdr) listener(onSuccess = { _, result -> logGainmap(item.id, result) }) }
-                    .build()
-                ZoomableAsyncImage(
-                    model = model,
-                    imageLoader = loader,
-                    contentDescription = null,
-                    state = zoomState,
-                    modifier = Modifier.fillMaxSize().testTag(if (useOriginal) "imageOriginal" else "imagePreview"),
-                    onClick = { onTap() },
-                )
             }
+        } else {
+            val previewUrl = connection.previewUrl(item.id, item.version, item.hdr, item.imageRev)
+            val model = ImageRequest.Builder(context)
+                .data(if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl)
+                .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrlOf(item))
+                .crossfade(false)
+                .apply { if (BuildConfig.DEBUG && item.hdr) listener(onSuccess = { _, result -> logGainmap(item.id, result) }) }
+                .build()
+            ZoomableAsyncImage(
+                model = model,
+                imageLoader = loader,
+                contentDescription = null,
+                state = zoomState,
+                modifier = Modifier.fillMaxSize().testTag(if (useOriginal) "imageOriginal" else "imagePreview"),
+                onClick = { onTap() },
+            )
         }
     }
 }
+
+/**
+ * Swipe down to close, swipe up for the info sheet. Only a clearly vertical drag counts
+ * (vertical movement at least twice the horizontal when it passes the touch slop); anything
+ * more sideways is left to the pager, so a slightly curved left/right swipe still turns the
+ * page. Closing takes a short drag or a downward flick; the info sheet needs a deliberate drag
+ * of [INFO_SWIPE_RATIO] of the height, as a quick flick up is easy to make by accident. A zoomed
+ * image consumes its own drags (panning), so they never reach this.
+ */
+@Composable
+private fun VerticalSwipe(onDismiss: () -> Unit, onShowInfo: () -> Unit, content: @Composable () -> Unit) {
+    val offsetY = remember { androidx.compose.animation.core.Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                    var total = Offset.Zero
+                    var dragging = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.size > 1) break // a pinch is for zooming
+                        val change = event.changes.first()
+                        if (!change.pressed) {
+                            if (dragging) {
+                                val height = size.height.toFloat()
+                                val speed = velocity.calculateVelocity().y
+                                val dy = offsetY.value
+                                when {
+                                    dy > height * DISMISS_SWIPE_RATIO || (dy > 0 && speed > FLICK_VELOCITY) -> onDismiss()
+                                    dy < -height * INFO_SWIPE_RATIO -> {
+                                        onShowInfo()
+                                        scope.launch { offsetY.animateTo(0f) }
+                                    }
+                                    else -> scope.launch { offsetY.animateTo(0f) }
+                                }
+                            }
+                            break
+                        }
+                        if (!dragging) {
+                            if (change.isConsumed) break // the zoomed image pans
+                            total += change.positionChange()
+                            if (total.getDistance() > viewConfiguration.touchSlop) {
+                                if (abs(total.y) < 2 * abs(total.x)) break // sideways: the pager's
+                                dragging = true
+                            }
+                        }
+                        if (dragging) {
+                            velocity.addPosition(change.uptimeMillis, change.position)
+                            val dy = change.positionChange().y
+                            change.consume()
+                            scope.launch { offsetY.snapTo(offsetY.value + dy) }
+                        }
+                    }
+                }
+            }
+            .graphicsLayer { translationY = offsetY.value },
+    ) { content() }
+}
+
+private const val DISMISS_SWIPE_RATIO = 0.12f
+private const val INFO_SWIPE_RATIO = 0.15f
+private const val FLICK_VELOCITY = 2500f
 
 @Composable
 private fun MediaInfoSheet(item: MediaItem) {
