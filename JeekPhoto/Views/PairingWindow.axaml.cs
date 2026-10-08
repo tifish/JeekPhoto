@@ -73,7 +73,25 @@ public partial class PairingWindow : Window
             : "二维码已失效，请重新生成";
     }
 
-    private void OnRegenerate(object? sender, RoutedEventArgs e) => Generate();
+    /// <summary>Shows a fresh code when the current one has expired or a phone already used it.</summary>
+    public void RenewIfUnusable()
+    {
+        if (_offer is null || _server is null)
+            return;
+        if (Paired || _offer.ExpiresAt <= DateTimeOffset.Now || !_server.Pairing.HasActiveCode)
+        {
+            Paired = false;
+            Generate();
+            _timer.Start();
+        }
+    }
+
+    private void OnRegenerate(object? sender, RoutedEventArgs e)
+    {
+        Paired = false;
+        Generate();
+        _timer.Start();
+    }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
 }

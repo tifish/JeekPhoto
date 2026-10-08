@@ -16,10 +16,24 @@ public partial class MainWindow : Window
 
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
 
-    /// <summary>Opens the pairing QR code window (also used by the tray menu and Debug MCP).</summary>
+    private PairingWindow? _pairing;
+
+    /// <summary>
+    /// Opens the pairing QR code window (also used by the tray menu and Debug MCP). There is only
+    /// one: the server keeps one active code, and closing a window cancels it.
+    /// </summary>
     public PairingWindow ShowPairing()
     {
+        if (_pairing is { } open)
+        {
+            open.RenewIfUnusable();
+            open.Activate();
+            return open;
+        }
+
         var window = new PairingWindow(App.Host.Server);
+        window.Closed += (_, _) => _pairing = null;
+        _pairing = window;
         window.Show(this);
         return window;
     }
