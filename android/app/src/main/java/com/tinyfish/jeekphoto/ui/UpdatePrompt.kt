@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.tinyfish.jeekphoto.update.AppUpdater
 import com.tinyfish.jeekphoto.update.UpdateState
 import kotlinx.coroutines.launch
@@ -28,7 +29,11 @@ fun UpdatePrompt() {
     val state by AppUpdater.state.collectAsState()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(connection) { AppUpdater.check(context, connection, manual = false) }
+    // At start and whenever the app comes back to the foreground (throttled in check()).
+    LifecycleResumeEffect(connection) {
+        val job = scope.launch { AppUpdater.check(context, connection, manual = false) }
+        onPauseOrDispose { job.cancel() }
+    }
 
     when (val s = state) {
         is UpdateState.Available -> AlertDialog(

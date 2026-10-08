@@ -37,14 +37,28 @@ object AppUpdater {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
 
-    private var checkedThisRun = false
+    /** A newer version on the server; the home screen shows an update button while it is set. */
+    private val _available = MutableStateFlow<AppRelease?>(null)
+    val available: StateFlow<AppRelease?> = _available
+
+    private var lastQuietCheck = 0L
+
+    /** The version the user answered "later" to; it is not offered in a dialog again this run. */
+    private var postponedVersion = 0L
 
     val currentVersion: Int get() = BuildConfig.VERSION_CODE
 
-    /** Checks once per app run, quietly; a manual check also reports "up to date" and errors. */
+    /**
+     * A quiet check (app start, back to the foreground) runs at most every 10 minutes and only
+     * pops up a dialog for a version not postponed yet; a manual check also reports "up to date"
+     * and errors.
+     */
     suspend fun check(context: Context, connection: ServerConnection, manual: Boolean) {
-        if (!manual && checkedThisRun) return
-        checkedThisRun = true
+        if (!manual) {
+            val now = System.currentTimeMillis()
+            if (now - lastQuietCheck < QUIET_INTERVAL_MS) return
+            lastQuietCheck = now
+        }
         if (manual) _state.value = UpdateState.Checking
         val release = try {
             val response = connection.app.getAppRelease()
@@ -53,17 +67,28 @@ object AppUpdater {
             if (manual) _state.value = UpdateState.Failed("无法连接服务器：${e.message}")
             return
         }
-        _state.value = when {
-            release != null && release.applicationId == context.packageName && release.versionCode > BuildConfig.VERSION_CODE ->
-                UpdateState.Available(release)
-            manual -> UpdateState.UpToDate
-            else -> UpdateState.Idle
+        val newer = release?.takeIf { it.applicationId == context.packageName && it.versionCode > BuildConfig.VERSION_CODE }
+        _available.value = newer
+        val busy = _state.value is UpdateState.Downloading || _state.value is UpdateState.NeedsPermission
+        when {
+            busy -> Unit
+            newer != null && (manual || newer.versionCode != postponedVersion) -> _state.value = UpdateState.Available(newer)
+            manual -> _state.value = UpdateState.UpToDate
+            _state.value is UpdateState.Checking -> _state.value = UpdateState.Idle
         }
     }
 
+    /** Shows the update dialog again, from the home screen's update button. */
+    fun offer() {
+        _available.value?.let { _state.value = UpdateState.Available(it) }
+    }
+
     fun dismiss() {
+        (_state.value as? UpdateState.Available)?.let { postponedVersion = it.release.versionCode }
         _state.value = UpdateState.Idle
     }
+
+    private const val QUIET_INTERVAL_MS = 10 * 60 * 1000L
 
     suspend fun download(context: Context, connection: ServerConnection, release: AppRelease) {
         _state.value = UpdateState.Downloading(release, 0f)

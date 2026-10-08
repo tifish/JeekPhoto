@@ -10,7 +10,13 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
+import com.tinyfish.jeekphoto.update.AppUpdater
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +58,7 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
     val connection = LocalConnection.current
     val tab by app.settings.lastTab.collectAsState(initial = null)
     val state by connection.state.collectAsState()
+    val update by AppUpdater.available.collectAsState()
     val scope = rememberCoroutineScope()
     val selected = tab ?: return
 
@@ -94,6 +101,12 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
                         is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary
                         is ConnectionState.Offline -> Icons.Default.CloudOff to MaterialTheme.colorScheme.error
                         ConnectionState.Connecting -> Icons.Default.CloudOff to MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    update?.let { release ->
+                        TextButton(onClick = AppUpdater::offer, modifier = Modifier.testTag("updateButton")) {
+                            BadgedBox(badge = { Badge() }) { Icon(Icons.Default.SystemUpdate, contentDescription = null) }
+                            Text("更新到 ${release.versionCode}", Modifier.padding(start = 6.dp))
+                        }
                     }
                     IconButton(onClick = { connection.reconnect() }) { Icon(icon, contentDescription = "连接状态", tint = tint) }
                     IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("settingsButton")) {
