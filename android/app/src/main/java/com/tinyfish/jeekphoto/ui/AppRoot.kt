@@ -78,7 +78,14 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
         return
     }
 
-    CompositionLocalProvider(LocalConnection provides current, LocalImageLoader provides loader.full, LocalThumbLoader provides loader.thumbs) {
+    val hdrThumbs by app.settings.hdrThumbnails.collectAsState(initial = false)
+    HdrWindowMode(hdrThumbs)
+    CompositionLocalProvider(
+        LocalConnection provides current,
+        LocalImageLoader provides loader.full,
+        LocalThumbLoader provides loader.thumbs,
+        LocalHdrThumbs provides hdrThumbs,
+    ) {
         val navController = rememberNavController()
 
         // While a screen animates in or out it still takes taps: tapping a folder right after going

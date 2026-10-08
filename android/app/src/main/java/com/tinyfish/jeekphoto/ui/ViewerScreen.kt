@@ -198,7 +198,7 @@ private fun ViewerPage(
                 val previewUrl = connection.previewUrl(item.id, item.version, item.hdr)
                 val model = ImageRequest.Builder(context)
                     .data(if (useOriginal) connection.originalUrl(item.id, item.version) else previewUrl)
-                    .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrl(item.id, item.version))
+                    .placeholderMemoryCacheKey(if (useOriginal) previewUrl else connection.thumbUrlOf(item))
                     .crossfade(false)
                     .apply { if (BuildConfig.DEBUG && item.hdr) listener(onSuccess = { _, result -> logGainmap(item.id, result) }) }
                     .build()
@@ -263,24 +263,37 @@ private fun InfoLine(label: String, value: String) {
     }
 }
 
-/**
- * Lets HDR screens show an Ultra HDR photo's gain map (Android 14+). Only switched on while an
- * HDR photo is on screen: some phones dim the rest of the interface in HDR mode.
- */
+/** Asks for HDR mode while the viewer shows an HDR photo; [HdrWindowMode] applies it. */
 @Composable
 private fun HdrMode(enabled: Boolean) {
+    LaunchedEffect(enabled) { HdrWindow.viewerShowsHdr = enabled }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { HdrWindow.viewerShowsHdr = false }
+    }
+}
+
+/** Who wants the window in HDR mode. */
+object HdrWindow {
+    var viewerShowsHdr by androidx.compose.runtime.mutableStateOf(false)
+}
+
+/**
+ * Lets HDR screens show Ultra HDR gain maps (Android 14+). Off unless needed: some phones dim the
+ * rest of the interface in HDR mode. It is on while the viewer shows an HDR photo, and all the
+ * time when HDR thumbnails are switched on.
+ */
+@Composable
+fun HdrWindowMode(hdrThumbs: Boolean) {
     val activity = LocalContext.current as? Activity ?: return
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-    LaunchedEffect(enabled) {
-        activity.window.colorMode = if (enabled) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
-    }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { activity.window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT }
+    val hdr = hdrThumbs || HdrWindow.viewerShowsHdr
+    LaunchedEffect(hdr) {
+        activity.window.colorMode = if (hdr) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
     }
 }
 
 /** Debug builds log whether a decoded HDR image kept its gain map. */
-private fun logGainmap(id: Long, result: coil3.request.SuccessResult) {
+internal fun logGainmap(id: Long, result: coil3.request.SuccessResult) {
     val bitmap = (result.image as? coil3.BitmapImage)?.bitmap
     val hasGainmap = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && bitmap?.hasGainmap() == true
     android.util.Log.d("JeekPhotoHdr", "media $id decoded ${bitmap?.width}x${bitmap?.height} config=${bitmap?.config} gainmap=$hasGainmap")

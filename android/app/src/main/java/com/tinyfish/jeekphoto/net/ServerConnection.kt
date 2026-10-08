@@ -86,7 +86,9 @@ class ServerConnection(
     val server: ServerApi = retrofit.create(ServerApi::class.java)
     val app: AppApi = retrofit.create(AppApi::class.java)
 
-    fun thumbUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/thumb?v=$version"
+    /** With [hdr], HDR photos get their Ultra HDR thumbnail (the "缩略图显示 HDR" setting). */
+    fun thumbUrl(id: Long, version: Long, hdr: Boolean = false) =
+        "${BASE_URL}api/v1/media/$id/thumb?v=$version" + if (hdr) "&hdr=true" else ""
     /**
      * HDR previews replaced the earlier SDR ones without the photo's version changing, so they
      * get their own URL (and cache key); otherwise phones would keep showing the cached SDR copy.

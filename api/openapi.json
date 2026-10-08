@@ -283,7 +283,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Grid thumbnail (WebP, short side 360).",
+        "summary": "Grid thumbnail (WebP, short side 360). With hdr=true, HDR photos get an Ultra HDR JPEG instead.",
         "operationId": "getThumb",
         "parameters": [
           {
@@ -301,6 +301,13 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "hdr",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

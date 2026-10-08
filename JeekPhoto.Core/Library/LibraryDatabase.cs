@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 5;
+    private const int SchemaVersion = 6;
 
     private readonly string _connectionString;
 
@@ -69,6 +69,16 @@ public sealed class LibraryDatabase
                 PRAGMA user_version = 5;
                 """, transaction: upgrade);
             upgrade.Commit();
+            version = 5;
+        }
+
+        if (version == 5)
+        {
+            // HDR photos get an Ultra HDR thumbnail too: render their images again.
+            connection.Execute("""
+                UPDATE media SET thumb_stamp = 0 WHERE hdr = 1;
+                PRAGMA user_version = 6;
+                """);
             return;
         }
 

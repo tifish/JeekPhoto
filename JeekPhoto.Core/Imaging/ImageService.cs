@@ -24,6 +24,9 @@ public enum ImageVariant
 {
     Thumb,
     Preview,
+
+    /// <summary>Ultra HDR JPEG thumbnail of an HDR photo, for phones that show HDR in the grid.</summary>
+    HdrThumb,
 }
 
 /// <summary>
@@ -103,12 +106,18 @@ public sealed class ImageService : IDisposable
 
     public void Wake() => _wake.Release();
 
-    /// <summary>Thumbnails and SDR previews are WebP; previews of Ultra HDR photos are Ultra HDR JPEGs.</summary>
+    /// <summary>
+    /// Thumbnails and SDR previews are WebP; previews of Ultra HDR photos are Ultra HDR JPEGs, and
+    /// those photos also get an Ultra HDR JPEG thumbnail next to the WebP one.
+    /// </summary>
     public string PathOf(MediaRecord media, ImageVariant variant) => PathOf(media.Id, variant, media.Hdr);
 
-    private string PathOf(long id, ImageVariant variant, bool hdr) => variant == ImageVariant.Thumb
-        ? Path.Combine(Root, Bucket(id), $"{id}.t.webp")
-        : Path.Combine(Root, Bucket(id), hdr ? $"{id}.p.jpg" : $"{id}.p.webp");
+    private string PathOf(long id, ImageVariant variant, bool hdr) => variant switch
+    {
+        ImageVariant.Thumb => Path.Combine(Root, Bucket(id), $"{id}.t.webp"),
+        ImageVariant.HdrThumb => Path.Combine(Root, Bucket(id), $"{id}.t.jpg"),
+        _ => Path.Combine(Root, Bucket(id), hdr ? $"{id}.p.jpg" : $"{id}.p.webp"),
+    };
 
     public string OriginalPathOf(long id) => Path.Combine(OriginalsRoot, Bucket(id), $"{id}.jpg");
 
@@ -172,16 +181,20 @@ public sealed class ImageService : IDisposable
         var media = _library.GetMediaRecord(id);
         if (media is null)
             return false;
-        if (media.ThumbStamp == media.Mtime && File.Exists(PathOf(media, ImageVariant.Thumb)) && File.Exists(PathOf(media, ImageVariant.Preview)))
+        if (media.ThumbStamp == media.Mtime && File.Exists(PathOf(media, ImageVariant.Thumb)) && File.Exists(PathOf(media, ImageVariant.Preview))
+            && (!media.Hdr || File.Exists(PathOf(media, ImageVariant.HdrThumb))))
             return true;
 
         var watch = Stopwatch.StartNew();
         string? error = null;
         try
         {
-            _renderer.RenderPreviewAndThumb(media, _library.ToFullPath(media.RelPath), PathOf(media, ImageVariant.Preview), PathOf(media, ImageVariant.Thumb));
+            _renderer.RenderPreviewAndThumb(media, _library.ToFullPath(media.RelPath), PathOf(media, ImageVariant.Preview), PathOf(media, ImageVariant.Thumb),
+                media.Hdr ? PathOf(media, ImageVariant.HdrThumb) : null);
             // A photo that became (or stopped being) HDR leaves the other preview behind.
             TryDelete(PathOf(media.Id, ImageVariant.Preview, !media.Hdr));
+            if (!media.Hdr)
+                TryDelete(PathOf(media, ImageVariant.HdrThumb));
             Interlocked.Increment(ref _generated);
         }
         catch (Exception ex)
@@ -276,7 +289,7 @@ public sealed class ImageService : IDisposable
     {
         foreach (var id in ids)
         {
-            foreach (var path in new[] { PathOf(id, ImageVariant.Thumb, false), PathOf(id, ImageVariant.Preview, false), PathOf(id, ImageVariant.Preview, true), OriginalPathOf(id) })
+            foreach (var path in new[] { PathOf(id, ImageVariant.Thumb, false), PathOf(id, ImageVariant.HdrThumb, true), PathOf(id, ImageVariant.Preview, false), PathOf(id, ImageVariant.Preview, true), OriginalPathOf(id) })
                 TryDelete(path);
         }
     }

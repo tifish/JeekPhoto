@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -59,6 +61,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val state by connection.state.collectAsState()
     val cacheMb by app.settings.cacheSizeMb.collectAsState(initial = 0)
+    val hdrThumbs = LocalHdrThumbs.current
     val scope = rememberCoroutineScope()
     var usedBytes by remember { mutableLongStateOf(0L) }
     var thumbBytes by remember { mutableLongStateOf(0L) }
@@ -165,6 +168,21 @@ fun SettingsScreen(onBack: () -> Unit) {
                     thumbBytes = 0
                 }
             }) { Text("清空自动缓存") }
+
+            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            Text("HDR", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.fillMaxWidth().toggleable(value = hdrThumbs, onValueChange = { scope.launch { app.settings.setHdrThumbnails(it) } })
+                    .testTag("hdrThumbsSwitch"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("缩略图显示 HDR", Modifier.weight(1f))
+                Switch(checked = hdrThumbs, onCheckedChange = null)
+            }
+            Text(
+                "HDR 照片在网格里也显示 HDR，打开时不会再“亮一下”。开启后界面一直处于 HDR 模式，部分手机会把其他内容压暗，也更耗电。查看 HDR 照片的大图不受影响，始终是 HDR。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("版本", style = MaterialTheme.typography.titleMedium)

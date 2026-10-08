@@ -24,11 +24,11 @@ internal static class MediaFileApi
     {
         var media = app.MapGroup("/api/v1/media").WithTags("Media");
 
-        media.MapGet("/{id:long}/thumb", (long id, long? v, HttpContext context, CancellationToken cancellationToken) =>
-                ServeGeneratedAsync(server, id, v, ImageVariant.Thumb, context, cancellationToken))
+        media.MapGet("/{id:long}/thumb", (long id, long? v, bool? hdr, HttpContext context, CancellationToken cancellationToken) =>
+                ServeGeneratedAsync(server, id, v, hdr == true ? ImageVariant.HdrThumb : ImageVariant.Thumb, context, cancellationToken))
             .WithName("getThumb")
-            .WithSummary("Grid thumbnail (WebP, short side 360).")
-            .Produces(StatusCodes.Status200OK, contentType: "image/webp")
+            .WithSummary("Grid thumbnail (WebP, short side 360). With hdr=true, HDR photos get an Ultra HDR JPEG instead.")
+            .Produces(StatusCodes.Status200OK, contentType: "image/webp", additionalContentTypes: "image/jpeg")
             .Produces(StatusCodes.Status404NotFound);
 
         media.MapGet("/{id:long}/preview", (long id, long? v, HttpContext context, CancellationToken cancellationToken) =>
@@ -58,6 +58,8 @@ internal static class MediaFileApi
     {
         if (server.Library?.GetMediaRecord(id) is not { Width: > 0 } media || server.Images is not { } images)
             return TypedResults.NotFound();
+        if (variant == ImageVariant.HdrThumb && !media.Hdr)
+            variant = ImageVariant.Thumb;
         var path = await images.GetImageAsync(media, variant, cancellationToken);
         if (path is null)
             return TypedResults.NotFound();

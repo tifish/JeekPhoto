@@ -2,6 +2,7 @@ package com.tinyfish.jeekphoto.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -41,6 +42,7 @@ class Settings(private val context: Context) {
         val timelineColumns = intPreferencesKey("timeline_columns")
         val cacheSizeMb = intPreferencesKey("cache_size_mb")
         val recentSearches = stringPreferencesKey("recent_searches")
+        val hdrThumbnails = booleanPreferencesKey("hdr_thumbnails")
     }
 
     private val data: Flow<Preferences> get() = context.dataStore.data
@@ -106,6 +108,13 @@ class Settings(private val context: Context) {
 
     suspend fun setCacheSizeMb(sizeMb: Int) {
         context.dataStore.edit { it[Keys.cacheSizeMb] = sizeMb }
+    }
+
+    /** Off by default: the window then stays in HDR mode, which dims the interface on some phones. */
+    val hdrThumbnails: Flow<Boolean> = data.map { it[Keys.hdrThumbnails] ?: false }
+
+    suspend fun setHdrThumbnails(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.hdrThumbnails] = enabled }
     }
 
     val recentSearches: Flow<List<String>> = data.map { prefs ->

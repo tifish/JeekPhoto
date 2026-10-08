@@ -47,6 +47,13 @@ val LocalImageLoader = compositionLocalOf<ImageLoader> { error("No image loader"
 val LocalThumbLoader = compositionLocalOf<ImageLoader> { error("No image loader") }
 val LocalConnection = compositionLocalOf<ServerConnection> { error("Not paired") }
 
+/** The "缩略图显示 HDR" setting: HDR photos show their Ultra HDR thumbnail, and the window stays in HDR mode. */
+val LocalHdrThumbs = compositionLocalOf { false }
+
+/** Thumbnail URL of an item as the grid shows it; the viewer uses the same one as its placeholder. */
+@Composable
+fun ServerConnection.thumbUrlOf(item: MediaItem) = thumbUrl(item.id, item.version, item.hdr && LocalHdrThumbs.current)
+
 /** The items a viewer pages through: a folder, the whole timeline or search results. */
 interface MediaSource {
     val count: Int
@@ -122,8 +129,9 @@ fun MediaCell(
     ) {
         if (item != null) {
             AsyncImage(
-                model = connection.thumbUrl(item.id, item.version),
+                model = connection.thumbUrlOf(item),
                 imageLoader = LocalThumbLoader.current,
+                onSuccess = if (com.tinyfish.jeekphoto.BuildConfig.DEBUG && item.hdr) { state -> logGainmap(item.id, state.result) } else null,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -33,16 +33,17 @@ public sealed class ImageRenderer
     /// <summary>
     /// Writes the preview and thumbnail of one item. A ".jpg" preview path means an Ultra HDR
     /// photo: libvips scales the gain map together with the image, and the preview is saved as
-    /// an Ultra HDR JPEG so HDR screens show it in HDR. Thumbnails are always SDR WebP.
+    /// an Ultra HDR JPEG so HDR screens show it in HDR. The grid thumbnail is SDR WebP; HDR photos
+    /// also get an Ultra HDR JPEG thumbnail at <paramref name="hdrThumbPath"/>.
     /// </summary>
-    public void RenderPreviewAndThumb(MediaRecord media, string fullPath, string previewPath, string thumbPath)
+    public void RenderPreviewAndThumb(MediaRecord media, string fullPath, string previewPath, string thumbPath, string? hdrThumbPath = null)
     {
         using var preview = LoadUpright(media, fullPath, PreviewSize);
         Directory.CreateDirectory(Path.GetDirectoryName(previewPath)!);
+        // Autorotation would turn the image but not its gain map; such files stay SDR.
+        var keepGainMap = preview.Gainmap is not null && media.Orientation is 0 or 1;
         if (previewPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
         {
-            // Autorotation would turn the image but not its gain map; such files stay SDR.
-            var keepGainMap = preview.Gainmap is not null && media.Orientation is 0 or 1;
             WriteAtomic(previewPath, keepGainMap ? preview.UhdrsaveBuffer(q: 85) : preview.JpegsaveBuffer(q: 85));
         }
         else
@@ -54,6 +55,8 @@ public sealed class ImageRenderer
         var scale = Math.Min(1.0, Math.Min((double)ThumbShortSide / shortSide, (double)ThumbLongSide / Math.Max(preview.Width, preview.Height)));
         using var thumb = scale < 1 ? preview.Resize(scale, kernel: Enums.Kernel.Linear) : preview.Copy();
         WriteAtomic(thumbPath, thumb.WebpsaveBuffer(q: 72, effort: 2));
+        if (hdrThumbPath is not null)
+            WriteAtomic(hdrThumbPath, keepGainMap && thumb.Gainmap is not null ? thumb.UhdrsaveBuffer(q: 80) : thumb.JpegsaveBuffer(q: 80));
     }
 
     /// <summary>The full-size original of a RAW file: its embedded JPEG preview, turned upright.</summary>
