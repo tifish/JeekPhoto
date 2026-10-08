@@ -14,7 +14,7 @@ Design docs live in `docs/` (Chinese): requirements, technology selection, desig
 - `Run.cmd` builds Debug and calls `Launch.cmd`; `Launch.cmd` only (re)starts this worktree's `bin\JeekPhoto.exe` through WMI. `Build.cmd` is the Release ship script and never touches `bin\Data` or `bin\Cache`.
 - Without an MCP client in the session, call a Debug MCP tool with `Tools\DebugMcp.ps1 <tool> '<json args>'` (it goes through `JeekPhotoDebugMcp.cmd`). `api_request` calls the running server's HTTPS API with the certificate pinned.
 - Android: dot-source `Tools\Android.ps1` for `Deploy` (build, install, restart), `Ui` (texts and test tags with coordinates), `TapOn <regex>`, `Tap`, `Swipe`, `Shot <name>`. Test on the `Pixel_10` emulator. Compose test tags are exposed as resource ids; dialogs are separate windows, so tap their buttons by text.
-- Pair the emulator with the Debug MCP tool `pair_android_device` (the emulator reaches the PC as 10.0.2.2); the one-time code goes straight to adb and is never returned.
+- Pair the emulator with the Debug MCP tool `pair_android_device` (the emulator reaches the PC as 10.0.2.2), or push a screenshot-like QR picture with `push_pairing_qr_image` to test pairing from a picture; the one-time code goes straight to adb and is never returned.
 - Release APK: `android\gradlew.bat assembleRelease`, signed with `..\signing.properties` (outside the repo) when present.
 
 ## Rules

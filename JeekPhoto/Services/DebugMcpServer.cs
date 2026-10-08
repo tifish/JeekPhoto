@@ -87,6 +87,7 @@ internal static partial class DebugMcpServer
         });
         host.AddTool("pairing_check", _ => PairingCheckAsync());
         host.AddTool("pair_android_device", PairAndroidDeviceAsync);
+        host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
         host.AddTool("api_request", ApiRequestAsync);
@@ -414,6 +415,56 @@ internal static partial class DebugMcpServer
         Server.Pairing.Cancel();
 
         return ToolText((passed ? "ALL PASS\n" : "FAILED\n") + report, isError: !passed);
+    }
+
+    private static async Task<JsonObject> PushPairingQrImageAsync(JsonObject args)
+    {
+        var host = args["host"]?.GetValue<string>() ?? "10.0.2.2";
+        if (!host.Contains(':'))
+            host += $":{Server.Port}";
+        var serial = args["serial"]?.GetValue<string>();
+        var offer = Server.CreatePairingOffer([host]);
+
+        // A screenshot-like picture: the QR code on a phone-sized dark canvas, then JPEG.
+        using var generator = new QRCoder.QRCodeGenerator();
+        using var data = generator.CreateQrCode(offer.Uri, QRCoder.QRCodeGenerator.ECCLevel.M);
+        var png = new QRCoder.PngByteQRCode(data).GetGraphic(9);
+        using var qr = NetVips.Image.NewFromBuffer(png).Colourspace(NetVips.Enums.Interpretation.Srgb);
+        using var flat = qr.HasAlpha() ? qr.Flatten(background: [255]) : qr.Copy();
+        using var canvas = NetVips.Image.Black(1080, 2400, bands: 3).NewFromImage(32, 32, 36);
+        using var shot = canvas.Insert(flat.ExtractBand(0, Math.Min(3, flat.Bands)).Cast(NetVips.Enums.BandFormat.Uchar),
+            (1080 - flat.Width) / 2, 700);
+        var file = Path.Combine(Path.GetTempPath(), $"jeekphoto-pair-{Guid.NewGuid():N}.jpg");
+        await File.WriteAllBytesAsync(file, shot.JpegsaveBuffer(q: 70));
+        const string remote = "/sdcard/Pictures/jeekphoto-pair.jpg";
+        try
+        {
+            var output = new StringBuilder();
+            output.AppendLine(await RunAdbAsync(serial, "push", file, remote));
+            output.AppendLine(await RunAdbAsync(serial, "shell", "content", "call", "--uri", "content://media", "--method", "scan_volume", "--arg", "external_primary"));
+            return ToolText($"Pushed a pairing QR picture for {host} to {remote}; the code is valid for {PairingService.Lifetime.TotalMinutes} minutes.\n{output.ToString().Trim()}");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    private static async Task<string> RunAdbAsync(string? serial, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("adb") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        if (serial is { Length: > 0 })
+        {
+            start.ArgumentList.Add("-s");
+            start.ArgumentList.Add(serial);
+        }
+
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = await process.StandardOutput.ReadToEndAsync() + await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return $"adb {arguments[0]} exited with {process.ExitCode}: {output.Trim()}";
     }
 
     private static StringContent JsonContent(object value) =>

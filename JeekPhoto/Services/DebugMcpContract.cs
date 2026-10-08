@@ -47,6 +47,14 @@ public static class DebugMcpContract
             }),
         Tool("read_logs", "Read the current app log tail.",
             new() { ["lines"] = Prop("integer", "Lines, 1-2000 (default 200)."), ["filter"] = Prop("string", "Case-insensitive filter.") }),
+        Tool("push_pairing_qr_image",
+            "Render a fresh pairing QR code like a forwarded chat screenshot (QR on a large canvas, JPEG-compressed) and push it " +
+            "into the Android device's Pictures over adb, for testing pairing from a picture. The code goes straight to the device.",
+            new()
+            {
+                ["host"] = Prop("string", "Host the phone should use (default 10.0.2.2, the emulator's alias of this computer)."),
+                ["serial"] = Prop("string", "adb device serial (default: the only device)."),
+            }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
         Tool("api_request",
             "Send an HTTPS request to this instance's own API as a built-in debug device, pinning the server certificate. " +

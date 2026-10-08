@@ -1,5 +1,8 @@
 package com.tinyfish.jeekphoto.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -8,28 +11,57 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.activity.compose.rememberLauncherForActivityResult
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.tinyfish.jeekphoto.data.QrImageDecoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/** Pairs by scanning the QR code with the camera, or by reading it from a picture (a forwarded screenshot). */
 @Composable
 fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var reading by remember { mutableStateOf(false) }
+    var imageError by remember { mutableStateOf<String?>(null) }
+
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let(onScanned)
     }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        reading = true
+        imageError = null
+        scope.launch {
+            val text = withContext(Dispatchers.Default) { runCatching { QrImageDecoder.decode(context, uri) }.getOrNull() }
+            reading = false
+            if (text == null) imageError = "没有在这张图片里找到二维码，请换一张更清晰的截图。" else onScanned(text)
+        }
+    }
+
     Scaffold { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(32.dp),
@@ -41,15 +73,15 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit) {
             Text("JeekPhoto", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(8.dp))
             Text(
-                "在电脑的 JeekPhoto 托盘菜单里选“配对手机”，然后扫描显示的二维码。",
+                "在电脑的 JeekPhoto 托盘菜单里选“配对手机”，然后扫描显示的二维码；也可以选一张二维码的截图。",
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(32.dp))
-            if (busy) {
+            if (busy || reading) {
                 CircularProgressIndicator()
                 Spacer(Modifier.height(8.dp))
-                Text("正在配对…")
+                Text(if (reading) "正在识别图片…" else "正在配对…")
             } else {
                 Button(onClick = {
                     scanner.launch(
@@ -59,14 +91,23 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit) {
                             .setBeepEnabled(false)
                             .setOrientationLocked(false)
                     )
-                }) {
+                }, modifier = Modifier.testTag("scanButton")) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                     Text("  扫码配对")
                 }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.testTag("pickImageButton"),
+                ) {
+                    Icon(Icons.Default.Image, contentDescription = null)
+                    Text("  从图片识别")
+                }
             }
-            if (error != null) {
+            val message = imageError ?: error
+            if (message != null) {
                 Spacer(Modifier.height(16.dp))
-                Text(error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                Text(message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
             }
         }
     }
