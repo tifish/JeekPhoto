@@ -60,11 +60,18 @@ class JeekPhotoApp : Application() {
 
     suspend fun pairWith(config: PairingConfig) {
         settings.savePairing(config)
-        connect(config)
+        connect(settings.currentPairing() ?: config)
+    }
+
+    /** Saves a hand-entered address ("host:port", "" removes it) and reconnects with it. */
+    suspend fun setManualHost(host: String) {
+        settings.setManualHost(host)
+        settings.currentPairing()?.let { connect(it) }
     }
 
     suspend fun unpair() {
         settings.clearPairing()
+        _connection.value?.close()
         _connection.value = null
         _imageLoader.value?.let { loaders ->
             loaders.full.memoryCache?.clear()
@@ -74,6 +81,7 @@ class JeekPhotoApp : Application() {
     }
 
     private fun connect(config: PairingConfig) {
+        _connection.value?.close()
         val connection = ServerConnection(config, settings, scope)
         _connection.value = connection
         connection.connect()

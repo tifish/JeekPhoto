@@ -19,7 +19,12 @@ data class PairingConfig(
     val fingerprint: String,
     val token: String,
     val deviceId: String,
-)
+    /** An address entered by hand ("host:port"), e.g. the DDNS name and the router's public port. */
+    val manualHost: String = "",
+) {
+    /** Addresses to race: the paired ones (LAN first), then the hand-entered one. */
+    val allHosts: List<String> get() = (hosts + listOf(manualHost).filter { it.isNotBlank() }).distinct()
+}
 
 enum class HomeTab { FOLDERS, TIMELINE, SEARCH, OFFLINE }
 
@@ -30,6 +35,7 @@ class Settings(private val context: Context) {
         val fingerprint = stringPreferencesKey("fingerprint")
         val token = stringPreferencesKey("token")
         val deviceId = stringPreferencesKey("device_id")
+        val manualHost = stringPreferencesKey("manual_host")
         val lastHost = stringPreferencesKey("last_host")
         val lastTab = stringPreferencesKey("last_tab")
         val timelineColumns = intPreferencesKey("timeline_columns")
@@ -61,6 +67,15 @@ class Settings(private val context: Context) {
             it.remove(Keys.fingerprint)
             it.remove(Keys.token)
             it.remove(Keys.deviceId)
+            it.remove(Keys.manualHost)
+            it.remove(Keys.lastHost)
+        }
+    }
+
+    /** Saves the hand-entered address ("" removes it); the next connection races it with the paired ones. */
+    suspend fun setManualHost(host: String) {
+        context.dataStore.edit {
+            if (host.isBlank()) it.remove(Keys.manualHost) else it[Keys.manualHost] = host
             it.remove(Keys.lastHost)
         }
     }
@@ -118,6 +133,7 @@ class Settings(private val context: Context) {
             fingerprint = this[Keys.fingerprint] ?: "",
             token = token,
             deviceId = this[Keys.deviceId] ?: "",
+            manualHost = this[Keys.manualHost] ?: "",
         )
     }
 

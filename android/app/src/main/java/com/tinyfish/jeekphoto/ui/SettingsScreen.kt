@@ -65,6 +65,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     var confirmUnpair by remember { mutableStateOf(false) }
 
     var editingCustom by remember { mutableStateOf(false) }
+    var editingHost by remember { mutableStateOf(false) }
 
     LaunchedEffect(cacheMb) {
         withContext(Dispatchers.IO) {
@@ -90,6 +91,18 @@ fun SettingsScreen(onBack: () -> Unit) {
         )
     }
 
+    if (editingHost) {
+        ManualHostDialog(
+            current = connection.config.manualHost,
+            defaultPort = connection.config.hosts.lastOrNull()?.substringAfterLast(':', "") ?: "",
+            onDismiss = { editingHost = false },
+            onConfirm = { host ->
+                editingHost = false
+                scope.launch { app.setManualHost(host) }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -109,7 +122,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 },
                 modifier = Modifier.testTag("connectionText"),
             )
-            Text("地址：${connection.config.hosts.joinToString("、")}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("配对地址：${connection.config.hosts.joinToString("、")}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "手动地址：${connection.config.manualHost.ifBlank { "未设置" }}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("manualHostText"),
+            )
+            OutlinedButton(onClick = { editingHost = true }, modifier = Modifier.testTag("manualHostButton")) { Text("设置域名和端口") }
             Text("证书指纹：${connection.config.fingerprint.take(16)}…", color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
@@ -227,3 +246,71 @@ private fun CustomCacheSizeDialog(currentMb: Int, usedBytes: Long, onDismiss: ()
 }
 
 private const val MinCustomMb = 100
+
+/**
+ * The server's address from outside, e.g. a DDNS name and the router's public port, for when
+ * the paired addresses do not work (the domain was set up after pairing, or the port changed).
+ */
+@Composable
+private fun ManualHostDialog(current: String, defaultPort: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var host by remember { mutableStateOf(current.substringBeforeLast(':', current)) }
+    var port by remember { mutableStateOf(if (current.isBlank()) defaultPort else current.substringAfterLast(':', "")) }
+    // "name:port" typed or pasted into the host field is split into the two fields.
+    val hostHasPort = host.trim().count { it == ':' } == 1
+    val hostPart = host.trim().let { if (hostHasPort) it.substringBefore(':') else it }
+    val portText = if (hostHasPort) host.trim().substringAfter(':') else port.trim()
+    val portNumber = portText.toIntOrNull()
+    val error = when {
+        hostPart.isEmpty() -> null
+        !Regex("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$").matches(hostPart) -> "域名或 IP 只能包含字母、数字、点和横线"
+        portNumber == null || portNumber !in 1..65535 -> "端口是 1～65535 的数字"
+        else -> null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设置域名和端口") },
+        text = {
+            Column {
+                Text(
+                    "在外面通过这个地址连接电脑，例如动态域名和路由器映射的外网端口。会和配对时的地址一起尝试，哪个先连上用哪个。留空则删除。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("域名或 IP") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("manualHostField"),
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it },
+                    label = { Text("端口") },
+                    singleLine = true,
+                    enabled = !hostHasPort,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("manualPortField"),
+                )
+                Text(
+                    when {
+                        error != null -> error
+                        hostPart.isEmpty() -> "将删除手动地址"
+                        else -> "将连接 ${hostPart.lowercase()}:$portNumber"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(if (hostPart.isEmpty()) "" else "${hostPart.lowercase()}:$portNumber") },
+                enabled = error == null,
+            ) { Text("确定") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
