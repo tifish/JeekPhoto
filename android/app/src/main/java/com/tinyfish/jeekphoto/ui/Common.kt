@@ -206,7 +206,7 @@ fun MediaCell(
     }
 }
 
-/** An album card: cover, title, date and number of items. */
+/** An album card: cover, the full folder name (wrapping when long) and number of items. */
 @Composable
 fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val folder = MediaUpdates.latestCover(folder)
@@ -231,17 +231,13 @@ fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = 
             }
         }
         Text(
-            folder.title,
+            folder.name,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        // "2026" folders need no "2026年" under the title.
-        val date = formatFolderDate(folder.date).takeIf { folder.title != folder.date } ?: ""
         Text(
-            listOf(date, "${folder.totalCount} 项").filter { it.isNotEmpty() }.joinToString(" · "),
+            "${folder.totalCount} 项",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

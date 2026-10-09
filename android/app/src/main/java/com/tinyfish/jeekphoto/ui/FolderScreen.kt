@@ -107,11 +107,10 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
             TopAppBar(
                 title = {
                     Column {
-                        Text(model.detail?.folder?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(model.detail?.folder?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         model.detail?.folder?.let { folder ->
-                            val date = formatFolderDate(folder.date)
                             Text(
-                                listOf(date, "${folder.totalCount} 项" + if (favoritesOnly) "收藏" else "").filter { it.isNotEmpty() }.joinToString(" · "),
+                                "${folder.totalCount} 项" + if (favoritesOnly) "收藏" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -137,13 +136,13 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                                 onDismissRequest = { confirmOffline = false },
                                 title = { Text("离线保存") },
                                 text = {
-                                    Text(items?.let { "把“${folder.title}”${if (favoritesOnly) "收藏" else ""}的 ${it.size} 项（含子文件夹，照片含原图）下载到手机上？大约需要 ${formatBytes(downloadSize(it))}。" }
+                                    Text(items?.let { "把“${folder.name}”${if (favoritesOnly) "收藏" else ""}的 ${it.size} 项（含子文件夹，照片含原图）下载到手机上？大约需要 ${formatBytes(downloadSize(it))}。" }
                                         ?: "正在计算大小…")
                                 },
                                 confirmButton = {
                                     TextButton(onClick = {
                                         confirmOffline = false
-                                        keepOffline(context, OfflineKind.FOLDER, folder.title, formatFolderDate(folder.date), items ?: emptyList())
+                                        keepOffline(context, OfflineKind.FOLDER, folder.name, formatFolderDate(folder.date), items ?: emptyList())
                                     }, enabled = items != null, modifier = Modifier.testTag("confirmOffline")) { Text("下载") }
                                 },
                                 dismissButton = { TextButton(onClick = { confirmOffline = false }) { Text("取消") } },
