@@ -21,9 +21,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AutoStartEnabled = AutoStart.IsEnabled();
         _loadingAutoStart = false;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => RefreshStatus();
+        _timer.Tick += (_, _) => _ = RefreshStatusAsync();
         _timer.Start();
-        RefreshStatus();
+        _ = RefreshStatusAsync();
         RefreshDevices();
         host.Server.Devices.Changed += OnDevicesChanged;
     }
@@ -129,9 +129,28 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         ServerName = settings.ServerName;
     }
 
-    public void RefreshStatus()
+    private bool _refreshing;
+
+    /// <summary>
+    /// Reads the status off the UI thread: it queries the index and checks files, which can take
+    /// seconds on a cold disk and would leave the window and tray icon unresponsive meanwhile.
+    /// </summary>
+    public async Task RefreshStatusAsync()
     {
-        var status = Server.GetStatus();
+        if (_refreshing)
+            return;
+        _refreshing = true;
+        ServerStatus status;
+        try
+        {
+            var server = Server;
+            status = await Task.Run(server.GetStatus);
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+
         EndpointText = status.Listening
             ? $"HTTPS 端口 {status.Port}（运行中）"
             : $"HTTPS 端口 {status.Port} 未运行：{status.ListenError}";
@@ -174,9 +193,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await Server.ApplySettingsAsync(settings);
+        await Task.Run(() => Server.ApplySettingsAsync(settings));
         LoadSettings(Server.Settings);
-        RefreshStatus();
+        await RefreshStatusAsync();
         SettingsMessage = $"已保存（{DateTime.Now:HH:mm:ss}）";
     }
 

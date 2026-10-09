@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using JeekPhoto.Core;
 using JeekPhoto.Services;
 using JeekPhoto.ViewModels;
 using JeekPhoto.Views;
@@ -35,7 +36,7 @@ public partial class App : Application
             McpAdapterInstaller.Install();
             DebugMcpServer.Start();
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
-            _statusTimer.Tick += (_, _) => UpdateBackgroundState();
+            _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
             _statusTimer.Start();
             _ = StartServerAsync(showWindow: Host.IsFirstRun);
         }
@@ -45,8 +46,10 @@ public partial class App : Application
 
     private async Task StartServerAsync(bool showWindow)
     {
-        await Host.StartAsync();
-        UpdateBackgroundState();
+        // Opening the index and starting Kestrel can take many seconds on a cold disk at login;
+        // on the UI thread that would leave tray clicks queued until it finishes.
+        await Task.Run(Host.StartAsync);
+        await UpdateBackgroundStateAsync();
         if (showWindow)
             ShowMainWindow();
     }
@@ -76,10 +79,27 @@ public partial class App : Application
         window.Activate();
     }
 
+    private bool _updatingState;
+
     /// <summary>Refreshes the tray tooltip and keeps the computer awake while it is needed.</summary>
-    public void UpdateBackgroundState()
+    public async Task UpdateBackgroundStateAsync()
     {
-        var status = Host.Server.GetStatus();
+        if (_updatingState)
+            return;
+        _updatingState = true;
+        ServerStatus status;
+        try
+        {
+            // The status queries the index; keep that off the UI thread. SleepGuard below still
+            // runs on the UI thread, as its state is per thread.
+            var server = Host.Server;
+            status = await Task.Run(server.GetStatus);
+        }
+        finally
+        {
+            _updatingState = false;
+        }
+
         var phoneActive = Host.Server.LastPhoneRequest is { } last && DateTimeOffset.Now - last < TimeSpan.FromMinutes(10);
         SleepGuard.Update(phoneActive || status.ImageWorkers > 0 || status.Scanning);
 
