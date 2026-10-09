@@ -25,6 +25,10 @@ public sealed class LibraryDatabase
         }.ToString();
         FilePath = path;
         Migrate();
+        // Not part of the schema version: favorites are copied in from the data directory on
+        // every start (see FavoriteStore), so the table survives a rebuild of the others.
+        using var connection = Open();
+        connection.Execute("CREATE TABLE IF NOT EXISTS favorites(rel_path TEXT PRIMARY KEY COLLATE NOCASE) WITHOUT ROWID");
     }
 
     public string FilePath { get; }

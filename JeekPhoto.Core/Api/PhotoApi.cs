@@ -22,28 +22,30 @@ internal static class PhotoApi
             .WithName("getStatus").WithTags("Server");
 
         var folders = api.MapGroup("/folders").WithTags("Folders");
-        folders.MapGet("/{id:long}", Results<Ok<FolderDetail>, NotFound> (long id) =>
-                Library(server)?.GetFolder(id) is { } folder ? TypedResults.Ok(folder) : TypedResults.NotFound())
+        folders.MapGet("/{id:long}", Results<Ok<FolderDetail>, NotFound> (long id, bool? favorites) =>
+                Library(server)?.GetFolder(id, favorites ?? false) is { } folder ? TypedResults.Ok(folder) : TypedResults.NotFound())
             .WithName("getFolder")
-            .WithSummary("A folder with its non-empty subfolders and breadcrumb; id 0 is the library root.");
-        folders.MapGet("/{id:long}/media", Results<Ok<MediaListResponse>, NotFound> (long id, bool? recursive) =>
-                Library(server)?.GetFolderMedia(id, recursive ?? false) is { } items ? TypedResults.Ok(new MediaListResponse(items)) : TypedResults.NotFound())
+            .WithSummary("A folder with its non-empty subfolders and breadcrumb; id 0 is the library root. " +
+                         "favorites=true counts only favorites and leaves out subfolders without any.");
+        folders.MapGet("/{id:long}/media", Results<Ok<MediaListResponse>, NotFound> (long id, bool? recursive, bool? favorites) =>
+                Library(server)?.GetFolderMedia(id, recursive ?? false, favorites ?? false) is { } items ? TypedResults.Ok(new MediaListResponse(items)) : TypedResults.NotFound())
             .WithName("getFolderMedia")
-            .WithSummary("Items in a folder, in shooting order; recursive=true includes all subfolders.");
+            .WithSummary("Items in a folder, in shooting order; recursive=true includes all subfolders, favorites=true only favorites.");
 
         var timeline = api.MapGroup("/timeline").WithTags("Timeline");
-        timeline.MapGet("/months", () => TypedResults.Ok(new MonthListResponse(Library(server)?.GetMonths() ?? [])))
+        timeline.MapGet("/months", (bool? favorites) => TypedResults.Ok(new MonthListResponse(Library(server)?.GetMonths(favorites ?? false) ?? [])))
             .WithName("getMonths")
-            .WithSummary("Item count per month, newest first.");
-        timeline.MapGet("/days", () => TypedResults.Ok(new DayListResponse(Library(server)?.GetDays() ?? [])))
+            .WithSummary("Item count per month, newest first; favorites=true counts only favorites.");
+        timeline.MapGet("/days", (bool? favorites) => TypedResults.Ok(new DayListResponse(Library(server)?.GetDays(favorites ?? false) ?? [])))
             .WithName("getDays")
-            .WithSummary("Item count per day, newest first; the timeline is laid out from it and filled month by month.");
-        timeline.MapGet("/months/{month}", Results<Ok<MediaListResponse>, BadRequest> (string month) =>
+            .WithSummary("Item count per day, newest first; the timeline is laid out from it and filled month by month. " +
+                         "favorites=true counts only favorites.");
+        timeline.MapGet("/months/{month}", Results<Ok<MediaListResponse>, BadRequest> (string month, bool? favorites) =>
                 IsMonth(month)
-                    ? TypedResults.Ok(new MediaListResponse(Library(server)?.GetMonthMedia(month) ?? []))
+                    ? TypedResults.Ok(new MediaListResponse(Library(server)?.GetMonthMedia(month, favorites ?? false) ?? []))
                     : TypedResults.BadRequest())
             .WithName("getMonthMedia")
-            .WithSummary("Items of one month (yyyy-MM), newest first.");
+            .WithSummary("Items of one month (yyyy-MM), newest first; favorites=true only favorites.");
 
         api.MapGet("/media/{id:long}", Results<Ok<MediaDetail>, NotFound> (long id) =>
                 Library(server)?.GetMediaDetail(id) is { } detail ? TypedResults.Ok(detail) : TypedResults.NotFound())
@@ -64,6 +66,11 @@ internal static class PhotoApi
             .WithSummary("Rotates a photo losslessly (JPEG, RAW and HEIC: the orientation is rewritten, the file keeps its time). " +
                          "Returns the item with its new version and size; 422 when the format cannot be rotated, " +
                          "409 when the file could not be changed.");
+
+        api.MapPost("/media/{id:long}/favorite", Results<Ok<MediaItem>, NotFound> (long id, FavoriteRequest request) =>
+                Library(server)?.SetFavorite(id, request.Favorite) is { } item ? TypedResults.Ok(item) : TypedResults.NotFound())
+            .WithName("setFavorite").WithTags("Media")
+            .WithSummary("Marks or unmarks an item as a favorite, for every phone. Returns the item.");
 
         api.MapGet("/search", (string q) => TypedResults.Ok(Library(server)?.Search(q) ?? new SearchResult([], [], 0)))
             .WithName("search").WithTags("Search")

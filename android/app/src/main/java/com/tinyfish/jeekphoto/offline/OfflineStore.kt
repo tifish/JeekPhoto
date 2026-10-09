@@ -37,6 +37,8 @@ data class OfflineEntry(
     val size: Long = 0,
     /** Render count of the thumbnail and preview, part of their URLs and file names. */
     val imageRev: Int = 0,
+    /** Marked as a favorite when last seen from the server. */
+    val favorite: Boolean = false,
 ) {
     fun toMediaItem() = MediaItem(
         id = id,
@@ -49,6 +51,7 @@ data class OfflineEntry(
         hdr = hdr,
         propertySize = size,
         imageRev = imageRev,
+        favorite = favorite,
     )
 }
 
@@ -147,17 +150,20 @@ class OfflineStore(private val context: Context) {
                 var setChanged = false
                 val entries = set.entries.map { entry ->
                     val now = current[entry.id]
-                    if (now == null || (now.version == entry.version && now.imageRev == entry.imageRev && now.hdr == entry.hdr)) entry
-                    else {
+                    if (now == null || (now.version == entry.version && now.imageRev == entry.imageRev && now.hdr == entry.hdr)) {
+                        // A changed favorite needs nothing downloaded.
+                        if (now == null || now.favorite == entry.favorite) entry
+                        else entry.copy(favorite = now.favorite).also { setChanged = true }
+                    } else {
                         setChanged = true
                         entry.copy(version = now.version, imageRev = now.imageRev, hdr = now.hdr, size = now.propertySize,
-                            width = now.width, height = now.height, takenAt = now.takenAt, done = false)
+                            width = now.width, height = now.height, takenAt = now.takenAt, favorite = now.favorite, done = false)
                     }
                 }
                 if (setChanged) set.copy(entries = entries).also { save(it); changed = true } else set
             }
         }
-        if (changed) scheduleDownload(context)
+        if (changed && _sets.value.any { set -> set.entries.any { !it.done } }) scheduleDownload(context)
     }
 
     fun add(kind: OfflineKind, title: String, subtitle: String, items: List<MediaItem>): OfflineSet {
@@ -168,7 +174,7 @@ class OfflineStore(private val context: Context) {
             subtitle = subtitle,
             createdAt = System.currentTimeMillis(),
             entries = items.map {
-                val entry = OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, false, it.hdr, it.propertySize, it.imageRev)
+                val entry = OfflineEntry(it.id, it.version, it.kind == MediaKind.VIDEO, it.width, it.height, it.takenAt, it.durationMs, false, it.hdr, it.propertySize, it.imageRev, it.favorite)
                 entry.copy(done = isComplete(entry))
             },
         )

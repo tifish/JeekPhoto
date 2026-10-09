@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -136,7 +137,10 @@ fun formatDuration(ms: Long): String {
     else "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
-/** One square cell of a photo grid; videos show their length. */
+/** The star of favorites. */
+val FavoriteColor = Color(0xFFFFC107)
+
+/** One square cell of a photo grid; videos show their length, favorites a star. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaCell(
@@ -170,6 +174,14 @@ fun MediaCell(
                     contentDescription = "已选",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.align(Alignment.TopStart).padding(4.dp).background(Color.White, CircleShape),
+                )
+            }
+            if (Favorites.isFavorite(item)) {
+                Icon(
+                    Icons.Default.Star,
+                    contentDescription = "已收藏",
+                    tint = FavoriteColor,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(3.dp).size(16.dp),
                 )
             }
             if (item.kind == MediaKind.VIDEO) {

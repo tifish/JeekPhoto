@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import coil3.memory.MemoryCache
 import coil3.compose.asPainter
 import androidx.compose.foundation.Image
@@ -187,6 +189,20 @@ fun ViewerScreen(onClose: () -> Unit) {
                         modifier = Modifier.size(40.dp).testTag("rotateRightButton"),
                     ) {
                         Icon(Icons.Default.RotateRight, contentDescription = "向右旋转", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+                if (current != null) {
+                    val favorite = Favorites.isFavorite(current)
+                    IconButton(
+                        onClick = { Favorites.set(current, !favorite, connection) },
+                        modifier = Modifier.size(40.dp).testTag("favoriteButton"),
+                    ) {
+                        Icon(
+                            if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (favorite) "取消收藏" else "收藏",
+                            tint = if (favorite) FavoriteColor else Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
                 IconButton(onClick = { infoFor = current }, enabled = current != null, modifier = Modifier.size(40.dp).testTag("infoButton")) {

@@ -50,7 +50,10 @@ public sealed class PhotoServer : IAsyncDisposable
         AppUpdates = new AppUpdates(paths.AndroidDirectory);
         Pairing = new PairingService(Devices);
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
+        Favorites = new FavoriteStore(paths.FavoritesFile);
     }
+
+    public FavoriteStore Favorites { get; }
 
     /// <summary>Temporary links to the app download page for phones outside the home network.</summary>
     public DownloadLinks DownloadLinks { get; }
@@ -219,7 +222,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var cacheDirectory = CacheDirectory;
         Directory.CreateDirectory(cacheDirectory);
         var database = new LibraryDatabase(Path.Combine(cacheDirectory, "Index.db"));
-        var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg));
+        var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg), Favorites);
         var images = new ImageService(cacheDirectory, library, new ImageRenderer(Ffmpeg), Governor, () => Settings.MaxParallelism)
         {
             Paused = GenerationPaused,

@@ -20,6 +20,9 @@ public sealed class AppPaths(string appDirectory)
     /// <summary>Hashes and expiry times of the app download links.</summary>
     public string DownloadLinksFile => Path.Combine(DataDirectory, "DownloadLinks.json");
 
+    /// <summary>Favorite items by path relative to the photo root; outlives the index in the cache.</summary>
+    public string FavoritesFile => Path.Combine(DataDirectory, "Favorites.json");
+
     public string DefaultCacheDirectory => Path.Combine(AppDirectory, "Cache");
 
     /// <summary>The Android release APK offered to phones for self-update (put there by Build.cmd).</summary>

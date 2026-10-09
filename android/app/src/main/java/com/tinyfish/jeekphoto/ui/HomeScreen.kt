@@ -50,6 +50,9 @@ private val Tabs = listOf(
     TabInfo(HomeTab.OFFLINE, "离线", Icons.Default.DownloadForOffline),
 )
 
+/** Tabs that the favorites filter applies to. */
+private val FilteredTabs = setOf(HomeTab.FOLDERS, HomeTab.TIMELINE)
+
 /** The four tabs; the selected one is remembered across launches (folders the first time). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,8 +65,10 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
     val scope = rememberCoroutineScope()
     val selected = tab ?: return
 
-    val folders: FolderViewModel = viewModel(key = "folder-0") { FolderViewModel(connection, 0) }
-    val timeline: TimelineViewModel = viewModel(key = "timeline") { TimelineViewModel(connection) }
+    // Filtering by favorites switches to models of their own, so each view keeps its place.
+    val favoritesOnly = Favorites.only
+    val folders: FolderViewModel = viewModel(key = folderModelKey(0, favoritesOnly)) { FolderViewModel(connection, 0, favoritesOnly) }
+    val timeline: TimelineViewModel = viewModel(key = if (favoritesOnly) "timeline-favorites" else "timeline") { TimelineViewModel(connection, favoritesOnly) }
     val search: SearchViewModel = viewModel(key = "search") { SearchViewModel(connection) }
 
     val context = LocalContext.current
@@ -95,8 +100,12 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
                 return@Scaffold
             }
             TopAppBar(
-                title = { Text(if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label) },
+                title = {
+                    val title = if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label
+                    Text(if (favoritesOnly && selected in FilteredTabs) "$title · 收藏" else title)
+                },
                 actions = {
+                    if (selected in FilteredTabs) FavoritesFilterButton()
                     val (icon, tint) = when (state) {
                         is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary
                         is ConnectionState.Offline -> Icons.Default.CloudOff to MaterialTheme.colorScheme.error

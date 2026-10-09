@@ -21,11 +21,13 @@ public sealed partial class PhotoLibrary : IDisposable
     private LibraryWatcher? _watcher;
     private volatile bool _disposed;
 
-    public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector)
+    public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector, FavoriteStore? favorites = null)
     {
         Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
         Database = database;
         _inspector = inspector;
+        if (favorites is not null)
+            LoadFavorites(favorites);
     }
 
     public string Root { get; }

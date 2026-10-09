@@ -79,12 +79,17 @@ public sealed class MediaItem
     /// earlier renders are not used.
     /// </summary>
     public int ImageRev { get; init; }
+
+    /// <summary>Marked as a favorite (shared by all phones).</summary>
+    public bool Favorite { get; init; }
 }
 
 public sealed record MediaLookupRequest(IReadOnlyList<long> Ids);
 
 /// <summary>Clockwise, a multiple of 90; negative turns counterclockwise.</summary>
 public sealed record RotateRequest(int Degrees);
+
+public sealed record FavoriteRequest(bool Favorite);
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
 

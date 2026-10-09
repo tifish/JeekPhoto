@@ -22,7 +22,8 @@ public sealed partial class PhotoLibrary
     /// An item's version is its file time in seconds plus how often it was rotated in place (which
     /// keeps the file time): every change to the file gives its URLs a new ?v=.
     /// </summary>
-    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 + edit_count AS Version, hdr AS Hdr, size AS Size, image_rev AS ImageRev";
+    private const string ItemColumns = "id AS Id, kind AS Kind, width AS Width, height AS Height, taken_at AS TakenAt, duration_ms AS DurationMs, mtime / 10000000 + edit_count AS Version, hdr AS Hdr, size AS Size, image_rev AS ImageRev, " +
+                                       "EXISTS(SELECT 1 FROM favorites WHERE favorites.rel_path = media.rel_path) AS Favorite";
 
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
@@ -43,8 +44,12 @@ public sealed partial class PhotoLibrary
         return connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? 0;
     }
 
-    /// <summary>A folder with its non-empty subfolders and breadcrumb; id 0 is the root.</summary>
-    public FolderDetail? GetFolder(long id)
+    /// <summary>
+    /// A folder with its non-empty subfolders and breadcrumb; id 0 is the root. With
+    /// <paramref name="favoritesOnly"/>, counts, dates and covers cover only favorites, and
+    /// subfolders without any are left out.
+    /// </summary>
+    public FolderDetail? GetFolder(long id, bool favoritesOnly = false)
     {
         using var connection = Database.Open();
         if (id == 0)
@@ -68,12 +73,20 @@ public sealed partial class PhotoLibrary
             current = crumb.ParentId;
         }
 
+        if (favoritesOnly)
+        {
+            var empty = new FolderSummary { Id = folder.Id, Name = folder.Name, Title = folder.Title, Date = folder.Date };
+            folder = WithFavoritesOnly(connection, [folder]).FirstOrDefault() ?? empty;
+            children = WithFavoritesOnly(connection, children);
+        }
+
         return new FolderDetail(folder, children, path);
     }
 
     /// <summary>Media in a folder (with <paramref name="recursive"/>, also in all subfolders), in shooting order.</summary>
-    public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive = false)
+    public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive = false, bool favoritesOnly = false)
     {
+        var filter = favoritesOnly ? FavoriteFilter : "";
         using var connection = Database.Open();
         if (id == 0)
             id = connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? -1;
@@ -83,38 +96,38 @@ public sealed partial class PhotoLibrary
         if (!recursive)
         {
             return connection.Query<MediaItem>(
-                $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0 ORDER BY taken_at, file_name", new { id }).ToList();
+                $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0{filter} ORDER BY taken_at, file_name", new { id }).ToList();
         }
 
         // Below "2026\0809.x": the escaped path, an escaped backslash separator, then anything.
         var prefix = relPath.Length == 0 ? "%" : EscapeLike(relPath) + @"\\%";
         return connection.Query<MediaItem>(
-            $"SELECT {ItemColumns} FROM media WHERE (folder_id = @id OR rel_path LIKE @prefix ESCAPE '\\') AND width > 0 ORDER BY taken_at, file_name",
+            $"SELECT {ItemColumns} FROM media WHERE (folder_id = @id OR rel_path LIKE @prefix ESCAPE '\\') AND width > 0{filter} ORDER BY taken_at, file_name",
             new { id, prefix }).ToList();
     }
 
     /// <summary>Number of items per month, newest month first.</summary>
-    public IReadOnlyList<MonthBucket> GetMonths()
+    public IReadOnlyList<MonthBucket> GetMonths(bool favoritesOnly = false)
     {
         using var connection = Database.Open();
         return connection.Query<MonthBucket>(
-            "SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0 GROUP BY 1 ORDER BY 1 DESC").ToList();
+            $"SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").ToList();
     }
 
     /// <summary>Number of items per day, newest day first.</summary>
-    public IReadOnlyList<DayBucket> GetDays()
+    public IReadOnlyList<DayBucket> GetDays(bool favoritesOnly = false)
     {
         using var connection = Database.Open();
         return connection.Query<DayBucket>(
-            "SELECT substr(taken_at, 1, 10) AS Day, COUNT(*) AS Count FROM media WHERE width > 0 GROUP BY 1 ORDER BY 1 DESC").ToList();
+            $"SELECT substr(taken_at, 1, 10) AS Day, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").ToList();
     }
 
     /// <summary>Items of one month ("2026-08"), newest first.</summary>
-    public IReadOnlyList<MediaItem> GetMonthMedia(string month)
+    public IReadOnlyList<MediaItem> GetMonthMedia(string month, bool favoritesOnly = false)
     {
         using var connection = Database.Open();
         return connection.Query<MediaItem>(
-            $"SELECT {ItemColumns} FROM media WHERE taken_at >= @from AND taken_at < @to AND width > 0 ORDER BY taken_at DESC, id DESC",
+            $"SELECT {ItemColumns} FROM media WHERE taken_at >= @from AND taken_at < @to AND width > 0{(favoritesOnly ? FavoriteFilter : "")} ORDER BY taken_at DESC, id DESC",
             new { from = month + "-01", to = month + "-32" }).ToList();
     }
 

@@ -200,6 +200,51 @@
         }
       }
     },
+    "/api/v1/media/{id}/favorite": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Marks or unmarks an item as a favorite, for every phone. Returns the item.",
+        "operationId": "setFavorite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaItem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/v1/search": {
       "get": {
         "tags": [
@@ -236,7 +281,7 @@
         "tags": [
           "Folders"
         ],
-        "summary": "A folder with its non-empty subfolders and breadcrumb; id 0 is the library root.",
+        "summary": "A folder with its non-empty subfolders and breadcrumb; id 0 is the library root. favorites=true counts only favorites and leaves out subfolders without any.",
         "operationId": "getFolder",
         "parameters": [
           {
@@ -246,6 +291,13 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "favorites",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -271,7 +323,7 @@
         "tags": [
           "Folders"
         ],
-        "summary": "Items in a folder, in shooting order; recursive=true includes all subfolders.",
+        "summary": "Items in a folder, in shooting order; recursive=true includes all subfolders, favorites=true only favorites.",
         "operationId": "getFolderMedia",
         "parameters": [
           {
@@ -285,6 +337,13 @@
           },
           {
             "name": "recursive",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "favorites",
             "in": "query",
             "schema": {
               "type": "boolean"
@@ -313,8 +372,17 @@
         "tags": [
           "Timeline"
         ],
-        "summary": "Item count per month, newest first.",
+        "summary": "Item count per month, newest first; favorites=true counts only favorites.",
         "operationId": "getMonths",
+        "parameters": [
+          {
+            "name": "favorites",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -334,8 +402,17 @@
         "tags": [
           "Timeline"
         ],
-        "summary": "Item count per day, newest first; the timeline is laid out from it and filled month by month.",
+        "summary": "Item count per day, newest first; the timeline is laid out from it and filled month by month. favorites=true counts only favorites.",
         "operationId": "getDays",
+        "parameters": [
+          {
+            "name": "favorites",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -355,7 +432,7 @@
         "tags": [
           "Timeline"
         ],
-        "summary": "Items of one month (yyyy-MM), newest first.",
+        "summary": "Items of one month (yyyy-MM), newest first; favorites=true only favorites.",
         "operationId": "getMonthMedia",
         "parameters": [
           {
@@ -364,6 +441,13 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "favorites",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -648,6 +732,17 @@
           }
         }
       },
+      "FavoriteRequest": {
+        "required": [
+          "favorite"
+        ],
+        "type": "object",
+        "properties": {
+          "favorite": {
+            "type": "boolean"
+          }
+        }
+      },
       "FolderCrumb": {
         "required": [
           "id",
@@ -890,7 +985,8 @@
           "version",
           "hdr",
           "size",
-          "imageRev"
+          "imageRev",
+          "favorite"
         ],
         "type": "object",
         "properties": {
@@ -930,6 +1026,9 @@
           "imageRev": {
             "type": "integer",
             "format": "int32"
+          },
+          "favorite": {
+            "type": "boolean"
           }
         }
       },

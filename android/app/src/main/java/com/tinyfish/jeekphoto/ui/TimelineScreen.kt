@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
  * laid out at once; items are fetched a month at a time when one of the month's cells (or a
  * viewer page) first needs them.
  */
-class TimelineViewModel(private val connection: ServerConnection) : ViewModel(), MediaSource {
+class TimelineViewModel(private val connection: ServerConnection, val favoritesOnly: Boolean = false) : ViewModel(), MediaSource {
     var days by mutableStateOf<List<DayBucket>>(emptyList())
         private set
     var error by mutableStateOf<String?>(null)
@@ -88,6 +88,13 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
 
     override val count: Int get() = days.sumOf { it.count }
 
+    /** [Favorites.changes] when the list was loaded; a favorites-only list reloads after later changes. */
+    var loadedChanges = -1
+        private set
+
+    /** Leaves the parameter out unless filtering, so the unfiltered URLs (and their offline copies) stay the same. */
+    private val favoritesParam get() = if (favoritesOnly) true else null
+
     init {
         refresh()
     }
@@ -95,8 +102,9 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
     fun refresh() {
         viewModelScope.launch {
             loading = true
+            val changes = Favorites.changes
             try {
-                val response = connection.timeline.getDays()
+                val response = connection.timeline.getDays(favoritesParam)
                 if (response.isSuccessful) {
                     val newDays = response.body()?.days ?: emptyList()
                     starts = IntArray(newDays.size).also { array ->
@@ -108,6 +116,7 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
                     requested.clear()
                     days = newDays
                     error = null
+                    loadedChanges = changes
                 } else {
                     error = "加载失败（HTTP ${response.code()}）"
                 }
@@ -131,7 +140,7 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
 
     /** All items of a day, fetched if needed (for keeping it offline). */
     suspend fun fetchDay(day: String): List<MediaItem> =
-        itemsOf(day) ?: (runCatching { connection.timeline.getMonthMedia(day.take(7)).body()?.items }.getOrNull()
+        itemsOf(day) ?: (runCatching { connection.timeline.getMonthMedia(day.take(7), favoritesParam).body()?.items }.getOrNull()
             ?.filter { it.takenAt.startsWith(day) } ?: emptyList())
 
     override fun itemAt(index: Int): MediaItem? {
@@ -149,7 +158,7 @@ class TimelineViewModel(private val connection: ServerConnection) : ViewModel(),
         if (!requested.add(month)) return
         viewModelScope.launch {
             try {
-                val response = connection.timeline.getMonthMedia(month)
+                val response = connection.timeline.getMonthMedia(month, favoritesParam)
                 if (response.isSuccessful) {
                     // Newest first within the month, so each day's slice keeps the timeline order.
                     (response.body()?.items ?: emptyList()).groupBy { it.takenAt.take(10) }.forEach { (day, items) -> loadedDays[day] = items }
@@ -173,6 +182,7 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
     val days = model.days
+    LaunchedEffect(model, Favorites.changes) { if (model.favoritesOnly && model.loadedChanges >= 0 && model.loadedChanges != Favorites.changes) model.refresh() }
 
     // Grid index of each day's header: one header item followed by the day's cells.
     val headerIndexes = remember(days) {
@@ -185,7 +195,7 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
         when {
             days.isEmpty() && model.error != null -> CenterMessage(model.error!!)
             days.isEmpty() && model.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            days.isEmpty() -> CenterMessage("还没有照片。")
+            days.isEmpty() -> CenterMessage(if (model.favoritesOnly) "还没有收藏。在大图里点星标收藏照片。" else "还没有照片。")
             else -> Box(Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),

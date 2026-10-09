@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
@@ -43,7 +45,7 @@ import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlinx.coroutines.launch
 
-class FolderViewModel(private val connection: ServerConnection, private val folderId: Long) : ViewModel() {
+class FolderViewModel(private val connection: ServerConnection, private val folderId: Long, val favoritesOnly: Boolean = false) : ViewModel() {
     var detail by mutableStateOf<FolderDetail?>(null)
         private set
     var items by mutableStateOf<List<MediaItem>>(emptyList())
@@ -53,6 +55,13 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
     var loading by mutableStateOf(false)
         private set
 
+    /** [Favorites.changes] when the folder was loaded; a favorites-only folder reloads after later changes. */
+    var loadedChanges = -1
+        private set
+
+    /** Leaves the parameter out unless filtering, so the unfiltered URLs (and their offline copies) stay the same. */
+    private val favoritesParam get() = if (favoritesOnly) true else null
+
     init {
         refresh()
     }
@@ -60,13 +69,15 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
     fun refresh() {
         viewModelScope.launch {
             loading = true
+            val changes = Favorites.changes
             try {
-                val folder = connection.folders.getFolder(folderId)
-                val media = connection.folders.getFolderMedia(folderId)
+                val folder = connection.folders.getFolder(folderId, favoritesParam)
+                val media = connection.folders.getFolderMedia(folderId, favorites = favoritesParam)
                 if (folder.isSuccessful && media.isSuccessful) {
                     detail = folder.body()
                     items = media.body()?.items ?: emptyList()
                     error = null
+                    loadedChanges = changes
                 } else {
                     error = "加载失败（HTTP ${folder.code()}）"
                 }
@@ -84,7 +95,8 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
 @Composable
 fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onBack: () -> Unit) {
     val connection = LocalConnection.current
-    val model: FolderViewModel = viewModel(key = "folder-$folderId") { FolderViewModel(connection, folderId) }
+    val favoritesOnly = Favorites.only
+    val model: FolderViewModel = viewModel(key = folderModelKey(folderId, favoritesOnly)) { FolderViewModel(connection, folderId, favoritesOnly) }
     var confirmOffline by remember { mutableStateOf(false) }
     val connected = connection.state.collectAsState().value is com.tinyfish.jeekphoto.net.ConnectionState.Connected
     androidx.compose.runtime.LaunchedEffect(connected) { if (connected && model.error != null) model.refresh() }
@@ -99,7 +111,7 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                         model.detail?.folder?.let { folder ->
                             val date = formatFolderDate(folder.date)
                             Text(
-                                listOf(date, "${folder.totalCount} 项").filter { it.isNotEmpty() }.joinToString(" · "),
+                                listOf(date, "${folder.totalCount} 项" + if (favoritesOnly) "收藏" else "").filter { it.isNotEmpty() }.joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -110,6 +122,7 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
                 actions = {
+                    FavoritesFilterButton()
                     model.detail?.folder?.let { folder ->
                         IconButton(onClick = { confirmOffline = true }, modifier = Modifier.testTag("keepOfflineButton")) {
                             Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存")
@@ -117,13 +130,14 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                         if (confirmOffline) {
                             // The list (with sizes) is fetched first, so the dialog can say how much will be downloaded.
                             val items by androidx.compose.runtime.produceState<List<MediaItem>?>(null, folderId) {
-                                value = runCatching { connection.folders.getFolderMedia(folderId, recursive = true).body()?.items }.getOrNull() ?: emptyList()
+                                val favorites = if (favoritesOnly) true else null
+                                value = runCatching { connection.folders.getFolderMedia(folderId, recursive = true, favorites = favorites).body()?.items }.getOrNull() ?: emptyList()
                             }
                             AlertDialog(
                                 onDismissRequest = { confirmOffline = false },
                                 title = { Text("离线保存") },
                                 text = {
-                                    Text(items?.let { "把“${folder.title}”的 ${it.size} 项（含子文件夹，照片含原图）下载到手机上？大约需要 ${formatBytes(downloadSize(it))}。" }
+                                    Text(items?.let { "把“${folder.title}”${if (favoritesOnly) "收藏" else ""}的 ${it.size} 项（含子文件夹，照片含原图）下载到手机上？大约需要 ${formatBytes(downloadSize(it))}。" }
                                         ?: "正在计算大小…")
                                 },
                                 confirmButton = {
@@ -149,6 +163,9 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
 @Composable
 fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
     val detail = model.detail
+    androidx.compose.runtime.LaunchedEffect(model, Favorites.changes) {
+        if (model.favoritesOnly && model.loadedChanges >= 0 && model.loadedChanges != Favorites.changes) model.refresh()
+    }
     PullToRefreshBox(isRefreshing = model.loading && detail != null, onRefresh = model::refresh, modifier = modifier.fillMaxSize()) {
         when {
             detail == null && model.error != null -> CenterMessage(model.error!!)
@@ -175,9 +192,23 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                     }
                 }
                 if (detail.children.isEmpty() && model.items.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { CenterMessage("这个文件夹是空的。") }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        CenterMessage(if (model.favoritesOnly) "这里还没有收藏。在大图里点星标收藏照片。" else "这个文件夹是空的。")
+                    }
                 }
             }
         }
+    }
+}
+
+/** Folders shown with and without the favorites filter are separate models, each keeping its place. */
+fun folderModelKey(folderId: Long, favoritesOnly: Boolean) = if (favoritesOnly) "folder-$folderId-favorites" else "folder-$folderId"
+
+/** Switches folders and the timeline between everything and favorites only. */
+@Composable
+fun FavoritesFilterButton() {
+    IconButton(onClick = { Favorites.only = !Favorites.only }, modifier = Modifier.testTag("favoritesFilter")) {
+        if (Favorites.only) Icon(Icons.Default.Star, contentDescription = "显示全部", tint = FavoriteColor)
+        else Icon(Icons.Default.StarBorder, contentDescription = "只看收藏")
     }
 }
