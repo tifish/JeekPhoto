@@ -137,7 +137,7 @@ fun OfflineSetScreen(setId: String, onOpenViewer: () -> Unit, onBack: () -> Unit
             )
         },
     ) { padding ->
-        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize().padding(padding)) {
+        LazyVerticalGrid(GridCells.Adaptive(MediaCellMinWidth), Modifier.fillMaxSize().padding(padding)) {
             items(items.size, key = { items[it].id }) { index ->
                 MediaCell(items[index], onClick = {
                     ViewerSession.source = ListMediaSource(items)

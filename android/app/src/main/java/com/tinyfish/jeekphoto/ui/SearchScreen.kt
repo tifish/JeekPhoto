@@ -146,28 +146,31 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
             return@Column
         }
 
-        LazyVerticalGrid(columns = GridCells.Fixed(6), modifier = Modifier.fillMaxSize().testTag("searchResults")) {
-            if (result.folders.isNotEmpty()) {
-                item(key = "foldersHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("文件夹  ${result.folders.size}") }
-                items(result.folders, key = { "f${it.id}" }, span = { GridItemSpan(3) }) { folder ->
-                    FolderCard(folder, onClick = {
-                        model.submit()
-                        onOpenFolder(folder.id)
-                    })
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val grid = MixedGrid(maxWidth)
+            LazyVerticalGrid(columns = GridCells.Fixed(grid.columns), modifier = Modifier.fillMaxSize().testTag("searchResults")) {
+                if (result.folders.isNotEmpty()) {
+                    item(key = "foldersHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("文件夹  ${result.folders.size}") }
+                    items(result.folders, key = { "f${it.id}" }, span = { GridItemSpan(grid.folderSpan) }) { folder ->
+                        FolderCard(folder, onClick = {
+                            model.submit()
+                            onOpenFolder(folder.id)
+                        })
+                    }
                 }
-            }
-            if (result.media.isNotEmpty()) {
-                item(key = "mediaHeader", span = { GridItemSpan(maxLineSpan) }) {
-                    val shown = if (result.mediaTotal > result.media.size) "（显示最新 ${result.media.size} 项）" else ""
-                    SectionHeader("照片和视频  ${result.mediaTotal}$shown")
-                }
-                items(result.media.size, key = { "m${result.media[it].id}" }, span = { GridItemSpan(2) }) { index ->
-                    MediaCell(result.media[index], onClick = {
-                        model.submit()
-                        ViewerSession.source = ListMediaSource(result.media)
-                        ViewerSession.startIndex = index
-                        onOpenViewer()
-                    })
+                if (result.media.isNotEmpty()) {
+                    item(key = "mediaHeader", span = { GridItemSpan(maxLineSpan) }) {
+                        val shown = if (result.mediaTotal > result.media.size) "（显示最新 ${result.media.size} 项）" else ""
+                        SectionHeader("照片和视频  ${result.mediaTotal}$shown")
+                    }
+                    items(result.media.size, key = { "m${result.media[it].id}" }, span = { GridItemSpan(grid.mediaSpan) }) { index ->
+                        MediaCell(result.media[index], onClick = {
+                            model.submit()
+                            ViewerSession.source = ListMediaSource(result.media)
+                            ViewerSession.startIndex = index
+                            onOpenViewer()
+                        })
+                    }
                 }
             }
         }

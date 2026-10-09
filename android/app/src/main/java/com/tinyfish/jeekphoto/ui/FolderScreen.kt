@@ -169,30 +169,33 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
         when {
             detail == null && model.error != null -> CenterMessage(model.error!!)
             detail == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(6),
-                modifier = Modifier.fillMaxSize().testTag("folderGrid"),
-            ) {
-                items(detail.children, key = { "f${it.id}" }, span = { GridItemSpan(3) }) { child ->
-                    FolderCard(child, onClick = { onOpenFolder(child.id) })
-                }
-                if (model.items.isNotEmpty()) {
-                    if (detail.children.isNotEmpty()) {
-                        item(key = "mediaHeader", span = { GridItemSpan(maxLineSpan) }) {
-                            SectionHeader("${model.items.size} 张照片和视频")
+            else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val grid = MixedGrid(maxWidth)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(grid.columns),
+                    modifier = Modifier.fillMaxSize().testTag("folderGrid"),
+                ) {
+                    items(detail.children, key = { "f${it.id}" }, span = { GridItemSpan(grid.folderSpan) }) { child ->
+                        FolderCard(child, onClick = { onOpenFolder(child.id) })
+                    }
+                    if (model.items.isNotEmpty()) {
+                        if (detail.children.isNotEmpty()) {
+                            item(key = "mediaHeader", span = { GridItemSpan(maxLineSpan) }) {
+                                SectionHeader("${model.items.size} 张照片和视频")
+                            }
+                        }
+                        items(model.items.size, key = { "m${model.items[it].id}" }, span = { GridItemSpan(grid.mediaSpan) }) { index ->
+                            MediaCell(model.items[index], onClick = {
+                                ViewerSession.source = ListMediaSource(model.items)
+                                ViewerSession.startIndex = index
+                                onOpenViewer()
+                            })
                         }
                     }
-                    items(model.items.size, key = { "m${model.items[it].id}" }, span = { GridItemSpan(2) }) { index ->
-                        MediaCell(model.items[index], onClick = {
-                            ViewerSession.source = ListMediaSource(model.items)
-                            ViewerSession.startIndex = index
-                            onOpenViewer()
-                        })
-                    }
-                }
-                if (detail.children.isEmpty() && model.items.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        CenterMessage(if (model.favoritesOnly) "这里还没有收藏。在大图里点星标收藏照片。" else "这个文件夹是空的。")
+                    if (detail.children.isEmpty() && model.items.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            CenterMessage(if (model.favoritesOnly) "这里还没有收藏。在大图里点星标收藏照片。" else "这个文件夹是空的。")
+                        }
                     }
                 }
             }
