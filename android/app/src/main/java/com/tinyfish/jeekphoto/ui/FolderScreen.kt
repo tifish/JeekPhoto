@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DownloadForOffline
@@ -171,9 +172,11 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
             detail == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val grid = MixedGrid(maxWidth)
+                val gridState = rememberLazyGridState()
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(grid.columns),
-                    modifier = Modifier.fillMaxSize().testTag("folderGrid"),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize().testTag("folderGrid").pinchToChangeColumns(),
                 ) {
                     items(detail.children, key = { "f${it.id}" }, span = { GridItemSpan(grid.folderSpan) }) { child ->
                         FolderCard(child, onClick = { onOpenFolder(child.id) })
@@ -198,6 +201,9 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                         }
                     }
                 }
+                // Subfolders, then the header over the items when there are subfolders, then the items.
+                val firstItem = detail.children.size + if (detail.children.isNotEmpty()) 1 else 0
+                GridScrollbar(gridState) { index -> model.items.getOrNull(index - firstItem)?.let { formatDay(it.takenAt.take(10)) } }
             }
         }
     }

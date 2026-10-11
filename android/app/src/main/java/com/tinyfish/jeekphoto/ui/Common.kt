@@ -207,20 +207,17 @@ fun MediaCell(
     }
 }
 
-/** Narrowest photo cell in the folder, search and offline grids: three in portrait, more on wider screens. */
-val MediaCellMinWidth = 130.dp
-
 /** Narrowest folder card: two in portrait, more on wider screens. */
 private val FolderCardMinWidth = 150.dp
 
 /**
  * Columns of a grid of folder cards followed by photo cells, for a [width]. The grid has a
  * multiple of both counts, so cards and cells each fill a row evenly; on a phone held upright
- * that is 6 columns, cards spanning 3 and cells 2.
+ * with 3 photo columns that is 6 columns, cards spanning 3 and cells 2.
  */
 class MixedGrid(width: Dp) {
     private val folderColumns = (width / FolderCardMinWidth).toInt().coerceAtLeast(2)
-    private val mediaColumns = (width / MediaCellMinWidth).toInt().coerceAtLeast(3)
+    private val mediaColumns = GridColumns.forWidth(width)
     val columns = folderColumns * mediaColumns / gcd(folderColumns, mediaColumns)
     val folderSpan = columns / folderColumns
     val mediaSpan = columns / mediaColumns

@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -128,7 +130,9 @@ fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier = Modifier) {
 fun OfflineSetScreen(setId: String, onOpenViewer: () -> Unit, onBack: () -> Unit) {
     val sets by JeekPhotoApp.instance.offline.sets.collectAsState()
     val set = sets.firstOrNull { it.id == setId }
-    val items = remember(set) { set?.entries?.map { it.toMediaItem() } ?: emptyList() }
+    // Newest first, like the timeline, so each day is one section.
+    val items = remember(set) { set?.entries?.map { it.toMediaItem() }?.sortedByDescending { it.takenAt } ?: emptyList() }
+    val sections = remember(items) { DaySections(items) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -137,14 +141,22 @@ fun OfflineSetScreen(setId: String, onOpenViewer: () -> Unit, onBack: () -> Unit
             )
         },
     ) { padding ->
-        LazyVerticalGrid(GridCells.Adaptive(MediaCellMinWidth), Modifier.fillMaxSize().padding(padding)) {
-            items(items.size, key = { items[it].id }) { index ->
-                MediaCell(items[index], onClick = {
-                    ViewerSession.source = ListMediaSource(items)
-                    ViewerSession.startIndex = index
-                    onOpenViewer()
-                })
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val gridState = rememberLazyGridState()
+            LazyVerticalGrid(
+                GridCells.Fixed(GridColumns.forWidth(maxWidth)),
+                Modifier.fillMaxSize().testTag("offlineSetGrid").pinchToChangeColumns(),
+                state = gridState,
+            ) {
+                daySections(sections, "") { index ->
+                    MediaCell(items[index], onClick = {
+                        ViewerSession.source = ListMediaSource(items)
+                        ViewerSession.startIndex = index
+                        onOpenViewer()
+                    })
+                }
             }
+            GridScrollbar(gridState) { index -> sections.dayAt(index)?.let(::formatDay) }
         }
     }
 }

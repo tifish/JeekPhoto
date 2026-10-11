@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -335,31 +336,41 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
             when {
                 items == null && model.error != null -> CenterMessage(model.error!!)
                 items == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                else -> LazyVerticalGrid(columns = GridCells.Adaptive(MediaCellMinWidth), modifier = Modifier.fillMaxSize().testTag("personGrid")) {
-                    if (!model.isGroup && model.selection.isEmpty() && items.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text("长按照片可以多选，标记“不是 TA”。", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val gridState = rememberLazyGridState()
+                    val sections = remember(items) { DaySections(items) }
+                    val hint = !model.isGroup && model.selection.isEmpty() && items.isNotEmpty()
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(GridColumns.forWidth(maxWidth)),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize().testTag("personGrid").pinchToChangeColumns(),
+                    ) {
+                        if (hint) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text("长按照片可以多选，标记“不是 TA”。", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            }
+                        }
+                        daySections(sections, "") { index ->
+                            val item = items[index]
+                            fun toggle() {
+                                if (model.selection.remove(item.id) == null) model.selection[item.id] = item
+                            }
+                            MediaCell(
+                                item,
+                                selected = item.id in model.selection,
+                                onClick = {
+                                    if (selecting) toggle() else {
+                                        ViewerSession.source = ListMediaSource(items)
+                                        ViewerSession.startIndex = index
+                                        onOpenViewer()
+                                    }
+                                },
+                                onLongClick = if (model.isGroup) null else ({ toggle() }),
+                            )
                         }
                     }
-                    items(items.size, key = { items[it].id }) { index ->
-                        val item = items[index]
-                        fun toggle() {
-                            if (model.selection.remove(item.id) == null) model.selection[item.id] = item
-                        }
-                        MediaCell(
-                            item,
-                            selected = item.id in model.selection,
-                            onClick = {
-                                if (selecting) toggle() else {
-                                    ViewerSession.source = ListMediaSource(items)
-                                    ViewerSession.startIndex = index
-                                    onOpenViewer()
-                                }
-                            },
-                            onLongClick = if (model.isGroup) null else ({ toggle() }),
-                        )
-                    }
+                    GridScrollbar(gridState) { index -> sections.dayAt(index - if (hint) 1 else 0)?.let(::formatDay) }
                 }
             }
         }

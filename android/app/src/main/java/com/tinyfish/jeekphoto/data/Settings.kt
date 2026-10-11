@@ -39,7 +39,8 @@ class Settings(private val context: Context) {
         val manualHost = stringPreferencesKey("manual_host")
         val lastHost = stringPreferencesKey("last_host")
         val lastTab = stringPreferencesKey("last_tab")
-        val timelineColumns = intPreferencesKey("timeline_columns")
+        // Named before every grid shared it; kept so the chosen size carries over.
+        val gridColumns = intPreferencesKey("timeline_columns")
         val cacheSizeMb = intPreferencesKey("cache_size_mb")
         val recentSearches = stringPreferencesKey("recent_searches")
         val hdrThumbnails = booleanPreferencesKey("hdr_thumbnails")
@@ -96,10 +97,11 @@ class Settings(private val context: Context) {
         context.dataStore.edit { it[Keys.lastTab] = tab.name }
     }
 
-    val timelineColumns: Flow<Int> = data.map { it[Keys.timelineColumns] ?: 4 }
+    /** Columns of every photo grid, chosen by pinching any of them. */
+    suspend fun gridColumnsNow(): Int = data.first()[Keys.gridColumns] ?: 4
 
-    suspend fun setTimelineColumns(columns: Int) {
-        context.dataStore.edit { it[Keys.timelineColumns] = columns }
+    suspend fun setGridColumns(columns: Int) {
+        context.dataStore.edit { it[Keys.gridColumns] = columns }
     }
 
     val cacheSizeMb: Flow<Int> = data.map { it[Keys.cacheSizeMb] ?: DEFAULT_CACHE_MB }

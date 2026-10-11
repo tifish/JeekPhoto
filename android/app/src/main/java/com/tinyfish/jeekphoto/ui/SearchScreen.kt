@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -156,7 +158,13 @@ fun SearchContent(
 
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
             val grid = MixedGrid(maxWidth)
-            LazyVerticalGrid(columns = GridCells.Fixed(grid.columns), modifier = Modifier.fillMaxSize().testTag("searchResults")) {
+            val gridState = rememberLazyGridState()
+            val sections = remember(result) { DaySections(result.media) }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(grid.columns),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().testTag("searchResults").pinchToChangeColumns(),
+            ) {
                 if (people.isNotEmpty()) {
                     item(key = "peopleHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("人物  ${people.size}") }
                     items(people, key = { "p${it.id}" }, span = { GridItemSpan(grid.mediaSpan) }) { person ->
@@ -180,7 +188,7 @@ fun SearchContent(
                         val shown = if (result.mediaTotal > result.media.size) "（显示最新 ${result.media.size} 项）" else ""
                         SectionHeader("照片和视频  ${result.mediaTotal}$shown")
                     }
-                    items(result.media.size, key = { "m${result.media[it].id}" }, span = { GridItemSpan(grid.mediaSpan) }) { index ->
+                    daySections(sections, "m", grid.mediaSpan) { index ->
                         MediaCell(result.media[index], onClick = {
                             model.submit()
                             ViewerSession.source = ListMediaSource(result.media)
@@ -202,6 +210,9 @@ fun SearchContent(
                     }
                 }
             }
+            // Grid items before the first day of the photos: each section's header and entries.
+            val firstDay = (if (people.isNotEmpty()) 1 + people.size else 0) + (if (result.folders.isNotEmpty()) 1 + result.folders.size else 0) + 1
+            GridScrollbar(gridState) { index -> sections.dayAt(index - firstDay)?.let(::formatDay) }
         }
     }
 }

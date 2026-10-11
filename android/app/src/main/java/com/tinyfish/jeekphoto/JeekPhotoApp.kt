@@ -16,6 +16,7 @@ import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.offline.OfflineInterceptor
 import com.tinyfish.jeekphoto.offline.OfflineStore
+import com.tinyfish.jeekphoto.ui.GridColumns
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ class JeekPhotoApp : Application() {
         settings = Settings(this)
         runBlocking { settings.currentPairing() }?.let { connect(it) }
         rebuildImageLoader(runBlocking { settings.cacheSizeMbNow() })
+        GridColumns.count = runBlocking { settings.gridColumnsNow() }
         watchNetwork()
         if (_connection.value != null && offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
     }
