@@ -25,6 +25,12 @@ public sealed class AppPaths(string appDirectory)
 
     public string DefaultCacheDirectory => Path.Combine(AppDirectory, "Cache");
 
+    /// <summary>Named people and their faces by path; outlives the index in the cache.</summary>
+    public string PeopleFile => Path.Combine(DataDirectory, "People.json");
+
+    /// <summary>Face models downloaded by Tools\Faces\Download.py; not version-controlled (non-commercial license).</summary>
+    public string FaceModelDirectory => Path.Combine(AppDirectory, "Models", "Faces");
+
     /// <summary>Content search model exported by Tools\ChineseClip\Export.py; not version-controlled.</summary>
     public string ContentModelDirectory => Path.Combine(AppDirectory, "Models", "ChineseClip");
 

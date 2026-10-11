@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 10;
+    private const int SchemaVersion = 11;
 
     private readonly string _connectionString;
 
@@ -51,6 +51,35 @@ public sealed class LibraryDatabase
             thumb_stamp INTEGER NOT NULL,
             image_rev INTEGER NOT NULL,
             vector BLOB NOT NULL
+        );
+
+        """;
+
+    /// <summary>
+    /// Detected faces: box relative to the preview, detection score, short side in preview pixels,
+    /// ArcFace vector (FP16) and group (-2 not grouped yet, -1 none). face_scans records which
+    /// preview version each photo was scanned at, also when it has no faces. Ids are never reused,
+    /// so a face's thumbnail URL keeps meaning the same face.
+    /// </summary>
+    private const string FaceTables = """
+        CREATE TABLE faces(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER NOT NULL,
+            x REAL NOT NULL,
+            y REAL NOT NULL,
+            w REAL NOT NULL,
+            h REAL NOT NULL,
+            score REAL NOT NULL,
+            size REAL NOT NULL,
+            embedding BLOB NOT NULL,
+            cluster INTEGER NOT NULL
+        );
+        CREATE INDEX faces_media ON faces(media_id);
+        CREATE TABLE face_scans(
+            media_id INTEGER PRIMARY KEY,
+            thumb_stamp INTEGER NOT NULL,
+            image_rev INTEGER NOT NULL,
+            face_count INTEGER NOT NULL
         );
 
         """;
@@ -133,6 +162,12 @@ public sealed class LibraryDatabase
         if (version == 9)
         {
             connection.Execute(ContentVectorsTable + "PRAGMA user_version = 10;");
+            version = 10;
+        }
+
+        if (version == 10)
+        {
+            connection.Execute(FaceTables + "PRAGMA user_version = 11;");
             return;
         }
 
@@ -141,6 +176,8 @@ public sealed class LibraryDatabase
             DROP TABLE IF EXISTS folders;
             DROP TABLE IF EXISTS media;
             DROP TABLE IF EXISTS content_vectors;
+            DROP TABLE IF EXISTS faces;
+            DROP TABLE IF EXISTS face_scans;
             CREATE TABLE folders(
                 id INTEGER PRIMARY KEY,
                 parent_id INTEGER,
@@ -190,7 +227,7 @@ public sealed class LibraryDatabase
             );
             CREATE INDEX media_folder ON media(folder_id, taken_at, id);
             CREATE INDEX media_taken ON media(taken_at DESC, id DESC);
-            """ + ContentVectorsTable, transaction: transaction);
+            """ + ContentVectorsTable + FaceTables, transaction: transaction);
         connection.Execute($"PRAGMA user_version={SchemaVersion}", transaction: transaction);
         transaction.Commit();
     }

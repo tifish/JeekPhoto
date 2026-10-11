@@ -39,6 +39,42 @@
         }
       }
     },
+    "/api/v1/faces/{id}/thumb": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "A face cut out of its photo's preview, square WebP. Cached forever when v is the photo's version.",
+        "operationId": "getFaceThumb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/v1/status": {
       "get": {
         "tags": [
@@ -629,6 +665,262 @@
         }
       }
     },
+    "/api/v1/people": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Named people (most photos first) and unnamed groups of at least five faces (largest first).",
+        "operationId": "getPeople",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}/media": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "A named person's photos and videos, newest first.",
+        "operationId": "getPersonMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaListResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/people/groups/{id}/media": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "An unnamed group's photos and videos, newest first; 404 once a regrouping retired the group.",
+        "operationId": "getGroupMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaListResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/people/groups/{id}/name": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Names an unnamed group: all its faces become this person. An existing name adds them to that person. Returns the person.",
+        "operationId": "nameGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}/rename": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Renames a person; another person's name merges the two. Returns the resulting person.",
+        "operationId": "renamePerson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}/remove": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "The person's faces in these photos are not them; they are never given to this person again. Returns the person.",
+        "operationId": "removeFromPerson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveFacesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/people/{id}": {
+      "delete": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Forgets a person's name; their faces go back to unnamed groups.",
+        "operationId": "forgetPerson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/v1/app": {
       "get": {
         "tags": [
@@ -1097,6 +1389,17 @@
           }
         }
       },
+      "NameRequest": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PairRequest": {
         "required": [
           "code",
@@ -1131,6 +1434,70 @@
           }
         }
       },
+      "PeopleOverview": {
+        "required": [
+          "available",
+          "pending",
+          "grouping",
+          "people",
+          "groups"
+        ],
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "grouping": {
+            "type": "boolean"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonSummary"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonSummary"
+            }
+          }
+        }
+      },
+      "PersonSummary": {
+        "required": [
+          "id",
+          "name",
+          "count",
+          "coverFaceId",
+          "coverVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "coverFaceId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "coverVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ProblemDetails": {
         "type": "object",
         "properties": {
@@ -1154,6 +1521,21 @@
           "instance": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "RemoveFacesRequest": {
+        "required": [
+          "mediaIds"
+        ],
+        "type": "object",
+        "properties": {
+          "mediaIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         }
       },
@@ -1199,6 +1581,13 @@
               "$ref": "#/components/schemas/MediaItem"
             },
             "nullable": true
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonSummary"
+            },
+            "nullable": true
           }
         }
       },
@@ -1228,6 +1617,13 @@
           "contentPending",
           "contentIndexed",
           "contentDevice",
+          "peopleAvailable",
+          "facesPending",
+          "faceCount",
+          "peopleCount",
+          "faceGroupCount",
+          "facesGrouping",
+          "faceDevice",
           "offeredAppVersion"
         ],
         "type": "object",
@@ -1321,6 +1717,31 @@
           "contentDevice": {
             "type": "string"
           },
+          "peopleAvailable": {
+            "type": "boolean"
+          },
+          "facesPending": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "faceCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "peopleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "faceGroupCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "facesGrouping": {
+            "type": "boolean"
+          },
+          "faceDevice": {
+            "type": "string"
+          },
           "offeredAppVersion": {
             "type": "string",
             "nullable": true
@@ -1348,6 +1769,9 @@
   "tags": [
     {
       "name": "Pairing"
+    },
+    {
+      "name": "People"
     },
     {
       "name": "Server"

@@ -129,6 +129,31 @@ internal static partial class DebugMcpServer
                 result["sheet"] = ContactSheet.Write(shown.Select(m => (images.ThumbPathOf(m.Id), $"{m.Score:F3}")).ToList(), query);
             return ToolText(result.ToJsonString(PrettyOptions));
         }));
+        host.AddTool("people_sheet", args => Task.Run(() =>
+        {
+            if (Server.People is not { Available: true } people || Server.Images is not { } images)
+                return ToolText("People are not available (no face models, or the library is not running).", isError: true);
+            var entry = args["person"]?.GetValue<string>() is { } person ? people.FindPerson(person)
+                : args["group"] is { } group ? people.FindGroup(group.GetValue<long>()) : null;
+            if (entry is null)
+                return ToolText("No such person or group.", isError: true);
+            var count = Math.Clamp(args["count"]?.GetValue<int>() ?? 96, 1, 240);
+            var random = new Random(1);
+            var faces = entry.FaceIds.OrderBy(_ => random.Next()).Take(count).Order()
+                .Select(id => people.FindFace(id) is { } f ? (f, id) : default).Where(f => f.id != 0)
+                .Select(f => (images.PreviewPathOf(f.f.MediaId, false), f.f, f.id)).ToList();
+            var path = ContactSheet.WriteFaces(faces.Select(f => (File.Exists(f.Item1) ? f.Item1 : images.PreviewPathOf(f.f.MediaId, true), f.f.X, f.f.Y, f.f.W, f.f.H)).ToList(),
+                $"{(entry.Name.Length > 0 ? entry.Name : "group")}_{entry.Id}");
+            return ToolText($"{entry.FaceIds.Count} faces in {entry.MediaIds.Count} items; sheet: {path}");
+        }));
+        host.AddTool("regroup_faces", _ => Task.Run(() =>
+        {
+            if (Server.People is not { Available: true } people)
+                return ToolText("People are not available.", isError: true);
+            var watch = Stopwatch.StartNew();
+            people.Regroup(CancellationToken.None);
+            return ToolText($"Regrouped {people.FaceCount} faces in {watch.Elapsed.TotalSeconds:F0}s: {people.People.Count} named people, {people.Groups.Count} unnamed groups.");
+        }));
         host.AddTool("media_file_state", args =>
         {
             var id = args["id"]?.GetValue<long>() ?? 0;

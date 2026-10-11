@@ -73,6 +73,16 @@ public static class DebugMcpContract
                 ["limit"] = Prop("integer", "Matches to list, 1-300 (default 40)."),
                 ["sheet"] = Prop("boolean", "Also write a contact sheet JPEG (default false)."),
             }, ["query"]),
+        Tool("people_sheet",
+            "Contact sheet of a named person's or an unnamed group's faces (the people page's ids, see GET /api/v1/people), " +
+            "a random sample in photo order; returns the JPEG's path. For checking that a group is one person.",
+            new()
+            {
+                ["person"] = Prop("string", "Person id."),
+                ["group"] = Prop("integer", "Unnamed group id."),
+                ["count"] = Prop("integer", "Faces to show, 1-240 (default 96)."),
+            }),
+        Tool("regroup_faces", "Group all faces again now (normally after 2,000 new faces); takes a minute or two. Returns the new counts.", new()),
         Tool("media_file_state",
             "One item's file on disk next to its index row: orientation read from the file (HEIC: irot, plus its EXIF tag), size, creation and modification times, " +
             "SHA-256 prefix; and the index's orientation, size, version and imageRev. For checking rotation (POST /api/v1/media/{id}/rotate).",

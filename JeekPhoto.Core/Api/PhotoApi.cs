@@ -83,7 +83,11 @@ internal static class PhotoApi
         if (server.Library is not { } library)
             return new SearchResult([], [], 0);
         var result = library.Search(query);
-        var matches = server.Content?.Search(query) ?? [];
+        // A word that is someone's name limits the content search to their photos ("妈妈 海边").
+        var (people, rest, within) = server.People?.MatchQuery(query) ?? ([], query, null);
+        if (people.Count > 0)
+            result = result with { People = PeopleApi.Summaries(library, people) };
+        var matches = server.Content?.Search(rest, within) ?? [];
         if (matches.Count == 0)
             return result;
         var items = library.GetMediaItems(matches.Select(m => m.Id).ToList()).ToDictionary(i => i.Id);

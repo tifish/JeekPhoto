@@ -1,0 +1,765 @@
+using System.Diagnostics;
+using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
+using Dapper;
+using JeekPhoto.Core.Imaging;
+using JeekPhoto.Core.Library;
+using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
+
+namespace JeekPhoto.Core.People;
+
+/// <summary>A named person or an unnamed group as the people page shows it.</summary>
+public sealed class PeopleEntry
+{
+    /// <summary>Person id, or the group id (its first face) as text for groups.</summary>
+    public string Id { get; init; } = "";
+
+    /// <summary>Empty for unnamed groups.</summary>
+    public string Name { get; init; } = "";
+
+    public required HashSet<long> FaceIds { get; init; }
+
+    /// <summary>Photos and videos with this person's faces.</summary>
+    public required IReadOnlyCollection<long> MediaIds { get; init; }
+
+    public long CoverFaceId { get; init; }
+    public long CoverMediaId { get; init; }
+}
+
+/// <summary>
+/// People in the photos. In the background every preview gets its faces detected and encoded
+/// (FaceModel); faces good enough to compare are kept in memory and grouped (FaceClustering).
+/// Names come from PeopleStore: a group with a named face belongs to that person. Off when the
+/// face models are not installed.
+/// </summary>
+public sealed class PeopleService : IDisposable
+{
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(PeopleService));
+
+    /// <summary>Faces below this detection score or size are kept but neither grouped nor named.</summary>
+    public const float MinScore = 0.7f;
+
+    /// <summary>Short side in preview pixels (long side 1920).</summary>
+    public const float MinSize = 40f;
+
+    /// <summary>Unnamed groups with fewer faces are not listed (passers-by).</summary>
+    private const int MinGroupFaces = 5;
+
+    /// <summary>Faces of a person compared when a group holds faces of several people.</summary>
+    private const int SeedSample = 200;
+
+    /// <summary>New faces join the group of their most similar face; regroup everything after this many.</summary>
+    private const int RegroupAfter = 2000;
+
+    private const int Unclustered = -2;
+    private const int NoGroup = -1;
+
+    private readonly PhotoLibrary _library;
+    private readonly ImageService _images;
+    private readonly IWorkloadGovernor _governor;
+    private readonly PeopleStore _store;
+    private readonly FaceModel? _model;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<long, FaceEntry> _faces = [];
+    private readonly Dictionary<long, List<FaceEntry>> _byMedia = [];
+    private readonly Dictionary<long, string> _paths = [];
+    private readonly Dictionary<string, long> _mediaByPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+    private readonly CancellationTokenSource _stop = new();
+    private Task _background = Task.CompletedTask;
+    private volatile Assignment _assignment = Assignment.Empty;
+    private int _newSinceGrouping;
+    private long _scanned;
+    private volatile bool _grouping;
+
+    public PeopleService(string modelDirectory, PeopleStore store, PhotoLibrary library, ImageService images, IWorkloadGovernor governor)
+    {
+        _store = store;
+        _library = library;
+        _images = images;
+        _governor = governor;
+        if (FaceModel.IsInstalled(modelDirectory))
+            _model = new FaceModel(modelDirectory);
+        else
+            Log.ZLogInformation($"No face models in {modelDirectory}");
+        library.Changed += Wake;
+        library.MediaRemoved += Forget;
+    }
+
+    public bool Available => _model is not null;
+
+    /// <summary>Set from the tray menu together with thumbnail generation.</summary>
+    public bool Paused { get; set; }
+
+    /// <summary>"DirectML" or "CPU" while detecting, "" while idle.</summary>
+    public string Device => _model?.Device ?? "";
+
+    /// <summary>Photos scanned for faces since the app started.</summary>
+    public long ScannedCount => Interlocked.Read(ref _scanned);
+
+    /// <summary>Whether all faces are being grouped again right now (takes a minute or two).</summary>
+    public bool Grouping => _grouping;
+
+    public int FaceCount
+    {
+        get
+        {
+            lock (_gate)
+                return _faces.Count;
+        }
+    }
+
+    public IReadOnlyList<PeopleEntry> People => _assignment.People;
+
+    /// <summary>Unnamed groups with enough faces, largest first.</summary>
+    public IReadOnlyList<PeopleEntry> Groups => _assignment.Groups;
+
+    public PeopleEntry? FindPerson(string id) => _assignment.People.FirstOrDefault(p => p.Id == id);
+
+    public PeopleEntry? FindGroup(long id) => _assignment.GroupsById.GetValueOrDefault(id);
+
+    public void Wake() => _wake.Release();
+
+    public void Start()
+    {
+        if (_model is null)
+            return;
+        _background = Task.Run(async () =>
+        {
+            Load();
+            await BackgroundLoopAsync(_stop.Token);
+        });
+    }
+
+    private const string PendingWhere = """
+        m.width > 0 AND m.thumb_stamp = m.mtime AND m.thumb_error IS NULL
+        AND (s.media_id IS NULL OR s.thumb_stamp != m.thumb_stamp OR s.image_rev != m.image_rev)
+        """;
+
+    /// <summary>Photos whose preview is ready but not yet scanned for faces; 0 without the models.</summary>
+    public int CountPending()
+    {
+        if (_model is null)
+            return 0;
+        using var connection = _library.Database.Open();
+        return connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM media m LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere}");
+    }
+
+    private sealed class FaceEntry
+    {
+        public long Id;
+        public long MediaId;
+        public float X, Y, W, H, Score, Size;
+        public float[] Vector = [];
+        public long Group;
+
+        public float Quality => Score * Size;
+    }
+
+    private sealed record FaceRow(long Id, long MediaId, double X, double Y, double W, double H, double Score, double Size, byte[] Embedding, long Cluster);
+
+    private void Load()
+    {
+        var watch = Stopwatch.StartNew();
+        using var connection = _library.Database.Open();
+        connection.Execute("DELETE FROM faces WHERE media_id NOT IN (SELECT id FROM media); DELETE FROM face_scans WHERE media_id NOT IN (SELECT id FROM media);");
+        var rows = connection.Query<FaceRow>(
+            "SELECT id AS Id, media_id AS MediaId, x AS X, y AS Y, w AS W, h AS H, score AS Score, size AS Size, embedding AS Embedding, cluster AS Cluster " +
+            "FROM faces WHERE score >= @MinScore AND size >= @MinSize ORDER BY id", new { MinScore, MinSize });
+        lock (_gate)
+        {
+            foreach (var row in rows)
+                AddFace(ToEntry(row));
+            LoadPaths(connection, _byMedia.Keys.ToList());
+            _newSinceGrouping = _faces.Values.Count(f => f.Group == Unclustered);
+        }
+
+        Log.ZLogInformation($"Loaded {FaceCount} faces in {watch.ElapsedMilliseconds} ms, {_newSinceGrouping} not grouped yet");
+        if (_newSinceGrouping > 0)
+            Regroup(_stop.Token);
+        else
+            Reassign();
+    }
+
+    private static FaceEntry ToEntry(FaceRow row) => new()
+    {
+        Id = row.Id,
+        MediaId = row.MediaId,
+        X = (float)row.X,
+        Y = (float)row.Y,
+        W = (float)row.W,
+        H = (float)row.H,
+        Score = (float)row.Score,
+        Size = (float)row.Size,
+        Vector = ToSingle(MemoryMarshal.Cast<byte, Half>(row.Embedding)),
+        Group = row.Cluster,
+    };
+
+    private static float[] ToSingle(ReadOnlySpan<Half> vector)
+    {
+        var result = new float[vector.Length];
+        TensorPrimitives.ConvertToSingle(vector, result);
+        return result;
+    }
+
+    private void AddFace(FaceEntry face)
+    {
+        _faces[face.Id] = face;
+        if (!_byMedia.TryGetValue(face.MediaId, out var list))
+            _byMedia[face.MediaId] = list = [];
+        list.Add(face);
+    }
+
+    private void RemoveMedia(long mediaId)
+    {
+        if (!_byMedia.Remove(mediaId, out var list))
+            return;
+        foreach (var face in list)
+            _faces.Remove(face.Id);
+        if (_paths.Remove(mediaId, out var path))
+            _mediaByPath.Remove(path);
+    }
+
+    private void LoadPaths(Microsoft.Data.Sqlite.SqliteConnection connection, IReadOnlyList<long> mediaIds)
+    {
+        foreach (var chunk in mediaIds.Chunk(500))
+        {
+            foreach (var (id, path) in connection.Query<(long, string)>("SELECT id, rel_path FROM media WHERE id IN @chunk", new { chunk }))
+            {
+                _paths[id] = path;
+                _mediaByPath[path] = id;
+            }
+        }
+    }
+
+    private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, long Hdr);
+
+    private async Task BackgroundLoopAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                // Full speed when the user is away, a quarter of the GPU while they use the computer.
+                var allowed = Paused ? 0 : _governor.AllowedParallelism(4);
+                if (allowed == 0)
+                {
+                    await WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+                    continue;
+                }
+
+                List<PendingItem> pending;
+                using (var connection = _library.Database.Open())
+                {
+                    pending = connection.Query<PendingItem>(
+                        $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev, m.hdr AS Hdr FROM media m " +
+                        $"LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").ToList();
+                }
+
+                if (pending.Count == 0)
+                {
+                    _model!.Unload();
+                    // Previews of new photos arrive after the library changes, so look again soon.
+                    if (_newSinceGrouping >= RegroupAfter)
+                        Regroup(cancellationToken);
+                    await WaitAsync(TimeSpan.FromMinutes(1), cancellationToken);
+                    continue;
+                }
+
+                foreach (var batch in pending.Chunk(32))
+                {
+                    allowed = Paused ? 0 : _governor.AllowedParallelism(4);
+                    if (allowed == 0 || cancellationToken.IsCancellationRequested)
+                        break;
+                    var watch = Stopwatch.StartNew();
+                    Scan(batch);
+                    if (allowed < 4)
+                        await Task.Delay(watch.Elapsed * 3, cancellationToken);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogError(ex, $"Face detection failed");
+                await WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>Detects and encodes the faces of a batch of photos and stores them.</summary>
+    private void Scan(PendingItem[] batch)
+    {
+        var previews = new FacePreview?[batch.Length];
+        Parallel.For(0, batch.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+        {
+            try
+            {
+                previews[i] = FaceModel.Decode(_images.PreviewPathOf(batch[i].Id, batch[i].Hdr != 0));
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning($"Could not read the preview of media {batch[i].Id}: {ex.Message}");
+            }
+        });
+
+        var found = new List<(int Item, DetectedFace Face)>();
+        var aligned = new List<byte[]>();
+        for (var i = 0; i < batch.Length; i++)
+        {
+            if (previews[i] is not { } preview)
+                continue;
+            foreach (var face in _model!.Detect(preview))
+            {
+                found.Add((i, face));
+                aligned.Add(FaceModel.Align(preview, face.Keypoints));
+            }
+
+            previews[i] = null;
+        }
+
+        for (var start = 0; start < aligned.Count; start += FaceModel.RecognitionBatch)
+        {
+            var count = Math.Min(FaceModel.RecognitionBatch, aligned.Count - start);
+            var vectors = _model!.Embed(aligned.GetRange(start, count));
+            for (var k = 0; k < count; k++)
+                found[start + k].Face.Embedding = vectors[k];
+        }
+
+        var added = new List<FaceEntry>();
+        using (var connection = _library.Database.Open())
+        {
+            using var transaction = connection.BeginTransaction();
+            var ids = batch.Select(b => b.Id).ToArray();
+            connection.Execute("DELETE FROM faces WHERE media_id IN @ids", new { ids }, transaction);
+            foreach (var (item, face) in found)
+            {
+                var vector = new Half[FaceModel.Dimensions];
+                TensorPrimitives.ConvertToHalf(face.Embedding, vector);
+                var good = face.Score >= MinScore && face.Size >= MinSize;
+                var entry = new FaceEntry
+                {
+                    MediaId = batch[item].Id,
+                    X = Round(face.X), Y = Round(face.Y), W = Round(face.W), H = Round(face.H),
+                    Score = Round(face.Score), Size = MathF.Round(face.Size),
+                    Vector = face.Embedding,
+                    Group = good ? Unclustered : NoGroup,
+                };
+                entry.Id = connection.ExecuteScalar<long>(
+                    "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@MediaId, @X, @Y, @W, @H, @Score, @Size, @Embedding, @Group) RETURNING id",
+                    new { entry.MediaId, entry.X, entry.Y, entry.W, entry.H, entry.Score, entry.Size, Embedding = MemoryMarshal.AsBytes(vector.AsSpan()).ToArray(), entry.Group },
+                    transaction);
+                if (good)
+                    added.Add(entry);
+            }
+
+            connection.Execute(
+                "INSERT OR REPLACE INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@Id, @ThumbStamp, @ImageRev, @Count)",
+                batch.Select(b => new { b.Id, b.ThumbStamp, b.ImageRev, Count = found.Count(f => batch[f.Item].Id == b.Id) }), transaction);
+            transaction.Commit();
+
+            lock (_gate)
+            {
+                foreach (var item in batch)
+                    RemoveMedia(item.Id);
+                foreach (var face in added)
+                    AddFace(face);
+                LoadPaths(connection, added.Select(f => f.MediaId).Distinct().ToList());
+                JoinNearestGroups(connection, added);
+            }
+        }
+
+        Interlocked.Add(ref _scanned, batch.Length);
+        if (added.Count > 0)
+            Reassign();
+    }
+
+    private static float Round(float value) => MathF.Round(value, 4);
+
+    /// <summary>
+    /// New faces join the group of their most similar grouped face, so new photos of known people
+    /// show up at once; everything is grouped again after <see cref="RegroupAfter"/> new faces.
+    /// </summary>
+    private void JoinNearestGroups(Microsoft.Data.Sqlite.SqliteConnection connection, List<FaceEntry> added)
+    {
+        var grouped = _faces.Values.Where(f => f.Group >= 0).ToArray();
+        if (grouped.Length == 0)
+        {
+            _newSinceGrouping += added.Count;
+            return;
+        }
+
+        foreach (var face in added)
+        {
+            // Unmatched faces stay "not grouped yet", so they count towards the next regrouping across restarts.
+            var best = FaceClustering.Threshold;
+            long group = Unclustered;
+            for (var j = 0; j < grouped.Length; j++)
+            {
+                var similarity = TensorPrimitives.Dot(face.Vector, grouped[j].Vector);
+                if (similarity >= best)
+                {
+                    best = similarity;
+                    group = grouped[j].Group;
+                }
+            }
+
+            face.Group = group;
+        }
+
+        connection.Execute("UPDATE faces SET cluster = @Group WHERE id = @Id", added.Select(f => new { f.Group, f.Id }));
+        _newSinceGrouping += added.Count;
+    }
+
+    private static float[] ToMatrix(IReadOnlyList<FaceEntry> faces)
+    {
+        var matrix = new float[faces.Count * FaceModel.Dimensions];
+        for (var i = 0; i < faces.Count; i++)
+            faces[i].Vector.CopyTo(matrix, i * FaceModel.Dimensions);
+        return matrix;
+    }
+
+    /// <summary>Groups all good faces again (FaceClustering) and stores the groups; a minute or two.</summary>
+    public void Regroup(CancellationToken cancellationToken)
+    {
+        FaceEntry[] faces;
+        lock (_gate)
+            faces = _faces.Values.OrderBy(f => f.Id).ToArray();
+        if (faces.Length == 0)
+            return;
+
+        _grouping = true;
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            var labels = FaceClustering.Cluster(ToMatrix(faces), faces.Length, FaceModel.Dimensions, Math.Max(1, Environment.ProcessorCount / 2), cancellationToken);
+            using var connection = _library.Database.Open();
+            using var transaction = connection.BeginTransaction();
+            var groups = labels.Select(label => label >= 0 ? faces[label].Id : NoGroup).ToArray();
+            connection.Execute("UPDATE faces SET cluster = @Group WHERE id = @Id", faces.Select((f, i) => new { Group = groups[i], f.Id }), transaction);
+            transaction.Commit();
+            lock (_gate)
+            {
+                for (var i = 0; i < faces.Length; i++)
+                    faces[i].Group = groups[i];
+                _newSinceGrouping = 0;
+            }
+
+            Log.ZLogInformation($"Grouped {faces.Length} faces into {groups.Where(g => g >= 0).Distinct().Count()} groups in {watch.Elapsed.TotalSeconds:F0}s");
+        }
+        finally
+        {
+            _grouping = false;
+        }
+
+        Reassign();
+    }
+
+    private sealed class Assignment
+    {
+        public static readonly Assignment Empty = new() { People = [], Groups = [], GroupsById = [] };
+
+        public required IReadOnlyList<PeopleEntry> People { get; init; }
+        public required IReadOnlyList<PeopleEntry> Groups { get; init; }
+        public required Dictionary<long, PeopleEntry> GroupsById { get; init; }
+    }
+
+    /// <summary>
+    /// Works out who is who: faces the family named belong to that person, the rest of a group
+    /// follows the named faces in it (to the most similar person when it holds several), faces
+    /// said not to be someone never go to them, and groups without a name stay unnamed.
+    /// </summary>
+    private void Reassign()
+    {
+        var people = _store.Snapshot();
+        lock (_gate)
+        {
+            var owner = new Dictionary<long, int>();
+            var seeds = people.Select(_ => new List<FaceEntry>()).ToArray();
+            var rejected = people.Select(_ => new HashSet<long>()).ToArray();
+            for (var p = 0; p < people.Count; p++)
+            {
+                foreach (var face in people[p].Faces.Select(Resolve).OfType<FaceEntry>())
+                {
+                    owner[face.Id] = p;
+                    seeds[p].Add(face);
+                }
+
+                foreach (var face in people[p].NotFaces.Select(Resolve).OfType<FaceEntry>())
+                    rejected[p].Add(face.Id);
+            }
+
+            foreach (var p in Enumerable.Range(0, people.Count))
+            {
+                foreach (var id in rejected[p])
+                {
+                    if (owner.TryGetValue(id, out var o) && o == p)
+                        owner.Remove(id);
+                }
+            }
+
+            var unnamed = new List<List<FaceEntry>>();
+            foreach (var group in _faces.Values.Where(f => f.Group >= 0).GroupBy(f => f.Group))
+            {
+                var members = group.ToList();
+                var named = members.Where(f => owner.ContainsKey(f.Id)).Select(f => owner[f.Id]).Distinct().ToList();
+                if (named.Count == 0)
+                {
+                    unnamed.Add(members);
+                    continue;
+                }
+
+                var samples = named.ToDictionary(p => p, p => Sample(seeds[p]));
+                foreach (var face in members)
+                {
+                    if (owner.ContainsKey(face.Id))
+                        continue;
+                    var candidates = named.Where(p => !rejected[p].Contains(face.Id)).ToList();
+                    if (candidates.Count == 0)
+                        continue;
+                    if (candidates.Count == 1)
+                    {
+                        owner[face.Id] = candidates[0];
+                        continue;
+                    }
+
+                    var best = candidates[0];
+                    var bestSimilarity = float.MinValue;
+                    foreach (var p in candidates)
+                    {
+                        foreach (var seed in samples[p])
+                        {
+                            var similarity = TensorPrimitives.Dot(face.Vector, seed.Vector);
+                            if (similarity > bestSimilarity)
+                            {
+                                bestSimilarity = similarity;
+                                best = p;
+                            }
+                        }
+                    }
+
+                    owner[face.Id] = best;
+                }
+            }
+
+            var byPerson = owner.GroupBy(o => o.Value).ToDictionary(g => g.Key, g => g.Select(o => _faces[o.Key]).ToList());
+            var entries = people.Select((person, p) => ToEntry(person.Id, person.Name, byPerson.GetValueOrDefault(p) ?? []))
+                .OrderByDescending(e => e.MediaIds.Count).ToList();
+            var groups = unnamed.Select(members => ToEntry(members.Min(f => f.Id).ToString(), "", members)).ToList();
+            _assignment = new Assignment
+            {
+                People = entries,
+                Groups = groups.Where(g => g.FaceIds.Count >= MinGroupFaces).OrderByDescending(g => g.MediaIds.Count).ThenBy(g => long.Parse(g.Id)).ToList(),
+                GroupsById = groups.ToDictionary(g => long.Parse(g.Id)),
+            };
+        }
+    }
+
+    private static List<FaceEntry> Sample(List<FaceEntry> faces) =>
+        faces.Count <= SeedSample ? faces : faces.OrderByDescending(f => f.Quality).Take(SeedSample).ToList();
+
+    private static PeopleEntry ToEntry(string id, string name, List<FaceEntry> faces)
+    {
+        var cover = faces.MaxBy(f => f.Quality);
+        return new PeopleEntry
+        {
+            Id = id,
+            Name = name,
+            FaceIds = faces.Select(f => f.Id).ToHashSet(),
+            MediaIds = faces.Select(f => f.MediaId).ToHashSet(),
+            CoverFaceId = cover?.Id ?? 0,
+            CoverMediaId = cover?.MediaId ?? 0,
+        };
+    }
+
+    /// <summary>The good face at a recorded place: same photo, boxes overlapping by half or more.</summary>
+    private FaceEntry? Resolve(FaceRef face)
+    {
+        if (!_mediaByPath.TryGetValue(face.Path, out var mediaId) || !_byMedia.TryGetValue(mediaId, out var faces))
+            return null;
+        return faces.Select(f => (Face: f, Overlap: face.Iou(f.X, f.Y, f.W, f.H))).Where(f => f.Overlap >= 0.5f).MaxBy(f => f.Overlap).Face;
+    }
+
+    private FaceRef ToRef(FaceEntry face) => new(_paths[face.MediaId], face.X, face.Y, face.W, face.H);
+
+    private static bool SameFace(FaceRef a, FaceRef b) =>
+        string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) && a.Iou(b.X, b.Y, b.W, b.H) >= 0.5f;
+
+    /// <summary>Names an unnamed group; a name that already exists adds the group to that person. Null when the group is gone.</summary>
+    public PeopleEntry? NameGroup(long groupId, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || FindGroup(groupId) is not { } group)
+            return null;
+        List<FaceRef> faces;
+        lock (_gate)
+            faces = group.FaceIds.Where(_faces.ContainsKey).Select(id => ToRef(_faces[id])).ToList();
+        var id = _store.Update(people =>
+        {
+            var person = people.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (person is null)
+            {
+                person = new PersonRecord { Id = Guid.NewGuid().ToString("N")[..12], Name = name };
+                people.Add(person);
+            }
+
+            person.NotFaces.RemoveAll(n => faces.Any(f => SameFace(f, n)));
+            person.Faces.AddRange(faces.Where(f => !person.Faces.Any(e => SameFace(e, f))));
+            return person.Id;
+        });
+        Reassign();
+        return FindPerson(id);
+    }
+
+    /// <summary>Renames a person; the name of another person merges the two. Null when there is no such person.</summary>
+    public PeopleEntry? Rename(string id, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return null;
+        var result = _store.Update(people =>
+        {
+            var person = people.FirstOrDefault(p => p.Id == id);
+            if (person is null)
+                return null;
+            var other = people.FirstOrDefault(p => p != person && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (other is null)
+            {
+                person.Name = name;
+                return person.Id;
+            }
+
+            other.Faces.AddRange(person.Faces.Where(f => !other.Faces.Any(e => SameFace(e, f))));
+            other.NotFaces.AddRange(person.NotFaces.Where(f => !other.NotFaces.Any(e => SameFace(e, f))));
+            people.Remove(person);
+            return other.Id;
+        });
+        if (result is null)
+            return null;
+        Reassign();
+        return FindPerson(result);
+    }
+
+    /// <summary>The person's faces in these photos are not them. Null when there is no such person.</summary>
+    public PeopleEntry? Remove(string id, IReadOnlyCollection<long> mediaIds)
+    {
+        if (FindPerson(id) is not { } entry)
+            return null;
+        List<FaceRef> faces;
+        lock (_gate)
+        {
+            faces = mediaIds.SelectMany(m => _byMedia.GetValueOrDefault(m) ?? []).Where(f => entry.FaceIds.Contains(f.Id)).Select(ToRef).ToList();
+        }
+
+        _store.Update(people =>
+        {
+            if (people.FirstOrDefault(p => p.Id == id) is not { } person)
+                return 0;
+            person.Faces.RemoveAll(f => faces.Any(n => SameFace(f, n)));
+            person.NotFaces.AddRange(faces.Where(f => !person.NotFaces.Any(e => SameFace(e, f))));
+            return 0;
+        });
+        Reassign();
+        return FindPerson(id);
+    }
+
+    /// <summary>Forgets a person's name; their faces go back to unnamed groups.</summary>
+    public bool Forget(string id)
+    {
+        var removed = _store.Update(people => people.RemoveAll(p => p.Id == id) > 0);
+        if (removed)
+            Reassign();
+        return removed;
+    }
+
+    /// <summary>
+    /// People a search finds: names containing the query or one of its words. Words that are a
+    /// whole name are taken out of the query and limit the rest to that person's photos.
+    /// </summary>
+    public (IReadOnlyList<PeopleEntry> Matches, string Remaining, IReadOnlySet<long>? Within) MatchQuery(string query)
+    {
+        var people = _assignment.People;
+        if (people.Count == 0)
+            return ([], query, null);
+        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var whole = query.Trim();
+        var matches = people.Where(p => p.Name.Contains(whole, StringComparison.OrdinalIgnoreCase)
+                                        || terms.Any(t => string.Equals(t, p.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+        HashSet<long>? within = null;
+        var rest = new List<string>();
+        foreach (var term in terms)
+        {
+            if (people.FirstOrDefault(p => string.Equals(p.Name, term, StringComparison.OrdinalIgnoreCase)) is { } person)
+            {
+                if (within is null)
+                    within = [.. person.MediaIds];
+                else
+                    within.IntersectWith(person.MediaIds);
+            }
+            else
+                rest.Add(term);
+        }
+
+        return (matches, string.Join(' ', rest), within);
+    }
+
+    /// <summary>Where a face is (any face, also those too small to group), for cropping it out of the preview.</summary>
+    public (long MediaId, float X, float Y, float W, float H)? FindFace(long faceId)
+    {
+        using var connection = _library.Database.Open();
+        return connection.QuerySingleOrDefault<FaceBox>(
+            "SELECT media_id AS MediaId, x AS X, y AS Y, w AS W, h AS H FROM faces WHERE id = @faceId", new { faceId }) is { } f
+            ? (f.MediaId, (float)f.X, (float)f.Y, (float)f.W, (float)f.H)
+            : null;
+    }
+
+    private sealed record FaceBox(long MediaId, double X, double Y, double W, double H);
+
+    private void Forget(IReadOnlyCollection<long> mediaIds)
+    {
+        lock (_gate)
+        {
+            foreach (var id in mediaIds)
+                RemoveMedia(id);
+        }
+
+        using (var connection = _library.Database.Open())
+        {
+            foreach (var chunk in mediaIds.Chunk(500))
+                connection.Execute("DELETE FROM faces WHERE media_id IN @chunk; DELETE FROM face_scans WHERE media_id IN @chunk;", new { chunk });
+        }
+
+        Reassign();
+    }
+
+    private async Task WaitAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _wake.WaitAsync(timeout, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _library.Changed -= Wake;
+        _library.MediaRemoved -= Forget;
+        _stop.Cancel();
+        try
+        {
+            _background.Wait(TimeSpan.FromSeconds(10));
+        }
+        catch (AggregateException)
+        {
+        }
+
+        _model?.Dispose();
+    }
+}

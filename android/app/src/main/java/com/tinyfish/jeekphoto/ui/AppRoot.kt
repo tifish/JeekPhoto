@@ -28,6 +28,10 @@ object Routes {
     const val VIEWER = "viewer"
     const val SETTINGS = "settings"
     const val OFFLINE_SET = "offline/{id}"
+    const val PERSON = "person/{key}?name={name}"
+
+    /** [key] is "p:<person id>" or "g:<group id>"; [name] is shown until the list loads. */
+    fun person(key: String, name: String) = "person/$key?name=${android.net.Uri.encode(name)}"
 
     fun offlineSet(id: String) = "offline/$id"
 
@@ -105,6 +109,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                     onOpenViewer = { entry.go(Routes.VIEWER) },
                     onOpenSettings = { entry.go(Routes.SETTINGS) },
                     onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
+                    onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
                 )
             }
             composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -121,6 +126,17 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
             composable(Routes.OFFLINE_SET) { entry ->
                 OfflineSetScreen(
                     setId = entry.arguments?.getString("id") ?: "",
+                    onOpenViewer = { entry.go(Routes.VIEWER) },
+                    onBack = { entry.back() },
+                )
+            }
+            composable(
+                Routes.PERSON,
+                arguments = listOf(navArgument("key") { type = NavType.StringType }, navArgument("name") { type = NavType.StringType; defaultValue = "" }),
+            ) { entry ->
+                PersonScreen(
+                    key = entry.arguments?.getString("key") ?: "",
+                    initialName = entry.arguments?.getString("name") ?: "",
                     onOpenViewer = { entry.go(Routes.VIEWER) },
                     onBack = { entry.back() },
                 )

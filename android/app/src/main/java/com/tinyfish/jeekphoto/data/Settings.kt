@@ -27,7 +27,7 @@ data class PairingConfig(
     val allHosts: List<String> get() = (hosts + listOf(manualHost).filter { it.isNotBlank() }).distinct()
 }
 
-enum class HomeTab { FOLDERS, TIMELINE, SEARCH, OFFLINE }
+enum class HomeTab { FOLDERS, TIMELINE, PEOPLE, SEARCH, OFFLINE }
 
 class Settings(private val context: Context) {
     private object Keys {

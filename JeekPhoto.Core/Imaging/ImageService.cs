@@ -134,6 +134,9 @@ public sealed class ImageService : IDisposable
         _ => Path.Combine(Root, Bucket(id), hdr ? $"{id}.p.jpg" : $"{id}.p.webp"),
     };
 
+    /// <summary>The preview: an Ultra HDR JPEG for HDR photos, WebP otherwise.</summary>
+    public string PreviewPathOf(long id, bool hdr) => PathOf(id, ImageVariant.Preview, hdr);
+
     /// <summary>The WebP thumbnail, which every rendered item has.</summary>
     public string ThumbPathOf(long id) => PathOf(id, ImageVariant.Thumb, false);
 

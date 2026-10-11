@@ -86,6 +86,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _contentText = "";
 
     [ObservableProperty]
+    private string _peopleText = "";
+
+    [ObservableProperty]
     private string _appText = "";
 
     [ObservableProperty]
@@ -176,6 +179,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             : status.ContentPending > 0
                 ? $"画面识别：待识别 {status.ContentPending:N0}，已识别 {status.ContentIndexed:N0}（{(status.ContentDevice is { Length: > 0 } device ? device : "等待")}，{activity}）"
                 : $"画面识别：全部识别完毕（{status.ContentIndexed:N0} 项可按内容搜索）";
+        PeopleText = !status.PeopleAvailable
+            ? $"人物：未安装模型（运行 uv run Tools\\Faces\\Download.py 下载到 {_host.Paths.FaceModelDirectory}）"
+            : $"人物：{(status.FacesPending > 0 ? $"待识别 {status.FacesPending:N0} 张照片（{(status.FaceDevice is { Length: > 0 } faceDevice ? faceDevice : "等待")}，{activity}），" : "")}" +
+              $"{status.FaceCount:N0} 张脸，已命名 {status.PeopleCount:N0} 人，未命名 {status.FaceGroupCount:N0} 组{(status.FacesGrouping ? "，正在分组" : "")}";
     }
 
     [RelayCommand]

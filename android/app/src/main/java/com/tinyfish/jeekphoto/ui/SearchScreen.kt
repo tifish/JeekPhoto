@@ -98,7 +98,13 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
+fun SearchContent(
+    model: SearchViewModel,
+    onOpenFolder: (Long) -> Unit,
+    onOpenViewer: () -> Unit,
+    onOpenPerson: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val app = JeekPhotoApp.instance
     val recent by app.settings.recentSearches.collectAsState(initial = emptyList())
     val focus = LocalFocusManager.current
@@ -108,7 +114,7 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
             value = model.query,
             onValueChange = model::onQueryChange,
             singleLine = true,
-            placeholder = { Text("地点、日期、相机，或描述画面：猫、海边日落") },
+            placeholder = { Text("人名、地点、日期，或描述画面：海边日落") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (model.query.isNotEmpty()) {
@@ -142,7 +148,8 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
         }
 
         val similar = result.similar.orEmpty()
-        if (result.folders.isEmpty() && result.media.isEmpty() && similar.isEmpty()) {
+        val people = result.people.orEmpty()
+        if (result.folders.isEmpty() && result.media.isEmpty() && similar.isEmpty() && people.isEmpty()) {
             CenterMessage("没有找到“${model.query}”。")
             return@Column
         }
@@ -150,6 +157,15 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
             val grid = MixedGrid(maxWidth)
             LazyVerticalGrid(columns = GridCells.Fixed(grid.columns), modifier = Modifier.fillMaxSize().testTag("searchResults")) {
+                if (people.isNotEmpty()) {
+                    item(key = "peopleHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("人物  ${people.size}") }
+                    items(people, key = { "p${it.id}" }, span = { GridItemSpan(grid.mediaSpan) }) { person ->
+                        PersonAvatar(person, onClick = {
+                            model.submit()
+                            onOpenPerson("p:${person.id}", person.name)
+                        })
+                    }
+                }
                 if (result.folders.isNotEmpty()) {
                     item(key = "foldersHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("文件夹  ${result.folders.size}") }
                     items(result.folders, key = { "f${it.id}" }, span = { GridItemSpan(grid.folderSpan) }) { folder ->

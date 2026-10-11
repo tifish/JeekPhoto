@@ -3,6 +3,7 @@ package com.tinyfish.jeekphoto.net
 import com.tinyfish.jeekphoto.api.apis.AppApi
 import com.tinyfish.jeekphoto.api.apis.FoldersApi
 import com.tinyfish.jeekphoto.api.apis.MediaApi
+import com.tinyfish.jeekphoto.api.apis.PeopleApi
 import com.tinyfish.jeekphoto.api.apis.SearchApi
 import com.tinyfish.jeekphoto.api.apis.ServerApi
 import com.tinyfish.jeekphoto.api.apis.TimelineApi
@@ -85,6 +86,7 @@ class ServerConnection(
     val timeline: TimelineApi = retrofit.create(TimelineApi::class.java)
     val media: MediaApi = retrofit.create(MediaApi::class.java)
     val search: SearchApi = retrofit.create(SearchApi::class.java)
+    val people: PeopleApi = retrofit.create(PeopleApi::class.java)
     val server: ServerApi = retrofit.create(ServerApi::class.java)
     val app: AppApi = retrofit.create(AppApi::class.java)
 
@@ -102,6 +104,9 @@ class ServerConnection(
     /** HDR previews got their own URL when they replaced SDR ones, before render counts existed. */
     fun previewUrl(id: Long, version: Long, hdr: Boolean, rev: Int = 0) =
         "${BASE_URL}api/v1/media/$id/preview?v=$version" + (if (hdr) "&hdr=1" else "") + revParam(rev)
+
+    /** A face avatar; face ids are never reused, and [version] is the photo's. */
+    fun faceThumbUrl(faceId: Long, version: Long) = "${BASE_URL}api/v1/faces/$faceId/thumb?v=$version"
 
     private fun revParam(rev: Int) = if (rev > 0) "&r=$rev" else ""
     fun originalUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/original?v=$version"

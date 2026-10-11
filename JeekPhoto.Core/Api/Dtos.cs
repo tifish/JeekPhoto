@@ -150,4 +150,25 @@ public sealed record SearchResult(IReadOnlyList<FolderSummary> Folders, IReadOnl
     /// for answers phones saved offline before content search existed; the server always sends it.
     /// </summary>
     public IReadOnlyList<MediaItem>? Similar { get; init; } = [];
+
+    /// <summary>Named people whose name matches. Optional for the same reason as Similar.</summary>
+    public IReadOnlyList<PersonSummary>? People { get; init; } = [];
 }
+
+/// <summary>A named person, or an unnamed group of faces (empty name).</summary>
+/// <param name="Id">Person id; for a group its id as text, which a regrouping may retire (then 404).</param>
+/// <param name="Count">Photos and videos the person or group is in.</param>
+/// <param name="CoverFaceId">Face for the avatar: /api/v1/faces/{id}/thumb?v={coverVersion}.</param>
+/// <param name="CoverVersion">Version of the photo the cover face is in.</param>
+public sealed record PersonSummary(string Id, string Name, int Count, long CoverFaceId, long CoverVersion);
+
+/// <param name="Available">False when the face models are not installed on the server.</param>
+/// <param name="Pending">Photos not yet scanned for faces.</param>
+/// <param name="Grouping">True while all faces are being grouped again (a minute or two).</param>
+/// <param name="People">Named people, most photos first.</param>
+/// <param name="Groups">Unnamed groups of at least five faces, largest first.</param>
+public sealed record PeopleOverview(bool Available, int Pending, bool Grouping, IReadOnlyList<PersonSummary> People, IReadOnlyList<PersonSummary> Groups);
+
+public sealed record NameRequest(string Name);
+
+public sealed record RemoveFacesRequest(IReadOnlyList<long> MediaIds);

@@ -11,6 +11,7 @@ using JeekPhoto.Core.Hosting;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Media;
+using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekTools;
 using Microsoft.AspNetCore.Builder;
@@ -52,7 +53,11 @@ public sealed class PhotoServer : IAsyncDisposable
         Pairing = new PairingService(Devices);
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
+        PeopleStore = new PeopleStore(paths.PeopleFile);
     }
+
+    /// <summary>Named people, shared by every phone; outlives the index.</summary>
+    public PeopleStore PeopleStore { get; }
 
     public FavoriteStore Favorites { get; }
 
@@ -114,6 +119,9 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Search by what photos show (CLIP); inactive without the model.</summary>
     public ContentSearch? Content { get; private set; }
 
+    /// <summary>Faces and named people; inactive without the face models.</summary>
+    public PeopleService? People { get; private set; }
+
     /// <summary>Throttles background generation by user activity; set by the host before StartAsync.</summary>
     public IWorkloadGovernor Governor { get; set; } = new FixedGovernor();
 
@@ -142,6 +150,12 @@ public sealed class PhotoServer : IAsyncDisposable
             {
                 content.Paused = value;
                 content.Wake();
+            }
+
+            if (People is { } people)
+            {
+                people.Paused = value;
+                people.Wake();
             }
         }
     }
@@ -228,6 +242,13 @@ public sealed class PhotoServer : IAsyncDisposable
             Content?.CountPending() ?? 0,
             Content?.IndexedCount ?? 0,
             Content?.Device ?? "",
+            People?.Available ?? false,
+            People?.CountPending() ?? 0,
+            People?.FaceCount ?? 0,
+            People?.People.Count ?? 0,
+            People?.Groups.Count ?? 0,
+            People?.Grouping ?? false,
+            People?.Device ?? "",
             AppUpdates.Current() is { } app ? app.Release.VersionCode.ToString() : null);
     }
 
@@ -243,12 +264,14 @@ public sealed class PhotoServer : IAsyncDisposable
         };
         var videos = new VideoService(cacheDirectory, library, Ffmpeg, Governor) { Paused = GenerationPaused };
         var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor) { Paused = GenerationPaused };
+        var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor) { Paused = GenerationPaused };
         _libraryCancellation = new CancellationTokenSource();
         var token = _libraryCancellation.Token;
         Library = library;
         Images = images;
         Videos = videos;
         Content = content;
+        People = people;
         Rotator = new PhotoRotator(library, images);
         _scanTask = Task.Run(async () =>
         {
@@ -260,6 +283,7 @@ public sealed class PhotoServer : IAsyncDisposable
             images.Start();
             videos.Start();
             content.Start();
+            people.Start();
         }, token);
     }
 
@@ -271,6 +295,8 @@ public sealed class PhotoServer : IAsyncDisposable
         Rotator = null;
         Content?.Dispose();
         Content = null;
+        People?.Dispose();
+        People = null;
         Images?.Dispose();
         Images = null;
         Videos?.Dispose();
@@ -389,6 +415,7 @@ public sealed class PhotoServer : IAsyncDisposable
         PairingApi.Map(web, this);
         PhotoApi.Map(web, this);
         MediaFileApi.Map(web, this);
+        PeopleApi.Map(web, this);
         AppUpdateApi.Map(web, this);
         DownloadPageApi.Map(web, this);
         if (exposeOpenApi)
@@ -469,4 +496,11 @@ public sealed record ServerStatus(
     int ContentPending,
     int ContentIndexed,
     string ContentDevice,
+    bool PeopleAvailable,
+    int FacesPending,
+    int FaceCount,
+    int PeopleCount,
+    int FaceGroupCount,
+    bool FacesGrouping,
+    string FaceDevice,
     string? OfferedAppVersion);

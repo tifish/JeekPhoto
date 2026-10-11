@@ -234,7 +234,7 @@ public sealed partial class ContentSearch : IDisposable
     /// filter by shooting date instead of going to the model, and model numbers or file names
     /// ("K100D", "IMGP0188") are dropped: CLIP scores them high on unrelated pictures.
     /// </summary>
-    public IReadOnlyList<ContentMatch> Search(string query)
+    public IReadOnlyList<ContentMatch> Search(string query, IReadOnlySet<long>? within = null)
     {
         if (_model is null)
             return [];
@@ -256,7 +256,9 @@ public sealed partial class ContentSearch : IDisposable
 
         KeyValuePair<long, Half[]>[] candidates;
         lock (_vectorsLock)
-            candidates = allowed is null ? _vectors.ToArray() : _vectors.Where(v => allowed.Contains(v.Key)).ToArray();
+        {
+            candidates = _vectors.Where(v => (allowed is null || allowed.Contains(v.Key)) && (within is null || within.Contains(v.Key))).ToArray();
+        }
 
         var scores = new float[candidates.Length];
         Span<float> vector = stackalloc float[ClipModel.Dimensions];

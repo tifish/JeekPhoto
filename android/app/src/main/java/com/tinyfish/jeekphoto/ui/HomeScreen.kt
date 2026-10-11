@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -46,6 +47,7 @@ private data class TabInfo(val tab: HomeTab, val label: String, val icon: ImageV
 private val Tabs = listOf(
     TabInfo(HomeTab.FOLDERS, "文件夹", Icons.Default.Folder),
     TabInfo(HomeTab.TIMELINE, "时间", Icons.Default.PhotoLibrary),
+    TabInfo(HomeTab.PEOPLE, "人物", Icons.Default.People),
     TabInfo(HomeTab.SEARCH, "搜索", Icons.Default.Search),
     TabInfo(HomeTab.OFFLINE, "离线", Icons.Default.DownloadForOffline),
 )
@@ -53,10 +55,16 @@ private val Tabs = listOf(
 /** Tabs that the favorites filter applies to. */
 private val FilteredTabs = setOf(HomeTab.FOLDERS, HomeTab.TIMELINE)
 
-/** The four tabs; the selected one is remembered across launches (folders the first time). */
+/** The tabs; the selected one is remembered across launches (folders the first time). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSettings: () -> Unit, onOpenOfflineSet: (String) -> Unit) {
+fun HomeScreen(
+    onOpenFolder: (Long) -> Unit,
+    onOpenViewer: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenOfflineSet: (String) -> Unit,
+    onOpenPerson: (String, String) -> Unit,
+) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
     val tab by app.settings.lastTab.collectAsState(initial = null)
@@ -70,6 +78,7 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
     val folders: FolderViewModel = viewModel(key = folderModelKey(0, favoritesOnly)) { FolderViewModel(connection, 0, favoritesOnly) }
     val timeline: TimelineViewModel = viewModel(key = if (favoritesOnly) "timeline-favorites" else "timeline") { TimelineViewModel(connection, favoritesOnly) }
     val search: SearchViewModel = viewModel(key = "search") { SearchViewModel(connection) }
+    val people: PeopleViewModel = viewModel(key = "people") { PeopleViewModel(connection) }
 
     val context = LocalContext.current
     LaunchedEffect(state is ConnectionState.Connected) {
@@ -142,7 +151,8 @@ fun HomeScreen(onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, onOpenSet
         when (selected) {
             HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, modifier)
             HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier)
-            HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, modifier)
+            HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, modifier)
+            HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, modifier)
             HomeTab.OFFLINE -> OfflineContent(onOpenOfflineSet, modifier)
         }
     }
