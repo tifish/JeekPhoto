@@ -50,6 +50,18 @@ switch (args[0])
             Console.WriteLine($"decode only {w.ElapsedMilliseconds / 50.0:F1} ms per image");
         }
         break;
+    case "prodcluster":
+        {
+            // The server's FaceClustering on the same good faces, with the server's thread count.
+            var good = Face.Load(args[1]).Where(f => f.Score >= 0.7f && f.Size >= 40f).ToList();
+            var matrix = good.SelectMany(f => f.Embedding).ToArray();
+            var w = Stopwatch.StartNew();
+            var labels = JeekPhoto.Core.People.FaceClustering.Cluster(matrix, good.Count, 512, Environment.ProcessorCount / 2, CancellationToken.None);
+            var sizes = labels.Where(l => l >= 0).GroupBy(l => l).Select(g => g.Count()).OrderDescending().ToList();
+            Console.WriteLine($"{good.Count} faces, {Environment.ProcessorCount / 2} threads, {w.Elapsed.TotalSeconds:F0}s: {sizes.Count} groups, {sizes.Count(s => s >= 5)} with >= 5 faces; " +
+                $"largest {string.Join(" ", sizes.Take(12))}; {labels.Count(l => l < 0)} in no group");
+        }
+        break;
     case "stats":
         Stats(args[1]);
         break;
