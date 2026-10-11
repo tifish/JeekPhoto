@@ -82,6 +82,14 @@ public static class DebugMcpContract
                 ["group"] = Prop("integer", "Unnamed group id."),
                 ["count"] = Prop("integer", "Faces to show, 1-240 (default 96)."),
             }),
+        Tool("install_models",
+            "Install the missing models from the management window's button: runs bin\\Scripts\\*.py through uv (downloaded to %LocalAppData%\\JeekPhoto\\uv " +
+            "when not on PATH), then loads them. Returns at once; call again with start=false to poll running, message and which models are available.",
+            new()
+            {
+                ["start"] = Prop("boolean", "Start installing unless already running (default true)."),
+                ["cancel"] = Prop("boolean", "Cancel a running install."),
+            }),
         Tool("regroup_faces", "Group all faces again now (normally after 2,000 new faces); takes a minute or two. Returns the new counts.", new()),
         Tool("media_file_state",
             "One item's file on disk next to its index row: orientation read from the file (HEIC: irot, plus its EXIF tag), size, creation and modification times, " +

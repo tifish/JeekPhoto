@@ -18,6 +18,7 @@ public sealed class AppHost
         if (IsFirstRun)
             settings.Save(Paths);
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
+        Models = new ModelInstaller(Paths, Server);
     }
 
     public ActivityGovernor Governor { get; } = new();
@@ -25,6 +26,8 @@ public sealed class AppHost
     public AppPaths Paths { get; }
 
     public PhotoServer Server { get; }
+
+    public ModelInstaller Models { get; }
 
     /// <summary>No settings file existed before this run.</summary>
     public bool IsFirstRun { get; }
@@ -43,6 +46,7 @@ public sealed class AppHost
 
     public async Task StopAsync()
     {
+        Models.Cancel();
         try
         {
             await Server.DisposeAsync();

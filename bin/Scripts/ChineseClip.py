@@ -4,7 +4,9 @@
 # ///
 """Exports Chinese-CLIP ViT-L/14@336 as the FP16 ONNX models content search loads.
 
-    uv run Tools\\ChineseClip\\Export.py bin\\Models\\ChineseClip
+    uv run bin\\Scripts\\ChineseClip.py bin\\Models\\ChineseClip
+
+The management window runs it this way (Install models); uv also fetches Python when needed.
 
 Writes visual.onnx (pixel_values [n,3,336,336] -> embedding [n,768]), textual.onnx
 (input_ids, attention_mask [n,seq] -> embedding [n,768]) and vocab.txt. Inputs and outputs are
@@ -14,12 +16,16 @@ breaks on Conv). Embeddings are not normalized.
 import os
 import shutil
 import sys
+import warnings
 
 import torch
 from huggingface_hub import hf_hub_download
 from transformers import ChineseCLIPModel
 
 REPO = "OFA-Sys/chinese-clip-vit-large-patch14-336px"
+
+# The export's deprecation and tracer warnings would replace the step shown in the management window.
+warnings.filterwarnings("ignore")
 
 
 class Visual(torch.nn.Module):
@@ -45,13 +51,16 @@ class Textual(torch.nn.Module):
 
 def main(target):
     os.makedirs(target, exist_ok=True)
+    print(f"Downloading {REPO}")
     model = ChineseCLIPModel.from_pretrained(REPO).eval().half()
     size = model.config.vision_config.image_size
     with torch.no_grad():
+        print("Exporting visual.onnx")
         torch.onnx.export(Visual(model), (torch.randn(1, 3, size, size),), os.path.join(target, "visual.onnx"),
                           input_names=["pixel_values"], output_names=["embedding"],
                           dynamic_axes={"pixel_values": {0: "batch"}, "embedding": {0: "batch"}}, opset_version=17, dynamo=False)
         ids = torch.ones(1, 52, dtype=torch.long)
+        print("Exporting textual.onnx")
         torch.onnx.export(Textual(model), (ids, ids), os.path.join(target, "textual.onnx"),
                           input_names=["input_ids", "attention_mask"], output_names=["embedding"],
                           dynamic_axes={"input_ids": {0: "batch", 1: "seq"}, "attention_mask": {0: "batch", 1: "seq"}, "embedding": {0: "batch"}},

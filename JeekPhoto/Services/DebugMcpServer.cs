@@ -146,6 +146,21 @@ internal static partial class DebugMcpServer
                 $"{(entry.Name.Length > 0 ? entry.Name : "group")}_{entry.Id}");
             return ToolText($"{entry.FaceIds.Count} faces in {entry.MediaIds.Count} items; sheet: {path}");
         }));
+        host.AddTool("install_models", args =>
+        {
+            var models = CurrentApp.Host.Models;
+            if (args["cancel"]?.GetValue<bool>() == true)
+                models.Cancel();
+            else if (args["start"]?.GetValue<bool>() ?? true)
+                models.Start();
+            return Task.FromResult(ToolText(new JsonObject
+            {
+                ["running"] = models.Running,
+                ["message"] = models.Message,
+                ["contentAvailable"] = Server.Content?.Available ?? false,
+                ["peopleAvailable"] = Server.People?.Available ?? false,
+            }.ToJsonString(PrettyOptions)));
+        });
         host.AddTool("regroup_faces", _ => Task.Run(() =>
         {
             if (Server.People is not { Available: true } people)

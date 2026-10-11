@@ -19,6 +19,7 @@ Thumbs.db
 # Windows output: keep version-controlled runtime files, ignore build output and cache
 bin/*
 !bin/*.ps1
+!bin/Scripts/
 bin/Cache/
 
 # Android

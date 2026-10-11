@@ -4,7 +4,9 @@
 # ///
 """Downloads InsightFace buffalo_l (SCRFD-10G detection, ArcFace R50 recognition) for people search.
 
-    uv run Tools\\Faces\\Download.py bin\\Models\\Faces
+    uv run bin\\Scripts\\Faces.py bin\\Models\\Faces
+
+The management window runs it this way (Install models); uv also fetches Python when needed.
 
 Writes detection.onnx and recognition.onnx. The models are InsightFace's, for non-commercial use
 only (https://github.com/deepinsight/insightface#license), which is why they are downloaded rather
@@ -25,8 +27,17 @@ BASE = "https://huggingface.co/immich-app/buffalo_l/resolve/main"
 
 
 def download(name, target):
-    print(f"Downloading {name}")
-    urllib.request.urlretrieve(f"{BASE}/{name}", target)
+    shown = -1
+
+    def report(blocks, block_size, total):
+        nonlocal shown
+        percent = min(blocks * block_size, total) * 100 // total if total > 0 else 0
+        if percent != shown:
+            shown = percent
+            print(f"\rDownloading {name}: {percent}%", end="", flush=True)
+
+    urllib.request.urlretrieve(f"{BASE}/{name}", target, report)
+    print()
 
 
 def fold_final_batch_norm(path):

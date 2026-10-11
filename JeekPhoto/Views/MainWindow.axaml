@@ -19,6 +19,12 @@
                     <TextBlock x:Name="ImagesText" Text="{Binding ImagesText}" TextWrapping="Wrap" />
                     <TextBlock x:Name="ContentText" Text="{Binding ContentText}" TextWrapping="Wrap" />
                     <TextBlock x:Name="PeopleText" Text="{Binding PeopleText}" TextWrapping="Wrap" />
+                    <DockPanel IsVisible="{Binding ModelsVisible}">
+                        <Button DockPanel.Dock="Left" x:Name="InstallModelsButton" Content="{Binding ModelsButtonText}"
+                                Command="{Binding InstallModelsCommand}" IsVisible="{Binding ModelsButtonVisible}"
+                                Margin="0,0,12,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ModelsText" Text="{Binding ModelsText}" TextWrapping="Wrap" Opacity="0.7" VerticalAlignment="Center" />
+                    </DockPanel>
                     <TextBlock x:Name="AppText" Text="{Binding AppText}" TextWrapping="Wrap" />
                     <StackPanel Spacing="2">
                         <TextBlock Text="证书指纹（SHA-256）" Opacity="0.7" />

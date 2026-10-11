@@ -38,6 +38,8 @@ public sealed class PhotoServer : IAsyncDisposable
     private WebApplication? _web;
     private CancellationTokenSource? _libraryCancellation;
     private Task _scanTask = Task.CompletedTask;
+    private readonly Lock _modelGate = new();
+    private bool _modelsStarted;
 
     public PhotoServer(AppPaths paths, ServerSettings settings, int defaultPort)
     {
@@ -270,8 +272,13 @@ public sealed class PhotoServer : IAsyncDisposable
         Library = library;
         Images = images;
         Videos = videos;
-        Content = content;
-        People = people;
+        lock (_modelGate)
+        {
+            Content = content;
+            People = people;
+            _modelsStarted = false;
+        }
+
         Rotator = new PhotoRotator(library, images);
         _scanTask = Task.Run(async () =>
         {
@@ -282,9 +289,48 @@ public sealed class PhotoServer : IAsyncDisposable
                 library.StartWatching();
             images.Start();
             videos.Start();
-            content.Start();
-            people.Start();
+            // Started through the properties: ReloadModels may have replaced them during the scan.
+            lock (_modelGate)
+            {
+                if (Library != library)
+                    return;
+                Content?.Start();
+                People?.Start();
+                _modelsStarted = true;
+            }
         }, token);
+    }
+
+    /// <summary>
+    /// Picks up models installed while the server runs: content search and people that have no
+    /// model yet are created again, so the new model loads without restarting the library.
+    /// </summary>
+    public void ReloadModels()
+    {
+        lock (_modelGate)
+        {
+            if (Library is not { } library || Images is not { } images)
+                return;
+            if (Content is not { Available: true } && ClipModel.IsInstalled(_paths.ContentModelDirectory))
+            {
+                var old = Content;
+                var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor) { Paused = GenerationPaused };
+                Content = content;
+                old?.Dispose();
+                if (_modelsStarted)
+                    content.Start();
+            }
+
+            if (People is not { Available: true } && FaceModel.IsInstalled(_paths.FaceModelDirectory))
+            {
+                var old = People;
+                var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor) { Paused = GenerationPaused };
+                People = people;
+                old?.Dispose();
+                if (_modelsStarted)
+                    people.Start();
+            }
+        }
     }
 
     private async Task StopLibraryAsync()
@@ -293,10 +339,14 @@ public sealed class PhotoServer : IAsyncDisposable
             return;
         _libraryCancellation?.Cancel();
         Rotator = null;
-        Content?.Dispose();
-        Content = null;
-        People?.Dispose();
-        People = null;
+        lock (_modelGate)
+        {
+            Content?.Dispose();
+            Content = null;
+            People?.Dispose();
+            People = null;
+        }
+
         Images?.Dispose();
         Images = null;
         Videos?.Dispose();

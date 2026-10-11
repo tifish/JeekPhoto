@@ -28,11 +28,14 @@ public sealed class AppPaths(string appDirectory)
     /// <summary>Named people and their faces by path; outlives the index in the cache.</summary>
     public string PeopleFile => Path.Combine(DataDirectory, "People.json");
 
-    /// <summary>Face models downloaded by Tools\Faces\Download.py; not version-controlled (non-commercial license).</summary>
+    /// <summary>Face models downloaded by Scripts\Faces.py; not version-controlled (non-commercial license).</summary>
     public string FaceModelDirectory => Path.Combine(AppDirectory, "Models", "Faces");
 
-    /// <summary>Content search model exported by Tools\ChineseClip\Export.py; not version-controlled.</summary>
+    /// <summary>Content search model exported by Scripts\ChineseClip.py; not version-controlled.</summary>
     public string ContentModelDirectory => Path.Combine(AppDirectory, "Models", "ChineseClip");
+
+    /// <summary>Python scripts that download and prepare the models, run through uv.</summary>
+    public string ScriptsDirectory => Path.Combine(AppDirectory, "Scripts");
 
     /// <summary>The Android release APK offered to phones for self-update (put there by Build.cmd).</summary>
     public string AndroidDirectory => Path.Combine(AppDirectory, "Android");

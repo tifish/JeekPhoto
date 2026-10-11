@@ -91,6 +91,19 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _appText = "";
 
+    /// <summary>Shown while a model is missing or being installed, and with the outcome afterwards.</summary>
+    [ObservableProperty]
+    private bool _modelsVisible;
+
+    [ObservableProperty]
+    private bool _modelsButtonVisible;
+
+    [ObservableProperty]
+    private string _modelsButtonText = "";
+
+    [ObservableProperty]
+    private string _modelsText = "";
+
     [ObservableProperty]
     private string _settingsMessage = "";
 
@@ -175,14 +188,33 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             ? $"缩略图：待生成 {status.ImagesPending:N0}，本次已生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}，{status.ImageWorkers} 个线程（{activity}）"
             : $"缩略图：全部生成完毕（本次生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}）";
         ContentText = !status.ContentAvailable
-            ? $"画面识别：未安装模型（运行 uv run Tools\\ChineseClip\\Export.py 导出到 {_host.Paths.ContentModelDirectory}）"
+            ? "画面识别：未安装模型"
             : status.ContentPending > 0
                 ? $"画面识别：待识别 {status.ContentPending:N0}，已识别 {status.ContentIndexed:N0}（{(status.ContentDevice is { Length: > 0 } device ? device : "等待")}，{activity}）"
                 : $"画面识别：全部识别完毕（{status.ContentIndexed:N0} 项可按内容搜索）";
         PeopleText = !status.PeopleAvailable
-            ? $"人物：未安装模型（运行 uv run Tools\\Faces\\Download.py 下载到 {_host.Paths.FaceModelDirectory}）"
+            ? "人物：未安装模型"
             : $"人物：{(status.FacesPending > 0 ? $"待识别 {status.FacesPending:N0} 张照片（{(status.FaceDevice is { Length: > 0 } faceDevice ? faceDevice : "等待")}，{activity}），" : "")}" +
               $"{status.FaceCount:N0} 张脸，已命名 {status.PeopleCount:N0} 人，未命名 {status.FaceGroupCount:N0} 组{(status.FacesGrouping ? "，正在分组" : "")}";
+        var models = _host.Models;
+        var missing = !status.ContentAvailable || !status.PeopleAvailable;
+        ModelsVisible = missing || models.Running || models.Message.Length > 0;
+        ModelsButtonVisible = missing || models.Running;
+        ModelsButtonText = models.Running ? "取消" : "安装模型";
+        ModelsText = models.Running || models.Message.Length > 0
+            ? models.Message
+            : "自动下载缺少的模型（画面识别约 2 GB），不需要事先安装 Python。";
+    }
+
+    /// <summary>Installs the missing models, or cancels a running install.</summary>
+    [RelayCommand]
+    private async Task InstallModelsAsync()
+    {
+        if (_host.Models.Running)
+            _host.Models.Cancel();
+        else
+            _host.Models.Start();
+        await RefreshStatusAsync();
     }
 
     [RelayCommand]
