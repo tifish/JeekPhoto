@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase
 {
-    private const int SchemaVersion = 9;
+    private const int SchemaVersion = 10;
 
     private readonly string _connectionString;
 
@@ -40,6 +40,20 @@ public sealed class LibraryDatabase
         connection.Execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=OFF; PRAGMA busy_timeout=10000;");
         return connection;
     }
+
+    /// <summary>
+    /// CLIP vector of each item's thumbnail (FP16, empty when the thumbnail could not be read),
+    /// with the thumbnail version it was computed from. Tied to media ids, so a rebuild drops it.
+    /// </summary>
+    private const string ContentVectorsTable = """
+        CREATE TABLE content_vectors(
+            media_id INTEGER PRIMARY KEY,
+            thumb_stamp INTEGER NOT NULL,
+            image_rev INTEGER NOT NULL,
+            vector BLOB NOT NULL
+        );
+
+        """;
 
     private void Migrate()
     {
@@ -113,6 +127,12 @@ public sealed class LibraryDatabase
                 UPDATE media SET mtime = 0 WHERE format = 5;
                 PRAGMA user_version = 9;
                 """);
+            version = 9;
+        }
+
+        if (version == 9)
+        {
+            connection.Execute(ContentVectorsTable + "PRAGMA user_version = 10;");
             return;
         }
 
@@ -120,6 +140,7 @@ public sealed class LibraryDatabase
         connection.Execute("""
             DROP TABLE IF EXISTS folders;
             DROP TABLE IF EXISTS media;
+            DROP TABLE IF EXISTS content_vectors;
             CREATE TABLE folders(
                 id INTEGER PRIMARY KEY,
                 parent_id INTEGER,
@@ -169,7 +190,7 @@ public sealed class LibraryDatabase
             );
             CREATE INDEX media_folder ON media(folder_id, taken_at, id);
             CREATE INDEX media_taken ON media(taken_at DESC, id DESC);
-            """, transaction: transaction);
+            """ + ContentVectorsTable, transaction: transaction);
         connection.Execute($"PRAGMA user_version={SchemaVersion}", transaction: transaction);
         transaction.Commit();
     }

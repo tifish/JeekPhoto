@@ -140,4 +140,14 @@ public sealed record MediaDetail(
     string? RawFile,
     bool Hdr);
 
-public sealed record SearchResult(IReadOnlyList<FolderSummary> Folders, IReadOnlyList<MediaItem> Media, int MediaTotal);
+/// <param name="Folders">Folders whose title or path matches.</param>
+/// <param name="Media">Items whose file name, camera or date matches, newest first.</param>
+/// <param name="MediaTotal">All text matches, of which Media holds the newest.</param>
+public sealed record SearchResult(IReadOnlyList<FolderSummary> Folders, IReadOnlyList<MediaItem> Media, int MediaTotal)
+{
+    /// <summary>
+    /// Items whose picture matches the description, best first (content search). Optional only
+    /// for answers phones saved offline before content search existed; the server always sends it.
+    /// </summary>
+    public IReadOnlyList<MediaItem>? Similar { get; init; } = [];
+}

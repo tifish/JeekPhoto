@@ -63,6 +63,16 @@ public static class DebugMcpContract
         Tool("rerender_media",
             "Render one item's thumbnail and preview again, as after a change in rendering; its imageRev goes up, so phones fetch the new images.",
             new() { ["id"] = Prop("integer", "Media id.") }, ["id"]),
+        Tool("content_search",
+            "Content search (CLIP) straight on the server: ids, scores and paths of the items whose picture matches the words, best first. " +
+            "Date terms filter by shooting date; model numbers and file names are ignored. With sheet=true also writes a contact sheet " +
+            "of the shown thumbnails (rank and score on each) and returns its path. Progress is in server_status (content*).",
+            new()
+            {
+                ["query"] = Prop("string", "Words describing the picture, e.g. 猫, 海边 2015."),
+                ["limit"] = Prop("integer", "Matches to list, 1-300 (default 40)."),
+                ["sheet"] = Prop("boolean", "Also write a contact sheet JPEG (default false)."),
+            }, ["query"]),
         Tool("media_file_state",
             "One item's file on disk next to its index row: orientation read from the file (HEIC: irot, plus its EXIF tag), size, creation and modification times, " +
             "SHA-256 prefix; and the index's orientation, size, version and imageRev. For checking rotation (POST /api/v1/media/{id}/rotate).",

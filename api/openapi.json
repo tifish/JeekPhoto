@@ -250,7 +250,7 @@
         "tags": [
           "Search"
         ],
-        "summary": "Text search over folder titles and paths, file names, dates and cameras.",
+        "summary": "Text search over folder titles and paths, file names, dates and cameras; and content search: items whose picture matches the words (date terms narrow it down by shooting date).",
         "operationId": "search",
         "parameters": [
           {
@@ -1192,6 +1192,13 @@
           "mediaTotal": {
             "type": "integer",
             "format": "int32"
+          },
+          "similar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaItem"
+            },
+            "nullable": true
           }
         }
       },
@@ -1217,6 +1224,10 @@
           "imageWorkers",
           "generationPaused",
           "videosPending",
+          "contentAvailable",
+          "contentPending",
+          "contentIndexed",
+          "contentDevice",
           "offeredAppVersion"
         ],
         "type": "object",
@@ -1295,6 +1306,20 @@
           "videosPending": {
             "type": "integer",
             "format": "int32"
+          },
+          "contentAvailable": {
+            "type": "boolean"
+          },
+          "contentPending": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "contentIndexed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "contentDevice": {
+            "type": "string"
           },
           "offeredAppVersion": {
             "type": "string",

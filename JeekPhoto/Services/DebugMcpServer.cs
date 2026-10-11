@@ -103,6 +103,32 @@ internal static partial class DebugMcpServer
             var rev = Server.Library!.GetMediaItems([id]).FirstOrDefault()?.ImageRev;
             return ToolText(ok ? $"Rendered media {id} again; imageRev is now {rev}." : $"Rendering media {id} failed.", isError: !ok);
         });
+        host.AddTool("content_search", args => Task.Run(() =>
+        {
+            var query = args["query"]?.GetValue<string>() ?? "";
+            var limit = Math.Clamp(args["limit"]?.GetValue<int>() ?? 40, 1, 300);
+            if (Server.Content is not { Available: true } content || Server.Library is not { } library)
+                return ToolText("Content search is not available (no model, or the library is not running).", isError: true);
+            var watch = Stopwatch.StartNew();
+            var matches = content.Search(query);
+            var elapsed = watch.ElapsedMilliseconds;
+            var shown = matches.Take(limit).ToList();
+            var result = new JsonObject
+            {
+                ["query"] = query,
+                ["count"] = matches.Count,
+                ["elapsedMs"] = elapsed,
+                ["matches"] = new JsonArray(shown.Select(m => (JsonNode)new JsonObject
+                {
+                    ["id"] = m.Id,
+                    ["score"] = Math.Round(m.Score, 4),
+                    ["path"] = library.GetMediaRecord(m.Id)?.RelPath,
+                }).ToArray()),
+            };
+            if (args["sheet"]?.GetValue<bool>() == true && shown.Count > 0 && Server.Images is { } images)
+                result["sheet"] = ContactSheet.Write(shown.Select(m => (images.ThumbPathOf(m.Id), $"{m.Score:F3}")).ToList(), query);
+            return ToolText(result.ToJsonString(PrettyOptions));
+        }));
         host.AddTool("media_file_state", args =>
         {
             var id = args["id"]?.GetValue<long>() ?? 0;

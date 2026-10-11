@@ -17,6 +17,7 @@
                     <TextBlock x:Name="LibraryText" Text="{Binding LibraryText}" />
                     <TextBlock x:Name="ScanText" Text="{Binding ScanText}" TextWrapping="Wrap" />
                     <TextBlock x:Name="ImagesText" Text="{Binding ImagesText}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ContentText" Text="{Binding ContentText}" TextWrapping="Wrap" />
                     <TextBlock x:Name="AppText" Text="{Binding AppText}" TextWrapping="Wrap" />
                     <StackPanel Spacing="2">
                         <TextBlock Text="证书指纹（SHA-256）" Opacity="0.7" />

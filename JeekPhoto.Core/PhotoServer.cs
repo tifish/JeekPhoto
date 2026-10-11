@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Security.Cryptography.X509Certificates;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Content;
 using JeekPhoto.Core.Hosting;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
@@ -110,6 +111,9 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Lossless rotation of photos in the current library.</summary>
     public PhotoRotator? Rotator { get; private set; }
 
+    /// <summary>Search by what photos show (CLIP); inactive without the model.</summary>
+    public ContentSearch? Content { get; private set; }
+
     /// <summary>Throttles background generation by user activity; set by the host before StartAsync.</summary>
     public IWorkloadGovernor Governor { get; set; } = new FixedGovernor();
 
@@ -132,6 +136,12 @@ public sealed class PhotoServer : IAsyncDisposable
             {
                 videos.Paused = value;
                 videos.Wake();
+            }
+
+            if (Content is { } content)
+            {
+                content.Paused = value;
+                content.Wake();
             }
         }
     }
@@ -214,6 +224,10 @@ public sealed class PhotoServer : IAsyncDisposable
             Images?.RunningWorkers ?? 0,
             GenerationPaused,
             Videos?.CountPending() ?? 0,
+            Content?.Available ?? false,
+            Content?.CountPending() ?? 0,
+            Content?.IndexedCount ?? 0,
+            Content?.Device ?? "",
             AppUpdates.Current() is { } app ? app.Release.VersionCode.ToString() : null);
     }
 
@@ -228,11 +242,13 @@ public sealed class PhotoServer : IAsyncDisposable
             Paused = GenerationPaused,
         };
         var videos = new VideoService(cacheDirectory, library, Ffmpeg, Governor) { Paused = GenerationPaused };
+        var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor) { Paused = GenerationPaused };
         _libraryCancellation = new CancellationTokenSource();
         var token = _libraryCancellation.Token;
         Library = library;
         Images = images;
         Videos = videos;
+        Content = content;
         Rotator = new PhotoRotator(library, images);
         _scanTask = Task.Run(async () =>
         {
@@ -243,6 +259,7 @@ public sealed class PhotoServer : IAsyncDisposable
                 library.StartWatching();
             images.Start();
             videos.Start();
+            content.Start();
         }, token);
     }
 
@@ -252,6 +269,8 @@ public sealed class PhotoServer : IAsyncDisposable
             return;
         _libraryCancellation?.Cancel();
         Rotator = null;
+        Content?.Dispose();
+        Content = null;
         Images?.Dispose();
         Images = null;
         Videos?.Dispose();
@@ -446,4 +465,8 @@ public sealed record ServerStatus(
     int ImageWorkers,
     bool GenerationPaused,
     int VideosPending,
+    bool ContentAvailable,
+    int ContentPending,
+    int ContentIndexed,
+    string ContentDevice,
     string? OfferedAppVersion);

@@ -134,6 +134,9 @@ public sealed class ImageService : IDisposable
         _ => Path.Combine(Root, Bucket(id), hdr ? $"{id}.p.jpg" : $"{id}.p.webp"),
     };
 
+    /// <summary>The WebP thumbnail, which every rendered item has.</summary>
+    public string ThumbPathOf(long id) => PathOf(id, ImageVariant.Thumb, false);
+
     public string OriginalPathOf(long id) => Path.Combine(OriginalsRoot, Bucket(id), $"{id}.jpg");
 
     private static string Bucket(long id) => (id % 1000).ToString("D3");

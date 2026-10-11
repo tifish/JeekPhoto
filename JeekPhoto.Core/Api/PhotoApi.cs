@@ -72,9 +72,22 @@ internal static class PhotoApi
             .WithName("setFavorite").WithTags("Media")
             .WithSummary("Marks or unmarks an item as a favorite, for every phone. Returns the item.");
 
-        api.MapGet("/search", (string q) => TypedResults.Ok(Library(server)?.Search(q) ?? new SearchResult([], [], 0)))
+        api.MapGet("/search", (string q) => TypedResults.Ok(Search(server, q)))
             .WithName("search").WithTags("Search")
-            .WithSummary("Text search over folder titles and paths, file names, dates and cameras.");
+            .WithSummary("Text search over folder titles and paths, file names, dates and cameras; and content search: " +
+                         "items whose picture matches the words (date terms narrow it down by shooting date).");
+    }
+
+    private static SearchResult Search(PhotoServer server, string query)
+    {
+        if (server.Library is not { } library)
+            return new SearchResult([], [], 0);
+        var result = library.Search(query);
+        var matches = server.Content?.Search(query) ?? [];
+        if (matches.Count == 0)
+            return result;
+        var items = library.GetMediaItems(matches.Select(m => m.Id).ToList()).ToDictionary(i => i.Id);
+        return result with { Similar = matches.Where(m => items.ContainsKey(m.Id)).Select(m => items[m.Id]).ToList() };
     }
 
     private static async Task<Results<Ok<MediaItem>, NotFound, ProblemHttpResult>> RotateAsync(PhotoServer server, long id, RotateRequest request)

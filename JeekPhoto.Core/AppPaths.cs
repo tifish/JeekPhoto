@@ -25,6 +25,9 @@ public sealed class AppPaths(string appDirectory)
 
     public string DefaultCacheDirectory => Path.Combine(AppDirectory, "Cache");
 
+    /// <summary>Content search model exported by Tools\ChineseClip\Export.py; not version-controlled.</summary>
+    public string ContentModelDirectory => Path.Combine(AppDirectory, "Models", "ChineseClip");
+
     /// <summary>The Android release APK offered to phones for self-update (put there by Build.cmd).</summary>
     public string AndroidDirectory => Path.Combine(AppDirectory, "Android");
 

@@ -83,6 +83,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _imagesText = "";
 
     [ObservableProperty]
+    private string _contentText = "";
+
+    [ObservableProperty]
     private string _appText = "";
 
     [ObservableProperty]
@@ -168,6 +171,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         ImagesText = status.ImagesPending > 0
             ? $"缩略图：待生成 {status.ImagesPending:N0}，本次已生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}，{status.ImageWorkers} 个线程（{activity}）"
             : $"缩略图：全部生成完毕（本次生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}）";
+        ContentText = !status.ContentAvailable
+            ? $"画面识别：未安装模型（运行 uv run Tools\\ChineseClip\\Export.py 导出到 {_host.Paths.ContentModelDirectory}）"
+            : status.ContentPending > 0
+                ? $"画面识别：待识别 {status.ContentPending:N0}，已识别 {status.ContentIndexed:N0}（{(status.ContentDevice is { Length: > 0 } device ? device : "等待")}，{activity}）"
+                : $"画面识别：全部识别完毕（{status.ContentIndexed:N0} 项可按内容搜索）";
     }
 
     [RelayCommand]

@@ -101,7 +101,8 @@ public partial class App : Application
         }
 
         var phoneActive = Host.Server.LastPhoneRequest is { } last && DateTimeOffset.Now - last < TimeSpan.FromMinutes(10);
-        SleepGuard.Update(phoneActive || status.ImageWorkers > 0 || status.Scanning);
+        // The content model stays loaded only while there are items to recognize.
+        SleepGuard.Update(phoneActive || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0);
 
         TrayText = !status.Listening ? $"JeekPhoto · 未运行：{status.ListenError}"
             : status.LastScanError is { Length: > 0 } error ? $"JeekPhoto · 扫描出错：{error}"
@@ -109,6 +110,7 @@ public partial class App : Application
             : status.GenerationPaused && status.ImagesPending > 0 ? $"JeekPhoto · 已暂停，缩略图剩余 {status.ImagesPending:N0}"
             : status.ImagesPending > 0 ? $"JeekPhoto · 生成缩略图，剩余 {status.ImagesPending:N0}"
             : status.VideosPending > 0 ? $"JeekPhoto · 转换视频，剩余 {status.VideosPending:N0}"
+            : status.ContentPending > 0 && !status.GenerationPaused ? $"JeekPhoto · 识别画面，剩余 {status.ContentPending:N0}"
             : $"JeekPhoto · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}";
         if (phoneActive)
             TrayText += "（手机正在访问）";

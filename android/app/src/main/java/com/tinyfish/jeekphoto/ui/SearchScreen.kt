@@ -108,7 +108,7 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
             value = model.query,
             onValueChange = model::onQueryChange,
             singleLine = true,
-            placeholder = { Text("文件夹、地点、日期（2007.5）、相机型号") },
+            placeholder = { Text("地点、日期、相机，或描述画面：猫、海边日落") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (model.query.isNotEmpty()) {
@@ -141,7 +141,8 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
             return@Column
         }
 
-        if (result.folders.isEmpty() && result.media.isEmpty()) {
+        val similar = result.similar.orEmpty()
+        if (result.folders.isEmpty() && result.media.isEmpty() && similar.isEmpty()) {
             CenterMessage("没有找到“${model.query}”。")
             return@Column
         }
@@ -167,6 +168,18 @@ fun SearchContent(model: SearchViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                         MediaCell(result.media[index], onClick = {
                             model.submit()
                             ViewerSession.source = ListMediaSource(result.media)
+                            ViewerSession.startIndex = index
+                            onOpenViewer()
+                        })
+                    }
+                }
+                if (similar.isNotEmpty()) {
+                    // Content search: what the pictures show, best match first.
+                    item(key = "similarHeader", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("画面内容  ${similar.size}") }
+                    items(similar.size, key = { "s${similar[it].id}" }, span = { GridItemSpan(grid.mediaSpan) }) { index ->
+                        MediaCell(similar[index], onClick = {
+                            model.submit()
+                            ViewerSession.source = ListMediaSource(similar)
                             ViewerSession.startIndex = index
                             onOpenViewer()
                         })
