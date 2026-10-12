@@ -54,19 +54,27 @@ public partial class ViewerView : UserControl
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ViewerViewModel.Playing))
+        if (e.PropertyName is nameof(ViewerViewModel.Playing) or nameof(ViewerViewModel.Item))
             UpdateDocking();
     }
 
     /// <summary>
-    /// A native surface (the video's) covers anything drawn over it, so while one shows, the
-    /// toolbar stays below it instead of floating over the picture, and the side arrows go.
+    /// Native surfaces (the video's, the HDR photo's) cover anything drawn over them, so while
+    /// one shows, the toolbar stays below it instead of floating over the picture, and the side
+    /// arrows go. Ultra HDR photos get the HDR view when the window's screen is in HDR mode.
     /// </summary>
     private void UpdateDocking()
     {
-        _docked = Vm?.Playing == true;
+        var vm = Vm;
+        var display = vm is { Playing: false, Item: { Hdr: true, Kind: Core.Library.MediaKind.Photo } } && TopLevel.GetTopLevel(this) is { } top
+            && top.TryGetPlatformHandle() is { } handle
+            ? Imaging.HdrDisplay.For(handle.Handle)
+            : null;
+        HdrView.Display = display;
+        HdrView.IsVisible = display is not null;
+        _docked = vm?.Playing == true || display is not null;
         var bottom = _docked ? Toolbar.Bounds.Height : 0;
-        Player.Margin = new Thickness(0, 0, 0, bottom);
+        Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, 0, 0, bottom);
         PreviousButton.IsVisible = NextButton.IsVisible = !_docked;
         if (_docked)
             Toolbar.Opacity = 1;

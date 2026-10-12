@@ -86,6 +86,12 @@ public sealed class ZoomImage : Control
         private set => SetAndRaise(PixelZoomProperty, ref _pixelZoom, value);
     }
 
+    /// <summary>Maps the pixels of <see cref="Source"/> to this control (as last drawn); the HDR view draws with it.</summary>
+    public Matrix ViewMatrix { get; private set; } = Matrix.Identity;
+
+    /// <summary>Raised after each render with the view it used: zoom, pan, turn or a new bitmap.</summary>
+    public event Action? ViewChanged;
+
     /// <summary>True while zoomed in beyond fitting the window; the viewer then leaves the arrow keys alone.</summary>
     public bool IsZoomed => !_fitted;
 
@@ -215,7 +221,11 @@ public sealed class ZoomImage : Control
     {
         context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
         if (Source is not { } bitmap || ContentSize.Width <= 0 || ContentSize.Height <= 0)
+        {
+            ViewChanged?.Invoke();
             return;
+        }
+
         var pixels = bitmap.Size;
         var swapped = Orientation is >= 5 and <= 8;
         var upright = swapped ? new Size(pixels.Height, pixels.Width) : pixels;
@@ -229,6 +239,8 @@ public sealed class ZoomImage : Control
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
         using (context.PushTransform(matrix))
             context.DrawImage(bitmap, new Rect(pixels));
+        ViewMatrix = matrix;
+        ViewChanged?.Invoke();
     }
 
     /// <summary>Maps stored pixels to the upright picture for an EXIF orientation.</summary>

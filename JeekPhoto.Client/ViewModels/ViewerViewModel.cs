@@ -4,6 +4,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Imaging;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
@@ -29,6 +30,9 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
     private readonly BrowserViewModel _browser;
     private readonly LinkedList<(string Key, Bitmap Bitmap)> _previews = new();
+
+    /// <summary>The gain maps of decoded Ultra HDR previews and originals, by their SDR bitmap.</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Bitmap, HdrPicture> _hdrPictures = new();
     private CancellationTokenSource _itemCancellation = new();
     private readonly DispatcherTimer _settleTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private MediaItem? _turnItem;
@@ -62,6 +66,13 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private int _orientation = 1;
+
+    /// <summary>The gain map of the shown <see cref="Image"/> when it is an Ultra HDR picture (drawn in HDR on HDR screens).</summary>
+    [ObservableProperty]
+    private HdrPicture? _hdr;
+
+    partial void OnImageChanged(Bitmap? value) =>
+        Hdr = value is not null && _hdrPictures.TryGetValue(value, out var picture) ? picture : null;
 
     [ObservableProperty]
     private Size _contentSize;
@@ -207,9 +218,18 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             await using var stream = await Session.Source.OpenImageAsync(request, token);
             if (stream is null)
                 return null;
-            var bitmap = await Task.Run(() => new Bitmap(stream), token);
+            var (bitmap, picture) = await Task.Run(() =>
+            {
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                buffer.Position = 0;
+                var decoded = new Bitmap(buffer);
+                return (decoded, item.Hdr ? HdrPictureOf(buffer.ToArray(), decoded) : null);
+            }, token);
             if (_disposed)
                 return null;
+            if (picture is not null)
+                _hdrPictures.AddOrUpdate(bitmap, picture);
             _previews.AddFirst((request.Key, bitmap));
             while (_previews.Count > 6)
             {
@@ -264,12 +284,15 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             await using var stream = await Session.Source.OpenImageAsync(ImageRequest.Original(item), token);
             if (stream is null)
                 return;
-            var (bitmap, orientation) = await Task.Run(() => DecodeOriginal(stream), token);
+            var (bitmap, orientation, picture) = await Task.Run(() => DecodeOriginal(stream, item.Hdr), token);
             if (token.IsCancellationRequested || _disposed)
             {
                 bitmap.Dispose();
                 return;
             }
+
+            if (picture is not null)
+                _hdrPictures.AddOrUpdate(bitmap, picture);
 
             var old = Image;
             Orientation = orientation;
@@ -293,7 +316,24 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static (Bitmap Bitmap, int Orientation) DecodeOriginal(Stream stream)
+    /// <summary>The gain map of an Ultra HDR JPEG, decoded, for the bitmap decoded from the same bytes.</summary>
+    private static HdrPicture? HdrPictureOf(byte[] jpeg, Bitmap decoded)
+    {
+        if (UltraHdr.Parse(jpeg) is not { } info)
+            return null;
+        try
+        {
+            using var gainStream = new MemoryStream(info.GainMapJpeg);
+            return new HdrPicture(decoded, new Bitmap(gainStream), info.Params, info.DisplayP3);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Gain map not decodable: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static (Bitmap Bitmap, int Orientation, HdrPicture? Picture) DecodeOriginal(Stream stream, bool hdr)
     {
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
@@ -308,7 +348,8 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             bitmap = smaller;
         }
 
-        return (bitmap, orientation);
+        // The gain map scales with the picture, so a smaller decode keeps it too.
+        return (bitmap, orientation, hdr ? HdrPictureOf(buffer.ToArray(), bitmap) : null);
     }
 
     [RelayCommand]
