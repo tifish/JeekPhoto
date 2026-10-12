@@ -1,0 +1,168 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Platform;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using JeekPhoto.Client;
+using JeekPhoto.Client.Remote;
+using JeekPhoto.Client.ViewModels;
+using JeekPhoto.Client.Views;
+using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
+
+namespace JeekPhotoViewer;
+
+/// <summary>
+/// The standalone client: the browser over the paired server, or the pairing page until there
+/// is one. "Pair again" in the settings goes back to the pairing page.
+/// </summary>
+public partial class App : Application
+{
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(App));
+
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    private IClassicDesktopStyleApplicationLifetime Desktop => (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
+
+    /// <summary>The browser window, while paired.</summary>
+    public BrowserWindow? Browser { get; private set; }
+
+    /// <summary>The pairing window, while not paired.</summary>
+    public Window? PairWindow { get; private set; }
+
+    public PairViewModel? Pair { get; private set; }
+
+    public RemotePhotoSource? Source => Browser?.Browser.Session.Source as RemotePhotoSource;
+
+    private static string ConfigPath => RemotePhotoSource.ConfigPath(Program.DataDirectory);
+
+    private static WindowIcon Icon => new(AssetLoader.Open(new Uri("avares://JeekPhotoViewer/Assets/Icon.ico")));
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+            ProtocolRegistration.Register();
+            DebugMcpServer.Start();
+            Program.MessageReceived += message => Dispatcher.UIThread.Post(() => OnMessage(message));
+            if (RemoteConfig.Load(ConfigPath) is { } config)
+                ShowBrowser(config);
+            else
+                ShowPairing();
+            if (Program.StartLink is { } link)
+                OnMessage(link);
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>A second launch: a pairing link pairs (again), anything else brings the window forward.</summary>
+    private void OnMessage(string message)
+    {
+        if (PairingLink.Find(message) is not null)
+        {
+            ShowPairing();
+            _ = Pair!.PairWithAsync(message);
+            return;
+        }
+
+        var window = (Window?)Browser ?? PairWindow;
+        if (window is null)
+            return;
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    public void ShowBrowser(RemoteConfig config)
+    {
+        var source = new RemotePhotoSource(config, Program.DataDirectory);
+        source.UnpairRequested += () => Dispatcher.UIThread.Post(() => _ = UnpairAsync());
+        var session = new BrowserSession(source, Path.Combine(Program.DataDirectory, "Browser.json"));
+        var title = $"JeekPhoto · {source.Name}" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
+        var window = new BrowserWindow(new BrowserViewModel(session), title) { Icon = Icon };
+        Browser = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(Browser, window))
+                Browser = null;
+        };
+        window.Show();
+        Desktop.MainWindow = window;
+    }
+
+    public void ShowPairing()
+    {
+        if (PairWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+
+        Pair = new PairViewModel(OnPairedAsync);
+        var window = new Window
+        {
+            Title = "JeekPhoto · 配对" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : ""),
+            Width = 680,
+            Height = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            RequestedThemeVariant = ThemeVariant.Dark,
+            Icon = Icon,
+            Content = new PairView { DataContext = Pair },
+        };
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(PairWindow, window))
+            {
+                PairWindow = null;
+                Pair = null;
+            }
+        };
+        PairWindow = window;
+        window.Show();
+        Desktop.MainWindow = window;
+    }
+
+    private Task OnPairedAsync(RemoteConfig config)
+    {
+        Log.ZLogInformation($"Paired with {config.ServerName} as device {config.DeviceId}");
+        // Pairing anew replaces the old server: its cached pictures belong to another library.
+        var old = RemoteConfig.Load(ConfigPath);
+        Browser?.Close();
+        if (old is not null && old.Fingerprint != config.Fingerprint)
+            DeleteCache();
+        config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
+        config.Save(ConfigPath);
+        ShowBrowser(config);
+        PairWindow?.Close();
+        return Task.CompletedTask;
+    }
+
+    private async Task UnpairAsync()
+    {
+        if (Browser is not { } browser)
+            return;
+        if (!await Dialogs.ConfirmAsync(browser, "重新配对", "忘掉现在的配对，重新配对一台服务器？", "重新配对"))
+            return;
+        // The browser stays open behind the pairing window until a new pairing replaces it.
+        ShowPairing();
+    }
+
+    private static void DeleteCache()
+    {
+        try
+        {
+            var cache = Path.Combine(Program.DataDirectory, "Cache");
+            if (Directory.Exists(cache))
+                Directory.Delete(cache, recursive: true);
+        }
+        catch (IOException ex)
+        {
+            Log.ZLogWarning($"Could not delete the old cache: {ex.Message}");
+        }
+    }
+}

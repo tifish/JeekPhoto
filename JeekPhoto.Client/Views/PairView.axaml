@@ -1,0 +1,24 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:r="using:JeekPhoto.Client.Remote"
+             x:Class="JeekPhoto.Client.Views.PairView"
+             x:DataType="r:PairViewModel"
+             Background="#1C1C1C">
+    <StackPanel Spacing="16" MaxWidth="560" Margin="32" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock Text="连接到家里的 JeekPhoto" FontSize="22" FontWeight="SemiBold" />
+        <TextBlock TextWrapping="Wrap" Foreground="#B0B0B0"
+                   Text="在装有 JeekPhoto 的电脑上打开管理窗口，“设备 → 配对新手机…”，点“复制配对链接”后粘贴到下面；也可以打开或粘贴二维码的截图。配对码 10 分钟内有效，只能用一次。" />
+        <DockPanel>
+            <Button DockPanel.Dock="Right" x:Name="PairButton" Content="配对" Command="{Binding PairCommand}" Margin="8,0,0,0" IsDefault="True" />
+            <TextBox x:Name="LinkBox" Text="{Binding Link}" PlaceholderText="jeekphoto://pair?…" PasswordChar="•" />
+        </DockPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="PasteButton" Content="从剪贴板粘贴（链接或截图）" Click="OnPasteClicked" IsEnabled="{Binding !Busy}" />
+            <Button x:Name="OpenPictureButton" Content="打开二维码图片…" Click="OnOpenPictureClicked" IsEnabled="{Binding !Busy}" />
+        </StackPanel>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" />
+        <TextBlock x:Name="StatusText" Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock x:Name="ErrorText" Text="{Binding Error}" Foreground="#E0A040" TextWrapping="Wrap"
+                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+    </StackPanel>
+</UserControl>

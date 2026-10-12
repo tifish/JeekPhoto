@@ -14,9 +14,6 @@ public sealed class BrowserSettings
     public string LastTab { get; set; } = "Folders";
 
     public List<string> SearchHistory { get; set; } = [];
-
-    /// <summary>Remote only: disk cache for thumbnails and images, in GB.</summary>
-    public double CacheLimitGb { get; set; } = 4;
 }
 
 /// <summary>

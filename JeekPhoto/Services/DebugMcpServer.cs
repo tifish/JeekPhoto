@@ -9,6 +9,10 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using JeekPhoto.Client;
+using JeekPhoto.Client.Remote;
+using JeekPhoto.Client.ViewModels;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekTools;
@@ -36,7 +40,7 @@ internal static partial class DebugMcpServer
     private static readonly ObjectGraph Graph = new(new ObjectGraphOptions
     {
         ResolveRoot = ResolveRoot,
-        RootNamesHelp = "App, Desktop, MainWindow, MainVm, Browser, BrowserVm, Host, Server",
+        RootNamesHelp = "App, Desktop, MainWindow, MainVm, Browser, BrowserVm, RemoteBrowser, RemoteBrowserVm, Host, Server",
         FindNamedChild = (target, name) => target is Visual visual
             ? FindDescendantByName(visual, name)
             : throw new InvalidOperationException($"'#{name}' requires a Visual; {target.GetType().Name} is not one."),
@@ -80,11 +84,18 @@ internal static partial class DebugMcpServer
             });
             return ToolText("Main window shown.");
         });
-        host.AddTool("show_browser", async _ =>
+        host.AddTool("show_browser", async args =>
         {
+            if (args["remote"]?.GetValue<bool>() == true)
+            {
+                await OnUiAsync(ShowRemoteBrowser);
+                return ToolText("Remote browser window shown (HTTPS over loopback, pinned, debug token); roots RemoteBrowser and RemoteBrowserVm.");
+            }
+
             await OnUiAsync(() => CurrentApp.ShowBrowser());
             return ToolText("Browser window shown; roots Browser (the window) and BrowserVm (its BrowserViewModel).");
         });
+        host.AddTool("pair_viewer", _ => Task.FromResult(PairViewer()));
         host.AddTool("show_pairing_window", async _ =>
         {
             await OnUiAsync(() => CurrentApp.ShowPairing() is not null);
@@ -232,9 +243,13 @@ internal static partial class DebugMcpServer
                      ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
         "BrowserVm" => CurrentApp.Browser?.Browser
                        ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
+        "RemoteBrowser" => _remoteBrowser
+                           ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
+        "RemoteBrowserVm" => _remoteBrowser?.Browser
+                             ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
         "Host" => CurrentApp.Host,
         "Server" => Server,
-        _ => throw new InvalidOperationException($"Unknown root '{name}'. Available roots: App, Desktop, MainWindow, MainVm, Browser, BrowserVm, Host, Server."),
+        _ => throw new InvalidOperationException($"Unknown root '{name}'. Available roots: App, Desktop, MainWindow, MainVm, Browser, BrowserVm, RemoteBrowser, RemoteBrowserVm, Host, Server."),
     };
 
     private static Visual? FindDescendantByName(Visual root, string name)
@@ -473,6 +488,50 @@ internal static partial class DebugMcpServer
 
     /// <summary>In-memory token of the Debug MCP itself; never persisted, never returned.</summary>
     private static string DebugDeviceToken() => _debugToken ??= Server.Devices.AddEphemeral("Debug MCP");
+
+    private static BrowserWindow? _remoteBrowser;
+
+    /// <summary>
+    /// The PC browser over this server's HTTPS API, as on another computer, paired as the debug
+    /// device; its caches live in Data\RemoteBrowser.
+    /// </summary>
+    private static bool ShowRemoteBrowser()
+    {
+        if (_remoteBrowser is null)
+        {
+            var config = new RemoteConfig
+            {
+                ServerName = Server.Settings.ServerName,
+                Hosts = [$"127.0.0.1:{Server.Port}"],
+                Fingerprint = Server.CertificateFingerprint,
+                Token = DebugDeviceToken(),
+            };
+            var data = Path.Combine(CurrentApp.Host.Paths.DataDirectory, "RemoteBrowser");
+            var session = new BrowserSession(new RemotePhotoSource(config, data), Path.Combine(data, "Browser.json"));
+            var window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 远程浏览"));
+            window.Closed += (_, _) => _remoteBrowser = null;
+            _remoteBrowser = window;
+        }
+
+        _remoteBrowser.Show();
+        _remoteBrowser.Activate();
+        return true;
+    }
+
+    /// <summary>
+    /// Pairs this worktree's standalone viewer (bin\Viewer) with this server over loopback: starts it
+    /// with a fresh pairing link, which it uses at once. The link is never returned.
+    /// </summary>
+    private static JsonObject PairViewer()
+    {
+        var exe = Path.Combine(DebugInstanceContext.WorkspaceRoot, "bin", "Viewer", "JeekPhotoViewer.exe");
+        if (!File.Exists(exe))
+            return ToolText($"Build the viewer first: {exe} is missing.", isError: true);
+        var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
+        // Started by this process, which runs outside the agent's job, so the viewer outlives the agent too.
+        Process.Start(new ProcessStartInfo(exe) { ArgumentList = { offer.Uri }, UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! });
+        return ToolText("Started the viewer with a fresh pairing link; poll its describe (Tools\\DebugMcp.ps1 describe -Viewer) to see it paired.");
+    }
 
     private static HttpClient CreatePinnedClient()
     {

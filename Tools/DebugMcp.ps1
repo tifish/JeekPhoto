@@ -3,17 +3,20 @@
 #   Tools\DebugMcp.ps1 describe
 #   Tools\DebugMcp.ps1 api_request '{"path":"/api/v1/status"}'
 #   Tools\DebugMcp.ps1 screenshot '{}' -ImagePath shot.png
+#   Tools\DebugMcp.ps1 describe -Viewer       (the standalone viewer in bin\Viewer)
 param(
     [Parameter(Mandatory = $true)][string]$Tool,
     [string]$Arguments = "{}",
     [string]$ImagePath = "",
-    [int]$TimeoutSeconds = 120
+    [int]$TimeoutSeconds = 120,
+    [switch]$Viewer
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
-$psi = [System.Diagnostics.ProcessStartInfo]::new("cmd.exe", "/c `"$root\JeekPhotoDebugMcp.cmd`"")
+$launcher = if ($Viewer) { "JeekPhotoViewerDebugMcp.cmd" } else { "JeekPhotoDebugMcp.cmd" }
+$psi = [System.Diagnostics.ProcessStartInfo]::new("cmd.exe", "/c `"$root\$launcher`"")
 $psi.UseShellExecute = $false
 $psi.RedirectStandardInput = $true
 $psi.RedirectStandardOutput = $true

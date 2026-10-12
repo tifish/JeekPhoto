@@ -15,7 +15,10 @@
         <TextBlock Text="二维码里的服务器地址（手机会依次尝试）：" Opacity="0.7" />
         <TextBlock x:Name="HostsText" TextWrapping="Wrap" FontFamily="Consolas" />
         <TextBlock Text="二维码只能使用一次，10 分钟内有效。也可以截图发给家人，在 App 里点“从图片识别”。" TextWrapping="Wrap" Opacity="0.7" />
+        <TextBlock Text="电脑客户端（JeekPhotoViewer）：复制配对链接，粘贴到客户端的配对页。" TextWrapping="Wrap" Opacity="0.7" />
         <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <TextBlock x:Name="CopiedText" VerticalAlignment="Center" Opacity="0.7" />
+            <Button x:Name="CopyLinkButton" Content="复制配对链接" Click="OnCopyLink" />
             <Button x:Name="RegenerateButton" Content="重新生成" Click="OnRegenerate" />
             <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
         </StackPanel>

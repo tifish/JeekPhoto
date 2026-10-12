@@ -1,0 +1,56 @@
+using System.Net;
+using System.Net.Http.Json;
+using JeekPhoto.Core.Api;
+
+namespace JeekPhoto.Client.Remote;
+
+/// <summary>Exchanges the one-time code of a pairing link for this computer's own token.</summary>
+public static class Pairing
+{
+    public static async Task<RemoteConfig> PairAsync(PairingLink link, string deviceName, CancellationToken cancellationToken = default)
+    {
+        using var client = new HttpClient(ServerConnection.CreateHandler(link.Fingerprint, TimeSpan.FromSeconds(5)))
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        Exception? lastError = null;
+        // The code works once, so the addresses are tried one after another rather than raced.
+        foreach (var host in link.Hosts)
+        {
+            try
+            {
+                using var response = await client.PostAsJsonAsync($"https://{host}/api/v1/pair", new PairRequest(link.Code, deviceName), ApiJson.Options,
+                    cancellationToken);
+                if (response.StatusCode == HttpStatusCode.Forbidden)
+                    throw new PhotoSourceException("配对码已失效或已被使用，请在电脑上重新生成。");
+                if (!response.IsSuccessStatusCode)
+                {
+                    lastError = new HttpRequestException($"HTTP {(int)response.StatusCode} from {host}");
+                    continue;
+                }
+
+                var paired = await response.Content.ReadFromJsonAsync<PairResponse>(ApiJson.Options, cancellationToken)
+                             ?? throw new HttpRequestException("Empty answer");
+                return new RemoteConfig
+                {
+                    ServerName = paired.ServerName.Length > 0 ? paired.ServerName : link.ServerName,
+                    Hosts = [host, .. link.Hosts.Where(h => h != host)],
+                    LastHost = host,
+                    Fingerprint = link.Fingerprint,
+                    DeviceId = paired.DeviceId,
+                    Token = paired.Token,
+                };
+            }
+            catch (PhotoSourceException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                lastError = ex;
+            }
+        }
+
+        throw new PhotoSourceException($"连接不上服务器（{string.Join("、", link.Hosts)}）：{lastError?.Message ?? "未知错误"}");
+    }
+}

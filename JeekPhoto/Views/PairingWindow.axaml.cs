@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -94,4 +95,14 @@ public partial class PairingWindow : Window
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
+
+    /// <summary>The PC client pairs by pasting the same link the QR code holds.</summary>
+    private async void OnCopyLink(object? sender, RoutedEventArgs e)
+    {
+        RenewIfUnusable();
+        if (_offer is null || Clipboard is not { } clipboard)
+            return;
+        await clipboard.SetTextAsync(_offer.Uri);
+        CopiedText.Text = "已复制";
+    }
 }

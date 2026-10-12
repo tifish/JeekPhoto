@@ -1,5 +1,7 @@
 <Solution>
   <Project Path="JeekPhoto/JeekPhoto.csproj" />
+  <Project Path="JeekPhotoViewer/JeekPhotoViewer.csproj" />
+  <Project Path="JeekPhoto.Client/JeekPhoto.Client.csproj" />
   <Project Path="JeekPhoto.Contracts/JeekPhoto.Contracts.csproj" />
   <Project Path="JeekPhoto.Core/JeekPhoto.Core.csproj" />
   <Project Path="JeekTools.NET/JeekTools.csproj" />

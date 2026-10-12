@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:r="using:JeekPhoto.Client.Remote"
+             x:Class="JeekPhoto.Client.Views.RemoteSettingsView"
+             x:DataType="r:RemoteSettingsViewModel">
+    <ScrollViewer>
+        <StackPanel Spacing="14" MaxWidth="720" HorizontalAlignment="Left">
+            <TextBlock Text="服务器" FontSize="16" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="16" RowSpacing="8">
+                <TextBlock Text="名称" Foreground="#9A9A9A" />
+                <TextBlock Grid.Column="1" x:Name="ServerNameText" Text="{Binding ServerName}" />
+                <TextBlock Grid.Row="1" Text="配对的地址" Foreground="#9A9A9A" />
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PairedHosts}" TextWrapping="Wrap" />
+                <TextBlock Grid.Row="2" Text="连接" Foreground="#9A9A9A" />
+                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                    <TextBlock x:Name="ConnectionText" Text="{Binding ConnectionText}" VerticalAlignment="Center" />
+                    <Button Content="重新连接" Command="{Binding ReconnectCommand}" />
+                </StackPanel>
+                <TextBlock Grid.Row="3" Text="证书指纹" Foreground="#9A9A9A" />
+                <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Fingerprint}" FontFamily="Consolas" TextWrapping="Wrap" />
+            </Grid>
+
+            <TextBlock Text="手动地址" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+            <TextBlock Text="配对之后才配好域名，或者路由器换了外网端口时填写，不用重新配对；留空即删除。" Foreground="#9A9A9A" TextWrapping="Wrap" />
+            <TextBox x:Name="ManualHostBox" Text="{Binding ManualHost}" PlaceholderText="域名或 IP:端口，例如 photo.example.com:52443" />
+
+            <TextBlock Text="缓存" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="上限（GB）" VerticalAlignment="Center" />
+                <TextBox x:Name="CacheLimitBox" Text="{Binding CacheLimitGb}" Width="100" />
+                <Button Content="清空缓存" Command="{Binding ClearCacheCommand}" />
+            </StackPanel>
+            <TextBlock x:Name="CacheText" Text="{Binding CacheText}" Foreground="#9A9A9A" TextWrapping="Wrap" />
+
+            <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
+                <Button x:Name="SaveButton" Content="保存" Command="{Binding SaveCommand}" />
+                <TextBlock x:Name="MessageText" Text="{Binding Message}" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <TextBlock Text="配对" FontSize="16" FontWeight="SemiBold" Margin="0,24,0,0" />
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <Button x:Name="UnpairButton" Content="重新配对…" Command="{Binding UnpairCommand}" />
+                <TextBlock Text="换一台服务器，或者这台电脑的配对被吊销了。" VerticalAlignment="Center" Foreground="#9A9A9A" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
