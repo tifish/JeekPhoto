@@ -410,17 +410,20 @@ public sealed partial class MediaGrid : Control
 
         if (item.Kind == MediaKind.Video)
         {
-            var text = Text("▶ " + Format.Duration(item.DurationMs), 12, Brushes.White, TextFace);
-            var box = new Rect(rect.Right - text.Width - 10, rect.Bottom - text.Height - 6, text.Width + 8, text.Height + 2);
+            // A play icon and the duration, both centred on the badge's middle line.
+            var text = Text(Format.Duration(item.DurationMs), 12, Brushes.White, TextFace);
+            const double IconSize = 12;
+            var box = new Rect(rect.Right - text.Width - IconSize - 16, rect.Bottom - text.Height - 6, text.Width + IconSize + 12, text.Height + 2);
             context.DrawRectangle(ShadowBrush, null, box, 3, 3);
-            context.DrawText(text, new Point(box.X + 4, box.Y + 1));
+            DrawIcon(context, Views.Icons.Play, Brushes.White, new Rect(box.X + 3, box.Center.Y - IconSize / 2, IconSize, IconSize));
+            context.DrawText(text, new Point(box.X + IconSize + 6, box.Center.Y - text.Height / 2));
         }
 
         if (item.Favorite)
         {
-            var star = Text("★", 16, FavoriteBrush, TextFace);
-            context.DrawText(Text("★", 16, ShadowBrush, TextFace), new Point(rect.X + 6, rect.Bottom - star.Height - 3));
-            context.DrawText(star, new Point(rect.X + 5, rect.Bottom - star.Height - 4));
+            var star = new Rect(rect.X + 4, rect.Bottom - 22, 18, 18);
+            DrawIcon(context, Views.Icons.Star, ShadowBrush, star.Translate(new Vector(1, 1)));
+            DrawIcon(context, Views.Icons.Star, FavoriteBrush, star);
         }
 
         if (selection is { Count: > 0 })
@@ -432,7 +435,7 @@ public sealed partial class MediaGrid : Control
                 context.FillRectangle(SelectedBrush, rect);
                 context.DrawRectangle(SelectedPen, rect.Deflate(1.5));
                 context.DrawEllipse(SelectedPen.Brush, null, center, 9, 9);
-                context.DrawText(Text("✓", 12, Brushes.White, HeaderFace), new Point(center.X - 5, center.Y - 8));
+                DrawIcon(context, Views.Icons.Check, Brushes.White, new Rect(center.X - 7, center.Y - 7, 14, 14));
             }
             else
             {
@@ -444,6 +447,13 @@ public sealed partial class MediaGrid : Control
             context.FillRectangle(HoverBrush, rect);
         if (item.Id == highlight)
             context.DrawRectangle(HighlightPen, rect.Deflate(2));
+    }
+
+    /// <summary>Draws a 24×24 icon path scaled into a square.</summary>
+    internal static void DrawIcon(DrawingContext context, Geometry icon, IBrush brush, Rect target)
+    {
+        using (context.PushTransform(Matrix.CreateScale(target.Width / 24, target.Height / 24) * Matrix.CreateTranslation(target.X, target.Y)))
+            context.DrawGeometry(brush, null, icon);
     }
 
     /// <summary>While scrolling a long grid, the date of the top row floats at the right edge.</summary>

@@ -9,19 +9,25 @@
              Focusable="True">
 
     <UserControl.Styles>
+        <!-- Toolbar buttons: one vector icon of one size each, centred (see Icons). -->
         <Style Selector="Button.Bar">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="17" />
             <Setter Property="MinWidth" Value="40" />
             <Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="8,0" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.Bar PathIcon">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
         </Style>
         <Style Selector="Button.Side">
             <Setter Property="Background" Value="#33000000" />
             <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="34" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Width" Value="56" />
             <Setter Property="Height" Value="96" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -43,7 +49,7 @@
             <Button x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Background="#66000000" CornerRadius="48" Width="96" Height="96"
                     ToolTip.Tip="播放（Enter）">
-                <TextBlock Text="▶" FontSize="44" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6,0,0,0" />
+                <PathIcon Data="{x:Static views:Icons.Play}" Width="52" Height="52" Foreground="White" />
             </Button>
             <Border IsVisible="{Binding VideoMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Background="#AA000000" Padding="20,12" CornerRadius="8">
@@ -53,10 +59,14 @@
                        HorizontalAlignment="Center" VerticalAlignment="Center" />
             <ProgressBar IsIndeterminate="True" IsVisible="{Binding LoadingOriginal}" VerticalAlignment="Top" />
 
-            <Button Classes="Side" x:Name="PreviousButton" Content="‹" HorizontalAlignment="Left" Margin="12,0,0,0"
-                    Command="{Binding PreviousCommand}" ToolTip.Tip="上一张（←）" />
-            <Button Classes="Side" x:Name="NextButton" Content="›" HorizontalAlignment="Right" Margin="0,0,12,0"
-                    Command="{Binding NextCommand}" ToolTip.Tip="下一张（→）" />
+            <Button Classes="Side" x:Name="PreviousButton" HorizontalAlignment="Left" Margin="12,0,0,0"
+                    Command="{Binding PreviousCommand}" ToolTip.Tip="上一张（←）">
+                <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="36" Height="36" />
+            </Button>
+            <Button Classes="Side" x:Name="NextButton" HorizontalAlignment="Right" Margin="0,0,12,0"
+                    Command="{Binding NextCommand}" ToolTip.Tip="下一张（→）">
+                <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="36" Height="36" />
+            </Button>
 
             <Border x:Name="Toolbar" VerticalAlignment="Bottom" Background="#99000000" Padding="6,4">
                 <Border.Transitions>
@@ -65,19 +75,34 @@
                     </Transitions>
                 </Border.Transitions>
                 <DockPanel>
-                    <Button Classes="Bar" DockPanel.Dock="Left" x:Name="CloseButton" Content="←" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）" />
+                    <Button Classes="Bar" DockPanel.Dock="Left" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）">
+                        <PathIcon Data="{x:Static views:Icons.Back}" />
+                    </Button>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
-                        <Button Classes="Bar" x:Name="OriginalButton" Content="原图" FontSize="14" Command="{Binding LoadOriginalCommand}"
-                                IsVisible="{Binding CanLoadOriginal}" ToolTip.Tip="加载原图（放大时自动加载）" />
-                        <Button Classes="Bar" x:Name="RotateLeftButton" Content="⟲" Command="{Binding RotateLeftCommand}" IsVisible="{Binding IsPhoto}"
-                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向左旋转（Shift+R）" />
-                        <Button Classes="Bar" x:Name="RotateRightButton" Content="⟳" Command="{Binding RotateRightCommand}" IsVisible="{Binding IsPhoto}"
-                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向右旋转（R）" />
-                        <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}" ToolTip.Tip="收藏（F）">
-                            <TextBlock Text="★" FontSize="18" Foreground="{Binding IsFavorite, Converter={x:Static views:FavoriteBrush.Instance}}" />
+                        <Button Classes="Bar" x:Name="OriginalButton" Command="{Binding LoadOriginalCommand}"
+                                IsVisible="{Binding CanLoadOriginal}" ToolTip.Tip="加载原图（O；放大时自动加载）">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <PathIcon Data="{x:Static views:Icons.Original}" VerticalAlignment="Center" />
+                                <TextBlock Text="原图" VerticalAlignment="Center" />
+                            </StackPanel>
                         </Button>
-                        <Button Classes="Bar" x:Name="InfoButton" Content="ⓘ" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="信息（I）" />
-                        <Button Classes="Bar" x:Name="MoreButton" Content="⋯" ToolTip.Tip="更多">
+                        <Button Classes="Bar" x:Name="RotateLeftButton" Command="{Binding RotateLeftCommand}" IsVisible="{Binding IsPhoto}"
+                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向左旋转（Shift+R）">
+                            <PathIcon Data="{x:Static views:Icons.RotateLeft}" />
+                        </Button>
+                        <Button Classes="Bar" x:Name="RotateRightButton" Command="{Binding RotateRightCommand}" IsVisible="{Binding IsPhoto}"
+                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向右旋转（R）">
+                            <PathIcon Data="{x:Static views:Icons.RotateRight}" />
+                        </Button>
+                        <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}" ToolTip.Tip="收藏（F）">
+                            <PathIcon Data="{Binding IsFavorite, Converter={x:Static views:FavoriteIcon.Instance}}"
+                                      Foreground="{Binding IsFavorite, Converter={x:Static views:FavoriteBrush.Instance}}" />
+                        </Button>
+                        <Button Classes="Bar" x:Name="InfoButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="信息（I）">
+                            <PathIcon Data="{x:Static views:Icons.Info}" />
+                        </Button>
+                        <Button Classes="Bar" x:Name="MoreButton" ToolTip.Tip="更多">
+                            <PathIcon Data="{x:Static views:Icons.More}" />
                             <Button.Flyout>
                                 <MenuFlyout>
                                     <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" />
@@ -87,7 +112,9 @@
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
-                        <Button Classes="Bar" x:Name="FullScreenButton" Content="⛶" Click="OnFullScreenClicked" ToolTip.Tip="全屏（F11）" />
+                        <Button Classes="Bar" x:Name="FullScreenButton" Click="OnFullScreenClicked" ToolTip.Tip="全屏（F11）">
+                            <PathIcon Data="{x:Static views:Icons.FullScreen}" />
+                        </Button>
                     </StackPanel>
                     <TextBlock x:Name="TitleText" Text="{Binding Title}" Foreground="White" VerticalAlignment="Center" Margin="6,0"
                                TextTrimming="CharacterEllipsis" />
@@ -99,7 +126,9 @@
                 BorderBrush="#333" BorderThickness="1,0,0,0">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="16,12">
-                    <Button DockPanel.Dock="Right" Content="✕" Command="{Binding ToggleInfoCommand}" Background="Transparent" />
+                    <Button DockPanel.Dock="Right" Classes="Icon" x:Name="InfoCloseButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="关闭（I）">
+                        <PathIcon Data="{x:Static views:Icons.Close}" />
+                    </Button>
                     <TextBlock Text="信息" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </DockPanel>
                 <ScrollViewer>

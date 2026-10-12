@@ -51,6 +51,25 @@
         <Style Selector="RadioButton.Tab">
             <Setter Property="Theme" Value="{StaticResource NavTabTheme}" />
         </Style>
+        <Style Selector="RadioButton.Tab StackPanel">
+            <Setter Property="Spacing" Value="4" />
+        </Style>
+        <!-- Icon buttons: vector icons of one size, centred in square buttons (the viewer uses them too). -->
+        <Style Selector="Button.Icon, ToggleButton.Icon">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.Icon PathIcon, ToggleButton.Icon PathIcon">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+        </Style>
+        <Style Selector="ToggleButton.Icon:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
     </UserControl.Styles>
 
     <Grid x:Name="RootGrid">
@@ -62,34 +81,34 @@
                         <RadioButton Classes="Tab" x:Name="SettingsTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Settings, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Settings}">
-                            <StackPanel Spacing="2"><TextBlock Text="⚙" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="设置" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Settings}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="设置" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
                         </RadioButton>
                     </StackPanel>
                     <StackPanel Margin="0,10,0,0" Spacing="2">
                         <RadioButton Classes="Tab" x:Name="FoldersTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Folders, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Folders}">
-                            <StackPanel Spacing="2"><TextBlock Text="🗀" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="文件夹" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Folder}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="文件夹" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="TimelineTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Timeline, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Timeline}">
-                            <StackPanel Spacing="2"><TextBlock Text="🖼" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="时间" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Timeline}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="时间" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="PeopleTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=People, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.People}">
-                            <StackPanel Spacing="2"><TextBlock Text="👥" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="人物" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.People}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="人物" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="SearchTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Search, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Search}">
-                            <StackPanel Spacing="2"><TextBlock Text="🔍" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="搜索" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Search}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="搜索" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="OfflineTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Offline, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Offline}">
-                            <StackPanel Spacing="2"><TextBlock Text="⇩" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="离线" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Offline}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="离线" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
                         </RadioButton>
                     </StackPanel>
                 </DockPanel>
@@ -98,22 +117,33 @@
             <!-- Top bar -->
             <Border DockPanel.Dock="Top" Background="#1C1C1C" Padding="8,6" BorderBrush="#2A2A2A" BorderThickness="0,0,0,1">
                 <DockPanel>
-                    <Button DockPanel.Dock="Left" x:Name="BackButton" Content="←" FontSize="18" Width="40" Height="36" Margin="0,0,8,0"
-                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+←）" Background="Transparent" />
+                    <Button DockPanel.Dock="Left" Classes="Icon" x:Name="BackButton" Margin="0,0,8,0"
+                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+←）">
+                        <PathIcon Data="{x:Static views:Icons.Back}" />
+                    </Button>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#E0A040" VerticalAlignment="Center" Margin="0,0,8,0"
                                    IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <Button x:Name="ReconnectButton" Content="重新连接" Command="{Binding ReconnectCommand}" IsVisible="{Binding Offline}" />
                         <Button x:Name="UpdateButton" Content="{Binding Update.Label}" Click="OnUpdateClicked" Classes="accent"
                                 IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                        <ToggleButton x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}" Command="{Binding ToggleFavoritesCommand}"
-                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏（Ctrl+Shift+F）" Width="40" Height="36" Background="Transparent">
-                            <TextBlock Text="★" FontSize="18" Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />
+                        <ToggleButton Classes="Icon" x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}" Command="{Binding ToggleFavoritesCommand}"
+                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏（Ctrl+Shift+F）">
+                            <PathIcon Data="{Binding FavoritesOnly, Converter={x:Static views:FavoriteIcon.Instance}}"
+                                      Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </ToggleButton>
-                        <Button x:Name="SmallerButton" Content="−" Width="36" Height="36" Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+- 或 Ctrl+滚轮）" Background="Transparent" />
-                        <Button x:Name="LargerButton" Content="+" Width="36" Height="36" Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+= 或 Ctrl+滚轮）" Background="Transparent" />
-                        <Button x:Name="RefreshButton" Content="⟳" Width="36" Height="36" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）" Background="Transparent" />
-                        <Button x:Name="ShortcutsButton" Content="?" Width="36" Height="36" Click="OnShortcutsClicked" ToolTip.Tip="键盘快捷键（F1）" Background="Transparent" />
+                        <Button Classes="Icon" x:Name="SmallerButton" Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+- 或 Ctrl+滚轮）">
+                            <PathIcon Data="{x:Static views:Icons.Smaller}" />
+                        </Button>
+                        <Button Classes="Icon" x:Name="LargerButton" Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+= 或 Ctrl+滚轮）">
+                            <PathIcon Data="{x:Static views:Icons.Larger}" />
+                        </Button>
+                        <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）">
+                            <PathIcon Data="{x:Static views:Icons.Refresh}" />
+                        </Button>
+                        <Button Classes="Icon" x:Name="ShortcutsButton" Click="OnShortcutsClicked" ToolTip.Tip="键盘快捷键（F1）">
+                            <PathIcon Data="{x:Static views:Icons.Keyboard}" />
+                        </Button>
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center" Spacing="0">
                         <TextBlock x:Name="PageTitle" Text="{Binding Page.Title}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />

@@ -17,6 +17,18 @@ public sealed class EnumEquals : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>A filled star when set, an outline otherwise.</summary>
+public sealed class FavoriteIcon : IValueConverter
+{
+    public static readonly FavoriteIcon Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is true ? Icons.Star : Icons.StarOutline;
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 /// <summary>Amber for a set star, grey otherwise.</summary>
 public sealed class FavoriteBrush : IValueConverter
 {

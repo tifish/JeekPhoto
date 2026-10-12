@@ -35,7 +35,12 @@ public sealed class VideoPlayer : UserControl
     private static readonly List<Task> Stopping = [];
 
     private readonly NativeSurface _surface = new() { Name = "VideoSurface" };
-    private readonly Button _playButton = new() { Content = "⏸", Width = 40, Background = Brushes.Transparent, Foreground = Brushes.White };
+    private readonly PathIcon _playIcon = new() { Data = Views.Icons.Pause, Width = 20, Height = 20 };
+    private readonly Button _playButton = new()
+    {
+        Width = 40, Height = 40, Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = Brushes.White,
+        HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+    };
     private readonly TextBlock _time = new() { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
     private readonly Slider _position = new() { Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center, Name = "VideoPosition" };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 80, Width = 90, VerticalAlignment = VerticalAlignment.Center };
@@ -48,6 +53,7 @@ public sealed class VideoPlayer : UserControl
     public VideoPlayer()
     {
         Focusable = true;
+        _playButton.Content = _playIcon;
         _playButton.Click += (_, _) => TogglePause();
         _volume.PropertyChanged += (_, e) =>
         {
@@ -72,7 +78,7 @@ public sealed class VideoPlayer : UserControl
                 {
                     Docked(_playButton, Dock.Left),
                     Docked(_time, Dock.Left),
-                    Docked(new TextBlock { Text = "🔊", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center }, Dock.Right),
+                    Docked(new PathIcon { Data = Views.Icons.Volume, Width = 20, Height = 20, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center }, Dock.Right),
                     Docked(_volume, Dock.Right),
                     _position,
                 },
@@ -223,7 +229,7 @@ public sealed class VideoPlayer : UserControl
         if (session != _session)
             return;
         var player = session.Player;
-        _playButton.Content = player.IsPlaying ? "⏸" : "▶";
+        _playIcon.Data = player.IsPlaying ? Views.Icons.Pause : Views.Icons.Play;
         var length = player.Length;
         _time.Text = length > 0 ? $"{Format.Duration(Math.Max(0, player.Time))} / {Format.Duration(length)}" : "";
         if (!_seeking)
