@@ -3,9 +3,6 @@ using System.Text.Json;
 
 namespace JeekPhoto.Core;
 
-/// <summary>The Android app the server offers to its phones.</summary>
-public sealed record AppRelease(string ApplicationId, long VersionCode, string VersionName, long Size, string Sha256);
-
 /// <summary>
 /// Serves the Android app for self-update from the deployment's Android folder: the release APK
 /// plus Gradle's output-metadata.json, which carries the application id and version. Build.cmd

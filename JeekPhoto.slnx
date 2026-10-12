@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="JeekPhoto/JeekPhoto.csproj" />
+  <Project Path="JeekPhoto.Contracts/JeekPhoto.Contracts.csproj" />
   <Project Path="JeekPhoto.Core/JeekPhoto.Core.csproj" />
   <Project Path="JeekTools.NET/JeekTools.csproj" />
   <Project Path="Tools/JeekPhotoMcp/JeekPhotoMcp.csproj" />

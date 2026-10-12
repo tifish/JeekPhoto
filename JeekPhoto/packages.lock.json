@@ -60,6 +60,12 @@
           "System.Drawing.Common": "6.0.0"
         }
       },
+      "VideoLAN.LibVLC.Windows": {
+        "type": "Direct",
+        "requested": "[3.0.24, )",
+        "resolved": "3.0.24",
+        "contentHash": "U8SHuJr8eAC3x4+gEtOJD2heReo0tTWP3v21NunYNTzjmHpVp7qELs8phohqazxHMkaSIN8LufdIpAhldiLL/A=="
+      },
       "Avalonia.Angle.Windows.Natives": {
         "type": "Transitive",
         "resolved": "2.1.27548.20260419",
@@ -188,6 +194,11 @@
         "type": "Transitive",
         "resolved": "8.3.1.3",
         "contentHash": "bx8CE8Js+XGX8PUxAHCBDEORt5aaBYtMN4Hr9QFs57Xithh6yjUyYqksizH6eRDhJkwsGI+SXWmPmMm8lZC9Pw=="
+      },
+      "LibVLCSharp": {
+        "type": "Transitive",
+        "resolved": "3.10.1",
+        "contentHash": "6iSrYMk6RU8fyftdXrfR1TW3xpR/WhEmliORuWvAu2N05wECb8k2hykWiU53/1zqx616v/qUlDbJJyqv78MDkQ=="
       },
       "Magick.NET-Q8-x64": {
         "type": "Transitive",
@@ -410,6 +421,11 @@
         "resolved": "9.0.0",
         "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
       },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "10.0.12",
+        "contentHash": "wO0W8VDMeRJZakRySOmemAnrBZMwEFRlbfBtATxUiLf2I3IhSRnCp1Vt157NWptdE4IJ7eftd5n8q9LtaKHFTQ=="
+      },
       "Tmds.DBus.Protocol": {
         "type": "Transitive",
         "resolved": "0.94.1",
@@ -435,10 +451,32 @@
           "Utf8StringInterpolation": "1.3.1"
         }
       },
+      "ZXing.Net": {
+        "type": "Transitive",
+        "resolved": "0.16.11",
+        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+      },
+      "jeekphoto.client": {
+        "type": "Project",
+        "dependencies": {
+          "Avalonia": "[12.1.3, )",
+          "Avalonia.Themes.Fluent": "[12.1.3, )",
+          "CommunityToolkit.Mvvm": "[8.4.2, )",
+          "JeekPhoto.Contracts": "[1.0.0, )",
+          "JeekTools": "[1.0.0, )",
+          "LibVLCSharp": "[3.10.1, )",
+          "System.Security.Cryptography.ProtectedData": "[10.0.12, )",
+          "ZXing.Net": "[0.16.11, )"
+        }
+      },
+      "jeekphoto.contracts": {
+        "type": "Project"
+      },
       "jeekphoto.core": {
         "type": "Project",
         "dependencies": {
           "Dapper": "[2.1.89, )",
+          "JeekPhoto.Contracts": "[1.0.0, )",
           "JeekTools": "[1.0.0, )",
           "Magick.NET-Q8-x64": "[14.17.2, )",
           "MetadataExtractor": "[2.9.3, )",

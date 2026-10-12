@@ -60,12 +60,22 @@ public sealed class ImageRenderer
             WriteAtomic(hdrThumbPath, keepGainMap && thumb.Gainmap is not null ? thumb.UhdrsaveBuffer(q: 80) : thumb.JpegsaveBuffer(q: 80));
     }
 
-    /// <summary>The full-size original of a RAW file: its embedded JPEG preview, turned upright.</summary>
+    /// <summary>
+    /// The full-size original of a RAW file (its embedded JPEG preview) or of a HEIC file (for
+    /// PC clients, which cannot decode HEIC), turned upright.
+    /// </summary>
     public void RenderOriginalJpeg(MediaRecord media, string fullPath, string outputPath)
     {
-        if (media.MediaFormat != MediaFormat.Raw)
-            throw new InvalidOperationException($"Only RAW originals are converted, not {media.MediaFormat}.");
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        if (media.MediaFormat == MediaFormat.Heic)
+        {
+            using var full = ToDisplayable(LoadWithMagick(fullPath, int.MaxValue));
+            WriteAtomic(outputPath, full.JpegsaveBuffer(q: 92));
+            return;
+        }
+
+        if (media.MediaFormat != MediaFormat.Raw)
+            throw new InvalidOperationException($"Only RAW and HEIC originals are converted, not {media.MediaFormat}.");
         var jpeg = RawPreview.Extract(fullPath) ?? throw new InvalidDataException("No embedded preview in RAW file.");
         if (media.Orientation is 1 or 0)
         {

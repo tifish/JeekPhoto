@@ -18,6 +18,8 @@ public partial class MainWindow : Window
 
     private void OnDownloadLinkClicked(object? sender, RoutedEventArgs e) => ShowDownloadLink();
 
+    private void OnBrowseClicked(object? sender, RoutedEventArgs e) => App.ShowBrowser();
+
     /// <summary>Makes a new download page link and shows it as a QR code (also used by Debug MCP).</summary>
     public DownloadLinkWindow ShowDownloadLink()
     {

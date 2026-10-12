@@ -1,0 +1,19 @@
+<Project>
+
+  <!--
+    LibVLC for the PC browser's video player, imported by the executables that host the browser.
+    x64 only, and without the parts a player does not use (stream output, muxers, visualizations,
+    Lua scripts, service discovery): about 80 MB instead of 330 MB.
+  -->
+  <PropertyGroup>
+    <VlcWindowsX64Enabled>true</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+    <VlcWindowsX64ExcludeFiles Include="plugins\access_output\%2A;plugins\stream_out\%2A;plugins\mux\%2A;plugins\visualization\%2A;plugins\services_discovery\%2A;plugins\video_splitter\%2A;lua\%2A%2A" />
+  </ItemGroup>
+
+</Project>

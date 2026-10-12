@@ -22,8 +22,6 @@ public enum VideoPlan
     Transcode,
 }
 
-public sealed record VideoState(string Status, double Progress);
-
 /// <summary>
 /// Makes every video playable on Android: files phones decode are streamed directly; the rest
 /// are converted once with ffmpeg into the cache, in the background and on demand.

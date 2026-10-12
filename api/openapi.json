@@ -634,7 +634,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "The original file; RAW files are sent as their full-size embedded JPEG. Supports Range.",
+        "summary": "The original file; RAW files are sent as their full-size embedded JPEG. With jpeg=true HEIC files are too (converted and turned upright), for clients that cannot decode HEIC. Supports Range.",
         "operationId": "getOriginal",
         "parameters": [
           {
@@ -652,6 +652,13 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "jpeg",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

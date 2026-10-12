@@ -1,0 +1,552 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using JeekPhoto.Client.Imaging;
+using JeekPhoto.Client.Models;
+using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
+
+namespace JeekPhoto.Client.ViewModels;
+
+public sealed record InfoRow(string Label, string Value);
+
+/// <summary>
+/// The full-window viewer over the list a grid was opened from. Shows the thumbnail at once,
+/// then the preview, and the original when zoomed in beyond the preview (or asked for).
+/// Rotating turns the photo on screen first; the net turn goes to the server when the photo
+/// is left, the viewer closes, or the clicks have stopped for three seconds.
+/// </summary>
+public sealed partial class ViewerViewModel : ObservableObject, IDisposable
+{
+    /// <summary>Long side of the server's preview image.</summary>
+    public const int PreviewSize = 1920;
+
+    /// <summary>Originals larger than this many pixels on the long side are decoded smaller.</summary>
+    private const int MaxDecodeSide = 12000;
+
+    private readonly BrowserViewModel _browser;
+    private readonly LinkedList<(string Key, Bitmap Bitmap)> _previews = new();
+    private CancellationTokenSource _itemCancellation = new();
+    private readonly DispatcherTimer _settleTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private MediaItem? _turnItem;
+    private bool _disposed;
+
+    public ViewerViewModel(BrowserViewModel browser, IMediaList list, int index)
+    {
+        _browser = browser;
+        List = list;
+        _settleTimer.Tick += (_, _) => _ = SendTurnAsync();
+        list.ItemsChanged += OnItemsChanged;
+        browser.Session.Updates.Changed += OnUpdatesChanged;
+        _index = Math.Clamp(index, 0, Math.Max(0, list.Count - 1));
+        Show();
+    }
+
+    public IMediaList List { get; }
+
+    private BrowserSession Session => _browser.Session;
+
+    public bool IsLocal => Session.Source.IsLocal;
+
+    [ObservableProperty]
+    private int _index;
+
+    [ObservableProperty]
+    private MediaItem? _item;
+
+    [ObservableProperty]
+    private Bitmap? _image;
+
+    [ObservableProperty]
+    private int _orientation = 1;
+
+    [ObservableProperty]
+    private Size _contentSize;
+
+    /// <summary>Clockwise turn shown on top of the current image, not yet sent.</summary>
+    [ObservableProperty]
+    private int _turn;
+
+    [ObservableProperty]
+    private bool _rotating;
+
+    [ObservableProperty]
+    private bool _showingOriginal;
+
+    [ObservableProperty]
+    private bool _loadingOriginal;
+
+    [ObservableProperty]
+    private string _title = "";
+
+    [ObservableProperty]
+    private bool _infoVisible;
+
+    [ObservableProperty]
+    private IReadOnlyList<InfoRow> _info = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPlayButton))]
+    private bool _isVideo;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPlayButton), nameof(Playing))]
+    private VideoSource? _video;
+
+    /// <summary>Conversion progress or why the video cannot play.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPlayButton))]
+    private string? _videoMessage;
+
+    /// <summary>A video not started yet: its preview with a play button over it.</summary>
+    public bool ShowPlayButton => IsVideo && Video is null && VideoMessage is null;
+
+    public bool Playing => Video is LocalVideo or StreamedVideo;
+
+    [ObservableProperty]
+    private bool _isFavorite;
+
+    [ObservableProperty]
+    private bool _canLoadOriginal;
+
+    [ObservableProperty]
+    private bool _isPhoto;
+
+    [ObservableProperty]
+    private bool _imageFailed;
+
+    private bool WantsOriginal(MediaItem item) => item.Kind == MediaKind.Photo && Math.Max(item.Width, item.Height) > PreviewSize;
+
+    private void OnItemsChanged()
+    {
+        if (Item is null && List.ItemAt(Index) is not null)
+            Show();
+    }
+
+    private void OnUpdatesChanged()
+    {
+        if (Item is not { } item)
+            return;
+        var latest = Session.Updates.Latest(item);
+        IsFavorite = latest.Favorite;
+        if (!ReferenceEquals(latest, item) && latest.Version == item.Version && latest.ImageRev == item.ImageRev)
+            Item = latest;
+    }
+
+    partial void OnIndexChanged(int value) => Show();
+
+    /// <summary>Shows the item at <see cref="Index"/>: thumbnail at once, then the preview.</summary>
+    private void Show()
+    {
+        _itemCancellation.Cancel();
+        _itemCancellation = new CancellationTokenSource();
+        var token = _itemCancellation.Token;
+        Video = null;
+        VideoMessage = null;
+        ShowingOriginal = false;
+        LoadingOriginal = false;
+        ImageFailed = false;
+        Orientation = 1;
+        var raw = List.ItemAt(Index);
+        var item = raw is null ? null : Session.Updates.Latest(raw);
+        Item = item;
+        Title = (item is null ? "" : Format.Taken(item.TakenAt) + "  ·  ") + $"{Index + 1:N0} / {List.Count:N0}";
+        if (item is null)
+        {
+            Image = null;
+            return;
+        }
+
+        IsVideo = item.Kind == MediaKind.Video;
+        IsPhoto = !IsVideo;
+        IsFavorite = item.Favorite;
+        CanLoadOriginal = WantsOriginal(item);
+        ContentSize = new Size(Math.Max(1, item.Width), Math.Max(1, item.Height));
+        Image = Session.Images.Get(ImageRequest.Thumb(item), 360) ?? CachedPreview(item);
+        _ = LoadPreviewAsync(item, token);
+        if (InfoVisible)
+            _ = LoadInfoAsync(item);
+    }
+
+    private Bitmap? CachedPreview(MediaItem item)
+    {
+        var key = ImageRequest.Preview(item).Key;
+        return _previews.FirstOrDefault(p => p.Key == key).Bitmap;
+    }
+
+    private async Task LoadPreviewAsync(MediaItem item, CancellationToken token)
+    {
+        var preview = await GetPreviewAsync(item, token);
+        if (token.IsCancellationRequested)
+            return;
+        if (preview is not null)
+            Image = preview;
+        else if (Image is null)
+            ImageFailed = true;
+        Prefetch(Index + 1, token);
+        Prefetch(Index - 1, token);
+    }
+
+    private void Prefetch(int index, CancellationToken token)
+    {
+        if (List.ItemAt(index) is { } next)
+            _ = GetPreviewAsync(Session.Updates.Latest(next), token);
+    }
+
+    /// <summary>A decoded preview, from the small cache of recent ones or loaded.</summary>
+    private async Task<Bitmap?> GetPreviewAsync(MediaItem item, CancellationToken token)
+    {
+        if (CachedPreview(item) is { } cached)
+            return cached;
+        var request = ImageRequest.Preview(item);
+        try
+        {
+            await using var stream = await Session.Source.OpenImageAsync(request, token);
+            if (stream is null)
+                return null;
+            var bitmap = await Task.Run(() => new Bitmap(stream), token);
+            if (_disposed)
+                return null;
+            _previews.AddFirst((request.Key, bitmap));
+            while (_previews.Count > 6)
+            {
+                DisposeLater(_previews.Last!.Value.Bitmap);
+                _previews.RemoveLast();
+            }
+
+            return bitmap;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Preview of {item.Id} failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Bitmaps may still be on screen for a frame; let go of them a little later.</summary>
+    private void DisposeLater(Bitmap bitmap)
+    {
+        if (ReferenceEquals(bitmap, Image))
+            return;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (!ReferenceEquals(bitmap, Image))
+                bitmap.Dispose();
+        }, TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>The view reports how far it is zoomed in: past the preview's sharpness, the original is loaded.</summary>
+    public void OnPixelZoomChanged(double devicePixelsPerPhotoPixel)
+    {
+        if (Item is not { } item || !WantsOriginal(item) || ShowingOriginal || LoadingOriginal || Turn != 0)
+            return;
+        var previewDensity = (double)PreviewSize / Math.Max(item.Width, item.Height);
+        if (devicePixelsPerPhotoPixel > previewDensity * 1.1)
+            _ = LoadOriginalAsync();
+    }
+
+    [RelayCommand]
+    public async Task LoadOriginalAsync()
+    {
+        if (Item is not { } item || item.Kind != MediaKind.Photo || ShowingOriginal || LoadingOriginal)
+            return;
+        var token = _itemCancellation.Token;
+        LoadingOriginal = true;
+        try
+        {
+            await using var stream = await Session.Source.OpenImageAsync(ImageRequest.Original(item), token);
+            if (stream is null)
+                return;
+            var (bitmap, orientation) = await Task.Run(() => DecodeOriginal(stream), token);
+            if (token.IsCancellationRequested || _disposed)
+            {
+                bitmap.Dispose();
+                return;
+            }
+
+            var old = Image;
+            Orientation = orientation;
+            Image = bitmap;
+            ShowingOriginal = true;
+            CanLoadOriginal = false;
+            if (old is not null && !_previews.Any(p => ReferenceEquals(p.Bitmap, old)))
+                DisposeLater(old);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _browser.ShowToast($"原图加载失败：{ex.Message}");
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+                LoadingOriginal = false;
+        }
+    }
+
+    private static (Bitmap Bitmap, int Orientation) DecodeOriginal(Stream stream)
+    {
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        var orientation = ExifOrientation.Read(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        buffer.Position = 0;
+        var bitmap = new Bitmap(buffer);
+        if (Math.Max(bitmap.PixelSize.Width, bitmap.PixelSize.Height) > MaxDecodeSide)
+        {
+            var scale = (double)MaxDecodeSide / Math.Max(bitmap.PixelSize.Width, bitmap.PixelSize.Height);
+            var smaller = bitmap.CreateScaledBitmap(new PixelSize((int)(bitmap.PixelSize.Width * scale), (int)(bitmap.PixelSize.Height * scale)));
+            bitmap.Dispose();
+            bitmap = smaller;
+        }
+
+        return (bitmap, orientation);
+    }
+
+    [RelayCommand]
+    public void Next() => Move(1);
+
+    [RelayCommand]
+    public void Previous() => Move(-1);
+
+    public void Move(int delta)
+    {
+        var index = Math.Clamp(Index + delta, 0, List.Count - 1);
+        if (index == Index)
+            return;
+        _ = SendTurnAsync();
+        Index = index;
+    }
+
+    public void First() => Move(-Index);
+
+    public void Last() => Move(List.Count - 1 - Index);
+
+    [RelayCommand]
+    private void Close() => _browser.CloseViewer();
+
+    [RelayCommand]
+    private async Task ToggleFavoriteAsync()
+    {
+        if (Item is { } item)
+            await _browser.SetFavoriteAsync(item, !IsFavorite);
+    }
+
+    [RelayCommand]
+    private void RotateLeft() => TurnBy(-90);
+
+    [RelayCommand]
+    private void RotateRight() => TurnBy(90);
+
+    private void TurnBy(int degrees)
+    {
+        if (Item is not { Kind: MediaKind.Photo } item || Rotating)
+            return;
+        // Zoomed originals are dropped while turning: the turn is shown on the preview.
+        if (_turnItem?.Id != item.Id)
+        {
+            _turnItem = item;
+            Turn = 0;
+        }
+
+        Turn += degrees;
+        _settleTimer.Stop();
+        _settleTimer.Start();
+    }
+
+    /// <summary>Sends the net turn of the photo being turned, if any; nothing when it came back to where it was.</summary>
+    public async Task SendTurnAsync()
+    {
+        _settleTimer.Stop();
+        if (_turnItem is not { } item || Rotating)
+            return;
+        var clockwise = (Turn % 360 + 360) % 360;
+        if (clockwise == 0)
+        {
+            _turnItem = null;
+            Turn = 0;
+            return;
+        }
+
+        Rotating = true;
+        MediaItem? updated = null;
+        string? error = null;
+        try
+        {
+            updated = await Session.Source.RotateAsync(item.Id, clockwise);
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+
+        if (updated is null)
+        {
+            _browser.ShowToast(error is null ? "旋转失败" : $"旋转失败：{error}");
+            _turnItem = null;
+            Rotating = false;
+            if (!_disposed && Item?.Id == item.Id)
+                Turn = 0;
+            return;
+        }
+
+        // The rotated preview is loaded before it replaces the turned one, so nothing flashes.
+        var preview = _disposed || Item?.Id != item.Id ? null : await GetPreviewAsync(updated, CancellationToken.None);
+        Session.Updates.Put(updated);
+        _turnItem = null;
+        Rotating = false;
+        if (_disposed || Item?.Id != item.Id)
+            return;
+        Item = updated;
+        ContentSize = new Size(Math.Max(1, updated.Width), Math.Max(1, updated.Height));
+        Orientation = 1;
+        ShowingOriginal = false;
+        CanLoadOriginal = WantsOriginal(updated);
+        Image = preview ?? Image;
+        Turn = 0;
+    }
+
+    [RelayCommand]
+    private async Task ToggleInfoAsync()
+    {
+        InfoVisible = !InfoVisible;
+        if (InfoVisible && Item is { } item)
+            await LoadInfoAsync(item);
+    }
+
+    private async Task LoadInfoAsync(MediaItem item)
+    {
+        Info = [new InfoRow("拍摄时间", Format.Taken(item.TakenAt))];
+        try
+        {
+            if (await Session.Source.GetMediaDetailAsync(item.Id) is { } detail && Item?.Id == item.Id)
+                Info = InfoRows(detail);
+        }
+        catch (Exception ex)
+        {
+            if (Item?.Id == item.Id)
+                Info = [.. Info, new InfoRow("错误", ex.Message)];
+        }
+    }
+
+    internal static IReadOnlyList<InfoRow> InfoRows(MediaDetail d)
+    {
+        var rows = new List<InfoRow>
+        {
+            new("拍摄时间", Format.Taken(d.TakenAt)),
+            new("文件", d.FileName),
+            new("文件夹", d.FolderTitle),
+            new("路径", d.Path),
+            new("大小", $"{Format.Bytes(d.Size)}  ·  {d.Width} × {d.Height}" + (d.Kind == MediaKind.Video ? $"  ·  {Format.Duration(d.DurationMs)}" : "")),
+            new("格式", d.Format + (d.Hdr ? "  ·  Ultra HDR" : "")),
+        };
+        var camera = string.Join(" ", new[] { d.Make, d.Model }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (camera.Length > 0)
+            rows.Add(new("相机", camera));
+        if (!string.IsNullOrWhiteSpace(d.Lens))
+            rows.Add(new("镜头", d.Lens!));
+        var exposure = string.Join("  ", new[]
+        {
+            d.FNumber is { } f ? $"f/{f:0.#}" : null,
+            d.ExposureTime is { Length: > 0 } t ? t + " 秒" : null,
+            d.Iso is { } iso ? $"ISO {iso}" : null,
+            d.FocalLength is { } focal ? $"{focal:0.#} mm" : null,
+        }.Where(s => s is not null));
+        if (exposure.Length > 0)
+            rows.Add(new("曝光", exposure));
+        if (d.Latitude is { } lat && d.Longitude is { } lon)
+            rows.Add(new("位置", $"{lat:F5}, {lon:F5}"));
+        if (!string.IsNullOrWhiteSpace(d.RawFile))
+            rows.Add(new("RAW", d.RawFile!));
+        rows.Add(new("时间来源", d.TakenSource));
+        return rows;
+    }
+
+    /// <summary>Starts the video; a conversion still running on the server is polled every two seconds.</summary>
+    [RelayCommand]
+    private async Task PlayAsync()
+    {
+        if (Item is not { Kind: MediaKind.Video } item)
+            return;
+        var token = _itemCancellation.Token;
+        VideoMessage = "正在打开…";
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var video = await Session.Source.GetVideoAsync(item, token);
+                if (video is PendingVideo pending)
+                {
+                    VideoMessage = pending.State.Status.StartsWith("failed", StringComparison.Ordinal)
+                        ? "这个视频转换失败，不能播放。"
+                        : $"服务器正在转换这个视频：{pending.State.Progress:P0}";
+                    if (pending.State.Status.StartsWith("failed", StringComparison.Ordinal))
+                        return;
+                    await Task.Delay(2000, token);
+                    continue;
+                }
+
+                VideoMessage = video is null ? "找不到这个视频。" : null;
+                Video = video;
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            VideoMessage = $"视频打开失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>On the server computer: opens the file with its default program.</summary>
+    [RelayCommand]
+    private void OpenFile()
+    {
+        if (Item is { } item && Session.Source.LocalPath(item.Id) is { } path && File.Exists(path))
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
+    /// <summary>On the server computer: shows the file in Explorer.</summary>
+    [RelayCommand]
+    private void ShowInExplorer()
+    {
+        if (Item is { } item)
+            Shell.ShowInExplorer(Session.Source.LocalPath(item.Id));
+    }
+
+    [RelayCommand]
+    private async Task ShowInFolderAsync()
+    {
+        if (Item is { } item)
+            await _browser.ShowInFolderAsync(item);
+    }
+
+    [RelayCommand]
+    private void ShowInTimeline()
+    {
+        if (Item is { } item)
+            _browser.ShowInTimeline(item);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        // A turn still waiting is sent anyway.
+        _ = SendTurnAsync();
+        _disposed = true;
+        _itemCancellation.Cancel();
+        List.ItemsChanged -= OnItemsChanged;
+        Session.Updates.Changed -= OnUpdatesChanged;
+    }
+}

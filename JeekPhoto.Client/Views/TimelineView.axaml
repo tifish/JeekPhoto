@@ -1,0 +1,22 @@
+<views:PageView xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:views="using:JeekPhoto.Client.Views"
+                xmlns:vm="using:JeekPhoto.Client.ViewModels"
+                xmlns:c="using:JeekPhoto.Client.Controls"
+                x:Class="JeekPhoto.Client.Views.TimelineView"
+                x:DataType="vm:TimelineViewModel">
+    <Grid>
+        <DockPanel>
+            <views:SelectionBar DockPanel.Dock="Top" />
+            <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
+                <c:MediaGrid x:Name="Grid" Margin="16,0,16,24" Sections="{Binding Sections}" Session="{Binding Session}"
+                             CellSize="{Binding Browser.CellSize}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+            </ScrollViewer>
+        </DockPanel>
+        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
+        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+    </Grid>
+</views:PageView>

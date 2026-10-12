@@ -36,7 +36,7 @@ internal static partial class DebugMcpServer
     private static readonly ObjectGraph Graph = new(new ObjectGraphOptions
     {
         ResolveRoot = ResolveRoot,
-        RootNamesHelp = "App, Desktop, MainWindow, MainVm, Host, Server",
+        RootNamesHelp = "App, Desktop, MainWindow, MainVm, Browser, BrowserVm, Host, Server",
         FindNamedChild = (target, name) => target is Visual visual
             ? FindDescendantByName(visual, name)
             : throw new InvalidOperationException($"'#{name}' requires a Visual; {target.GetType().Name} is not one."),
@@ -79,6 +79,11 @@ internal static partial class DebugMcpServer
                 return true;
             });
             return ToolText("Main window shown.");
+        });
+        host.AddTool("show_browser", async _ =>
+        {
+            await OnUiAsync(() => CurrentApp.ShowBrowser());
+            return ToolText("Browser window shown; roots Browser (the window) and BrowserVm (its BrowserViewModel).");
         });
         host.AddTool("show_pairing_window", async _ =>
         {
@@ -223,9 +228,13 @@ internal static partial class DebugMcpServer
                         ?? throw new InvalidOperationException("The main window is not open; call show_main_window first."),
         "MainVm" => Desktop?.MainWindow?.DataContext
                     ?? throw new InvalidOperationException("The main window is not open; call show_main_window first."),
+        "Browser" => CurrentApp.Browser
+                     ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
+        "BrowserVm" => CurrentApp.Browser?.Browser
+                       ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
         "Host" => CurrentApp.Host,
         "Server" => Server,
-        _ => throw new InvalidOperationException($"Unknown root '{name}'. Available roots: App, Desktop, MainWindow, MainVm, Host, Server."),
+        _ => throw new InvalidOperationException($"Unknown root '{name}'. Available roots: App, Desktop, MainWindow, MainVm, Browser, BrowserVm, Host, Server."),
     };
 
     private static Visual? FindDescendantByName(Visual root, string name)
@@ -266,6 +275,8 @@ internal static partial class DebugMcpServer
         sb.AppendLine("- App: the Avalonia Application (ShowMainWindow, ExitAsync)");
         sb.AppendLine("- Desktop: the desktop lifetime");
         sb.AppendLine("- MainWindow / MainVm: the management window and its view model (open it with show_main_window)");
+        sb.AppendLine("- Browser / BrowserVm: the photo browser window and its BrowserViewModel (open it with show_browser): " +
+                      "SelectTab(\"Timeline\"), OpenFolder(id), Page, Viewer, OpenViewer({$path:...}, index), ChangeCellSize(1)");
         sb.AppendLine("- Host: AppHost (Paths, Server)");
         sb.AppendLine("- Server: PhotoServer (Settings, status, services)");
         sb.AppendLine();

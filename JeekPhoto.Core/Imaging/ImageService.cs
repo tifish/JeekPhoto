@@ -170,7 +170,7 @@ public sealed class ImageService : IDisposable
         }
     }
 
-    /// <summary>Full-size JPEG of a RAW original, extracted on first request.</summary>
+    /// <summary>Full-size JPEG of a RAW (or, for PC clients, HEIC) original, converted on first request.</summary>
     public async Task<string> GetConvertedOriginalAsync(MediaRecord media, string fullPath)
     {
         var path = OriginalPathOf(media.Id);

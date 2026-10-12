@@ -56,7 +56,11 @@ public sealed class PhotoServer : IAsyncDisposable
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
+        Api = new PhotoService(this);
     }
+
+    /// <summary>What the API answers, for the endpoints and for the PC browser in this process.</summary>
+    public PhotoService Api { get; }
 
     /// <summary>Named people, shared by every phone; outlives the index.</summary>
     public PeopleStore PeopleStore { get; }
@@ -520,37 +524,3 @@ public sealed class PhotoServer : IAsyncDisposable
         Certificate.Dispose();
     }
 }
-
-public sealed record ServerStatus(
-    string ServerName,
-    string Version,
-    bool Listening,
-    int Port,
-    string ListenError,
-    DateTimeOffset StartedAt,
-    int PhotoCount,
-    int VideoCount,
-    int FolderCount,
-    bool Scanning,
-    int ScanInspected,
-    int ScanToInspect,
-    DateTimeOffset? LastScanFinished,
-    string? LastScanError,
-    int ImagesPending,
-    long ImagesGenerated,
-    long ImagesFailed,
-    int ImageWorkers,
-    bool GenerationPaused,
-    int VideosPending,
-    bool ContentAvailable,
-    int ContentPending,
-    int ContentIndexed,
-    string ContentDevice,
-    bool PeopleAvailable,
-    int FacesPending,
-    int FaceCount,
-    int PeopleCount,
-    int FaceGroupCount,
-    bool FacesGrouping,
-    string FaceDevice,
-    string? OfferedAppVersion);

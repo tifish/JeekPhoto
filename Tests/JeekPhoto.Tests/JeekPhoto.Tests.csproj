@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\JeekPhoto.Client\JeekPhoto.Client.csproj" />
     <ProjectReference Include="..\..\JeekPhoto.Core\JeekPhoto.Core.csproj" />
   </ItemGroup>
 

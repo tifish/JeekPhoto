@@ -11,7 +11,8 @@ public static class DebugMcpContract
 {
     public const string PathHelp =
         "Paths start from a root: App (the Application), Desktop (the desktop lifetime), MainWindow, " +
-        "MainVm (MainWindow.DataContext), Host (AppHost: settings and services) or Server (PhotoServer). " +
+        "MainVm (MainWindow.DataContext), Browser (the photo browser window), BrowserVm (its view model), " +
+        "Host (AppHost: settings and services) or Server (PhotoServer). " +
         "Segments: '.Member' reads a property or field (non-public included), '[0]' indexes a list, " +
         "'[\"key\"]' indexes a dictionary, and '#Name' finds a named control in the visual tree. " +
         "Examples: Server.Settings.PhotoRoot, MainWindow.#StatusText.Text";
@@ -32,6 +33,9 @@ public static class DebugMcpContract
             new() { ["path"] = Prop("string", "Window path (default MainWindow).") }),
         Tool("show_main_window", "Open (or activate) the management window.", new()),
         Tool("show_pairing_window", "Open the management window and the pairing QR code window.", new()),
+        Tool("show_browser",
+            "Open (or activate) the photo browser window over this computer's library, read in process. Drive it through the BrowserVm root " +
+            "and take screenshots with path Browser.", new()),
         Tool("pairing_check",
             "End-to-end pairing self test over HTTPS: create a code, pair a throwaway device, verify its token works, revoke it, " +
             "verify it is rejected, and verify a wrong code is refused. Reports PASS/FAIL only; no secret leaves the app.",

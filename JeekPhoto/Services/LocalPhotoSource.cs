@@ -1,0 +1,117 @@
+using JeekPhoto.Client;
+using JeekPhoto.Core;
+using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Imaging;
+
+namespace JeekPhoto.Services;
+
+/// <summary>
+/// The browser's source on the server computer: the same answers as the HTTPS API, read in
+/// process through <see cref="PhotoService"/>. Images are the cache's files and the originals
+/// the library's own, opened directly; videos play from the original file in any format.
+/// </summary>
+public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
+{
+    private PhotoService Api => server.Api;
+
+    public string Name => server.Settings.ServerName;
+
+    public bool IsLocal => true;
+
+    public ConnectionStatus Status => ConnectionStatus.Connected;
+
+    public event Action? StatusChanged
+    {
+        add { }
+        remove { }
+    }
+
+    public void Reconnect()
+    {
+    }
+
+    // Index queries run on the thread pool, off the UI thread.
+    private static Task<T> Run<T>(Func<T> query, CancellationToken cancellationToken = default) => Task.Run(query, cancellationToken);
+
+    public Task<FolderDetail?> GetFolderAsync(long id, bool favorites, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetFolder(id, favorites), cancellationToken);
+
+    public Task<IReadOnlyList<MediaItem>?> GetFolderMediaAsync(long id, bool recursive, bool favorites, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetFolderMedia(id, recursive, favorites), cancellationToken);
+
+    public Task<IReadOnlyList<DayBucket>> GetDaysAsync(bool favorites, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetDays(favorites), cancellationToken);
+
+    public Task<IReadOnlyList<MediaItem>> GetMonthMediaAsync(string month, bool favorites, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetMonthMedia(month, favorites), cancellationToken);
+
+    public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetMediaDetail(id), cancellationToken);
+
+    public Task<IReadOnlyList<MediaItem>> LookupMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
+        Run(() => Api.LookupMedia(ids), cancellationToken);
+
+    public Task<SearchResult> SearchAsync(string query, CancellationToken cancellationToken = default) =>
+        Run(() => Api.Search(query), cancellationToken);
+
+    public Task<PeopleOverview> GetPeopleAsync(CancellationToken cancellationToken = default) =>
+        Run(Api.GetPeople, cancellationToken);
+
+    public Task<IReadOnlyList<MediaItem>?> GetPersonMediaAsync(string id, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetPersonMedia(id), cancellationToken);
+
+    public Task<IReadOnlyList<MediaItem>?> GetGroupMediaAsync(long id, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetGroupMedia(id), cancellationToken);
+
+    public Task<PersonSummary?> NameGroupAsync(long id, string name) => Run(() => Api.NameGroup(id, name));
+
+    public Task<PersonSummary?> RenamePersonAsync(string id, string name) => Run(() => Api.RenamePerson(id, name));
+
+    public Task<PersonSummary?> RemoveFromPersonAsync(string id, IReadOnlyList<long> mediaIds) => Run(() => Api.RemoveFromPerson(id, mediaIds));
+
+    public Task<bool> ForgetPersonAsync(string id) => Run(() => Api.ForgetPerson(id));
+
+    public async Task<MediaItem?> RotateAsync(long id, int clockwiseDegrees)
+    {
+        try
+        {
+            return await Task.Run(() => Api.RotateAsync(id, clockwiseDegrees));
+        }
+        catch (NotSupportedException)
+        {
+            throw new PhotoSourceException("这种格式不能无损旋转");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new PhotoSourceException($"文件不能修改：{ex.Message}", ex);
+        }
+    }
+
+    public Task<MediaItem?> SetFavoriteAsync(long id, bool favorite) => Run(() => Api.SetFavorite(id, favorite));
+
+    public async Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default)
+    {
+        switch (request.Kind)
+        {
+            case ImageKind.Face:
+                return await Api.RenderFaceThumbAsync(request.Id, cancellationToken) is var (bytes, _) ? new MemoryStream(bytes) : null;
+            case ImageKind.Original:
+                return await Task.Run(() => Api.GetOriginalAsync(request.Id, jpeg: true), cancellationToken) is { } original ? Open(original.Path) : null;
+            default:
+                var variant = request.Kind == ImageKind.Preview ? ImageVariant.Preview : ImageVariant.Thumb;
+                return await Api.GetImageAsync(request.Id, variant, cancellationToken) is { } image ? Open(image.Path) : null;
+        }
+    }
+
+    private static FileStream Open(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+    public Task<VideoSource?> GetVideoAsync(MediaItem item, CancellationToken cancellationToken = default) =>
+        Run<VideoSource?>(() => Api.GetFullPath(item.Id) is { } path && File.Exists(path) ? new LocalVideo(path) : null, cancellationToken);
+
+    public string? LocalPath(long id) => Api.GetFullPath(id);
+
+    public void Dispose()
+    {
+    }
+}

@@ -1,0 +1,48 @@
+<views:PageView xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:views="using:JeekPhoto.Client.Views"
+                xmlns:vm="using:JeekPhoto.Client.ViewModels"
+                xmlns:c="using:JeekPhoto.Client.Controls"
+                x:Class="JeekPhoto.Client.Views.SearchView"
+                x:DataType="vm:SearchViewModel">
+    <Grid>
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="16,10,16,4" Spacing="8">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="SearchButton" Content="搜索" Command="{Binding SearchCommand}" Margin="8,0,0,0" />
+                    <TextBox x:Name="QueryBox" Text="{Binding Query}" PlaceholderText="文件夹、文件名、日期、相机，或描述画面：海边 2015、妈妈 生日蛋糕"
+                             KeyDown="OnQueryKeyDown" />
+                </DockPanel>
+                <ItemsControl x:Name="HistoryList" ItemsSource="{Binding History}" IsVisible="{Binding History.Count}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <Button Content="{Binding}" Margin="0,0,6,6" Padding="10,3" CornerRadius="12"
+                                    Command="{Binding $parent[views:SearchView].((vm:SearchViewModel)DataContext).SearchForCommand}"
+                                    CommandParameter="{Binding}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+            <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,8,16,24" Spacing="12">
+                    <TextBlock Text="{Binding PeopleHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD"
+                               IsVisible="{Binding PeopleHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <c:CardGrid x:Name="PeopleGrid" Cards="{Binding People}" Session="{Binding Session}" MinCardWidth="120" />
+                    <TextBlock Text="{Binding FoldersHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD"
+                               IsVisible="{Binding FoldersHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <c:CardGrid x:Name="FoldersGrid" Cards="{Binding Folders}" Session="{Binding Session}" MinCardWidth="190" />
+                    <c:MediaGrid x:Name="Grid" Sections="{Binding Sections}" Session="{Binding Session}"
+                                 CellSize="{Binding Browser.CellSize}" />
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
+        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+    </Grid>
+</views:PageView>

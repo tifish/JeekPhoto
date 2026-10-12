@@ -13,6 +13,7 @@
         <TabItem Header="状态">
             <ScrollViewer>
                 <StackPanel Spacing="10" Margin="8">
+                    <Button x:Name="BrowseButton" Content="浏览照片" Click="OnBrowseClicked" />
                     <TextBlock x:Name="EndpointText" Text="{Binding EndpointText}" FontSize="16" />
                     <TextBlock x:Name="LibraryText" Text="{Binding LibraryText}" />
                     <TextBlock x:Name="ScanText" Text="{Binding ScanText}" TextWrapping="Wrap" />

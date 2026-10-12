@@ -1,0 +1,98 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using JeekPhoto.Client.Controls;
+using JeekPhoto.Client.Models;
+using JeekPhoto.Core.Api;
+
+namespace JeekPhoto.Client.ViewModels;
+
+/// <summary>A folder: its subfolders as album cards, then its own items as a grid. Id 0 is the library root.</summary>
+public sealed partial class FolderPageViewModel : PageViewModel
+{
+    public FolderPageViewModel(BrowserViewModel browser, long folderId, bool favoritesOnly) : base(browser)
+    {
+        FolderId = folderId;
+        FavoritesOnly = favoritesOnly;
+        Title = folderId == 0 ? browser.Session.Source.Name : "";
+    }
+
+    public long FolderId { get; }
+
+    public bool FavoritesOnly { get; }
+
+    [ObservableProperty]
+    private FolderDetail? _detail;
+
+    [ObservableProperty]
+    private IReadOnlyList<Card> _cards = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<MediaSection> _sections = [];
+
+    [ObservableProperty]
+    private FixedMediaList _items = FixedMediaList.Empty;
+
+    /// <summary>Parent folders, root first, for the breadcrumb.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<FolderCrumb> _crumbs = [];
+
+    /// <summary>"N 张照片和视频" over the items when there are subfolders too.</summary>
+    [ObservableProperty]
+    private string? _mediaHeader;
+
+    /// <summary><see cref="MediaUpdates.FavoriteChanges"/> at load time: a favorites-only folder reloads after later changes.</summary>
+    private int _loadedChanges = -1;
+
+    public override async Task LoadAsync(bool silent)
+    {
+        Loading = !silent || Detail is null;
+        var changes = Session.Updates.FavoriteChanges;
+        try
+        {
+            var detail = await Source.GetFolderAsync(FolderId, FavoritesOnly);
+            var items = detail is null ? null : await Source.GetFolderMediaAsync(FolderId, false, FavoritesOnly);
+            if (detail is null || items is null)
+            {
+                Error = "这个文件夹已经不存在了。";
+                return;
+            }
+
+            Show(detail, items);
+            Error = null;
+            _loadedChanges = changes;
+        }
+        catch (Exception ex)
+        {
+            if (Detail is null)
+                Error = Describe(ex);
+        }
+        finally
+        {
+            Loading = false;
+        }
+    }
+
+    private void Show(FolderDetail detail, IReadOnlyList<MediaItem> items)
+    {
+        Detail = detail;
+        Title = FolderId == 0 ? Source.Name : detail.Folder.Name;
+        Subtitle = $"{detail.Folder.TotalCount:N0} 项" + (FavoritesOnly ? "收藏" : "");
+        Crumbs = detail.Path;
+        Cards = detail.Children.Select(child =>
+        {
+            var folder = Session.Updates.LatestCover(child);
+            return new Card(folder, ImageRequest.Cover(folder), folder.Name, $"{folder.TotalCount:N0} 项");
+        }).ToList();
+        Items = new FixedMediaList(items);
+        Sections = items.Count == 0 ? [] : [new MediaSection(null, Items, 0, items.Count)];
+        MediaHeader = detail.Children.Count > 0 && items.Count > 0 ? $"{items.Count:N0} 张照片和视频" : null;
+        EmptyText = detail.Children.Count == 0 && items.Count == 0
+            ? FavoritesOnly ? "这里还没有收藏。在大图里点星标收藏照片。" : "这个文件夹是空的。"
+            : null;
+    }
+
+    public override void OnShown()
+    {
+        if (FavoritesOnly && _loadedChanges >= 0 && _loadedChanges != Session.Updates.FavoriteChanges)
+            _ = LoadAsync(silent: true);
+    }
+}

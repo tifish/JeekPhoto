@@ -1,0 +1,130 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:JeekPhoto.Client.ViewModels"
+             xmlns:views="using:JeekPhoto.Client.Views"
+             x:Class="JeekPhoto.Client.Views.BrowserView"
+             x:DataType="vm:BrowserViewModel"
+             Background="#1C1C1C"
+             Focusable="True">
+
+    <UserControl.DataTemplates>
+        <DataTemplate DataType="vm:FolderPageViewModel"><views:FolderPageView /></DataTemplate>
+        <DataTemplate DataType="vm:TimelineViewModel"><views:TimelineView /></DataTemplate>
+        <DataTemplate DataType="vm:PeopleViewModel"><views:PeopleView /></DataTemplate>
+        <DataTemplate DataType="vm:PersonPageViewModel"><views:PersonPageView /></DataTemplate>
+        <DataTemplate DataType="vm:SearchViewModel"><views:SearchView /></DataTemplate>
+        <DataTemplate DataType="vm:OfflineViewModel"><views:OfflineView /></DataTemplate>
+        <DataTemplate DataType="vm:SettingsViewModel">
+            <ContentControl Content="{Binding Content}" Margin="24" />
+        </DataTemplate>
+        <DataTemplate DataType="vm:ViewerViewModel"><views:ViewerView /></DataTemplate>
+    </UserControl.DataTemplates>
+
+    <UserControl.Resources>
+        <ControlTheme x:Key="NavTabTheme" TargetType="RadioButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#C8C8C8" />
+            <Setter Property="Padding" Value="0,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Margin="6,2" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="#2C2C2C" />
+            </Style>
+            <Style Selector="^:checked">
+                <Setter Property="Background" Value="#33507A" />
+                <Setter Property="Foreground" Value="White" />
+            </Style>
+        </ControlTheme>
+    </UserControl.Resources>
+
+    <UserControl.Styles>
+        <Style Selector="RadioButton.Tab">
+            <Setter Property="Theme" Value="{StaticResource NavTabTheme}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <DockPanel>
+            <!-- Navigation rail -->
+            <Border DockPanel.Dock="Left" Width="76" Background="#161616" BorderBrush="#2A2A2A" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,8">
+                        <RadioButton Classes="Tab" x:Name="SettingsTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Settings, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Settings}">
+                            <StackPanel Spacing="2"><TextBlock Text="⚙" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="设置" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+                    <StackPanel Margin="0,10,0,0" Spacing="2">
+                        <RadioButton Classes="Tab" x:Name="FoldersTab" GroupName="Tabs"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Folders, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Folders}">
+                            <StackPanel Spacing="2"><TextBlock Text="🗀" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="文件夹" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </RadioButton>
+                        <RadioButton Classes="Tab" x:Name="TimelineTab" GroupName="Tabs"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Timeline, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Timeline}">
+                            <StackPanel Spacing="2"><TextBlock Text="🖼" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="时间" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </RadioButton>
+                        <RadioButton Classes="Tab" x:Name="PeopleTab" GroupName="Tabs"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=People, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.People}">
+                            <StackPanel Spacing="2"><TextBlock Text="👥" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="人物" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </RadioButton>
+                        <RadioButton Classes="Tab" x:Name="SearchTab" GroupName="Tabs"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Search, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Search}">
+                            <StackPanel Spacing="2"><TextBlock Text="🔍" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="搜索" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </RadioButton>
+                        <RadioButton Classes="Tab" x:Name="OfflineTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Offline, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Offline}">
+                            <StackPanel Spacing="2"><TextBlock Text="⇩" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="离线" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Top bar -->
+            <Border DockPanel.Dock="Top" Background="#1C1C1C" Padding="8,6" BorderBrush="#2A2A2A" BorderThickness="0,0,0,1">
+                <DockPanel>
+                    <Button DockPanel.Dock="Left" x:Name="BackButton" Content="←" FontSize="18" Width="40" Height="36" Margin="0,0,8,0"
+                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+←）" Background="Transparent" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#E0A040" VerticalAlignment="Center" Margin="0,0,8,0"
+                                   IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <Button x:Name="ReconnectButton" Content="重新连接" Command="{Binding ReconnectCommand}" IsVisible="{Binding Offline}" />
+                        <ToggleButton x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}" Command="{Binding ToggleFavoritesCommand}"
+                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏" Width="40" Height="36" Background="Transparent">
+                            <TextBlock Text="★" FontSize="18" Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />
+                        </ToggleButton>
+                        <Button x:Name="SmallerButton" Content="−" Width="36" Height="36" Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+滚轮）" Background="Transparent" />
+                        <Button x:Name="LargerButton" Content="+" Width="36" Height="36" Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+滚轮）" Background="Transparent" />
+                        <Button x:Name="RefreshButton" Content="⟳" Width="36" Height="36" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）" Background="Transparent" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Spacing="0">
+                        <TextBlock x:Name="PageTitle" Text="{Binding Page.Title}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PageSubtitle" Text="{Binding Page.Subtitle}" FontSize="12" Foreground="#9A9A9A" TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding Page.Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <ContentControl x:Name="PageHost" Content="{Binding Page}" />
+        </DockPanel>
+
+        <ContentControl x:Name="ViewerHost" Content="{Binding Viewer}" IsVisible="{Binding Viewer, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+        <Border x:Name="ToastBorder" IsVisible="{Binding Toast, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,80" Padding="16,10" CornerRadius="8" Background="#E6383838">
+            <TextBlock Text="{Binding Toast}" Foreground="White" TextWrapping="Wrap" MaxWidth="600" />
+        </Border>
+    </Grid>
+</UserControl>

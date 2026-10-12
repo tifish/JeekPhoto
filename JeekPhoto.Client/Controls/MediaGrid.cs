@@ -1,0 +1,527 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using JeekPhoto.Client.Imaging;
+using JeekPhoto.Client.Models;
+using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
+
+namespace JeekPhoto.Client.Controls;
+
+public sealed class MediaGridEventArgs(MediaSection section, int index, MediaItem? item, KeyModifiers modifiers, Point position) : EventArgs
+{
+    public MediaSection Section { get; } = section;
+
+    /// <summary>Index within the section.</summary>
+    public int Index { get; } = index;
+
+    public MediaItem? Item { get; } = item;
+
+    public KeyModifiers Modifiers { get; } = modifiers;
+
+    /// <summary>Where the pointer was, relative to the grid.</summary>
+    public Point Position { get; } = position;
+}
+
+/// <summary>
+/// Square thumbnails in sections with optional headers, drawn rather than built from controls:
+/// layout is arithmetic and only the cells inside the effective viewport (the part a parent
+/// ScrollViewer shows) are drawn, so a timeline of a hundred thousand items scrolls smoothly.
+/// The grid takes its full height; put it in a ScrollViewer.
+/// </summary>
+public sealed class MediaGrid : Control
+{
+    public const double Gap = 2;
+    public const double HeaderHeight = 40;
+
+    public static readonly StyledProperty<IReadOnlyList<MediaSection>?> SectionsProperty =
+        AvaloniaProperty.Register<MediaGrid, IReadOnlyList<MediaSection>?>(nameof(Sections));
+
+    public static readonly StyledProperty<double> CellSizeProperty =
+        AvaloniaProperty.Register<MediaGrid, double>(nameof(CellSize), 180);
+
+    public static readonly StyledProperty<BrowserSession?> SessionProperty =
+        AvaloniaProperty.Register<MediaGrid, BrowserSession?>(nameof(Session));
+
+    public static readonly StyledProperty<IReadOnlySet<long>?> SelectionProperty =
+        AvaloniaProperty.Register<MediaGrid, IReadOnlySet<long>?>(nameof(Selection));
+
+    /// <summary>Bump to redraw after the selection set changed.</summary>
+    public static readonly StyledProperty<int> SelectionVersionProperty =
+        AvaloniaProperty.Register<MediaGrid, int>(nameof(SelectionVersion));
+
+    /// <summary>An item outlined for a moment, after jumping to it from another view.</summary>
+    public static readonly StyledProperty<long> HighlightIdProperty =
+        AvaloniaProperty.Register<MediaGrid, long>(nameof(HighlightId));
+
+    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B));
+    private static readonly IBrush FailedBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x25, 0x25));
+    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+    private static readonly IBrush SelectedBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x2D, 0x8C, 0xFF));
+    private static readonly IBrush ShadowBrush = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0));
+    private static readonly IBrush HeaderBrush = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD));
+    private static readonly IBrush LabelBrush = new SolidColorBrush(Color.FromArgb(0xE6, 0x30, 0x30, 0x30));
+    internal static readonly IBrush FavoriteBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x07));
+    private static readonly IPen SelectedPen = new Pen(new SolidColorBrush(Color.FromRgb(0x2D, 0x8C, 0xFF)), 3);
+    private static readonly IPen HighlightPen = new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x07)), 4);
+    private static readonly Typeface TextFace = new(FontFamily.Default);
+    private static readonly Typeface HeaderFace = new(FontFamily.Default, weight: FontWeight.SemiBold);
+
+    private readonly Dictionary<string, FormattedText> _texts = [];
+    private readonly HashSet<IMediaList> _watched = [];
+    private double[] _tops = [];
+    private int _columns = 1;
+    private double _cell = 1;
+    private double _width;
+    private double _height;
+    private Rect _viewport;
+    private (int Section, int Index)? _hover;
+    private (int Section, int Index, Point At)? _pressed;
+    private DateTime _scrolledAt;
+    private readonly DispatcherTimer _labelTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+
+    static MediaGrid()
+    {
+        AffectsMeasure<MediaGrid>(SectionsProperty, CellSizeProperty);
+        AffectsRender<MediaGrid>(SelectionVersionProperty, SelectionProperty, HighlightIdProperty);
+        FocusableProperty.OverrideDefaultValue<MediaGrid>(true);
+    }
+
+    public MediaGrid()
+    {
+        ClipToBounds = true;
+        Cursor = new Cursor(StandardCursorType.Hand);
+        EffectiveViewportChanged += OnEffectiveViewportChanged;
+        _labelTimer.Tick += (_, _) =>
+        {
+            _labelTimer.Stop();
+            InvalidateVisual();
+        };
+    }
+
+    public IReadOnlyList<MediaSection>? Sections
+    {
+        get => GetValue(SectionsProperty);
+        set => SetValue(SectionsProperty, value);
+    }
+
+    /// <summary>Wanted cell width; the actual width fills the row.</summary>
+    public double CellSize
+    {
+        get => GetValue(CellSizeProperty);
+        set => SetValue(CellSizeProperty, value);
+    }
+
+    public BrowserSession? Session
+    {
+        get => GetValue(SessionProperty);
+        set => SetValue(SessionProperty, value);
+    }
+
+    public IReadOnlySet<long>? Selection
+    {
+        get => GetValue(SelectionProperty);
+        set => SetValue(SelectionProperty, value);
+    }
+
+    public int SelectionVersion
+    {
+        get => GetValue(SelectionVersionProperty);
+        set => SetValue(SelectionVersionProperty, value);
+    }
+
+    public long HighlightId
+    {
+        get => GetValue(HighlightIdProperty);
+        set => SetValue(HighlightIdProperty, value);
+    }
+
+    /// <summary>A cell was clicked.</summary>
+    public event EventHandler<MediaGridEventArgs>? ItemInvoked;
+
+    /// <summary>A cell was right-clicked.</summary>
+    public event EventHandler<MediaGridEventArgs>? ItemContextRequested;
+
+    /// <summary>The section header was clicked (e.g. to keep a day offline).</summary>
+    public event EventHandler<MediaGridEventArgs>? HeaderInvoked;
+
+    public int Columns => _columns;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == SectionsProperty)
+        {
+            Watch();
+            _hover = null;
+        }
+        else if (change.Property == SessionProperty)
+        {
+            if (change.OldValue is BrowserSession old)
+            {
+                old.Images.Loaded -= InvalidateVisual;
+                old.Updates.Changed -= InvalidateVisual;
+            }
+
+            if (change.NewValue is BrowserSession session && VisualRoot is not null)
+            {
+                session.Images.Loaded += InvalidateVisual;
+                session.Updates.Changed += InvalidateVisual;
+            }
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (Session is { } session)
+        {
+            session.Images.Loaded += InvalidateVisual;
+            session.Updates.Changed += InvalidateVisual;
+        }
+
+        Watch();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (Session is { } session)
+        {
+            session.Images.Loaded -= InvalidateVisual;
+            session.Updates.Changed -= InvalidateVisual;
+        }
+
+        Unwatch();
+        _labelTimer.Stop();
+    }
+
+    /// <summary>Lists whose items arrive later (the timeline's months) redraw the grid when they do.</summary>
+    private void Watch()
+    {
+        Unwatch();
+        if (VisualRoot is null || Sections is not { } sections)
+            return;
+        foreach (var section in sections)
+        {
+            if (_watched.Add(section.List))
+                section.List.ItemsChanged += InvalidateVisual;
+        }
+    }
+
+    private void Unwatch()
+    {
+        foreach (var list in _watched)
+            list.ItemsChanged -= InvalidateVisual;
+        _watched.Clear();
+    }
+
+    private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
+    {
+        var moved = Math.Abs(e.EffectiveViewport.Y - _viewport.Y) > 0.5;
+        _viewport = e.EffectiveViewport;
+        if (moved && _viewport.Height > 0 && _height > _viewport.Height * 2)
+        {
+            _scrolledAt = DateTime.UtcNow;
+            _labelTimer.Stop();
+            _labelTimer.Start();
+        }
+
+        InvalidateVisual();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _width = double.IsFinite(availableSize.Width) ? availableSize.Width : 800;
+        Layout();
+        return new Size(double.IsFinite(availableSize.Width) ? availableSize.Width : _width, _height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (Math.Abs(finalSize.Width - _width) > 0.5)
+        {
+            _width = finalSize.Width;
+            Layout();
+            InvalidateMeasure();
+        }
+
+        return new Size(finalSize.Width, _height);
+    }
+
+    private void Layout()
+    {
+        var wanted = Math.Max(48, CellSize);
+        _columns = Math.Max(1, (int)((_width + Gap) / (wanted + Gap)));
+        _cell = Math.Max(1, (_width - (_columns - 1) * Gap) / _columns);
+        var sections = Sections ?? [];
+        _tops = new double[sections.Count + 1];
+        double y = 0;
+        for (var i = 0; i < sections.Count; i++)
+        {
+            _tops[i] = y;
+            y += SectionHeight(sections[i]);
+        }
+
+        _tops[sections.Count] = y;
+        _height = y;
+    }
+
+    private double SectionHeight(MediaSection section)
+    {
+        var rows = (section.Count + _columns - 1) / _columns;
+        return (section.Header is null ? 0 : HeaderHeight) + rows * (_cell + Gap);
+    }
+
+    private double Pitch => _cell + Gap;
+
+    /// <summary>Area of one cell, relative to the grid.</summary>
+    public Rect CellRect(int section, int index)
+    {
+        var sections = Sections!;
+        var top = _tops[section] + (sections[section].Header is null ? 0 : HeaderHeight);
+        return new Rect(index % _columns * Pitch, top + index / _columns * Pitch, _cell, _cell);
+    }
+
+    /// <summary>Scrolls a cell into the middle of the view and outlines it for a moment.</summary>
+    public void ScrollToItem(int section, int index, bool highlight)
+    {
+        if (Sections is not { } sections || section >= sections.Count)
+            return;
+        var rect = CellRect(section, index);
+        var room = Math.Max(0, (_viewport.Height - rect.Height) / 2);
+        this.BringIntoView(rect.Inflate(new Thickness(0, room)));
+        if (highlight && sections[section].ItemAt(index) is { } item)
+            Flash(item.Id);
+    }
+
+    /// <summary>Outlines an item for two seconds.</summary>
+    public void Flash(long id)
+    {
+        HighlightId = id;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (HighlightId == id)
+                HighlightId = 0;
+        }, TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>The section and index of the cell at a point, if any.</summary>
+    public (int Section, int Index)? HitTest(Point point)
+    {
+        if (Sections is not { Count: > 0 } sections || point.X < 0 || point.X > _width)
+            return null;
+        var section = SectionAt(point.Y);
+        if (section < 0)
+            return null;
+        var y = point.Y - _tops[section] - (sections[section].Header is null ? 0 : HeaderHeight);
+        if (y < 0)
+            return (section, -1);
+        var row = (int)(y / Pitch);
+        var column = Math.Min(_columns - 1, (int)(point.X / Pitch));
+        var index = row * _columns + column;
+        return index < sections[section].Count && y - row * Pitch <= _cell ? (section, index) : null;
+    }
+
+    private int SectionAt(double y)
+    {
+        if (_tops.Length < 2 || y < 0 || y >= _tops[^1])
+            return -1;
+        var index = Array.BinarySearch(_tops, 0, _tops.Length - 1, y);
+        return index >= 0 ? index : ~index - 1;
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        if (Sections is not { Count: > 0 } sections || Session is not { } session)
+            return;
+        var view = _viewport.Width > 0 && _viewport.Height > 0 ? _viewport.Intersect(new Rect(0, 0, _width, _height)) : new Rect(0, 0, _width, _height);
+        if (view.Height <= 0)
+            return;
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        var decodeSize = (int)Math.Ceiling(_cell * scaling);
+        var selection = Selection;
+        var highlight = HighlightId;
+
+        var first = Math.Max(0, SectionAt(view.Top));
+        for (var s = first; s < sections.Count && _tops[s] < view.Bottom; s++)
+        {
+            var section = sections[s];
+            var top = _tops[s];
+            if (section.Header is { } header)
+            {
+                if (top + HeaderHeight > view.Top)
+                    context.DrawText(Text(header, 15, HeaderBrush, HeaderFace), new Point(4, top + 12));
+                top += HeaderHeight;
+            }
+
+            var firstRow = Math.Max(0, (int)((view.Top - top) / Pitch));
+            var lastRow = (int)((view.Bottom - top) / Pitch);
+            for (var row = firstRow; row <= lastRow; row++)
+            {
+                for (var column = 0; column < _columns; column++)
+                {
+                    var index = row * _columns + column;
+                    if (index >= section.Count)
+                        break;
+                    var rect = new Rect(column * Pitch, top + row * Pitch, _cell, _cell);
+                    var raw = section.ItemAt(index);
+                    DrawCell(context, session, rect, raw is null ? null : session.Updates.Latest(raw), decodeSize, selection, highlight,
+                        _hover == (s, index));
+                }
+            }
+        }
+
+        DrawScrollLabel(context, sections, view);
+    }
+
+    private void DrawCell(DrawingContext context, BrowserSession session, Rect rect, MediaItem? item, int decodeSize,
+        IReadOnlySet<long>? selection, long highlight, bool hovered)
+    {
+        if (item is null)
+        {
+            context.FillRectangle(PlaceholderBrush, rect);
+            return;
+        }
+
+        var request = ImageRequest.Thumb(item);
+        if (session.Images.Get(request, decodeSize) is { } bitmap)
+        {
+            var size = bitmap.Size;
+            var side = Math.Min(size.Width, size.Height);
+            var source = new Rect((size.Width - side) / 2, (size.Height - side) / 2, side, side);
+            context.DrawImage(bitmap, source, rect);
+        }
+        else
+        {
+            context.FillRectangle(session.Images.HasFailed(request, decodeSize) ? FailedBrush : PlaceholderBrush, rect);
+        }
+
+        if (item.Kind == MediaKind.Video)
+        {
+            var text = Text("▶ " + Format.Duration(item.DurationMs), 12, Brushes.White, TextFace);
+            var box = new Rect(rect.Right - text.Width - 10, rect.Bottom - text.Height - 6, text.Width + 8, text.Height + 2);
+            context.DrawRectangle(ShadowBrush, null, box, 3, 3);
+            context.DrawText(text, new Point(box.X + 4, box.Y + 1));
+        }
+
+        if (item.Favorite)
+        {
+            var star = Text("★", 16, FavoriteBrush, TextFace);
+            context.DrawText(Text("★", 16, ShadowBrush, TextFace), new Point(rect.X + 6, rect.Bottom - star.Height - 3));
+            context.DrawText(star, new Point(rect.X + 5, rect.Bottom - star.Height - 4));
+        }
+
+        if (selection is { Count: > 0 })
+        {
+            var selected = selection.Contains(item.Id);
+            var center = new Point(rect.Right - 14, rect.Top + 14);
+            if (selected)
+            {
+                context.FillRectangle(SelectedBrush, rect);
+                context.DrawRectangle(SelectedPen, rect.Deflate(1.5));
+                context.DrawEllipse(SelectedPen.Brush, null, center, 9, 9);
+                context.DrawText(Text("✓", 12, Brushes.White, HeaderFace), new Point(center.X - 5, center.Y - 8));
+            }
+            else
+            {
+                context.DrawEllipse(ShadowBrush, new Pen(Brushes.White, 1.5), center, 9, 9);
+            }
+        }
+
+        if (hovered)
+            context.FillRectangle(HoverBrush, rect);
+        if (item.Id == highlight)
+            context.DrawRectangle(HighlightPen, rect.Deflate(2));
+    }
+
+    /// <summary>While scrolling a long grid, the date of the top row floats at the right edge.</summary>
+    private void DrawScrollLabel(DrawingContext context, IReadOnlyList<MediaSection> sections, Rect view)
+    {
+        if (DateTime.UtcNow - _scrolledAt > TimeSpan.FromMilliseconds(850))
+            return;
+        var section = SectionAt(view.Top + 1);
+        if (section < 0 || sections[section].ScrollLabel is not { } label)
+            return;
+        var text = Text(label, 14, Brushes.White, HeaderFace);
+        var fraction = _height > view.Height ? view.Top / (_height - view.Height) : 0;
+        var y = view.Top + 8 + fraction * Math.Max(0, view.Height - text.Height - 24);
+        var box = new Rect(view.Right - text.Width - 40, y, text.Width + 20, text.Height + 8);
+        context.DrawRectangle(LabelBrush, null, box, 6, 6);
+        context.DrawText(text, new Point(box.X + 10, box.Y + 4));
+    }
+
+    private FormattedText Text(string text, double size, IBrush brush, Typeface face)
+    {
+        var key = $"{size}|{face.Weight}|{brush.GetHashCode()}|{text}";
+        if (_texts.TryGetValue(key, out var cached))
+            return cached;
+        if (_texts.Count > 2000)
+            _texts.Clear();
+        return _texts[key] = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, brush);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var hit = HitTest(e.GetPosition(this));
+        var hover = hit is { Index: >= 0 } ? hit : null;
+        if (hover != _hover)
+        {
+            _hover = hover;
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        if (_hover is not null)
+        {
+            _hover = null;
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var point = e.GetPosition(this);
+        _pressed = HitTest(point) is { } hit ? (hit.Section, hit.Index, point) : null;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        var point = e.GetPosition(this);
+        if (_pressed is not { } pressed || Sections is not { } sections || HitTest(point) is not { } hit
+            || hit != (pressed.Section, pressed.Index) || Vector.Distance(point, pressed.At) > 8)
+        {
+            _pressed = null;
+            return;
+        }
+
+        _pressed = null;
+        var section = sections[hit.Section];
+        var args = new MediaGridEventArgs(section, hit.Index, hit.Index >= 0 ? section.ItemAt(hit.Index) : null, e.KeyModifiers, point);
+        if (hit.Index < 0)
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left)
+                HeaderInvoked?.Invoke(this, args);
+        }
+        else if (e.InitialPressMouseButton == MouseButton.Right)
+        {
+            ItemContextRequested?.Invoke(this, args);
+        }
+        else if (e.InitialPressMouseButton == MouseButton.Left)
+        {
+            ItemInvoked?.Invoke(this, args);
+        }
+
+        e.Handled = true;
+    }
+}

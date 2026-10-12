@@ -1,0 +1,118 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:JeekPhoto.Client.ViewModels"
+             xmlns:views="using:JeekPhoto.Client.Views"
+             xmlns:c="using:JeekPhoto.Client.Controls"
+             x:Class="JeekPhoto.Client.Views.ViewerView"
+             x:DataType="vm:ViewerViewModel"
+             Background="Black"
+             Focusable="True">
+
+    <UserControl.Styles>
+        <Style Selector="Button.Bar">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="MinWidth" Value="40" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.Side">
+            <Setter Property="Background" Value="#33000000" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="34" />
+            <Setter Property="Width" Value="56" />
+            <Setter Property="Height" Value="96" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Grid#Stage:pointerover Button.Side">
+            <Setter Property="Opacity" Value="0.8" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid ColumnDefinitions="*,Auto">
+        <Grid x:Name="Stage" Background="Black">
+            <c:ZoomImage x:Name="Image" Source="{Binding Image}" ContentSize="{Binding ContentSize}" Orientation="{Binding Orientation}"
+                         Turn="{Binding Turn}" IsVisible="{Binding !Playing}" />
+            <c:VideoPlayer x:Name="Player" Source="{Binding Video}" IsVisible="{Binding Playing}" />
+            <Button x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#66000000" CornerRadius="48" Width="96" Height="96"
+                    ToolTip.Tip="播放（Enter）">
+                <TextBlock Text="▶" FontSize="44" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6,0,0,0" />
+            </Button>
+            <Border IsVisible="{Binding VideoMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#AA000000" Padding="20,12" CornerRadius="8">
+                <TextBlock x:Name="VideoMessageText" Text="{Binding VideoMessage}" Foreground="White" />
+            </Border>
+            <TextBlock Text="无法显示这张照片" IsVisible="{Binding ImageFailed}" Foreground="#AAA"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding LoadingOriginal}" VerticalAlignment="Top" />
+
+            <Button Classes="Side" x:Name="PreviousButton" Content="‹" HorizontalAlignment="Left" Margin="12,0,0,0"
+                    Command="{Binding PreviousCommand}" ToolTip.Tip="上一张（←）" />
+            <Button Classes="Side" x:Name="NextButton" Content="›" HorizontalAlignment="Right" Margin="0,0,12,0"
+                    Command="{Binding NextCommand}" ToolTip.Tip="下一张（→）" />
+
+            <Border x:Name="Toolbar" VerticalAlignment="Bottom" Background="#99000000" Padding="6,4">
+                <Border.Transitions>
+                    <Transitions>
+                        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+                    </Transitions>
+                </Border.Transitions>
+                <DockPanel>
+                    <Button Classes="Bar" DockPanel.Dock="Left" x:Name="CloseButton" Content="←" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
+                        <Button Classes="Bar" x:Name="OriginalButton" Content="原图" FontSize="14" Command="{Binding LoadOriginalCommand}"
+                                IsVisible="{Binding CanLoadOriginal}" ToolTip.Tip="加载原图（放大时自动加载）" />
+                        <Button Classes="Bar" x:Name="RotateLeftButton" Content="⟲" Command="{Binding RotateLeftCommand}" IsVisible="{Binding IsPhoto}"
+                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向左旋转（Shift+R）" />
+                        <Button Classes="Bar" x:Name="RotateRightButton" Content="⟳" Command="{Binding RotateRightCommand}" IsVisible="{Binding IsPhoto}"
+                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向右旋转（R）" />
+                        <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}" ToolTip.Tip="收藏（F）">
+                            <TextBlock Text="★" FontSize="18" Foreground="{Binding IsFavorite, Converter={x:Static views:FavoriteBrush.Instance}}" />
+                        </Button>
+                        <Button Classes="Bar" x:Name="InfoButton" Content="ⓘ" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="信息（I）" />
+                        <Button Classes="Bar" x:Name="MoreButton" Content="⋯" ToolTip.Tip="更多">
+                            <Button.Flyout>
+                                <MenuFlyout>
+                                    <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" />
+                                    <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" />
+                                    <MenuItem Header="用默认程序打开" Command="{Binding OpenFileCommand}" IsVisible="{Binding IsLocal}" />
+                                    <MenuItem Header="在资源管理器中显示" Command="{Binding ShowInExplorerCommand}" IsVisible="{Binding IsLocal}" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button Classes="Bar" x:Name="FullScreenButton" Content="⛶" Click="OnFullScreenClicked" ToolTip.Tip="全屏（F11）" />
+                    </StackPanel>
+                    <TextBlock x:Name="TitleText" Text="{Binding Title}" Foreground="White" VerticalAlignment="Center" Margin="6,0"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Column="1" x:Name="InfoPanel" Width="320" Background="#1E1E1E" IsVisible="{Binding InfoVisible}"
+                BorderBrush="#333" BorderThickness="1,0,0,0">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12">
+                    <Button DockPanel.Dock="Right" Content="✕" Command="{Binding ToggleInfoCommand}" Background="Transparent" />
+                    <TextBlock Text="信息" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer>
+                    <ItemsControl x:Name="InfoList" ItemsSource="{Binding Info}" Margin="16,0,16,16">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:InfoRow">
+                                <StackPanel Margin="0,0,0,12" Spacing="2">
+                                    <TextBlock Text="{Binding Label}" Foreground="#8A8A8A" FontSize="12" />
+                                    <SelectableTextBlock Text="{Binding Value}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

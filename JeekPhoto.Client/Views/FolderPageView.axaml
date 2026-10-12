@@ -1,0 +1,40 @@
+<views:PageView xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:JeekPhoto.Client.Views"
+             xmlns:vm="using:JeekPhoto.Client.ViewModels"
+             xmlns:c="using:JeekPhoto.Client.Controls"
+             xmlns:api="using:JeekPhoto.Core.Api"
+             x:Class="JeekPhoto.Client.Views.FolderPageView"
+             x:DataType="vm:FolderPageViewModel">
+    <Grid>
+        <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="16,8,16,24" Spacing="12">
+                <ItemsControl x:Name="Breadcrumb" ItemsSource="{Binding Crumbs}" IsVisible="{Binding Crumbs.Count}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="api:FolderCrumb">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="{Binding Title}" Tag="{Binding Id}" Click="OnCrumbClicked" Background="Transparent"
+                                        Foreground="#8AB4F8" Padding="4,2" Cursor="Hand" />
+                                <TextBlock Text="›" Foreground="#777" VerticalAlignment="Center" Margin="2,0" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <c:CardGrid x:Name="Folders" Cards="{Binding Cards}" Session="{Binding Session}" MinCardWidth="190"
+                            IsVisible="{Binding Cards.Count}" />
+                <TextBlock Text="{Binding MediaHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD" Margin="0,8,0,0"
+                           IsVisible="{Binding MediaHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <c:MediaGrid x:Name="Grid" Sections="{Binding Sections}" Session="{Binding Session}"
+                             CellSize="{Binding Browser.CellSize}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+            </StackPanel>
+        </ScrollViewer>
+        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
+        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+    </Grid>
+</views:PageView>

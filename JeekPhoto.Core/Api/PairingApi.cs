@@ -6,10 +6,6 @@ using Microsoft.AspNetCore.Routing;
 
 namespace JeekPhoto.Core.Api;
 
-public sealed record PairRequest(string Code, string DeviceName);
-
-public sealed record PairResponse(string DeviceId, string Token, string ServerName);
-
 /// <summary>Pairing and the token check in front of every other endpoint.</summary>
 internal static class PairingApi
 {

@@ -4,8 +4,10 @@ Design docs live in `docs/` (Chinese): requirements, technology selection, desig
 
 | Path | Purpose |
 |---|---|
-| `JeekPhoto/` | Avalonia tray app: tray, management window, Debug MCP host. |
+| `JeekPhoto/` | Avalonia tray app: tray, management window, PC browser over the local library, Debug MCP host. |
 | `JeekPhoto.Core/` | Server: index, imaging, HTTPS API. Must not reference Avalonia. |
+| `JeekPhoto.Contracts/` | API wire types shared by the server and the PC client; no dependencies. |
+| `JeekPhoto.Client/` | PC photo browser (views, view models, remote source). Must not reference `JeekPhoto.Core`. |
 | `Tools/JeekPhotoMcp/` | Debug MCP stdio adapter. |
 | `Tests/JeekPhoto.Tests/` | Unit tests. |
 | `android/` | Android client (Kotlin + Jetpack Compose). |
@@ -13,6 +15,7 @@ Design docs live in `docs/` (Chinese): requirements, technology selection, desig
 
 - `Run.cmd` builds Debug and calls `Launch.cmd`; `Launch.cmd` only (re)starts this worktree's `bin\JeekPhoto.exe` through WMI. `Build.cmd` is the Release ship script and never touches `bin\Data` or `bin\Cache`.
 - Without an MCP client in the session, call a Debug MCP tool with `Tools\DebugMcp.ps1 <tool> '<json args>'` (it goes through `JeekPhotoDebugMcp.cmd`). `api_request` calls the running server's HTTPS API with the certificate pinned.
+- PC browser: `show_browser` opens it; drive it through the `BrowserVm` root (`SelectTab`, `OpenFolder`, `OpenMediaAsync(id)`, `Viewer.*`). Its grids are drawn, not built from controls, and come out garbled in the `screenshot` tool's re-render; capture the real window with `Tools\WindowShot.ps1 -Title 浏览照片 -Path shot.png`.
 - Android: dot-source `Tools\Android.ps1` for `Deploy` (build, install, restart), `Ui` (texts and test tags with coordinates), `TapOn <regex>`, `Tap`, `Swipe`, `Shot <name>`. Test on the `Pixel_10` emulator. Compose test tags are exposed as resource ids; dialogs are separate windows, so tap their buttons by text.
 - Pair the emulator with the Debug MCP tool `pair_android_device` (the emulator reaches the PC as 10.0.2.2), or push a screenshot-like QR picture with `push_pairing_qr_image` to test pairing from a picture; the one-time code goes straight to adb and is never returned.
 - Release APK: `android\gradlew.bat assembleRelease`, signed with `..\signing.properties` (outside the repo) when present. versionCode is the git commit count, so build after committing. Phones self-update from `bin\Android\` (APK plus `output-metadata.json`); `Build.cmd` fills it, or copy both files there by hand.

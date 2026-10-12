@@ -1,11 +1,5 @@
 namespace JeekPhoto.Core.Library;
 
-public enum MediaKind
-{
-    Photo = 0,
-    Video = 1,
-}
-
 public enum MediaFormat
 {
     Jpeg,

@@ -20,6 +20,8 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
+  <Import Project="..\LibVlc.props" />
+
   <ItemGroup>
     <InternalsVisibleTo Include="JeekPhoto.Tests" />
   </ItemGroup>
@@ -29,6 +31,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\JeekPhoto.Client\JeekPhoto.Client.csproj" />
     <ProjectReference Include="..\JeekPhoto.Core\JeekPhoto.Core.csproj" />
     <ProjectReference Include="..\JeekTools.NET\JeekTools.csproj" />
   </ItemGroup>

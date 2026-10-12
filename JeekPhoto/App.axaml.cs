@@ -3,7 +3,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform;
 using Avalonia.Threading;
+using JeekPhoto.Client;
+using JeekPhoto.Client.ViewModels;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Services;
 using JeekPhoto.ViewModels;
@@ -142,6 +146,7 @@ public partial class App : Application
         SleepGuard.Update(false);
         DebugMcpServer.Stop();
         Desktop.MainWindow?.Close();
+        Browser?.Close();
         await Host.StopAsync();
         Desktop.Shutdown();
     }
@@ -163,6 +168,35 @@ public partial class App : Application
     }
 
     private void OnTrayIconClicked(object? sender, EventArgs e) => ShowMainWindow();
+
+    private void OnBrowseClicked(object? sender, EventArgs e) => ShowBrowser();
+
+    /// <summary>The photo browser over this computer's library (in process, no network); one window.</summary>
+    public BrowserWindow? Browser { get; private set; }
+
+    public BrowserWindow ShowBrowser()
+    {
+        if (Browser is not { } window)
+        {
+            var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
+            window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
+            {
+                Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico"))),
+            };
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(Browser, window))
+                    Browser = null;
+            };
+            Browser = window;
+        }
+
+        window.Show();
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
+        window.Activate();
+        return window;
+    }
 
     private void OnOpenClicked(object? sender, EventArgs e) => ShowMainWindow();
 
