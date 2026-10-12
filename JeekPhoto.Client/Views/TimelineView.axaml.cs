@@ -9,6 +9,12 @@ public partial class TimelineView : PageView
     {
         InitializeComponent();
         GridActions.Attach(Grid, () => Page);
+        // A day's header keeps the day offline (remote only).
+        Grid.HeaderInvoked += async (_, e) =>
+        {
+            if (Page is TimelineViewModel { Browser.CanKeepOffline: true } timeline && e.Section.Tag is string day)
+                await timeline.KeepDayOfflineAsync(day);
+        };
     }
 
     protected override ScrollViewer? Scroller => ScrollerControl;

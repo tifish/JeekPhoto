@@ -9,6 +9,8 @@
     <Grid>
         <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="16,8,16,24" Spacing="12">
+                <Button x:Name="KeepOfflineButton" Content="离线保存这个文件夹…" Click="OnKeepOfflineClicked"
+                        IsVisible="{Binding Browser.CanKeepOffline}" HorizontalAlignment="Right" />
                 <ItemsControl x:Name="Breadcrumb" ItemsSource="{Binding Crumbs}" IsVisible="{Binding Crumbs.Count}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>

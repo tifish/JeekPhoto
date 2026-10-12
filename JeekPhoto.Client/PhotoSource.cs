@@ -1,3 +1,4 @@
+using JeekPhoto.Client.Remote;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Media;
 
@@ -117,4 +118,7 @@ public interface IPhotoSource : IDisposable
 
     /// <summary>The file in the photo library, when it is on this computer.</summary>
     string? LocalPath(long id);
+
+    /// <summary>Offline copies; only a remote source has them (on the server computer everything is local).</summary>
+    OfflineStore? Offline => null;
 }

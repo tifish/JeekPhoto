@@ -401,6 +401,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         // The rotated preview is loaded before it replaces the turned one, so nothing flashes.
         var preview = _disposed || Item?.Id != item.Id ? null : await GetPreviewAsync(updated, CancellationToken.None);
         Session.Updates.Put(updated);
+        Session.Source.Offline?.Update(updated);
         _turnItem = null;
         Rotating = false;
         if (_disposed || Item?.Id != item.Id)

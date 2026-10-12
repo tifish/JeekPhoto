@@ -15,6 +15,7 @@
         <DataTemplate DataType="vm:PersonPageViewModel"><views:PersonPageView /></DataTemplate>
         <DataTemplate DataType="vm:SearchViewModel"><views:SearchView /></DataTemplate>
         <DataTemplate DataType="vm:OfflineViewModel"><views:OfflineView /></DataTemplate>
+        <DataTemplate DataType="vm:OfflineSetPageViewModel"><views:OfflineSetPageView /></DataTemplate>
         <DataTemplate DataType="vm:SettingsViewModel">
             <ContentControl Content="{Binding Content}" Margin="24" />
         </DataTemplate>

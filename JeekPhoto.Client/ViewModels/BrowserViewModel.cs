@@ -28,6 +28,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private readonly Dictionary<bool, TimelineViewModel> _timelines = [];
     private PeopleViewModel? _people;
     private SearchViewModel? _search;
+    private OfflineViewModel? _offlinePage;
 
     public BrowserViewModel(BrowserSession session)
     {
@@ -82,6 +83,23 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     /// <summary>A newer version of this program to install, offered in the top bar (the PC client's self-update).</summary>
     [ObservableProperty]
     private PageAction? _update;
+
+    /// <summary>Asks the user (title, message, OK button); set by the view. Without one, everything is confirmed.</summary>
+    public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
+
+    /// <summary>Remote only: whether items can be kept on this computer.</summary>
+    public bool CanKeepOffline => Session.Source.Offline is not null;
+
+    /// <summary>Keeps items on this computer after asking, telling how much will be downloaded.</summary>
+    public async Task KeepOfflineAsync(Remote.OfflineKind kind, string title, string subtitle, IReadOnlyList<MediaItem> items)
+    {
+        if (Session.Source.Offline is not { } store || items.Count == 0)
+            return;
+        if (!await Confirm("离线保存", $"把“{title}”的 {OfflineViewModel.Describe(items)} 下载到这台电脑上，没有网络时也能看？", "下载"))
+            return;
+        store.Add(kind, title, subtitle, items);
+        ShowToast($"已开始离线保存“{title}”，进度在“离线”页。");
+    }
 
     /// <summary>A short message at the bottom (rotation failed, saved offline...), cleared after a few seconds.</summary>
     [ObservableProperty]
@@ -143,7 +161,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         BrowserTab.Timeline => Timeline(FavoritesOnly),
         BrowserTab.People => _people ??= Loaded(new PeopleViewModel(this)),
         BrowserTab.Search => _search ??= new SearchViewModel(this),
-        BrowserTab.Offline => new OfflineViewModel(this),
+        BrowserTab.Offline => _offlinePage ??= new OfflineViewModel(this),
         _ => new SettingsViewModel(this),
     };
 
@@ -315,7 +333,10 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         try
         {
             if (await Session.Source.SetFavoriteAsync(item.Id, favorite) is { } updated)
+            {
                 Session.Updates.Put(updated);
+                Session.Source.Offline?.Update(updated);
+            }
         }
         catch (Exception ex)
         {

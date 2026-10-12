@@ -37,6 +37,12 @@ public partial class FolderPageView : PageView
             GridActions.TryJump(Grid, vm, item => Task.FromResult(GridActions.Find(vm.Sections, item.Id)));
     }
 
+    private async void OnKeepOfflineClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm)
+            await vm.KeepOfflineAsync();
+    }
+
     private void OnCrumbClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: long id } && Vm is { } vm)

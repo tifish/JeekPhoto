@@ -58,6 +58,8 @@ public partial class App : Application
                 ShowPairing();
             if (Program.StartLink is { } link)
                 OnMessage(link);
+            if (Program.StartPicture is { } picture)
+                _ = PairFromPictureAsync(picture);
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -79,6 +81,20 @@ public partial class App : Application
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
         window.Activate();
+    }
+
+    private async Task PairFromPictureAsync(string path)
+    {
+        ShowPairing();
+        try
+        {
+            using var bitmap = new Avalonia.Media.Imaging.Bitmap(path);
+            await Pair!.PairWithPictureAsync(bitmap);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     public void ShowBrowser(RemoteConfig config)

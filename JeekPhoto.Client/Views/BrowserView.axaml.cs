@@ -18,6 +18,13 @@ public partial class BrowserView : UserControl
 
     private BrowserViewModel? Vm => DataContext as BrowserViewModel;
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (Vm is { } vm)
+            vm.Confirm = (title, message, ok) => Dialogs.ConfirmAsync(this, title, message, ok);
+    }
+
     private void OnWheel(object? sender, PointerWheelEventArgs e)
     {
         if (Vm is not { Viewer: null } vm || (e.KeyModifiers & KeyModifiers.Control) == 0 || e.Delta.Y == 0)

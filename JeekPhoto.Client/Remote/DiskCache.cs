@@ -49,6 +49,9 @@ public sealed class DiskCache
 
     public bool Contains(string key) => File.Exists(PathOf(key));
 
+    /// <summary>The cached file's path, or null.</summary>
+    public string? FileOf(string key) => File.Exists(PathOf(key)) ? PathOf(key) : null;
+
     /// <summary>Copies the stream into the cache and returns the cached file opened for reading.</summary>
     public async Task<FileStream?> StoreAsync(string key, Stream content, CancellationToken cancellationToken)
     {

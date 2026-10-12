@@ -31,6 +31,32 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
 
     public override bool CanSelect => true;
 
+    public override IReadOnlyList<PageAction> SelectionActions => Browser.CanKeepOffline
+        ? [new PageAction("离线保存", KeepSelectionOfflineAsync)]
+        : [];
+
+    /// <summary>Selected items: they were on screen, so their months are loaded.</summary>
+    private List<MediaItem> SelectedItems() =>
+        _days.Values.SelectMany(d => d).Where(i => Selection.Contains(i.Id)).Select(Session.Updates.Latest).ToList();
+
+    private async Task KeepSelectionOfflineAsync()
+    {
+        var items = SelectedItems();
+        if (items.Count == 0)
+            return;
+        var days = items.Select(i => i.TakenAt[..10]).Distinct().Order().ToList();
+        var range = days.Count == 1 ? Format.Day(days[0]) : $"{Format.Day(days[0])} ~ {Format.Day(days[^1])}";
+        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, $"选中的 {items.Count} 项", range, items);
+        ClearSelection();
+    }
+
+    /// <summary>Keeps one day offline (its header clicked).</summary>
+    public async Task KeepDayOfflineAsync(string day)
+    {
+        if (await LoadDayAsync(day) is { Count: > 0 } items)
+            await Browser.KeepOfflineAsync(Remote.OfflineKind.Day, Format.Day(day), "", items.Select(Session.Updates.Latest).ToList());
+    }
+
     [ObservableProperty]
     private IReadOnlyList<MediaSection> _sections = [];
 

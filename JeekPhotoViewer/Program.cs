@@ -27,6 +27,9 @@ internal static class Program
     /// <summary>A pairing link from the command line (a jeekphoto:// link clicked somewhere).</summary>
     public static string? StartLink { get; private set; }
 
+    /// <summary>Debug builds: a picture of a pairing QR code to pair from (the tray's pair_viewer tool), deleted after use.</summary>
+    public static string? StartPicture { get; private set; }
+
     internal static event Action<string>? MessageReceived;
 
     [STAThread]
@@ -44,6 +47,8 @@ internal static class Program
 
         instance.StartIPCServer(message => MessageReceived?.Invoke(message));
         StartLink = args.FirstOrDefault(a => a.StartsWith("jeekphoto:", StringComparison.OrdinalIgnoreCase));
+        if (IsDebugBuild && Array.IndexOf(args, "--pair-picture") is var at and >= 0 && at + 1 < args.Length)
+            StartPicture = args[at + 1];
 
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {

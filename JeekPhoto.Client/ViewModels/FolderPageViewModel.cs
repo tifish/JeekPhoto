@@ -90,6 +90,23 @@ public sealed partial class FolderPageViewModel : PageViewModel
             : null;
     }
 
+    /// <summary>Keeps the folder (with its subfolders) offline, after asking.</summary>
+    public async Task KeepOfflineAsync()
+    {
+        if (Detail is not { } detail)
+            return;
+        try
+        {
+            var items = await Source.GetFolderMediaAsync(FolderId, recursive: true, FavoritesOnly) ?? [];
+            await Browser.KeepOfflineAsync(Remote.OfflineKind.Folder, detail.Folder.Name + (FavoritesOnly ? "（收藏）" : ""),
+                Format.FolderDate(detail.Folder.Date), items.Select(Session.Updates.Latest).ToList());
+        }
+        catch (Exception ex)
+        {
+            Browser.ShowToast(Describe(ex));
+        }
+    }
+
     public override void OnShown()
     {
         if (FavoritesOnly && _loadedChanges >= 0 && _loadedChanges != Session.Updates.FavoriteChanges)

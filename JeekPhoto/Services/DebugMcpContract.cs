@@ -40,7 +40,9 @@ public static class DebugMcpContract
             new() { ["remote"] = Prop("boolean", "Browse over HTTPS (loopback, pinned certificate, debug token) instead of in process.") }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
-            "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it.", new()),
+            "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. With picture=true it gets a " +
+            "screenshot-like JPEG of the QR code instead and pairs by recognizing it (Debug builds); stop a running viewer first.",
+            new() { ["picture"] = Prop("boolean", "Pair from a picture of the QR code instead of the link.") }),
         Tool("pairing_check",
             "End-to-end pairing self test over HTTPS: create a code, pair a throwaway device, verify its token works, revoke it, " +
             "verify it is rejected, and verify a wrong code is refused. Reports PASS/FAIL only; no secret leaves the app.",

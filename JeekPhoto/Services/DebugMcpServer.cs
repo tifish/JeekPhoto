@@ -95,7 +95,7 @@ internal static partial class DebugMcpServer
             await OnUiAsync(() => CurrentApp.ShowBrowser());
             return ToolText("Browser window shown; roots Browser (the window) and BrowserVm (its BrowserViewModel).");
         });
-        host.AddTool("pair_viewer", _ => Task.FromResult(PairViewer()));
+        host.AddTool("pair_viewer", args => Task.FromResult(PairViewer(args["picture"]?.GetValue<bool>() == true)));
         host.AddTool("show_pairing_window", async _ =>
         {
             await OnUiAsync(() => CurrentApp.ShowPairing() is not null);
@@ -522,14 +522,28 @@ internal static partial class DebugMcpServer
     /// Pairs this worktree's standalone viewer (bin\Viewer) with this server over loopback: starts it
     /// with a fresh pairing link, which it uses at once. The link is never returned.
     /// </summary>
-    private static JsonObject PairViewer()
+    private static JsonObject PairViewer(bool picture)
     {
         var exe = Path.Combine(DebugInstanceContext.WorkspaceRoot, "bin", "Viewer", "JeekPhotoViewer.exe");
         if (!File.Exists(exe))
             return ToolText($"Build the viewer first: {exe} is missing.", isError: true);
         var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
+        if (picture)
+        {
+            // The viewer reads the picture like one opened in its pairing page, then deletes it.
+            var file = Path.Combine(Path.GetTempPath(), $"jeekphoto-pair-{Guid.NewGuid():N}.jpg");
+            File.WriteAllBytes(file, PairingScreenshot(offer.Uri));
+            start.ArgumentList.Add("--pair-picture");
+            start.ArgumentList.Add(file);
+        }
+        else
+        {
+            start.ArgumentList.Add(offer.Uri);
+        }
+
         // Started by this process, which runs outside the agent's job, so the viewer outlives the agent too.
-        Process.Start(new ProcessStartInfo(exe) { ArgumentList = { offer.Uri }, UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! });
+        Process.Start(start);
         return ToolText("Started the viewer with a fresh pairing link; poll its describe (Tools\\DebugMcp.ps1 describe -Viewer) to see it paired.");
     }
 
@@ -640,17 +654,8 @@ internal static partial class DebugMcpServer
         var serial = args["serial"]?.GetValue<string>();
         var offer = Server.CreatePairingOffer([host]);
 
-        // A screenshot-like picture: the QR code on a phone-sized dark canvas, then JPEG.
-        using var generator = new QRCoder.QRCodeGenerator();
-        using var data = generator.CreateQrCode(offer.Uri, QRCoder.QRCodeGenerator.ECCLevel.M);
-        var png = new QRCoder.PngByteQRCode(data).GetGraphic(9);
-        using var qr = NetVips.Image.NewFromBuffer(png).Colourspace(NetVips.Enums.Interpretation.Srgb);
-        using var flat = qr.HasAlpha() ? qr.Flatten(background: [255]) : qr.Copy();
-        using var canvas = NetVips.Image.Black(1080, 2400, bands: 3).NewFromImage(32, 32, 36);
-        using var shot = canvas.Insert(flat.ExtractBand(0, Math.Min(3, flat.Bands)).Cast(NetVips.Enums.BandFormat.Uchar),
-            (1080 - flat.Width) / 2, 700);
         var file = Path.Combine(Path.GetTempPath(), $"jeekphoto-pair-{Guid.NewGuid():N}.jpg");
-        await File.WriteAllBytesAsync(file, shot.JpegsaveBuffer(q: 70));
+        await File.WriteAllBytesAsync(file, PairingScreenshot(offer.Uri));
         const string remote = "/sdcard/Pictures/jeekphoto-pair.jpg";
         try
         {
@@ -663,6 +668,20 @@ internal static partial class DebugMcpServer
         {
             File.Delete(file);
         }
+    }
+
+    /// <summary>A screenshot-like picture of a pairing code: the QR code on a phone-sized dark canvas, as JPEG.</summary>
+    private static byte[] PairingScreenshot(string uri)
+    {
+        using var generator = new QRCoder.QRCodeGenerator();
+        using var data = generator.CreateQrCode(uri, QRCoder.QRCodeGenerator.ECCLevel.M);
+        var png = new QRCoder.PngByteQRCode(data).GetGraphic(9);
+        using var qr = NetVips.Image.NewFromBuffer(png).Colourspace(NetVips.Enums.Interpretation.Srgb);
+        using var flat = qr.HasAlpha() ? qr.Flatten(background: [255]) : qr.Copy();
+        using var canvas = NetVips.Image.Black(1080, 2400, bands: 3).NewFromImage(32, 32, 36);
+        using var shot = canvas.Insert(flat.ExtractBand(0, Math.Min(3, flat.Bands)).Cast(NetVips.Enums.BandFormat.Uchar),
+            (1080 - flat.Width) / 2, 700);
+        return shot.JpegsaveBuffer(q: 70);
     }
 
     private static async Task<string> RunAdbAsync(string? serial, params string[] arguments)

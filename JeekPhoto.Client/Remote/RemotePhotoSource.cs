@@ -35,7 +35,12 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         _thumbs = new DiskCache(Path.Combine(CacheDirectory, "Thumbs"), () => (long)(CacheLimitBytes * 0.4));
         _images = new DiskCache(Path.Combine(CacheDirectory, "Images"), () => (long)(CacheLimitBytes * 0.6));
         _lists = new DiskCache(Path.Combine(CacheDirectory, "Lists"), () => ApiCacheBytes);
+        Offline = new OfflineStore(Path.Combine(dataDirectory, "Offline"), Connection,
+            request => (request.Kind == ImageKind.Thumb ? _thumbs : _images).FileOf(CacheKey(request)));
     }
+
+    /// <summary>Folders, days and selections kept on this computer.</summary>
+    public OfflineStore Offline { get; }
 
     /// <summary>Where a pairing is kept in a data directory.</summary>
     public static string ConfigPath(string dataDirectory) => Path.Combine(dataDirectory, "Pairing.json");
@@ -168,7 +173,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         PostAsync<FavoriteRequest, MediaItem>($"/api/v1/media/{id}/favorite", new FavoriteRequest(favorite));
 
     /// <summary>The image's path on the server; the version (and render count) make it cacheable forever.</summary>
-    private static string ImagePath(ImageRequest request)
+    internal static string ImagePath(ImageRequest request)
     {
         var rev = request.ImageRev > 0 ? $"&r={request.ImageRev}" : "";
         return request.Kind switch
@@ -185,6 +190,8 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
 
     public async Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default)
     {
+        if (Offline.FileFor(request) is { } offline)
+            return new FileStream(offline, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.Asynchronous);
         var cache = request.Kind == ImageKind.Thumb ? _thumbs : _images;
         var key = CacheKey(request);
         if (cache.Open(key) is { } cached)
