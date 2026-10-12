@@ -6,7 +6,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace JeekPhoto.Core.Api;
 
-/// <summary>Self-update of the Android app from the paired server.</summary>
+/// <summary>Self-update of the Android app and the PC client from the paired server.</summary>
 internal static class AppUpdateApi
 {
     public static void Map(IEndpointRouteBuilder app, PhotoServer server)
@@ -32,6 +32,27 @@ internal static class AppUpdateApi
             .WithName("getAppApk")
             .WithSummary("Downloads the offered APK (supports Range).")
             .Produces(StatusCodes.Status200OK, contentType: "application/vnd.android.package-archive")
+            .Produces(StatusCodes.Status404NotFound);
+
+        group.MapGet("/windows", Results<Ok<AppRelease>, NotFound> () =>
+                server.WindowsClient.Current() is { } current ? TypedResults.Ok(current.Release) : TypedResults.NotFound())
+            .WithName("getWindowsRelease")
+            .WithSummary("The PC client (JeekPhotoViewer) version this server offers; 404 when none is deployed.");
+
+        group.MapGet("/windows/zip", IResult () =>
+            {
+                if (server.WindowsClient.Current() is not { } current)
+                    return TypedResults.NotFound();
+                return TypedResults.PhysicalFile(
+                    current.ZipPath,
+                    "application/zip",
+                    fileDownloadName: $"JeekPhotoViewer-{current.Release.VersionCode}.zip",
+                    entityTag: new EntityTagHeaderValue($"\"{current.Release.Sha256}\""),
+                    enableRangeProcessing: true);
+            })
+            .WithName("getWindowsZip")
+            .WithSummary("Downloads the offered PC client as a zip of the self-contained app (supports Range).")
+            .Produces(StatusCodes.Status200OK, contentType: "application/zip")
             .Produces(StatusCodes.Status404NotFound);
     }
 }

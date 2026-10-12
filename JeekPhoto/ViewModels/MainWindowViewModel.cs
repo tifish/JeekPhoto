@@ -193,6 +193,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppText = status.OfferedAppVersion is { } version
             ? $"手机 App：提供版本 {version}，已配对的手机启动时会提示更新"
             : $"手机 App：没有可供更新的安装包（放到 {_host.Paths.AndroidDirectory}）";
+        AppText += Environment.NewLine + (Server.WindowsClient.Current() is { Release: var pc }
+            ? $"电脑客户端：提供版本 {pc.VersionCode}，其他电脑可从下载页下载，已安装的会自动提示更新"
+            : $"电脑客户端：没有可供下载的安装包（Build.cmd 生成到 {_host.Paths.WindowsDirectory}）");
         var activity = status.GenerationPaused ? "已手动暂停" : _host.Governor.Describe();
         ImagesText = status.ImagesPending > 0
             ? $"缩略图：待生成 {status.ImagesPending:N0}，本次已生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}，{status.ImageWorkers} 个线程（{activity}）"

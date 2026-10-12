@@ -968,6 +968,47 @@
           }
         }
       }
+    },
+    "/api/v1/app/windows": {
+      "get": {
+        "tags": [
+          "App"
+        ],
+        "summary": "The PC client (JeekPhotoViewer) version this server offers; 404 when none is deployed.",
+        "operationId": "getWindowsRelease",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppRelease"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/app/windows/zip": {
+      "get": {
+        "tags": [
+          "App"
+        ],
+        "summary": "Downloads the offered PC client as a zip of the self-contained app (supports Range).",
+        "operationId": "getWindowsZip",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
     }
   },
   "components": {

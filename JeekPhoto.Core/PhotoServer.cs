@@ -52,6 +52,7 @@ public sealed class PhotoServer : IAsyncDisposable
         Ffmpeg = new FfmpegTools(paths.AppDirectory);
         Devices = new DeviceStore(paths.DevicesFile);
         AppUpdates = new AppUpdates(paths.AndroidDirectory);
+        WindowsClient = new WindowsClientUpdates(paths.WindowsDirectory);
         Pairing = new PairingService(Devices);
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
@@ -88,6 +89,9 @@ public sealed class PhotoServer : IAsyncDisposable
 
     /// <summary>The Android app offered to phones for self-update.</summary>
     public AppUpdates AppUpdates { get; }
+
+    /// <summary>The standalone PC client offered for download and self-update.</summary>
+    public WindowsClientUpdates WindowsClient { get; }
 
     public PairingService Pairing { get; }
 

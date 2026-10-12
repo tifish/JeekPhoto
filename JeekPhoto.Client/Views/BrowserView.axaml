@@ -103,6 +103,8 @@
                         <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#E0A040" VerticalAlignment="Center" Margin="0,0,8,0"
                                    IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <Button x:Name="ReconnectButton" Content="重新连接" Command="{Binding ReconnectCommand}" IsVisible="{Binding Offline}" />
+                        <Button x:Name="UpdateButton" Content="{Binding Update.Label}" Click="OnUpdateClicked" Classes="accent"
+                                IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
                         <ToggleButton x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}" Command="{Binding ToggleFavoritesCommand}"
                                       IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏" Width="40" Height="36" Background="Transparent">
                             <TextBlock Text="★" FontSize="18" Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />

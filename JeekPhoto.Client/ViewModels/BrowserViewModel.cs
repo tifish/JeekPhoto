@@ -79,6 +79,10 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _offline;
 
+    /// <summary>A newer version of this program to install, offered in the top bar (the PC client's self-update).</summary>
+    [ObservableProperty]
+    private PageAction? _update;
+
     /// <summary>A short message at the bottom (rotation failed, saved offline...), cleared after a few seconds.</summary>
     [ObservableProperty]
     private string? _toast;

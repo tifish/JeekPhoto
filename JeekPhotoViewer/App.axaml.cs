@@ -35,6 +35,9 @@ public partial class App : Application
 
     public PairViewModel? Pair { get; private set; }
 
+    /// <summary>Self-update of the paired browser (Debug MCP: App.Updater.CheckAsync()).</summary>
+    internal ViewerUpdater? Updater { get; private set; }
+
     public RemotePhotoSource? Source => Browser?.Browser.Session.Source as RemotePhotoSource;
 
     private static string ConfigPath => RemotePhotoSource.ConfigPath(Program.DataDirectory);
@@ -84,8 +87,19 @@ public partial class App : Application
         source.UnpairRequested += () => Dispatcher.UIThread.Post(() => _ = UnpairAsync());
         var session = new BrowserSession(source, Path.Combine(Program.DataDirectory, "Browser.json"));
         var title = $"JeekPhoto · {source.Name}" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
-        var window = new BrowserWindow(new BrowserViewModel(session), title) { Icon = Icon };
+        var browser = new BrowserViewModel(session);
+        var window = new BrowserWindow(browser, title) { Icon = Icon };
         Browser = window;
+        var updater = Updater = new ViewerUpdater(source, browser);
+        // Once per run, after the server first answers; Debug builds only when asked.
+        var checkedForUpdate = Program.IsDebugBuild;
+        source.StatusChanged += () =>
+        {
+            if (checkedForUpdate || source.Status != ConnectionStatus.Connected)
+                return;
+            checkedForUpdate = true;
+            Dispatcher.UIThread.Post(() => _ = updater.CheckAsync());
+        };
         window.Closed += (_, _) =>
         {
             if (ReferenceEquals(Browser, window))

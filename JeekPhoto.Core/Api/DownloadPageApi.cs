@@ -8,8 +8,8 @@ using Microsoft.Net.Http.Headers;
 namespace JeekPhoto.Core.Api;
 
 /// <summary>
-/// A plain web page for installing the app on a phone that does not have it yet, opened in the
-/// phone's browser: <see cref="LanPath"/> from the home network, <see cref="LinkPath"/>/{token}
+/// A plain web page for installing the app on a phone (or the PC client on another computer)
+/// that does not have it yet, opened in a browser: <see cref="LanPath"/> from the home network, <see cref="LinkPath"/>/{token}
 /// through a temporary link from anywhere. Anything else gets the same bare 404 as an unknown
 /// path and counts towards a ban, so the page is not discoverable from the internet. Not part of
 /// the app's API, so not in the OpenAPI contract.
@@ -19,19 +19,26 @@ internal static class DownloadPageApi
     public const string LanPath = "/download";
     public const string LinkPath = "/d";
     private const string ApkName = "JeekPhoto.apk";
+    private const string ZipName = WindowsClientUpdates.ZipName;
 
     public static bool IsPagePath(PathString path) => path.StartsWithSegments(LanPath) || path.StartsWithSegments(LinkPath);
 
     public static void Map(IEndpointRouteBuilder app, PhotoServer server)
     {
         app.MapGet(LanPath, (HttpContext context) =>
-                Local(server, context) ? Page(server, $"{LanPath}/{ApkName}") : Denied(server, context))
+                Local(server, context) ? Page(server, LanPath) : Denied(server, context))
+            .ExcludeFromDescription();
+        app.MapGet($"{LanPath}/{ZipName}", (HttpContext context) =>
+                Local(server, context) ? Zip(server) : Denied(server, context))
             .ExcludeFromDescription();
         app.MapGet($"{LanPath}/{ApkName}", (HttpContext context) =>
                 Local(server, context) ? Apk(server) : Denied(server, context))
             .ExcludeFromDescription();
         app.MapGet($"{LinkPath}/{{token}}", (string token, HttpContext context) =>
-                server.DownloadLinks.IsValid(token) ? Page(server, $"{LinkPath}/{token}/{ApkName}") : Denied(server, context))
+                server.DownloadLinks.IsValid(token) ? Page(server, $"{LinkPath}/{token}") : Denied(server, context))
+            .ExcludeFromDescription();
+        app.MapGet($"{LinkPath}/{{token}}/{ZipName}", (string token, HttpContext context) =>
+                server.DownloadLinks.IsValid(token) ? Zip(server) : Denied(server, context))
             .ExcludeFromDescription();
         app.MapGet($"{LinkPath}/{{token}}/{ApkName}", (string token, HttpContext context) =>
                 server.DownloadLinks.IsValid(token) ? Apk(server) : Denied(server, context))
@@ -54,8 +61,16 @@ internal static class DownloadPageApi
                 entityTag: new EntityTagHeaderValue($"\"{current.Release.Sha256}\""), enableRangeProcessing: true)
             : Results.NotFound();
 
-    private static IResult Page(PhotoServer server, string apkPath)
+    private static IResult Zip(PhotoServer server) =>
+        server.WindowsClient.Current() is { } current
+            ? Results.File(current.ZipPath, "application/zip", $"JeekPhotoViewer-{current.Release.VersionCode}.zip",
+                entityTag: new EntityTagHeaderValue($"\"{current.Release.Sha256}\""), enableRangeProcessing: true)
+            : Results.NotFound();
+
+    /// <param name="basePath">The page's own path; the files are below it.</param>
+    private static IResult Page(PhotoServer server, string basePath)
     {
+        var apkPath = $"{basePath}/{ApkName}";
         var name = WebUtility.HtmlEncode(server.Settings.ServerName);
         var body = server.AppUpdates.Current() is not { Release: var release }
             ? "<p>电脑上还没有部署安装包。</p>"
@@ -68,6 +83,20 @@ internal static class DownloadPageApi
                  <li>装好后打开 JeekPhoto，扫描电脑上的配对二维码。</li>
                </ol>
                """;
+        if (server.WindowsClient.Current() is { Release: var pc })
+        {
+            body += $"""
+                <h2>电脑客户端</h2>
+                <p class="meta">版本 {pc.VersionCode} · {pc.Size / 1024.0 / 1024:0.0} MB · Windows 10 及以上（64 位）</p>
+                <a class="button" href="{basePath}/{ZipName}">下载电脑客户端</a>
+                <ol>
+                  <li>解压到一个固定的文件夹，运行 JeekPhotoViewer.exe。以后有新版本时它会自己更新。</li>
+                  <li>在装有 JeekPhoto 的电脑上打开“设备 → 配对新手机…”，点“复制配对链接”，粘贴到客户端里。</li>
+                </ol>
+                """;
+        }
+
+
         var html = $$"""
             <!DOCTYPE html>
             <html lang="zh-CN">
@@ -80,6 +109,7 @@ internal static class DownloadPageApi
               body { font-family: system-ui, sans-serif; margin: 0; padding: 32px 24px; max-width: 520px; line-height: 1.6;
                      color: #1c1b1f; background: #fffbfe; }
               h1 { font-size: 24px; margin: 0 0 4px; }
+              h2 { font-size: 20px; margin: 32px 0 4px; }
               .meta { color: #666; margin: 0 0 24px; }
               .button { display: block; text-align: center; padding: 14px; border-radius: 24px; background: #4a5c92;
                         color: #fff; text-decoration: none; font-size: 18px; margin-bottom: 24px; }

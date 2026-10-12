@@ -59,6 +59,12 @@ public partial class BrowserView : UserControl
         }
     }
 
+    private async void OnUpdateClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.Update is { } update)
+            await update.Run();
+    }
+
     private void OnSmallerClicked(object? sender, RoutedEventArgs e) => Vm?.ChangeCellSize(-1);
 
     private void OnLargerClicked(object? sender, RoutedEventArgs e) => Vm?.ChangeCellSize(1);

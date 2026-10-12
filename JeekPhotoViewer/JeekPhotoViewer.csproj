@@ -18,7 +18,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>JeekPhotoViewer</RootNamespace>
     <AssemblyName>JeekPhotoViewer</AssemblyName>
-    <OutDir>..\bin\Viewer</OutDir>
+    <OutDir Condition="'$(Configuration)' != 'Release'">..\bin\Viewer</OutDir>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
@@ -45,13 +45,17 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>
 
-  <!-- The version is the git commit count, like the tray app's and the Android app's. -->
+  <!--
+    The version is the git commit count, like the tray app's and the Android app's.
+    -p:VersionOverride=N builds another version, for testing self-update (Tools\PackViewer.ps1 -VersionOverride).
+  -->
   <Target Name="SetVersionFromGit" BeforeTargets="GetAssemblyVersion">
     <Exec Command="git rev-list --count HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitCount" />
     </Exec>
     <PropertyGroup>
       <GitCommitCount Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(GitCommitCount)', '^\d+$'))">0</GitCommitCount>
+      <GitCommitCount Condition="'$(VersionOverride)' != ''">$(VersionOverride)</GitCommitCount>
       <Version>$(GitCommitCount).0</Version>
       <InformationalVersion>$(GitCommitCount)</InformationalVersion>
       <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

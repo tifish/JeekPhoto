@@ -19,6 +19,14 @@ if errorlevel 1 (
 
 del /q /s bin\*.pdb 2>nul
 
+rem PC client for other computers: self-contained and zipped into bin\Windows with its version.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Tools\PackViewer.ps1"
+if errorlevel 1 (
+    echo.
+    echo PC client build FAILED.
+    exit /b 1
+)
+
 rem Android release APK for phones' self-update: bin\Android holds the APK and Gradle's
 rem output-metadata.json (application id and version). Skipped when the Android SDK is missing.
 if exist "%~dp0android\gradlew.bat" if defined ANDROID_HOME (
