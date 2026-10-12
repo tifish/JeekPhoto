@@ -19,6 +19,22 @@ public sealed class BrowserWindow : Window
         DataContext = browser;
         Content = new BrowserView { Name = "Browser" };
         Closed += (_, _) => browser.Dispose();
+        Closing += OnClosing;
+    }
+
+    private bool _videosStopped;
+
+    /// <summary>A playing video is stopped before its window goes away with this one.</summary>
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_videosStopped)
+            return;
+        e.Cancel = true;
+        Browser.CloseViewer();
+        await Task.Delay(50);
+        await Controls.VideoPlayer.StopAllAsync();
+        _videosStopped = true;
+        Close();
     }
 
     public BrowserViewModel Browser => (BrowserViewModel)DataContext!;

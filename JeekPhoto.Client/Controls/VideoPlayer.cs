@@ -1,11 +1,10 @@
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
 using JeekPhoto.Client.Models;
 using JeekTools;
@@ -18,30 +17,31 @@ namespace JeekPhoto.Client.Controls;
 /// <summary>
 /// Plays a video with LibVLC: files on this computer in any format directly, the server's
 /// stream through a seekable HTTP Range stream (LibVLC cannot pin the server's certificate
-/// itself). Frames come through LibVLC's video callbacks into a bitmap drawn like any other
-/// control, so there is no native child window covering the viewer's buttons. Click or Space
-/// pauses; the bar seeks.
+/// itself). LibVLC draws with its own Direct3D 11 output into a <see cref="NativeSurface"/>:
+/// HDR videos (HLG, PQ) come out in HDR on an HDR screen and properly tone-mapped on an SDR
+/// one. The native window covers whatever Avalonia draws in its place, so the playback bar
+/// sits below it. Click or Space pauses.
 /// </summary>
 public sealed class VideoPlayer : UserControl
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(VideoPlayer));
-
-    /// <summary>Frames larger than this are scaled down by LibVLC: the copy to the screen is by the CPU.</summary>
-    private const uint MaxFrameWidth = 2560;
-    private const uint MaxFrameHeight = 1440;
 
     public static readonly StyledProperty<VideoSource?> SourceProperty =
         AvaloniaProperty.Register<VideoPlayer, VideoSource?>(nameof(Source));
 
     private static LibVLC? _libVlc;
 
-    private readonly FrameSurface _surface = new();
+    /// <summary>Playbacks being stopped: their windows must outlive them, and closing the app waits for them.</summary>
+    private static readonly List<Task> Stopping = [];
+
+    private readonly NativeSurface _surface = new() { Name = "VideoSurface" };
     private readonly Button _playButton = new() { Content = "⏸", Width = 40, Background = Brushes.Transparent, Foreground = Brushes.White };
     private readonly TextBlock _time = new() { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
     private readonly Slider _position = new() { Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center, Name = "VideoPosition" };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 80, Width = 90, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Border _bar;
     private Session? _session;
+    private Task _stopped = Task.CompletedTask;
+    private int _generation;
     private bool _seeking;
     private bool _updatingPosition;
 
@@ -51,45 +51,50 @@ public sealed class VideoPlayer : UserControl
         _playButton.Click += (_, _) => TogglePause();
         _volume.PropertyChanged += (_, e) =>
         {
-            if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty && _session is { } session)
+            if (e.Property == RangeBase.ValueProperty && _session is { } session)
                 session.Player.Volume = (int)_volume.Value;
         };
         _position.PropertyChanged += (_, e) =>
         {
-            if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty && !_updatingPosition && _session is { } session && session.Player.IsSeekable)
+            if (e.Property == RangeBase.ValueProperty && !_updatingPosition && _session is { } session && session.Player.IsSeekable)
                 session.Player.Position = (float)_position.Value;
         };
-        _position.AddHandler(PointerPressedEvent, (_, _) => _seeking = true, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _position.AddHandler(PointerReleasedEvent, (_, _) => _seeking = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _bar = new Border
+        _position.AddHandler(PointerPressedEvent, (_, _) => _seeking = true, RoutingStrategies.Tunnel);
+        _position.AddHandler(PointerReleasedEvent, (_, _) => _seeking = false, RoutingStrategies.Tunnel);
+        _volume.Margin = new Thickness(8, 0, 0, 0);
+        var bar = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)),
-            VerticalAlignment = VerticalAlignment.Bottom,
+            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14)),
             Padding = new Thickness(8, 2),
-            Margin = new Thickness(0, 0, 0, 56),
             Child = new DockPanel
             {
                 Children =
                 {
-                    Dock(_playButton, Avalonia.Controls.Dock.Left),
-                    Dock(_time, Avalonia.Controls.Dock.Left),
-                    Dock(new TextBlock { Text = "🔊", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center }, Avalonia.Controls.Dock.Right),
-                    Dock(_volume, Avalonia.Controls.Dock.Right),
+                    Docked(_playButton, Dock.Left),
+                    Docked(_time, Dock.Left),
+                    Docked(new TextBlock { Text = "🔊", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center }, Dock.Right),
+                    Docked(_volume, Dock.Right),
                     _position,
                 },
             },
         };
-        _volume.Margin = new Thickness(8, 0, 0, 0);
-        DockPanel.SetDock(_volume, Avalonia.Controls.Dock.Right);
-        Content = new Grid { Children = { _surface, _bar } };
-        _surface.PointerPressed += (_, e) =>
+        Grid.SetRow(bar, 1);
+        // The surface lets clicks through to this area beneath it.
+        var clickArea = new Border { Background = Brushes.Black };
+        clickArea.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(_surface).Properties.IsLeftButtonPressed)
+            if (e.GetCurrentPoint(clickArea).Properties.IsLeftButtonPressed)
                 TogglePause();
         };
+        Content = new Grid
+        {
+            RowDefinitions = new RowDefinitions("*,Auto"),
+            Children = { clickArea, _surface, bar },
+        };
+        _surface.HandleChanged += _ => Restart();
     }
 
-    private static Control Dock(Control control, Dock dock)
+    private static Control Docked(Control control, Dock dock)
     {
         DockPanel.SetDock(control, dock);
         return control;
@@ -108,15 +113,10 @@ public sealed class VideoPlayer : UserControl
             Restart();
     }
 
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        Restart();
-    }
-
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _generation++;
         Stop();
     }
 
@@ -136,24 +136,37 @@ public sealed class VideoPlayer : UserControl
             return;
         if (player.State == VLCState.Ended)
         {
-            player.Stop();
-            player.Play();
+            // Playing again needs the media loaded again; from the start it is quick.
+            Restart();
+            return;
         }
-        else
-        {
-            player.Pause();
-        }
+
+        player.Pause();
     }
 
-    private void Restart()
+    /// <summary>Waits for every playback being stopped, e.g. before the window closes.</summary>
+    public static Task StopAllAsync()
+    {
+        lock (Stopping)
+            return Task.WhenAll(Stopping.ToList());
+    }
+
+    private async void Restart()
     {
         Stop();
-        if (VisualRoot is null || Source is not ({ } source and (LocalVideo or StreamedVideo)))
+        var generation = ++_generation;
+        // The window is reused: the previous playback lets go of it first.
+        await _stopped;
+        if (generation != _generation || VisualRoot is null || _surface.Handle == IntPtr.Zero
+            || Source is not ({ } source and (LocalVideo or StreamedVideo)))
+        {
             return;
+        }
+
         try
         {
             _libVlc ??= CreateLibVlc();
-            _session = new Session(this, _libVlc, source);
+            _session = new Session(this, _libVlc, source, _surface.Handle);
         }
         catch (Exception ex)
         {
@@ -165,7 +178,8 @@ public sealed class VideoPlayer : UserControl
     private static LibVLC CreateLibVlc()
     {
         LibVLCSharp.Shared.Core.Initialize();
-        return new LibVLC("--no-video-title-show", "--no-osd", "--quiet");
+        // Direct3D 11 output: HDR passthrough on HDR screens, tone mapping on SDR ones.
+        return new LibVLC("--no-video-title-show", "--no-osd", "--quiet", "--vout=direct3d11,any", "--d3d11-hdr-mode=auto");
     }
 
     private void Stop()
@@ -173,9 +187,18 @@ public sealed class VideoPlayer : UserControl
         if (_session is not { } session)
             return;
         _session = null;
-        // Stopping waits for LibVLC's threads, which may be posting frames to this thread.
-        _ = Task.Run(session.Dispose);
-        _surface.Frame = null;
+        // Stopping waits for LibVLC's threads, which talk to this thread's windows: never on this thread.
+        // The surface's window stays until it is done.
+        var task = Task.Run(session.Dispose);
+        _stopped = task;
+        lock (Stopping)
+            Stopping.Add(task);
+        _surface.KeepAlive(task);
+        _ = task.ContinueWith(_ =>
+        {
+            lock (Stopping)
+                Stopping.Remove(task);
+        }, TaskScheduler.Default);
     }
 
     private void OnStateChanged(Session session)
@@ -194,30 +217,14 @@ public sealed class VideoPlayer : UserControl
         }
     }
 
-    /// <summary>One playback: the player, its media and the frame buffer LibVLC draws into.</summary>
+    /// <summary>One playback: the player and its media, drawn by LibVLC into the surface's window.</summary>
     private sealed class Session : IDisposable
     {
-        private readonly VideoPlayer _owner;
         private readonly Media _media;
         private readonly Stream? _stream;
-        private readonly Lock _gate = new();
 
-        /// <summary>The frame buffer: LibVLC's lock and unlock callbacks may come from different threads, so not a monitor.</summary>
-        private readonly SemaphoreSlim _bufferGate = new(1, 1);
-        private readonly MediaPlayer.LibVLCVideoFormatCb _format;
-        private readonly MediaPlayer.LibVLCVideoCleanupCb _cleanup;
-        private readonly MediaPlayer.LibVLCVideoLockCb _lock;
-        private readonly MediaPlayer.LibVLCVideoUnlockCb _unlock;
-        private readonly MediaPlayer.LibVLCVideoDisplayCb _display;
-        private IntPtr _buffer;
-        private int _width;
-        private int _height;
-        private bool _framePosted;
-        private bool _disposed;
-
-        public Session(VideoPlayer owner, LibVLC libVlc, VideoSource source)
+        public Session(VideoPlayer owner, LibVLC libVlc, VideoSource source, IntPtr window)
         {
-            _owner = owner;
             if (source is StreamedVideo streamed)
             {
                 _stream = streamed.Open();
@@ -228,15 +235,17 @@ public sealed class VideoPlayer : UserControl
                 _media = new Media(libVlc, ((LocalVideo)source).Path, FromType.FromPath);
             }
 
-            Player = new MediaPlayer(_media) { Volume = (int)owner._volume.Value };
-            // Delegates are kept in fields: LibVLC calls them long after this constructor.
-            _format = Format;
-            _cleanup = Cleanup;
-            _lock = LockFrame;
-            _unlock = UnlockFrame;
-            _display = Display;
-            Player.SetVideoFormatCallbacks(_format, _cleanup);
-            Player.SetVideoCallbacks(_lock, _unlock, _display);
+            Player = new MediaPlayer(_media)
+            {
+                Volume = (int)owner._volume.Value,
+                Hwnd = window,
+                // The viewer handles the mouse and keys; LibVLC's window passes them on.
+                EnableMouseInput = false,
+                EnableKeyInput = false,
+            };
+            void Post() => Dispatcher.UIThread.Post(() => owner.OnStateChanged(this));
+            // LibVLC's window exists once the video is out: disabled, its clicks go to the viewer.
+            Player.Vout += (_, _) => Dispatcher.UIThread.Post(owner._surface.DisableChildWindows);
             Player.Playing += (_, _) => Post();
             Player.Paused += (_, _) => Post();
             Player.EndReached += (_, _) => Post();
@@ -247,89 +256,6 @@ public sealed class VideoPlayer : UserControl
         }
 
         public MediaPlayer Player { get; }
-
-        private void Post() => Dispatcher.UIThread.Post(() => _owner.OnStateChanged(this));
-
-        private uint Format(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitches, ref uint lines)
-        {
-            // BGRA, the bitmap's own layout; scaled down to at most 2560x1440 keeping the shape.
-            Marshal.Copy("RV32"u8.ToArray(), 0, chroma, 4);
-            var scale = Math.Min(1.0, Math.Min((double)MaxFrameWidth / width, (double)MaxFrameHeight / height));
-            width = (uint)Math.Max(2, Math.Round(width * scale));
-            height = (uint)Math.Max(2, Math.Round(height * scale));
-            pitches = width * 4;
-            lines = height;
-            _bufferGate.Wait();
-            try
-            {
-                if (_buffer != IntPtr.Zero)
-                    Marshal.FreeHGlobal(_buffer);
-                _buffer = Marshal.AllocHGlobal((int)(pitches * lines));
-                _width = (int)width;
-                _height = (int)height;
-            }
-            finally
-            {
-                _bufferGate.Release();
-            }
-
-            return 1;
-        }
-
-        private void Cleanup(ref IntPtr opaque)
-        {
-        }
-
-        private IntPtr LockFrame(IntPtr opaque, IntPtr planes)
-        {
-            _bufferGate.Wait();
-            Marshal.WriteIntPtr(planes, _buffer);
-            return IntPtr.Zero;
-        }
-
-        private void UnlockFrame(IntPtr opaque, IntPtr picture, IntPtr planes) => _bufferGate.Release();
-
-        private void Display(IntPtr opaque, IntPtr picture)
-        {
-            lock (_gate)
-            {
-                // One frame waiting for the UI thread is enough; newer ones replace it in the buffer.
-                if (_framePosted || _disposed)
-                    return;
-                _framePosted = true;
-            }
-
-            Dispatcher.UIThread.Post(CopyFrame, DispatcherPriority.Render);
-        }
-
-        private void CopyFrame()
-        {
-            lock (_gate)
-                _framePosted = false;
-            _bufferGate.Wait();
-            try
-            {
-                if (_disposed || _buffer == IntPtr.Zero || _owner._session != this)
-                    return;
-                var surface = _owner._surface;
-                if (surface.Frame is not { } frame || frame.PixelSize.Width != _width || frame.PixelSize.Height != _height)
-                    frame = new WriteableBitmap(new PixelSize(_width, _height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-                using (var target = frame.Lock())
-                {
-                    unsafe
-                    {
-                        Buffer.MemoryCopy((void*)_buffer, (void*)target.Address, (long)target.RowBytes * _height, (long)_width * 4 * _height);
-                    }
-                }
-
-                surface.Frame = frame;
-                surface.InvalidateVisual();
-            }
-            finally
-            {
-                _bufferGate.Release();
-            }
-        }
 
         public void Dispose()
         {
@@ -344,31 +270,6 @@ public sealed class VideoPlayer : UserControl
             {
                 Log.ZLogDebug($"Stopping the video: {ex.Message}");
             }
-
-            lock (_gate)
-                _disposed = true;
-            _bufferGate.Wait();
-            if (_buffer != IntPtr.Zero)
-                Marshal.FreeHGlobal(_buffer);
-            _buffer = IntPtr.Zero;
-            _bufferGate.Release();
-        }
-    }
-
-    /// <summary>Draws the latest frame, fitted and centered.</summary>
-    private sealed class FrameSurface : Control
-    {
-        public WriteableBitmap? Frame { get; set; }
-
-        public override void Render(DrawingContext context)
-        {
-            context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
-            if (Frame is not { } frame)
-                return;
-            var size = frame.Size;
-            var scale = Math.Min(Bounds.Width / size.Width, Bounds.Height / size.Height);
-            var target = new Rect((Bounds.Width - size.Width * scale) / 2, (Bounds.Height - size.Height * scale) / 2, size.Width * scale, size.Height * scale);
-            context.DrawImage(frame, new Rect(size), target);
         }
     }
 }

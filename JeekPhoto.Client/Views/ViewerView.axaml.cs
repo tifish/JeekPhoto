@@ -24,9 +24,10 @@ public partial class ViewerView : UserControl
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            if (!Toolbar.IsPointerOver)
+            if (!Toolbar.IsPointerOver && !_docked)
                 Toolbar.Opacity = 0;
         };
+        Toolbar.SizeChanged += (_, _) => UpdateDocking();
         Image.PropertyChanged += (_, e) =>
         {
             if (e.Property == ZoomImage.PixelZoomProperty)
@@ -36,6 +37,40 @@ public partial class ViewerView : UserControl
     }
 
     private ViewerViewModel? Vm => DataContext as ViewerViewModel;
+
+    private ViewerViewModel? _subscribed;
+    private bool _docked;
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_subscribed is { } old)
+            old.PropertyChanged -= OnVmPropertyChanged;
+        _subscribed = Vm;
+        if (_subscribed is { } vm)
+            vm.PropertyChanged += OnVmPropertyChanged;
+        UpdateDocking();
+    }
+
+    private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ViewerViewModel.Playing))
+            UpdateDocking();
+    }
+
+    /// <summary>
+    /// A native surface (the video's) covers anything drawn over it, so while one shows, the
+    /// toolbar stays below it instead of floating over the picture, and the side arrows go.
+    /// </summary>
+    private void UpdateDocking()
+    {
+        _docked = Vm?.Playing == true;
+        var bottom = _docked ? Toolbar.Bounds.Height : 0;
+        Player.Margin = new Thickness(0, 0, 0, bottom);
+        PreviousButton.IsVisible = NextButton.IsVisible = !_docked;
+        if (_docked)
+            Toolbar.Opacity = 1;
+    }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {

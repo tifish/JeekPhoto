@@ -53,7 +53,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid>
+    <Grid x:Name="RootGrid">
         <DockPanel>
             <!-- Navigation rail -->
             <Border DockPanel.Dock="Left" Width="76" Background="#161616" BorderBrush="#2A2A2A" BorderThickness="0,0,1,0">
@@ -127,9 +127,13 @@
 
         <ContentControl x:Name="ViewerHost" Content="{Binding Viewer}" IsVisible="{Binding Viewer, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
-        <Border x:Name="ToastBorder" IsVisible="{Binding Toast, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,80" Padding="16,10" CornerRadius="8" Background="#E6383838">
-            <TextBlock Text="{Binding Toast}" Foreground="White" TextWrapping="Wrap" MaxWidth="600" />
-        </Border>
+        <!-- A popup is a window of its own, so it shows over the native video and HDR surfaces too. -->
+        <Popup x:Name="ToastPopup" IsOpen="{Binding Toast, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               PlacementTarget="{Binding #RootGrid}" Placement="AnchorAndGravity" PlacementAnchor="Bottom" PlacementGravity="Top"
+               VerticalOffset="-90" IsLightDismissEnabled="False">
+            <Border x:Name="ToastBorder" Padding="16,10" CornerRadius="8" Background="#E6383838">
+                <TextBlock Text="{Binding Toast}" Foreground="White" TextWrapping="Wrap" MaxWidth="600" />
+            </Border>
+        </Popup>
     </Grid>
 </UserControl>

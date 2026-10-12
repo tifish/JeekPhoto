@@ -5,6 +5,7 @@
   <Project Path="JeekPhoto.Contracts/JeekPhoto.Contracts.csproj" />
   <Project Path="JeekPhoto.Core/JeekPhoto.Core.csproj" />
   <Project Path="JeekTools.NET/JeekTools.csproj" />
+  <Project Path="Tools/HdrCapture/HdrCapture.csproj" />
   <Project Path="Tools/JeekPhotoMcp/JeekPhotoMcp.csproj" />
   <Project Path="Tools/OpenApiExport/OpenApiExport.csproj" />
   <Project Path="Tests/JeekPhoto.Tests/JeekPhoto.Tests.csproj" />
