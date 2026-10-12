@@ -38,6 +38,16 @@ public static class DebugMcpContract
             "capture it with Tools\\WindowShot.ps1 (the screenshot tool garbles its drawn grids). With remote=true, a second browser that goes " +
             "through this server's HTTPS API like another computer (roots RemoteBrowser, RemoteBrowserVm).",
             new() { ["remote"] = Prop("boolean", "Browse over HTTPS (loopback, pinned certificate, debug token) instead of in process.") }),
+        Tool("send_keys",
+            "Press keys in a window of this app, as raised input events routed from its focused element (tunnel, bubble, focus " +
+            "navigation), never through the system, so nothing reaches other applications. Space-separated chords: " +
+            "Right Down Enter Esc Backspace Home End PageDown Space F1 F11 Menu ? / Ctrl+2 Ctrl+= Shift+F10 Ctrl+Shift+F R O. " +
+            "Returns, per key, the element that took it and what has the focus after.",
+            new()
+            {
+                ["keys"] = Prop("string", "Space-separated key chords."),
+                ["path"] = Prop("string", "Window path (default Browser; also RemoteBrowser, MainWindow)."),
+            }, ["keys"]),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
             "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. With picture=true it gets a " +

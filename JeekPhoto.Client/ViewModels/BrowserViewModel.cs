@@ -286,6 +286,9 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         Viewer = null;
         viewer.Dispose();
         Page?.OnShown();
+        // The keyboard cursor goes to the photo looked at last.
+        if (Page is { } page && viewer.Item is { } item)
+            page.PendingFocus = item;
     }
 
     /// <summary>Opens the folder an item is in and scrolls to it.</summary>

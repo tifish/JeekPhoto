@@ -9,6 +9,7 @@ public partial class OfflineView : PageView
     public OfflineView()
     {
         InitializeComponent();
+        ChainFocus(SetsGrid);
         SetsGrid.CardInvoked += (_, e) =>
         {
             if (Page is OfflineViewModel vm && e.Card.Tag is OfflineSet set)
@@ -24,7 +25,7 @@ public partial class OfflineView : PageView
                 if (await Dialogs.ConfirmAsync(this, "删除离线内容", $"从这台电脑上删除“{set.Title}”的离线副本？服务器上的照片不受影响。", "删除"))
                     vm.Delete(set);
             };
-            new ContextMenu { ItemsSource = new[] { delete } }.Open(SetsGrid);
+            GridActions.Open(new ContextMenu { ItemsSource = new[] { delete } }, SetsGrid, e.FromKeyboard ? e.Position : null);
         };
     }
 

@@ -12,6 +12,7 @@ public partial class SearchView : PageView
     {
         InitializeComponent();
         GridActions.Attach(Grid, () => Page);
+        ChainFocus(PeopleGrid, FoldersGrid, Grid);
         PeopleGrid.CardInvoked += (_, e) =>
         {
             if (Page is { } page && e.Card.Tag is (PersonSummary person, bool isGroup))
@@ -26,6 +27,15 @@ public partial class SearchView : PageView
 
     protected override ScrollViewer? Scroller => ScrollerControl;
 
+    protected override MediaGrid? MainGrid => Grid;
+
+    /// <summary>Puts the keyboard in the search box (Ctrl+F, /), its text selected.</summary>
+    public void FocusQuery()
+    {
+        QueryBox.Focus(NavigationMethod.Tab);
+        QueryBox.SelectAll();
+    }
+
     protected override void OnPageShown(PageViewModel page)
     {
         if (page is SearchViewModel { HasResults: false })
@@ -38,6 +48,12 @@ public partial class SearchView : PageView
         {
             search.SearchCommand.Execute(null);
             ScrollerControl.Offset = default;
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Down)
+        {
+            // From the box down into the results.
+            FocusContent();
             e.Handled = true;
         }
     }

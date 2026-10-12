@@ -107,12 +107,13 @@
                         <Button x:Name="UpdateButton" Content="{Binding Update.Label}" Click="OnUpdateClicked" Classes="accent"
                                 IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
                         <ToggleButton x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}" Command="{Binding ToggleFavoritesCommand}"
-                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏" Width="40" Height="36" Background="Transparent">
+                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏（Ctrl+Shift+F）" Width="40" Height="36" Background="Transparent">
                             <TextBlock Text="★" FontSize="18" Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </ToggleButton>
-                        <Button x:Name="SmallerButton" Content="−" Width="36" Height="36" Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+滚轮）" Background="Transparent" />
-                        <Button x:Name="LargerButton" Content="+" Width="36" Height="36" Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+滚轮）" Background="Transparent" />
+                        <Button x:Name="SmallerButton" Content="−" Width="36" Height="36" Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+- 或 Ctrl+滚轮）" Background="Transparent" />
+                        <Button x:Name="LargerButton" Content="+" Width="36" Height="36" Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+= 或 Ctrl+滚轮）" Background="Transparent" />
                         <Button x:Name="RefreshButton" Content="⟳" Width="36" Height="36" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）" Background="Transparent" />
+                        <Button x:Name="ShortcutsButton" Content="?" Width="36" Height="36" Click="OnShortcutsClicked" ToolTip.Tip="键盘快捷键（F1）" Background="Transparent" />
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center" Spacing="0">
                         <TextBlock x:Name="PageTitle" Text="{Binding Page.Title}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />

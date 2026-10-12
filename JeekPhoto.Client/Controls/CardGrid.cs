@@ -17,13 +17,16 @@ public sealed class CardEventArgs(Card card, Point position) : EventArgs
     public Card Card { get; } = card;
 
     public Point Position { get; } = position;
+
+    /// <summary>From the keyboard: menus open at the card.</summary>
+    public bool FromKeyboard { get; init; }
 }
 
 /// <summary>
 /// Album and people cards, drawn like <see cref="MediaGrid"/>: only the rows in the effective
 /// viewport are drawn, so thousands of face groups stay cheap. Takes its full height.
 /// </summary>
-public sealed class CardGrid : Control
+public sealed partial class CardGrid : Control
 {
     private const double Gap = 12;
     private const double TitleSize = 14;
@@ -59,11 +62,13 @@ public sealed class CardGrid : Control
     static CardGrid()
     {
         AffectsMeasure<CardGrid>(CardsProperty, MinCardWidthProperty);
+        FocusableProperty.OverrideDefaultValue<CardGrid>(true);
     }
 
     public CardGrid()
     {
         Cursor = new Cursor(StandardCursorType.Hand);
+        FocusAdorner = null;
         EffectiveViewportChanged += (_, e) =>
         {
             _viewport = e.EffectiveViewport;
@@ -106,6 +111,8 @@ public sealed class CardGrid : Control
         else if (change.Property == CardsProperty)
         {
             _hover = -1;
+            if (_cursor >= (Cards?.Count ?? 0))
+                _cursor = (Cards?.Count ?? 0) - 1;
         }
     }
 
@@ -267,6 +274,8 @@ public sealed class CardGrid : Control
         var title = _titles[index];
         context.DrawText(title, new Point(rect.X, imageRect.Bottom + 6));
         context.DrawText(_subtitles[index], new Point(rect.X, imageRect.Bottom + 8 + title.Height));
+        if (index == _cursor && IsFocused)
+            context.DrawRectangle(null, CursorPen, rect.Inflate(4), 8, 8);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -295,6 +304,11 @@ public sealed class CardGrid : Control
         base.OnPointerPressed(e);
         var point = e.GetPosition(this);
         _pressed = HitTest(point) is var index and >= 0 ? (index, point) : null;
+        if (_pressed is { } pressed)
+        {
+            _cursor = pressed.Index;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

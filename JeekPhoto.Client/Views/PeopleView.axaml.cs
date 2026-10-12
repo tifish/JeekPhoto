@@ -12,6 +12,7 @@ public partial class PeopleView : PageView
         InitializeComponent();
         PeopleGrid.CardInvoked += OnCardInvoked;
         GroupsGrid.CardInvoked += OnCardInvoked;
+        ChainFocus(PeopleGrid, GroupsGrid);
     }
 
     protected override ScrollViewer? Scroller => ScrollerControl;

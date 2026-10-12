@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Threading;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
@@ -28,7 +27,7 @@ internal static class GridActions
         grid.ItemContextRequested += (_, e) =>
         {
             if (page() is { } vm && e.Item is { } item)
-                ContextMenuFor(vm, item).Open(grid);
+                Open(ContextMenuFor(vm, item), grid, e.FromKeyboard ? e.Position : null);
         };
     }
 
@@ -50,7 +49,23 @@ internal static class GridActions
             items.Add(MenuItem("在资源管理器中显示", () => Shell.ShowInExplorer(path)));
         }
 
-        return new ContextMenu { ItemsSource = items, Placement = PlacementMode.Pointer };
+        return new ContextMenu { ItemsSource = items };
+    }
+
+    /// <summary>Opens a menu at the pointer, or at a point of the target when it came from the keyboard.</summary>
+    public static void Open(ContextMenu menu, Control target, Avalonia.Point? at)
+    {
+        if (at is { } point)
+        {
+            menu.Placement = PlacementMode.Bottom;
+            menu.PlacementRect = new Avalonia.Rect(point, new Avalonia.Size(1, 1));
+        }
+        else
+        {
+            menu.Placement = PlacementMode.Pointer;
+        }
+
+        menu.Open(target);
     }
 
     private static MenuItem MenuItem(string header, Action action)
@@ -58,24 +73,6 @@ internal static class GridActions
         var item = new MenuItem { Header = header };
         item.Click += (_, _) => action();
         return item;
-    }
-
-    /// <summary>
-    /// Scrolls to <see cref="PageViewModel.PendingJump"/> once the grid has laid out the item's
-    /// section; <paramref name="locate"/> finds its section and index (loading what it needs).
-    /// </summary>
-    public static async void TryJump(MediaGrid grid, PageViewModel? page, Func<MediaItem, Task<(int Section, int Index)?>> locate)
-    {
-        if (page?.PendingJump is not { } item)
-            return;
-        var found = await locate(item);
-        if (page.PendingJump != item)
-            return;
-        page.PendingJump = null;
-        if (found is not { } at)
-            return;
-        // After the layout pass that measures the new sections.
-        Dispatcher.UIThread.Post(() => grid.ScrollToItem(at.Section, at.Index, highlight: true), DispatcherPriority.Loaded);
     }
 
     /// <summary>Finds an item in sections that are already loaded (folders, people, search).</summary>

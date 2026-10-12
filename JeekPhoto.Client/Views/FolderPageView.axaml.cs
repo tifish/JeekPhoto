@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core.Api;
 
@@ -11,6 +12,7 @@ public partial class FolderPageView : PageView
     {
         InitializeComponent();
         GridActions.Attach(Grid, () => Vm);
+        ChainFocus(Folders, Grid);
         Folders.CardInvoked += (_, e) =>
         {
             if (Vm is { } vm && e.Card.Tag is FolderSummary folder)
@@ -22,20 +24,10 @@ public partial class FolderPageView : PageView
 
     protected override ScrollViewer? Scroller => ScrollerControl;
 
-    protected override void OnPageShown(PageViewModel page) => Jump();
+    protected override MediaGrid? MainGrid => Grid;
 
-    protected override void OnPageChanged(PageViewModel page, string? property)
-    {
-        if (property is nameof(FolderPageViewModel.PendingJump) or nameof(FolderPageViewModel.Sections))
-            Jump();
-    }
-
-    /// <summary>"Show in folder": once the folder has loaded, scroll to the item.</summary>
-    private void Jump()
-    {
-        if (Vm is { Detail: not null } vm)
-            GridActions.TryJump(Grid, vm, item => Task.FromResult(GridActions.Find(vm.Sections, item.Id)));
-    }
+    /// <summary>"Show in folder" waits for the folder to load.</summary>
+    protected override bool CanLocate => Vm is { Detail: not null };
 
     private async void OnKeepOfflineClicked(object? sender, RoutedEventArgs e)
     {

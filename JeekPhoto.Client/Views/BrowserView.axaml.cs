@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Interactivity;
 using JeekPhoto.Client.ViewModels;
 
@@ -17,6 +19,23 @@ public partial class BrowserView : UserControl
     }
 
     private BrowserViewModel? Vm => DataContext as BrowserViewModel;
+
+    private TopLevel? _window;
+
+    // The shortcuts listen at the window: with nothing focused (a page still loading), keys go to the window itself.
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _window = TopLevel.GetTopLevel(this);
+        _window?.AddHandler(KeyDownEvent, OnWindowKeyDown);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _window?.RemoveHandler(KeyDownEvent, OnWindowKeyDown);
+        _window = null;
+    }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -43,28 +62,86 @@ public partial class BrowserView : UserControl
         }
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    /// <summary>
+    /// Shortcuts of the whole browser (the grids and the viewer handle their own keys first);
+    /// F1 or ? lists them all. Keys that type text are left to a text box that has the focus.
+    /// </summary>
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        base.OnKeyDown(e);
         if (e.Handled || Vm is not { } vm)
             return;
-        if (e.Key == Key.Left && e.KeyModifiers == KeyModifiers.Alt || e.Key == Key.BrowserBack
-            || e.Key == Key.Escape && vm.Viewer is null && vm.Page?.HasSelection != true)
+        var typing = e.Source is TextBox;
+        var ctrl = e.KeyModifiers == KeyModifiers.Control;
+        var browsing = vm.Viewer is null;
+        e.Handled = true;
+        switch (e.Key)
         {
-            vm.GoBack();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape && vm.Page is { HasSelection: true } page)
-        {
-            page.ClearSelection();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.F5)
-        {
-            vm.RefreshCommand.Execute(null);
-            e.Handled = true;
+            case Key.F1:
+            case Key.OemQuestion when e.KeyModifiers == KeyModifiers.Shift && !typing:
+                ShortcutsWindow.Show(this);
+                break;
+            case Key.Left when e.KeyModifiers == KeyModifiers.Alt:
+            case Key.BrowserBack:
+            case Key.Back when !typing && browsing:
+                vm.GoBack();
+                break;
+            case Key.Escape when browsing && vm.Page is { HasSelection: true } page:
+                page.ClearSelection();
+                break;
+            case Key.Escape when browsing:
+                vm.GoBack();
+                break;
+            case Key.F5 when browsing:
+                vm.RefreshCommand.Execute(null);
+                break;
+            case Key.D1 or Key.NumPad1 when ctrl && browsing:
+                vm.SelectTab(BrowserTab.Folders);
+                break;
+            case Key.D2 or Key.NumPad2 when ctrl && browsing:
+                vm.SelectTab(BrowserTab.Timeline);
+                break;
+            case Key.D3 or Key.NumPad3 when ctrl && browsing:
+                vm.SelectTab(BrowserTab.People);
+                break;
+            case Key.D4 or Key.NumPad4 when ctrl && browsing:
+                ShowSearch(vm);
+                break;
+            case Key.D5 or Key.NumPad5 when ctrl && browsing && vm.IsRemote:
+                vm.SelectTab(BrowserTab.Offline);
+                break;
+            case Key.OemComma when ctrl && browsing && vm.IsRemote:
+                vm.SelectTab(BrowserTab.Settings);
+                break;
+            case Key.F when ctrl && browsing:
+            case Key.Oem2 when e.KeyModifiers == KeyModifiers.None && !typing && browsing:
+                ShowSearch(vm);
+                break;
+            case Key.OemPlus or Key.Add when ctrl && browsing:
+                vm.ChangeCellSize(1);
+                break;
+            case Key.OemMinus or Key.Subtract when ctrl && browsing:
+                vm.ChangeCellSize(-1);
+                break;
+            case Key.F when e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && browsing && vm.CanFilterFavorites:
+                vm.ToggleFavoritesCommand.Execute(null);
+                break;
+            default:
+                e.Handled = false;
+                break;
         }
     }
+
+    /// <summary>The search page with the keyboard in its box.</summary>
+    private void ShowSearch(BrowserViewModel vm)
+    {
+        if (vm.Tab != BrowserTab.Search || vm.CanGoBack)
+            vm.SelectTab(BrowserTab.Search);
+        Avalonia.Threading.Dispatcher.UIThread.Post(
+            () => this.GetVisualDescendants().OfType<SearchView>().FirstOrDefault()?.FocusQuery(),
+            Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnShortcutsClicked(object? sender, RoutedEventArgs e) => ShortcutsWindow.Show(this);
 
     private async void OnUpdateClicked(object? sender, RoutedEventArgs e)
     {

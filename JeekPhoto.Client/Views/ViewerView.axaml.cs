@@ -11,8 +11,9 @@ namespace JeekPhoto.Client.Views;
 /// <summary>
 /// The viewer: the photo or video over the whole window, side arrows, and a bottom bar that
 /// hides after the mouse has rested for a while. Keys: ←/→ (PageUp/PageDown) move, Home/End,
-/// Esc closes, F11 full screen, I info, F favorite, R / Shift+R rotate, 0 fit, +/- zoom,
-/// Enter plays a video.
+/// Esc closes, F11 full screen, I info, F favorite, R / Shift+R rotate, 0 fit, +/- zoom, arrows
+/// pan when zoomed, O original, Ctrl+E Explorer; Enter plays a video, then Space pauses,
+/// ←/→ seek, ↑/↓ volume, M mutes. ShortcutsWindow lists them for the user.
 /// </summary>
 public partial class ViewerView : UserControl
 {
@@ -33,8 +34,9 @@ public partial class ViewerView : UserControl
             if (e.Property == ZoomImage.PixelZoomProperty)
                 Vm?.OnPixelZoomChanged(Image.PixelZoom);
         };
-        AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
     }
+
+    private TopLevel? _window;
 
     private ViewerViewModel? Vm => DataContext as ViewerViewModel;
 
@@ -83,6 +85,9 @@ public partial class ViewerView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        // The viewer's keys work wherever the focus is while it is open: they are taken at the window, first.
+        _window = TopLevel.GetTopLevel(this);
+        _window?.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
         ShowToolbar();
         Dispatcher.UIThread.Post(() => Focus(), DispatcherPriority.Loaded);
     }
@@ -90,6 +95,8 @@ public partial class ViewerView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _window?.RemoveHandler(KeyDownEvent, OnKeyDownTunnel);
+        _window = null;
         _hideTimer.Stop();
         // Leaving full screen with the viewer.
         if (TopLevel.GetTopLevel(this) is Window { WindowState: WindowState.FullScreen } window)
@@ -114,13 +121,49 @@ public partial class ViewerView : UserControl
         if (Vm is not { } vm || e.Source is TextBox)
             return;
         var handled = true;
+        // While a video plays, ←/→ seek and ↑/↓ change the volume; zoomed in, the arrows move the photo.
+        var seek = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 30_000 : 5_000;
+        const double PanStep = 120;
         switch (e.Key)
         {
-            case Key.Left or Key.PageUp when !Image.IsZoomed || e.Key == Key.PageUp:
+            case Key.Left when vm.Playing:
+                Player.SeekBy(-seek);
+                break;
+            case Key.Right when vm.Playing:
+                Player.SeekBy(seek);
+                break;
+            case Key.Up when vm.Playing:
+                Player.ChangeVolume(10);
+                break;
+            case Key.Down when vm.Playing:
+                Player.ChangeVolume(-10);
+                break;
+            case Key.M when vm.Playing:
+                Player.ToggleMute();
+                break;
+            case Key.Left when Image.IsZoomed:
+                Image.PanBy(PanStep, 0);
+                break;
+            case Key.Right when Image.IsZoomed:
+                Image.PanBy(-PanStep, 0);
+                break;
+            case Key.Up when Image.IsZoomed:
+                Image.PanBy(0, PanStep);
+                break;
+            case Key.Down when Image.IsZoomed:
+                Image.PanBy(0, -PanStep);
+                break;
+            case Key.Left or Key.PageUp:
                 vm.Previous();
                 break;
-            case Key.Right or Key.PageDown when !Image.IsZoomed || e.Key == Key.PageDown:
+            case Key.Right or Key.PageDown:
                 vm.Next();
+                break;
+            case Key.O when vm.CanLoadOriginal:
+                vm.LoadOriginalCommand.Execute(null);
+                break;
+            case Key.E when e.KeyModifiers == KeyModifiers.Control && vm.IsLocal:
+                vm.ShowInExplorerCommand.Execute(null);
                 break;
             case Key.Home:
                 vm.First();

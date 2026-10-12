@@ -25,6 +25,9 @@ public sealed class MediaGridEventArgs(MediaSection section, int index, MediaIte
 
     /// <summary>Where the pointer was, relative to the grid.</summary>
     public Point Position { get; } = position;
+
+    /// <summary>From the keyboard (Enter, Space, the menu key) rather than the mouse: menus open at the cell.</summary>
+    public bool FromKeyboard { get; init; }
 }
 
 /// <summary>
@@ -33,7 +36,7 @@ public sealed class MediaGridEventArgs(MediaSection section, int index, MediaIte
 /// ScrollViewer shows) are drawn, so a timeline of a hundred thousand items scrolls smoothly.
 /// The grid takes its full height; put it in a ScrollViewer.
 /// </summary>
-public sealed class MediaGrid : Control
+public sealed partial class MediaGrid : Control
 {
     public const double Gap = 2;
     public const double HeaderHeight = 40;
@@ -95,6 +98,8 @@ public sealed class MediaGrid : Control
     {
         ClipToBounds = true;
         Cursor = new Cursor(StandardCursorType.Hand);
+        // The keyboard cursor is drawn on its cell; a rectangle around the whole grid would say nothing.
+        FocusAdorner = null;
         EffectiveViewportChanged += OnEffectiveViewportChanged;
         _labelTimer.Tick += (_, _) =>
         {
@@ -158,6 +163,7 @@ public sealed class MediaGrid : Control
         {
             Watch();
             _hover = null;
+            ClampCursor();
         }
         else if (change.Property == SessionProperty)
         {
@@ -376,6 +382,7 @@ public sealed class MediaGrid : Control
             }
         }
 
+        DrawCursor(context, sections);
         DrawScrollLabel(context, sections, view);
     }
 
@@ -492,6 +499,11 @@ public sealed class MediaGrid : Control
         base.OnPointerPressed(e);
         var point = e.GetPosition(this);
         _pressed = HitTest(point) is { } hit ? (hit.Section, hit.Index, point) : null;
+        if (_pressed is { Index: >= 0 } pressed)
+        {
+            _cursor = (pressed.Section, pressed.Index);
+            InvalidateVisual();
+        }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

@@ -10,9 +10,12 @@ public partial class OfflineSetPageView : PageView
     {
         InitializeComponent();
         GridActions.Attach(Grid, () => Page);
+        ChainFocus(Grid);
     }
 
     protected override ScrollViewer? Scroller => ScrollerControl;
+
+    protected override Controls.MediaGrid? MainGrid => Grid;
 
     private async void OnDeleteClicked(object? sender, RoutedEventArgs e)
     {

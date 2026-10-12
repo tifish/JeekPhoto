@@ -144,6 +144,23 @@ public sealed class VideoPlayer : UserControl
         player.Pause();
     }
 
+    /// <summary>Jumps forward (or back, negative) by this many milliseconds.</summary>
+    public void SeekBy(long milliseconds)
+    {
+        if (_session?.Player is not { IsSeekable: true } player || player.Length <= 0)
+            return;
+        player.Time = Math.Clamp(player.Time + milliseconds, 0, player.Length - 500);
+    }
+
+    /// <summary>Volume up or down, in percent.</summary>
+    public void ChangeVolume(int delta) => _volume.Value = Math.Clamp(_volume.Value + delta, 0, 100);
+
+    public void ToggleMute()
+    {
+        if (_session?.Player is { } player)
+            player.Mute = !player.Mute;
+    }
+
     /// <summary>Waits for every playback being stopped, e.g. before the window closes.</summary>
     public static Task StopAllAsync()
     {

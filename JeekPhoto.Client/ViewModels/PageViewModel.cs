@@ -55,6 +55,10 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
     [ObservableProperty]
     private MediaItem? _pendingJump;
 
+    /// <summary>An item to put the keyboard cursor on: the one shown last when the viewer closed.</summary>
+    [ObservableProperty]
+    private MediaItem? _pendingFocus;
+
     /// <summary>Where the page was scrolled to, put back when it is shown again.</summary>
     public Avalonia.Vector ScrollOffset { get; set; }
 

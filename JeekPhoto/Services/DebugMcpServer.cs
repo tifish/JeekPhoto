@@ -96,6 +96,18 @@ internal static partial class DebugMcpServer
             return ToolText("Browser window shown; roots Browser (the window) and BrowserVm (its BrowserViewModel).");
         });
         host.AddTool("pair_viewer", args => Task.FromResult(PairViewer(args["picture"]?.GetValue<bool>() == true)));
+        host.AddTool("send_keys", async args =>
+        {
+            var keys = McpHost.RequiredString(args, "keys");
+            var path = args["path"]?.GetValue<string>() ?? "Browser";
+            var log = await Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                if (Graph.Resolve(path) is not TopLevel top)
+                    throw new InvalidOperationException($"'{path}' is not a window.");
+                return await DebugKeys.PressAsync(top, keys);
+            });
+            return ToolText(string.Join("\n", log));
+        });
         host.AddTool("show_pairing_window", async _ =>
         {
             await OnUiAsync(() => CurrentApp.ShowPairing() is not null);

@@ -10,9 +10,12 @@ public partial class PersonPageView : PageView
     {
         InitializeComponent();
         GridActions.Attach(Grid, () => Page);
+        ChainFocus(Grid);
     }
 
     protected override ScrollViewer? Scroller => ScrollerControl;
+
+    protected override Controls.MediaGrid? MainGrid => Grid;
 
     private PersonPageViewModel? Vm => Page as PersonPageViewModel;
 

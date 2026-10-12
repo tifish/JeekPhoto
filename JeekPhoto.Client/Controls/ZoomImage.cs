@@ -175,6 +175,16 @@ public sealed class ZoomImage : Control
         Changed();
     }
 
+    /// <summary>Moves the zoomed photo by this many pixels (the keyboard's arrows).</summary>
+    public void PanBy(double dx, double dy)
+    {
+        if (_fitted)
+            return;
+        _offset += new Vector(dx, dy);
+        ClampOffset();
+        Changed();
+    }
+
     /// <summary>Fit, or one device pixel per photo pixel around the point.</summary>
     public void ToggleActualSize(Point? at = null)
     {
