@@ -37,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -63,6 +64,7 @@ import com.tinyfish.jeekphoto.api.models.PeopleOverview
 import com.tinyfish.jeekphoto.api.models.PersonSummary
 import com.tinyfish.jeekphoto.api.models.RemoveFacesRequest
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.net.isOfflineCopy
 import kotlinx.coroutines.launch
 
 /** Counts changes to names, so the people page reloads after a person page named or corrected someone. */
@@ -85,28 +87,54 @@ class PeopleViewModel(private val connection: ServerConnection) : ViewModel() {
     var loadedChanges = -1
         private set
 
+    /** What is shown is the offline copy; once the server is reachable [revalidate] replaces it. */
+    var stale = false
+        private set
+
+    /** The last silent load; [revalidate] does not start another while it runs. */
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     init {
-        refresh()
+        loadJob = viewModelScope.launch {
+            // While the server is still being reached, show last time's copy at once.
+            if (!connection.isConnected) runCatching {
+                val response = connection.cached.people.getPeople()
+                if (response.isSuccessful) {
+                    overview = response.body()
+                    stale = true
+                }
+            }
+            load(silent = true)
+        }
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            loading = true
-            val changes = PeopleChanges.count
-            try {
-                val response = connection.people.getPeople()
-                if (response.isSuccessful) {
-                    overview = response.body()
-                    error = null
-                    loadedChanges = changes
-                } else {
-                    error = "加载失败（HTTP ${response.code()}）"
-                }
-            } catch (e: Exception) {
-                error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
-            } finally {
-                loading = false
+        viewModelScope.launch { load(silent = false) }
+    }
+
+    /** Reloads without the pull-to-refresh indicator; equal answers change nothing on screen. */
+    fun revalidate() {
+        if (loadJob?.isActive == true) return
+        loadJob = viewModelScope.launch { load(silent = true) }
+    }
+
+    private suspend fun load(silent: Boolean) {
+        loading = !silent || overview == null
+        val changes = PeopleChanges.count
+        try {
+            val response = connection.people.getPeople()
+            if (response.isSuccessful) {
+                overview = response.body()
+                error = null
+                stale = response.isOfflineCopy
+                loadedChanges = changes
+            } else {
+                error = "加载失败（HTTP ${response.code()}）"
             }
+        } catch (e: Exception) {
+            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+        } finally {
+            loading = false
         }
     }
 }
@@ -205,28 +233,54 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
     val isGroup get() = key.startsWith("g:")
     private val id get() = key.substring(2)
 
+    /** What is shown is the offline copy; once the server is reachable [revalidate] replaces it. */
+    var stale = false
+        private set
+
+    /** The last silent load; [revalidate] does not start another while it runs. */
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     init {
-        refresh()
+        loadJob = viewModelScope.launch {
+            // While the server is still being reached, show last time's copy at once.
+            if (!connection.isConnected) runCatching {
+                val response = if (isGroup) connection.cached.people.getGroupMedia(id.toLong()) else connection.cached.people.getPersonMedia(id)
+                if (response.isSuccessful) {
+                    items = response.body()?.items ?: emptyList()
+                    stale = true
+                }
+            }
+            load(silent = true)
+        }
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            loading = true
-            try {
-                val response = if (isGroup) connection.people.getGroupMedia(id.toLong()) else connection.people.getPersonMedia(id)
-                when {
-                    response.isSuccessful -> {
-                        items = response.body()?.items ?: emptyList()
-                        error = null
-                    }
-                    response.code() == 404 -> error = if (isGroup) "这一组已经重新分过了，请返回刷新人物列表。" else "没有这个人了。"
-                    else -> error = "加载失败（HTTP ${response.code()}）"
+        viewModelScope.launch { load(silent = false) }
+    }
+
+    /** Reloads without the pull-to-refresh indicator; equal answers change nothing on screen. */
+    fun revalidate() {
+        if (loadJob?.isActive == true) return
+        loadJob = viewModelScope.launch { load(silent = true) }
+    }
+
+    private suspend fun load(silent: Boolean) {
+        loading = !silent || items == null
+        try {
+            val response = if (isGroup) connection.people.getGroupMedia(id.toLong()) else connection.people.getPersonMedia(id)
+            when {
+                response.isSuccessful -> {
+                    items = response.body()?.items ?: emptyList()
+                    error = null
+                    stale = response.isOfflineCopy
                 }
-            } catch (e: Exception) {
-                error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
-            } finally {
-                loading = false
+                response.code() == 404 -> error = if (isGroup) "这一组已经重新分过了，请返回刷新人物列表。" else "没有这个人了。"
+                else -> error = "加载失败（HTTP ${response.code()}）"
             }
+        } catch (e: Exception) {
+            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+        } finally {
+            loading = false
         }
     }
 
@@ -293,6 +347,8 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
 fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onBack: () -> Unit) {
     val connection = LocalConnection.current
     val model: PersonViewModel = viewModel(key = "person-$key") { PersonViewModel(connection, key, initialName) }
+    val connected = connection.state.collectAsState().value is com.tinyfish.jeekphoto.net.ConnectionState.Connected
+    LaunchedEffect(connected) { if (connected && (model.error != null || model.stale)) model.revalidate() }
     var naming by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }

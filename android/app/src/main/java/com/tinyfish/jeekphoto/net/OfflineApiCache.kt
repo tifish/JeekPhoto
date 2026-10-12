@@ -16,14 +16,27 @@ import okhttp3.ResponseBody.Companion.toResponseBody
  * whichever address answered.
  */
 class OfflineApiCache(private val directory: File) : Interceptor {
+    /**
+     * Answers from the offline copies only (504 when there is none), so a screen can show what
+     * it showed last time at once while the server is still being reached.
+     */
+    val cacheOnly = Interceptor { chain ->
+        val request = chain.request()
+        (if (cacheable(request)) cached(request, fileOf(request)) else null)
+            ?: Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(504)
+                .message("No offline copy")
+                .body(ByteArray(0).toResponseBody(null))
+                .build()
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val path = request.url.encodedPath
-        if (request.method != "GET" || !path.startsWith("/api/v1/") || path.startsWith("/api/v1/media/") ||
-            path == "/api/v1/status" || path.startsWith("/api/v1/app")
-        ) return chain.proceed(request)
+        if (!cacheable(request)) return chain.proceed(request)
 
-        val file = File(directory, sha1(request.url.toString()) + ".json")
+        val file = fileOf(request)
         val response = try {
             chain.proceed(request)
         } catch (e: IOException) {
@@ -42,6 +55,14 @@ class OfflineApiCache(private val directory: File) : Interceptor {
         }
         return response.newBuilder().body(bytes.toResponseBody(response.body.contentType())).build()
     }
+
+    private fun cacheable(request: okhttp3.Request): Boolean {
+        val path = request.url.encodedPath
+        return request.method == "GET" && path.startsWith("/api/v1/") && !path.startsWith("/api/v1/media/") &&
+            path != "/api/v1/status" && !path.startsWith("/api/v1/app")
+    }
+
+    private fun fileOf(request: okhttp3.Request) = File(directory, sha1(request.url.toString()) + ".json")
 
     private fun cached(request: okhttp3.Request, file: File): Response? {
         if (!file.exists()) return null
@@ -78,3 +99,6 @@ class OfflineApiCache(private val directory: File) : Interceptor {
         private const val MAX_BYTES = 64L * 1024 * 1024
     }
 }
+
+/** The answer is the offline copy, not the server's. */
+val retrofit2.Response<*>.isOfflineCopy get() = raw().header(OfflineApiCache.OFFLINE_HEADER) != null

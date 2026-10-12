@@ -82,9 +82,11 @@ fun HomeScreen(
 
     val context = LocalContext.current
     LaunchedEffect(state is ConnectionState.Connected) {
+        // Lists shown from their offline copy (or not at all) come again from the server.
         if (state is ConnectionState.Connected) {
-            if (folders.error != null) folders.refresh()
-            if (timeline.error != null) timeline.refresh()
+            if (folders.error != null || folders.stale) folders.revalidate()
+            if (timeline.error != null || timeline.stale) timeline.revalidate()
+            if (people.error != null || people.stale) people.revalidate()
         }
     }
     Scaffold(

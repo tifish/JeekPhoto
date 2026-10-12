@@ -22,6 +22,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,7 @@ import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.DayBucket
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.net.isOfflineCopy
 import kotlinx.coroutines.launch
 
 /**
@@ -58,6 +60,16 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
     private val loadedMonths = mutableStateMapOf<String, Boolean>()
     private val requested = mutableSetOf<String>()
 
+    /** Months shown from their offline copy, fetched again by [revalidate]. */
+    private val staleMonths = mutableSetOf<String>()
+
+    /** Bumped when months should be fetched again; cells read it, so the visible ones ask for theirs. */
+    private var generation by mutableIntStateOf(0)
+
+    /** The day list is the offline copy; once the server is reachable [revalidate] replaces it. */
+    private var staleDays = false
+    val stale get() = staleDays || staleMonths.isNotEmpty()
+
     /** Items picked with a long press, to keep offline together. */
     val selection = mutableStateMapOf<Long, MediaItem>()
 
@@ -77,46 +89,74 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
     /** Leaves the parameter out unless filtering, so the unfiltered URLs (and their offline copies) stay the same. */
     private val favoritesParam get() = if (favoritesOnly) true else null
 
+    /** The last silent load; [revalidate] does not start another while it runs. */
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     init {
-        refresh()
+        loadJob = viewModelScope.launch {
+            // While the server is still being reached, show last time's copy at once.
+            if (!connection.isConnected) runCatching {
+                val response = connection.cached.timeline.getDays(favoritesParam)
+                if (response.isSuccessful) {
+                    showDays(response.body()?.days ?: emptyList())
+                    staleDays = true
+                }
+            }
+            load(silent = true)
+        }
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            loading = true
-            val changes = Favorites.changes
-            try {
-                val response = connection.timeline.getDays(favoritesParam)
-                if (response.isSuccessful) {
-                    val newDays = response.body()?.days ?: emptyList()
-                    starts = IntArray(newDays.size).also { array ->
-                        var total = 0
-                        newDays.forEachIndexed { index, day -> array[index] = total; total += day.count }
-                    }
-                    loadedDays.clear()
-                    loadedMonths.clear()
-                    requested.clear()
-                    days = newDays
-                    error = null
-                    loadedChanges = changes
-                } else {
-                    error = "加载失败（HTTP ${response.code()}）"
-                }
-            } catch (e: Exception) {
-                error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
-            } finally {
-                loading = false
+        viewModelScope.launch { load(silent = false) }
+    }
+
+    /** Reloads without the pull-to-refresh indicator; equal answers change nothing on screen. */
+    fun revalidate() {
+        if (loadJob?.isActive == true) return
+        loadJob = viewModelScope.launch { load(silent = true) }
+    }
+
+    private suspend fun load(silent: Boolean) {
+        loading = !silent || days.isEmpty()
+        val changes = Favorites.changes
+        try {
+            val response = connection.timeline.getDays(favoritesParam)
+            if (response.isSuccessful) {
+                val newDays = response.body()?.days ?: emptyList()
+                // Loaded months stay on screen and are replaced in place as they come again, so
+                // nothing blanks. Unchanged days only need what came from the offline copy.
+                if (silent && newDays == days) requested.removeAll(staleMonths) else requested.clear()
+                staleMonths.clear()
+                showDays(newDays)
+                generation++
+                staleDays = response.isOfflineCopy
+                error = null
+                loadedChanges = changes
+            } else {
+                error = "加载失败（HTTP ${response.code()}）"
             }
+        } catch (e: Exception) {
+            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+        } finally {
+            loading = false
         }
+    }
+
+    private fun showDays(newDays: List<DayBucket>) {
+        if (newDays == days) return
+        starts = IntArray(newDays.size).also { array ->
+            var total = 0
+            newDays.forEachIndexed { index, day -> array[index] = total; total += day.count }
+        }
+        days = newDays
     }
 
     /** A day's items, or null while its month is loading. */
     fun itemsOf(day: String): List<MediaItem>? {
         val month = day.take(7)
-        if (loadedMonths[month] != true) {
-            request(month)
-            return null
-        }
+        generation // Read, so cells ask again after a reload.
+        request(month)
+        if (loadedMonths[month] != true) return null
         return loadedDays[day] ?: emptyList()
     }
 
@@ -139,12 +179,15 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
     private fun request(month: String) {
         if (!requested.add(month)) return
         viewModelScope.launch {
+            if (loadedMonths[month] != true && !connection.isConnected) runCatching {
+                val response = connection.cached.timeline.getMonthMedia(month, favoritesParam)
+                if (response.isSuccessful) showMonth(month, response.body()?.items ?: emptyList())
+            }
             try {
                 val response = connection.timeline.getMonthMedia(month, favoritesParam)
                 if (response.isSuccessful) {
-                    // Newest first within the month, so each day's slice keeps the timeline order.
-                    (response.body()?.items ?: emptyList()).groupBy { it.takenAt.take(10) }.forEach { (day, items) -> loadedDays[day] = items }
-                    loadedMonths[month] = true
+                    showMonth(month, response.body()?.items ?: emptyList())
+                    if (response.isOfflineCopy) staleMonths.add(month)
                 } else {
                     requested.remove(month)
                 }
@@ -152,6 +195,15 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
                 requested.remove(month)
             }
         }
+    }
+
+    /** Replaces only the days that changed, so cells of unchanged days keep their images. */
+    private fun showMonth(month: String, items: List<MediaItem>) {
+        // Newest first within the month, so each day's slice keeps the timeline order.
+        val byDay = items.groupBy { it.takenAt.take(10) }
+        loadedDays.keys.filter { it.startsWith(month) && it !in byDay }.forEach { loadedDays.remove(it) }
+        byDay.forEach { (day, dayItems) -> if (loadedDays[day] != dayItems) loadedDays[day] = dayItems }
+        loadedMonths[month] = true
     }
 }
 

@@ -90,6 +90,21 @@ class ServerConnection(
     val server: ServerApi = retrofit.create(ServerApi::class.java)
     val app: AppApi = retrofit.create(AppApi::class.java)
 
+    /** The list APIs answered from the offline copies only, never the network. */
+    val cached = CachedApis(
+        retrofit.newBuilder()
+            .client(client.newBuilder().apply { interceptors().clear() }.addInterceptor(apiCache.cacheOnly).build())
+            .build()
+    )
+
+    class CachedApis(retrofit: Retrofit) {
+        val folders: FoldersApi = retrofit.create(FoldersApi::class.java)
+        val timeline: TimelineApi = retrofit.create(TimelineApi::class.java)
+        val people: PeopleApi = retrofit.create(PeopleApi::class.java)
+    }
+
+    val isConnected get() = _state.value is ConnectionState.Connected
+
     /*
      * Thumbnail and preview URLs are cached forever, so everything that changes the image is in
      * them: the file version, and [rev], how often the server rendered them again without the

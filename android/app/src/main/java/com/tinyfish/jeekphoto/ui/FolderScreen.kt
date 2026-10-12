@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinyfish.jeekphoto.api.models.FolderDetail
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.net.isOfflineCopy
 import kotlinx.coroutines.launch
 
 class FolderViewModel(private val connection: ServerConnection, private val folderId: Long, val favoritesOnly: Boolean = false) : ViewModel() {
@@ -63,30 +64,58 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
     /** Leaves the parameter out unless filtering, so the unfiltered URLs (and their offline copies) stay the same. */
     private val favoritesParam get() = if (favoritesOnly) true else null
 
-    init {
-        refresh()
-    }
+    /** What is shown is the offline copy; once the server is reachable [revalidate] replaces it. */
+    var stale = false
+        private set
 
-    fun refresh() {
-        viewModelScope.launch {
-            loading = true
-            val changes = Favorites.changes
-            try {
-                val folder = connection.folders.getFolder(folderId, favoritesParam)
-                val media = connection.folders.getFolderMedia(folderId, favorites = favoritesParam)
+    /** The last silent load; [revalidate] does not start another while it runs. */
+    private var loadJob: kotlinx.coroutines.Job? = null
+
+    init {
+        loadJob = viewModelScope.launch {
+            // While the server is still being reached, show last time's copy at once.
+            if (!connection.isConnected) runCatching {
+                val folder = connection.cached.folders.getFolder(folderId, favoritesParam)
+                val media = connection.cached.folders.getFolderMedia(folderId, favorites = favoritesParam)
                 if (folder.isSuccessful && media.isSuccessful) {
                     detail = folder.body()
                     items = media.body()?.items ?: emptyList()
-                    error = null
-                    loadedChanges = changes
-                } else {
-                    error = "加载失败（HTTP ${folder.code()}）"
+                    stale = true
                 }
-            } catch (e: Exception) {
-                error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
-            } finally {
-                loading = false
             }
+            load(silent = true)
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { load(silent = false) }
+    }
+
+    /** Reloads without the pull-to-refresh indicator; equal answers change nothing on screen. */
+    fun revalidate() {
+        if (loadJob?.isActive == true) return
+        loadJob = viewModelScope.launch { load(silent = true) }
+    }
+
+    private suspend fun load(silent: Boolean) {
+        loading = !silent || detail == null
+        val changes = Favorites.changes
+        try {
+            val folder = connection.folders.getFolder(folderId, favoritesParam)
+            val media = connection.folders.getFolderMedia(folderId, favorites = favoritesParam)
+            if (folder.isSuccessful && media.isSuccessful) {
+                detail = folder.body()
+                items = media.body()?.items ?: emptyList()
+                error = null
+                stale = folder.isOfflineCopy || media.isOfflineCopy
+                loadedChanges = changes
+            } else {
+                error = "加载失败（HTTP ${folder.code()}）"
+            }
+        } catch (e: Exception) {
+            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+        } finally {
+            loading = false
         }
     }
 }
@@ -100,7 +129,7 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
     val model: FolderViewModel = viewModel(key = folderModelKey(folderId, favoritesOnly)) { FolderViewModel(connection, folderId, favoritesOnly) }
     var confirmOffline by remember { mutableStateOf(false) }
     val connected = connection.state.collectAsState().value is com.tinyfish.jeekphoto.net.ConnectionState.Connected
-    androidx.compose.runtime.LaunchedEffect(connected) { if (connected && model.error != null) model.refresh() }
+    androidx.compose.runtime.LaunchedEffect(connected) { if (connected && (model.error != null || model.stale)) model.revalidate() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     Scaffold(
