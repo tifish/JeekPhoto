@@ -57,13 +57,25 @@ public partial class App : Application
     private IClassicDesktopStyleApplicationLifetime Desktop =>
         (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
 
+    private bool _creatingWindow;
+
     public void ShowMainWindow()
     {
-        if (_exiting)
+        // A blocking wait while the window is being built pumps messages and can deliver another
+        // tray click here; the outer call shows the window.
+        if (_exiting || _creatingWindow)
             return;
         if (Desktop.MainWindow is not MainWindow window)
         {
-            window = new MainWindow { DataContext = new MainWindowViewModel(Host) };
+            _creatingWindow = true;
+            try
+            {
+                window = new MainWindow { DataContext = new MainWindowViewModel(Host) };
+            }
+            finally
+            {
+                _creatingWindow = false;
+            }
             Desktop.MainWindow = window;
             window.Closed += (_, _) =>
             {

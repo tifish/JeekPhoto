@@ -17,9 +17,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _host = host;
         Title = DebugInstanceContext.DecorateTitle("JeekPhoto 照片服务");
         LoadSettings(host.Server.Settings);
-        _loadingAutoStart = true;
-        AutoStartEnabled = AutoStart.IsEnabled();
-        _loadingAutoStart = false;
+        _ = LoadAutoStartAsync();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => _ = RefreshStatusAsync();
         _timer.Start();
@@ -117,14 +115,26 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnAutoStartEnabledChanged(bool value)
     {
-        if (_loadingAutoStart)
-            return;
-        var error = value ? AutoStart.Enable() : AutoStart.Disable();
+        if (!_loadingAutoStart)
+            _ = SetAutoStartAsync(value);
+    }
+
+    // schtasks runs off the UI thread: a blocking wait there pumps messages, so a queued tray
+    // click could re-enter the window creation and open another management window.
+    private async Task SetAutoStartAsync(bool value)
+    {
+        var error = await Task.Run(() => value ? AutoStart.Enable() : AutoStart.Disable());
         SystemMessage = error is null
             ? value ? "已设置：登录 Windows 后自动启动，意外退出时每分钟自动重启。" : "已取消登录时自动启动。"
             : $"设置失败：{error}";
+        await LoadAutoStartAsync();
+    }
+
+    private async Task LoadAutoStartAsync()
+    {
+        var enabled = await Task.Run(AutoStart.IsEnabled);
         _loadingAutoStart = true;
-        AutoStartEnabled = AutoStart.IsEnabled();
+        AutoStartEnabled = enabled;
         _loadingAutoStart = false;
     }
 
