@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +40,8 @@ import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.DayBucket
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -223,6 +226,20 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
         days.map { day -> index.also { index += 1 + day.count } }
     }
 
+    // A photo jumped to from another grid: go to its day, then to it once the month is loaded.
+    val jumpTo = PhotoJump.pendingFor(JumpTarget.TIMELINE)
+    LaunchedEffect(jumpTo, days) {
+        val item = jumpTo ?: return@LaunchedEffect
+        val day = item.takenAt.take(10)
+        val dayIndex = days.indexOfFirst { it.day == day }
+        if (dayIndex < 0) return@LaunchedEffect
+        gridState.scrollToItem(headerIndexes[dayIndex])
+        val items = snapshotFlow { model.itemsOf(day) }.filterNotNull().first()
+        val index = items.indexOfFirst { it.id == item.id }
+        if (index >= 0) gridState.scrollToItem(headerIndexes[dayIndex] + 1 + index, -gridState.layoutInfo.viewportSize.height / 3)
+        PhotoJump.take(item)
+    }
+
     PullToRefreshBox(isRefreshing = model.loading && days.isNotEmpty(), onRefresh = model::refresh, modifier = modifier.fillMaxSize()) {
         when {
             days.isEmpty() && model.error != null -> CenterMessage(model.error!!)
@@ -265,7 +282,9 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                                         onOpenViewer()
                                     }
                                 },
-                                onLongClick = { item?.let(model::toggle) },
+                                onLongClick = if (model.selection.isNotEmpty()) ({ item?.let(model::toggle) }) else null,
+                                onSelect = { item?.let(model::toggle) },
+                                jumps = setOf(JumpTarget.FOLDER),
                             )
                         }
                     }

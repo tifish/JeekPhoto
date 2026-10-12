@@ -102,47 +102,57 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
             if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.popBackStack()
         }
 
-        NavHost(navController, startDestination = Routes.HOME) {
-            composable(Routes.HOME) { entry ->
-                HomeScreen(
-                    onOpenFolder = { entry.go(Routes.folder(it)) },
-                    onOpenViewer = { entry.go(Routes.VIEWER) },
-                    onOpenSettings = { entry.go(Routes.SETTINGS) },
-                    onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
-                    onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
-                )
-            }
-            composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                FolderScreen(
-                    folderId = entry.arguments?.getLong("id") ?: 0,
-                    onOpenFolder = { entry.go(Routes.folder(it)) },
-                    onOpenViewer = { entry.go(Routes.VIEWER) },
-                    onBack = { entry.back() },
-                )
-            }
-            composable(Routes.VIEWER) { entry ->
-                ViewerScreen(onClose = { entry.back() })
-            }
-            composable(Routes.OFFLINE_SET) { entry ->
-                OfflineSetScreen(
-                    setId = entry.arguments?.getString("id") ?: "",
-                    onOpenViewer = { entry.go(Routes.VIEWER) },
-                    onBack = { entry.back() },
-                )
-            }
-            composable(
-                Routes.PERSON,
-                arguments = listOf(navArgument("key") { type = NavType.StringType }, navArgument("name") { type = NavType.StringType; defaultValue = "" }),
-            ) { entry ->
-                PersonScreen(
-                    key = entry.arguments?.getString("key") ?: "",
-                    initialName = entry.arguments?.getString("name") ?: "",
-                    onOpenViewer = { entry.go(Routes.VIEWER) },
-                    onBack = { entry.back() },
-                )
-            }
-            composable(Routes.SETTINGS) { entry ->
-                SettingsScreen(onBack = { entry.back() })
+        val jump: (com.tinyfish.jeekphoto.api.models.MediaItem, JumpTarget) -> Unit = { item, target ->
+            PhotoJump.start(
+                item, target, current,
+                openFolder = { navController.currentBackStackEntry?.go(Routes.folder(it)) },
+                goHome = { navController.popBackStack(Routes.HOME, inclusive = false) },
+            )
+        }
+
+        CompositionLocalProvider(LocalPhotoJump provides jump) {
+            NavHost(navController, startDestination = Routes.HOME) {
+                composable(Routes.HOME) { entry ->
+                    HomeScreen(
+                        onOpenFolder = { entry.go(Routes.folder(it)) },
+                        onOpenViewer = { entry.go(Routes.VIEWER) },
+                        onOpenSettings = { entry.go(Routes.SETTINGS) },
+                        onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
+                        onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
+                    )
+                }
+                composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    FolderScreen(
+                        folderId = entry.arguments?.getLong("id") ?: 0,
+                        onOpenFolder = { entry.go(Routes.folder(it)) },
+                        onOpenViewer = { entry.go(Routes.VIEWER) },
+                        onBack = { entry.back() },
+                    )
+                }
+                composable(Routes.VIEWER) { entry ->
+                    ViewerScreen(onClose = { entry.back() })
+                }
+                composable(Routes.OFFLINE_SET) { entry ->
+                    OfflineSetScreen(
+                        setId = entry.arguments?.getString("id") ?: "",
+                        onOpenViewer = { entry.go(Routes.VIEWER) },
+                        onBack = { entry.back() },
+                    )
+                }
+                composable(
+                    Routes.PERSON,
+                    arguments = listOf(navArgument("key") { type = NavType.StringType }, navArgument("name") { type = NavType.StringType; defaultValue = "" }),
+                ) { entry ->
+                    PersonScreen(
+                        key = entry.arguments?.getString("key") ?: "",
+                        initialName = entry.arguments?.getString("name") ?: "",
+                        onOpenViewer = { entry.go(Routes.VIEWER) },
+                        onBack = { entry.back() },
+                    )
+                }
+                composable(Routes.SETTINGS) { entry ->
+                    SettingsScreen(onBack = { entry.back() })
+                }
             }
         }
         UpdatePrompt()

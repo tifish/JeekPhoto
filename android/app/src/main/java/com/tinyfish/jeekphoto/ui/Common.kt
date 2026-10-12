@@ -1,6 +1,12 @@
 package com.tinyfish.jeekphoto.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -141,7 +147,12 @@ fun formatDuration(ms: Long): String {
 /** The star of favorites. */
 val FavoriteColor = Color(0xFFFFC107)
 
-/** One square cell of a photo grid; videos show their length, favorites a star. */
+/**
+ * One square cell of a photo grid; videos show their length, favorites a star. A long press
+ * calls [onLongClick] when given (while picking several), otherwise opens a menu to show the
+ * photo in its folder or the timeline ([jumps], less the grid it is in), and to start picking
+ * when [onSelect] is given.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaCell(
@@ -150,17 +161,35 @@ fun MediaCell(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    onSelect: (() -> Unit)? = null,
+    jumps: Set<JumpTarget> = JumpTarget.entries.toSet(),
 ) {
     val item = item?.let(MediaUpdates::latest)
     val connection = LocalConnection.current
+    val jump = LocalPhotoJump.current
+    var menu by remember { mutableStateOf(false) }
+    val highlighted = item != null && PhotoJump.highlight == item.id
     Box(
         modifier
             .aspectRatio(1f)
             .padding(if (selected) 6.dp else 1.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(enabled = item != null, onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(enabled = item != null, onClick = onClick, onLongClick = onLongClick ?: { menu = true })
     ) {
         if (item != null) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (JumpTarget.FOLDER in jumps) {
+                    DropdownMenuItem(text = { Text("在文件夹中显示") }, onClick = { menu = false; jump(item, JumpTarget.FOLDER) },
+                        modifier = Modifier.testTag("jumpToFolder"))
+                }
+                if (JumpTarget.TIMELINE in jumps) {
+                    DropdownMenuItem(text = { Text("在时间线中显示") }, onClick = { menu = false; jump(item, JumpTarget.TIMELINE) },
+                        modifier = Modifier.testTag("jumpToTimeline"))
+                }
+                if (onSelect != null) {
+                    DropdownMenuItem(text = { Text("选择") }, onClick = { menu = false; onSelect() }, modifier = Modifier.testTag("selectMedia"))
+                }
+            }
             AsyncImage(
                 model = connection.thumbUrlOf(item),
                 imageLoader = LocalThumbLoader.current,
@@ -202,6 +231,9 @@ fun MediaCell(
                     tint = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.align(Alignment.Center).size(28.dp),
                 )
+            }
+            if (highlighted) {
+                Box(Modifier.fillMaxSize().border(3.dp, MaterialTheme.colorScheme.primary))
             }
         }
     }

@@ -403,7 +403,7 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                     ) {
                         if (hint) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text("长按照片可以多选，标记“不是 TA”。", style = MaterialTheme.typography.bodySmall,
+                                Text("长按照片选“选择”可以多选，标记“不是 TA”。", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                             }
                         }
@@ -422,7 +422,8 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                                         onOpenViewer()
                                     }
                                 },
-                                onLongClick = if (model.isGroup) null else ({ toggle() }),
+                                onLongClick = if (selecting) ({ toggle() }) else null,
+                                onSelect = if (model.isGroup) null else ({ toggle() }),
                             )
                         }
                     }

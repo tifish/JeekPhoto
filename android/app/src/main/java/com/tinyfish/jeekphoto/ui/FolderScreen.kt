@@ -217,7 +217,7 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                             }
                         }
                         items(model.items.size, key = { "m${model.items[it].id}" }, span = { GridItemSpan(grid.mediaSpan) }) { index ->
-                            MediaCell(model.items[index], onClick = {
+                            MediaCell(model.items[index], jumps = setOf(JumpTarget.TIMELINE), onClick = {
                                 ViewerSession.source = ListMediaSource(model.items)
                                 ViewerSession.startIndex = index
                                 onOpenViewer()
@@ -232,6 +232,15 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                 }
                 // Subfolders, then the header over the items when there are subfolders, then the items.
                 val firstItem = detail.children.size + if (detail.children.isNotEmpty()) 1 else 0
+                // A photo jumped to from another grid; the folder's first answer may still be the offline copy.
+                val jumpTo = PhotoJump.pendingFor(JumpTarget.FOLDER)
+                androidx.compose.runtime.LaunchedEffect(jumpTo, model.items) {
+                    val item = jumpTo ?: return@LaunchedEffect
+                    val index = model.items.indexOfFirst { it.id == item.id }
+                    if (index < 0) return@LaunchedEffect
+                    gridState.scrollToItem(firstItem + index, -gridState.layoutInfo.viewportSize.height / 3)
+                    PhotoJump.take(item)
+                }
                 GridScrollbar(gridState) { index -> model.items.getOrNull(index - firstItem)?.let { formatDay(it.takenAt.take(10)) } }
             }
         }
