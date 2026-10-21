@@ -159,6 +159,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     private bool _refreshing;
+    private string _windowsAppText = "电脑客户端：等待检查可供下载的安装包";
 
     /// <summary>
     /// Reads the status off the UI thread: it queries the index and checks files, which can take
@@ -174,6 +175,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var server = Server;
             status = await Task.Run(server.GetStatus);
+            if (!status.GenerationPaused && _host.Governor.AllowedParallelism(1) > 0)
+            {
+                var windowsRelease = await Task.Run(server.WindowsClient.Current);
+                _windowsAppText = windowsRelease is { Release: var pc }
+                    ? $"电脑客户端：提供版本 {pc.VersionCode}，其他电脑可从下载页下载，已安装的会自动提示更新"
+                    : $"电脑客户端：没有可供下载的安装包（Build.cmd 生成到 {_host.Paths.WindowsDirectory}）";
+            }
         }
         finally
         {
@@ -193,17 +201,24 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AppText = status.OfferedAppVersion is { } version
             ? $"手机 App：提供版本 {version}，已配对的手机启动时会提示更新"
             : $"手机 App：没有可供更新的安装包（放到 {_host.Paths.AndroidDirectory}）";
-        AppText += Environment.NewLine + (Server.WindowsClient.Current() is { Release: var pc }
-            ? $"电脑客户端：提供版本 {pc.VersionCode}，其他电脑可从下载页下载，已安装的会自动提示更新"
-            : $"电脑客户端：没有可供下载的安装包（Build.cmd 生成到 {_host.Paths.WindowsDirectory}）");
         var activity = status.GenerationPaused ? "已手动暂停" : _host.Governor.Describe();
+        var backgroundPaused = status.GenerationPaused || _host.Governor.AllowedParallelism(1) == 0;
+        AppText += Environment.NewLine + _windowsAppText;
+        if (backgroundPaused)
+        {
+            LibraryText += "（后台已暂停，统计将在恢复后更新）";
+            if (status.LastScanFinished is null)
+                ScanText = $"等待扫描：{activity}";
+        }
         ImagesText = status.ImagesPending > 0
             ? $"缩略图：待生成 {status.ImagesPending:N0}，本次已生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}，{status.ImageWorkers} 个线程（{activity}）"
+            : backgroundPaused ? $"缩略图：{activity}（保留上次统计）"
             : $"缩略图：全部生成完毕（本次生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}）";
         ContentText = !status.ContentAvailable
             ? "画面识别：未安装模型"
             : status.ContentPending > 0
                 ? $"画面识别：待识别 {status.ContentPending:N0}，已识别 {status.ContentIndexed:N0}（{(status.ContentDevice is { Length: > 0 } device ? device : "等待")}，{activity}）"
+                : backgroundPaused ? $"画面识别：{activity}（保留上次统计）"
                 : $"画面识别：全部识别完毕（{status.ContentIndexed:N0} 项可按内容搜索）";
         PeopleText = !status.PeopleAvailable
             ? "人物：未安装模型"

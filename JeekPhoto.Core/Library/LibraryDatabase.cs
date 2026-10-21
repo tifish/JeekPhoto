@@ -7,11 +7,13 @@ namespace JeekPhoto.Core.Library;
 /// SQLite index in the cache directory. Rebuildable from the photo library, so a schema change
 /// simply drops and recreates the tables.
 /// </summary>
-public sealed class LibraryDatabase
+public sealed class LibraryDatabase : IDisposable
 {
-    private const int SchemaVersion = 11;
+    private const int SchemaVersion = 12;
 
     private readonly string _connectionString;
+    internal DatabaseReadCache Reads { get; }
+    public long CachedQueryRefreshes => Reads.Refreshes;
 
     public LibraryDatabase(string path)
     {
@@ -24,6 +26,7 @@ public sealed class LibraryDatabase
             Pooling = true,
         }.ToString();
         FilePath = path;
+        Reads = new DatabaseReadCache(Open);
         Migrate();
         // Not part of the schema version: favorites are copied in from the data directory on
         // every start (see FavoriteStore), so the table survives a rebuild of the others.
@@ -32,6 +35,8 @@ public sealed class LibraryDatabase
     }
 
     public string FilePath { get; }
+
+    public void Dispose() => Reads.Dispose();
 
     public SqliteConnection Open()
     {
@@ -52,6 +57,7 @@ public sealed class LibraryDatabase
             image_rev INTEGER NOT NULL,
             vector BLOB NOT NULL
         );
+        CREATE INDEX content_vectors_stamp ON content_vectors(media_id, thumb_stamp, image_rev);
 
         """;
 
@@ -168,6 +174,12 @@ public sealed class LibraryDatabase
         if (version == 10)
         {
             connection.Execute(FaceTables + "PRAGMA user_version = 11;");
+            version = 11;
+        }
+
+        if (version == 11)
+        {
+            connection.Execute("CREATE INDEX IF NOT EXISTS content_vectors_stamp ON content_vectors(media_id, thumb_stamp, image_rev); PRAGMA user_version = 12;");
             return;
         }
 

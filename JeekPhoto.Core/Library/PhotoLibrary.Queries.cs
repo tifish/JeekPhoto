@@ -28,15 +28,12 @@ public sealed partial class PhotoLibrary
     /// <summary>Folders with a date first, newest first; undated folders after them by name.</summary>
     private const string FolderOrder = "CASE WHEN date = '' THEN 1 ELSE 0 END, date DESC, name COLLATE NOCASE";
 
-    public LibraryCounts GetCounts()
-    {
-        using var connection = Database.Open();
-        return connection.QuerySingle<LibraryCounts>("""
+    public LibraryCounts GetCounts(bool allowRefresh = true) =>
+        Database.Reads.Read("Library.Counts", connection => connection.QuerySingle<LibraryCounts>("""
             SELECT (SELECT COUNT(*) FROM media WHERE kind = 0 AND width > 0) AS Photos,
                    (SELECT COUNT(*) FROM media WHERE kind = 1 AND width > 0) AS Videos,
                    (SELECT COUNT(*) FROM folders) AS Folders
-            """);
-    }
+            """), allowRefresh);
 
     public long RootFolderId()
     {

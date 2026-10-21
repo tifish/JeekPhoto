@@ -128,6 +128,7 @@ public sealed class PeopleService : IDisposable
             return;
         _background = Task.Run(async () =>
         {
+            await BackgroundWork.WaitAsync(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
             Load();
             await BackgroundLoopAsync(_stop.Token);
         });
@@ -143,8 +144,9 @@ public sealed class PeopleService : IDisposable
     {
         if (_model is null)
             return 0;
-        using var connection = _library.Database.Open();
-        return connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM media m LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere}");
+        return _library.Database.Reads.Read("People.Count", connection => connection.ExecuteScalar<int>(
+            $"SELECT COUNT(*) FROM media m LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere}"),
+            !Paused && _governor.AllowedParallelism(1) > 0);
     }
 
     private sealed class FaceEntry
@@ -246,17 +248,14 @@ public sealed class PeopleService : IDisposable
                 var allowed = Paused ? 0 : _governor.AllowedParallelism(4);
                 if (allowed == 0)
                 {
+                    _model!.Unload();
                     await WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
                     continue;
                 }
 
-                List<PendingItem> pending;
-                using (var connection = _library.Database.Open())
-                {
-                    pending = connection.Query<PendingItem>(
+                var pending = _library.Database.Reads.Read("People.Batch", connection => connection.Query<PendingItem>(
                         $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev, m.hdr AS Hdr FROM media m " +
-                        $"LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").ToList();
-                }
+                        $"LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").ToList());
 
                 if (pending.Count == 0)
                 {
@@ -436,7 +435,8 @@ public sealed class PeopleService : IDisposable
         try
         {
             var watch = Stopwatch.StartNew();
-            var labels = FaceClustering.Cluster(ToMatrix(faces), faces.Length, FaceModel.Dimensions, Math.Max(1, Environment.ProcessorCount / 2), cancellationToken);
+            var labels = FaceClustering.Cluster(ToMatrix(faces), faces.Length, FaceModel.Dimensions, Math.Max(1, Environment.ProcessorCount / 2), cancellationToken,
+                () => BackgroundWork.Wait(() => Paused || _governor.AllowedParallelism(1) == 0, cancellationToken));
             using var connection = _library.Database.Open();
             using var transaction = connection.BeginTransaction();
             var groups = labels.Select(label => label >= 0 ? faces[label].Id : NoGroup).ToArray();

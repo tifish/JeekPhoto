@@ -87,6 +87,7 @@ public sealed partial class ContentSearch : IDisposable
             return;
         _background = Task.Run(async () =>
         {
+            await BackgroundWork.WaitAsync(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
             Load();
             await BackgroundLoopAsync(_stop.Token);
         });
@@ -102,8 +103,9 @@ public sealed partial class ContentSearch : IDisposable
     {
         if (_model is null)
             return 0;
-        using var connection = _library.Database.Open();
-        return connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM media m LEFT JOIN content_vectors v ON v.media_id = m.id WHERE {PendingWhere}");
+        return _library.Database.Reads.Read("Content.Count", connection => connection.ExecuteScalar<int>(
+            $"SELECT COUNT(*) FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id WHERE {PendingWhere}"),
+            !Paused && _governor.AllowedParallelism(1) > 0);
     }
 
     private void Load()
@@ -133,17 +135,14 @@ public sealed partial class ContentSearch : IDisposable
                 var allowed = Paused ? 0 : _governor.AllowedParallelism(4);
                 if (allowed == 0)
                 {
+                    _model!.UnloadImages();
                     await WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
                     continue;
                 }
 
-                List<PendingItem> pending;
-                using (var connection = _library.Database.Open())
-                {
-                    pending = connection.Query<PendingItem>(
-                        $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev FROM media m LEFT JOIN content_vectors v ON v.media_id = m.id " +
-                        $"WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").ToList();
-                }
+                var pending = _library.Database.Reads.Read("Content.Batch", connection => connection.Query<PendingItem>(
+                    $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id " +
+                    $"WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").ToList());
 
                 // Thumbnails of new photos arrive after the library changes, so look again soon.
                 if (pending.Count == 0)

@@ -55,5 +55,9 @@ public sealed class AppHost
         {
             Log.ZLogWarning(ex, $"Server failed to stop cleanly");
         }
+        finally
+        {
+            Governor.Dispose();
+        }
     }
 }

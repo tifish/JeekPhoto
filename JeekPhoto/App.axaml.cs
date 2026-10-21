@@ -120,8 +120,10 @@ public partial class App : Application
         // The content model stays loaded only while there are items to recognize.
         SleepGuard.Update(phoneActive || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
 
+        var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
         TrayText = !status.Listening ? $"JeekPhoto · 未运行：{status.ListenError}"
             : status.LastScanError is { Length: > 0 } error ? $"JeekPhoto · 扫描出错：{error}"
+            : activityPaused ? $"JeekPhoto · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
             : status.Scanning ? "JeekPhoto · 正在扫描照片"
             : status.GenerationPaused && status.ImagesPending > 0 ? $"JeekPhoto · 已暂停，缩略图剩余 {status.ImagesPending:N0}"
             : status.ImagesPending > 0 ? $"JeekPhoto · 生成缩略图，剩余 {status.ImagesPending:N0}"

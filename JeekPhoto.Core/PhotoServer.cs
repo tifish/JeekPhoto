@@ -225,7 +225,8 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public ServerStatus GetStatus()
     {
-        var counts = Library?.GetCounts() ?? default;
+        var allowRefresh = !GenerationPaused && Governor.AllowedParallelism(1) > 0;
+        var counts = Library?.GetCounts(allowRefresh) ?? default;
         var scan = Library?.State;
         return new ServerStatus(
             Settings.ServerName,
@@ -259,7 +260,15 @@ public sealed class PhotoServer : IAsyncDisposable
             People?.Groups.Count ?? 0,
             People?.Grouping ?? false,
             People?.Device ?? "",
-            AppUpdates.Current() is { } app ? app.Release.VersionCode.ToString() : null);
+            OfferedAppVersion(allowRefresh));
+    }
+
+    private string? _offeredAppVersion;
+    private string? OfferedAppVersion(bool allowRefresh)
+    {
+        if (allowRefresh)
+            _offeredAppVersion = AppUpdates.Current()?.Release.VersionCode.ToString();
+        return _offeredAppVersion;
     }
 
     private void StartLibrary()
@@ -267,7 +276,10 @@ public sealed class PhotoServer : IAsyncDisposable
         var cacheDirectory = CacheDirectory;
         Directory.CreateDirectory(cacheDirectory);
         var database = new LibraryDatabase(Path.Combine(cacheDirectory, "Index.db"));
-        var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg), Favorites);
+        var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg), Favorites)
+        {
+            BackgroundPaused = () => GenerationPaused || Governor.AllowedParallelism(1) == 0,
+        };
         var images = new ImageService(cacheDirectory, library, new ImageRenderer(Ffmpeg), Governor, () => Settings.MaxParallelism)
         {
             Paused = GenerationPaused,
@@ -369,6 +381,7 @@ public sealed class PhotoServer : IAsyncDisposable
         }
 
         Library = null;
+        library.Database.Dispose();
     }
 
     private async Task StartWebAsync()

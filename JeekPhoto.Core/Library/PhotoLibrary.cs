@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Dapper;
+using JeekPhoto.Core.Imaging;
 using JeekTools;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -20,6 +21,8 @@ public sealed partial class PhotoLibrary : IDisposable
     private readonly MediaInspector _inspector;
     private LibraryWatcher? _watcher;
     private volatile bool _disposed;
+    private readonly CancellationTokenSource _stop = new();
+    public Func<bool> BackgroundPaused { get; set; } = () => false;
 
     public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector, FavoriteStore? favorites = null)
     {
@@ -61,6 +64,9 @@ public sealed partial class PhotoLibrary : IDisposable
     {
         if (_disposed)
             return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
+        cancellationToken = linked.Token;
+        await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
         await _writeLock.WaitAsync(cancellationToken);
         var watch = Stopwatch.StartNew();
         State.Begin(relativeDirectories is null);
@@ -69,10 +75,13 @@ public sealed partial class PhotoLibrary : IDisposable
             if (!System.IO.Directory.Exists(Root))
                 throw new DirectoryNotFoundException($"Photo root not found: {Root}");
 
+            await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
             using var connection = Database.Open();
             var plan = PlanReconcile(connection, relativeDirectories, cancellationToken);
+            await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
             ApplyRemovals(connection, plan);
             await InspectAndStoreAsync(connection, plan.Pending, cancellationToken);
+            await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
             if (plan.HasChanges)
                 UpdateFolderStatistics(connection);
 
@@ -169,7 +178,7 @@ public sealed partial class PhotoLibrary : IDisposable
         stack.Push(start);
         while (stack.Count > 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            BackgroundWork.Wait(BackgroundPaused, cancellationToken);
             var relDir = stack.Pop();
             visited.Add(relDir);
             var folderId = EnsureFolder(connection, folders, relDir, plan);
@@ -347,13 +356,13 @@ public sealed partial class PhotoLibrary : IDisposable
             {
                 MaxDegreeOfParallelism = InspectParallelism,
                 CancellationToken = cancellationToken,
-            }, (i, _) =>
+            }, async (i, token) =>
             {
+                await BackgroundWork.WaitAsync(BackgroundPaused, token);
                 var file = batch[i];
                 var info = _inspector.Inspect(file.FullPath, file.Format);
                 rows[i] = MediaRow.Create(file, info, folderDates[file.FolderRelPath]);
                 State.Inspected();
-                return ValueTask.CompletedTask;
             });
 
             using var transaction = connection.BeginTransaction();
@@ -450,6 +459,7 @@ public sealed partial class PhotoLibrary : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _stop.Cancel();
         _watcher?.Dispose();
         _watcher = null;
     }

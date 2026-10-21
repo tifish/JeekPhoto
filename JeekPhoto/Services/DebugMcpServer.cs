@@ -121,6 +121,23 @@ internal static partial class DebugMcpServer
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
+        host.AddTool("background_activity", async args => await OnUiAsync(() =>
+        {
+            var governor = CurrentApp.Host.Governor;
+            if (args["scenario"]?.GetValue<string>() is { } scenario)
+                governor.Simulate(scenario, args["seconds"]?.GetValue<int>() ?? 60);
+            var state = governor.Current;
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                sample = state.Sample,
+                reason = governor.Describe(),
+                allowedParallelism = governor.AllowedParallelism(Server.Settings.MaxParallelism),
+                manuallyPaused = Server.GenerationPaused,
+                simulated = state.Simulated,
+                probeError = state.ProbeError,
+                cachedQueryRefreshes = Server.Library?.Database.CachedQueryRefreshes,
+            }, PrettyOptions));
+        }));
         host.AddTool("api_request", ApiRequestAsync);
         host.AddTool("rerender_media", async args =>
         {

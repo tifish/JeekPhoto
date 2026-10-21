@@ -20,12 +20,13 @@ public static class FaceClustering
     /// <paramref name="matrix"/> holds <paramref name="count"/> rows of <paramref name="dimensions"/> floats.
     /// Two passes over all pairs: about 100 seconds for 72,000 faces on 24 threads.
     /// </summary>
-    public static int[] Cluster(float[] matrix, int count, int dimensions, int parallelism, CancellationToken cancellationToken)
+    public static int[] Cluster(float[] matrix, int count, int dimensions, int parallelism, CancellationToken cancellationToken, Action? checkpoint = null)
     {
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, parallelism), CancellationToken = cancellationToken };
         var core = new bool[count];
         Parallel.For(0, count, options, i =>
         {
+            checkpoint?.Invoke();
             var row = matrix.AsSpan(i * dimensions, dimensions);
             var neighbors = 0;
             for (var j = 0; j < count && neighbors < MinPoints; j++)
@@ -42,6 +43,7 @@ public static class FaceClustering
         var links = new ConcurrentBag<(int, int)[]>();
         Parallel.For(0, count, options, i =>
         {
+            checkpoint?.Invoke();
             var row = matrix.AsSpan(i * dimensions, dimensions);
             var local = new List<(int, int)>();
             var best = Threshold;

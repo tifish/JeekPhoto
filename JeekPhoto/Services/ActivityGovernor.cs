@@ -1,48 +1,105 @@
-using System.Runtime.InteropServices;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using JeekPhoto.Core.Hosting;
 using JeekPhoto.Core.Imaging;
 using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
 
 namespace JeekPhoto.Services;
 
 /// <summary>
-/// Background generation follows what the user is doing: full speed when away, a few workers
-/// while the computer is in use, and none during full-screen games, videos or presentations.
+/// Samples activity off the UI thread. Workers read a cached decision, never native counters.
 /// </summary>
-public sealed class ActivityGovernor : IWorkloadGovernor
+public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
 {
-    private static readonly TimeSpan IdleThreshold = TimeSpan.FromMinutes(2);
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(ActivityGovernor));
+    private readonly CancellationTokenSource _stop = new();
+    private readonly ConcurrentDictionary<int, byte> _ownedProcesses = new();
+    private readonly Lock _gate = new();
+    private ActivityPolicy _policy = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Task _monitor;
+    private Snapshot _snapshot = new(new(0, false, false, null, null, null), new("正在检测电脑活动", true, false), 0, "", false);
+    private ActivitySample? _lastRealSample;
+    private ActivitySample? _override;
+    private TimeSpan _overrideUntil;
 
-    public int AllowedParallelism(int configuredMaximum)
+    public sealed record Snapshot(ActivitySample Sample, ActivityDecision Decision, double SampledAtSeconds, string ProbeError, bool Simulated);
+
+    public ActivityGovernor()
     {
-        if (IsFullScreenBusy())
-            return 0;
-        return UserActivityDetector.GetIdleTimeMs() >= IdleThreshold.TotalMilliseconds
-            ? configuredMaximum
-            : Math.Max(1, configuredMaximum / 4);
+        _ownedProcesses[Environment.ProcessId] = 0;
+        _monitor = Task.Run(MonitorAsync);
     }
 
-    public string Describe()
+    public Snapshot Current => Volatile.Read(ref _snapshot);
+    public bool IsStale => _clock.Elapsed.TotalSeconds - Current.SampledAtSeconds > 10;
+    public int AllowedParallelism(int configuredMaximum) => IsStale ? 0 : Current.Decision.Parallelism(configuredMaximum);
+    public string Describe() => IsStale ? "活动检测暂时无响应，后台处理已暂停"
+        : Current.Decision.Reason + (Current.Decision.Paused ? "，后台处理已暂停" : Current.Decision.FullSpeed ? "，全速处理" : "，降速处理");
+
+    public void TrackBackgroundProcess(int processId, bool active)
     {
-        if (IsFullScreenBusy())
-            return "全屏程序运行中，后台生成已暂停";
-        return UserActivityDetector.GetIdleTimeMs() >= IdleThreshold.TotalMilliseconds ? "电脑空闲，全速生成" : "电脑使用中，降速生成";
+        if (active) _ownedProcesses[processId] = 0;
+        else _ownedProcesses.TryRemove(processId, out _);
     }
 
-    private static bool IsFullScreenBusy() =>
-        SHQueryUserNotificationState(out var state) == 0
-        && state is QueryUserNotificationState.Busy or QueryUserNotificationState.RunningD3DFullScreen or QueryUserNotificationState.PresentationMode;
-
-    private enum QueryUserNotificationState
+    // Debug-only surface, with expiry so a failed test cannot leave simulated full speed on.
+    internal void Simulate(string scenario, int seconds)
     {
-        NotPresent = 1,
-        Busy = 2,
-        RunningD3DFullScreen = 3,
-        PresentationMode = 4,
-        AcceptsNotifications = 5,
-        QuietTime = 6,
-        App = 7,
+        lock (_gate)
+        {
+            _override = scenario switch
+            {
+                "real" => null,
+                "idle" => new(300, false, false, 5, 5, 0),
+                "active" => new(0, false, false, 5, 5, 0),
+                "fullscreen" => new(0, true, false, 5, 5, 0),
+                "media" => new(300, false, true, 5, 5, 0),
+                "cpu" => new(300, false, false, 90, 5, 0),
+                "gpu" => new(300, false, false, 5, 90, 0),
+                _ => throw new ArgumentException("Unknown activity scenario."),
+            };
+            _overrideUntil = _clock.Elapsed + TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 120));
+            _policy = new();
+            if (_override is { } sample) Publish(sample, "", true);
+            else if (_lastRealSample is { } real) Publish(real, Current.ProbeError, false);
+        }
     }
 
-    [DllImport("shell32.dll")]
-    private static extern int SHQueryUserNotificationState(out QueryUserNotificationState state);
+    private async Task MonitorAsync()
+    {
+        using var probes = new WindowsActivityProbe();
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                var sample = probes.Read(_ownedProcesses.Keys.ToHashSet());
+                lock (_gate)
+                {
+                    _lastRealSample = sample;
+                    if (_override is not null && _clock.Elapsed >= _overrideUntil)
+                    {
+                        _override = null;
+                        _policy = new();
+                    }
+                    Publish(_override ?? sample, probes.Error, _override is not null);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token);
+            }
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private void Publish(ActivitySample sample, string error, bool simulated)
+    {
+        var decision = _policy.Evaluate(sample, _clock.Elapsed);
+        var previous = Current.Decision;
+        Volatile.Write(ref _snapshot, new(sample, decision, _clock.Elapsed.TotalSeconds, error, simulated));
+        if (decision != previous)
+            Log.ZLogInformation($"Background activity: {decision.Reason}; paused={decision.Paused}, fullSpeed={decision.FullSpeed}, CPU={sample.CpuPercent}, GPU={sample.GpuPercent}, simulated={simulated}");
+    }
+
+    public void Dispose() => _stop.Cancel(); // Monitor owns the native handles; don't block the UI.
 }

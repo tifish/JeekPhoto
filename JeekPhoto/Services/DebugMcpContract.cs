@@ -77,6 +77,8 @@ public static class DebugMcpContract
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
             }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
+        Tool("background_activity", "Read CPU/GPU, fullscreen/media signals, pause reason and database cache refresh count. Optional scenario simulates scheduling only, expires within 120 seconds; real restores native signals.",
+            new() { ["scenario"] = Prop("string", "real, idle, active, fullscreen, media, cpu or gpu; omit to inspect only."), ["seconds"] = Prop("integer", "Simulation lifetime, 1-120 (default 60).") }),
         Tool("download_link_check",
             "Create an app download link and check the download page: page and APK through the link, a wrong link gets 404, " +
             "the LAN page opens from this computer, the API still needs a token. The link itself is not returned.", new()),

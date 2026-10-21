@@ -13,6 +13,8 @@ public interface IWorkloadGovernor
 {
     /// <summary>0 pauses background work; requests from phones are always served.</summary>
     int AllowedParallelism(int configuredMaximum);
+    /// <summary>Exclude an owned converter from external load measurements.</summary>
+    void TrackBackgroundProcess(int processId, bool active) { }
 }
 
 public sealed class FixedGovernor : IWorkloadGovernor
@@ -79,6 +81,7 @@ public sealed class ImageService : IDisposable
 
     public void Start() => _background = Task.Run(async () =>
     {
+        await BackgroundWork.WaitAsync(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
         DeleteObsoleteOriginals();
         await BackgroundLoopAsync(_stop.Token);
     });
@@ -92,6 +95,7 @@ public sealed class ImageService : IDisposable
         var raw = connection.Query<long>("SELECT id FROM media WHERE format = @format", new { format = (int)MediaFormat.Raw }).ToHashSet();
         foreach (var file in Directory.EnumerateFiles(OriginalsRoot, "*.jpg", SearchOption.AllDirectories))
         {
+            BackgroundWork.Wait(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
             if (long.TryParse(Path.GetFileNameWithoutExtension(file), out var id) && !raw.Contains(id))
             {
                 try
@@ -145,11 +149,9 @@ public sealed class ImageService : IDisposable
     private static string Bucket(long id) => (id % 1000).ToString("D3");
 
     /// <summary>Items whose images are missing or belong to an older version of the file.</summary>
-    public int CountPending()
-    {
-        using var connection = _library.Database.Open();
-        return connection.ExecuteScalar<int>("SELECT COUNT(*) FROM media WHERE thumb_stamp != mtime AND width > 0");
-    }
+    public int CountPending() => _library.Database.Reads.Read("Images.Count", connection =>
+        connection.ExecuteScalar<int>("SELECT COUNT(*) FROM media WHERE thumb_stamp != mtime AND width > 0"),
+        !Paused && _governor.AllowedParallelism(1) > 0);
 
     /// <summary>Path of a generated image, generating it first when needed; null when the item cannot be rendered.</summary>
     public async Task<string?> GetImageAsync(MediaRecord media, ImageVariant variant, CancellationToken cancellationToken)
@@ -254,13 +256,9 @@ public sealed class ImageService : IDisposable
                     continue;
                 }
 
-                List<long> batch;
-                using (var connection = _library.Database.Open())
-                {
-                    batch = connection.Query<long>(
+                var batch = _library.Database.Reads.Read($"Images.Batch.{allowed}", connection => connection.Query<long>(
                         "SELECT id FROM media WHERE thumb_stamp != mtime AND width > 0 ORDER BY taken_at DESC LIMIT @limit",
-                        new { limit = allowed * 8 }).ToList();
-                }
+                        new { limit = allowed * 8 }).ToList());
 
                 if (batch.Count == 0)
                 {
@@ -277,7 +275,7 @@ public sealed class ImageService : IDisposable
                         Interlocked.Increment(ref _running);
                         try
                         {
-                            while (!cancellationToken.IsCancellationRequested && !Paused && queue.TryDequeue(out var id))
+                            while (!cancellationToken.IsCancellationRequested && !Paused && _governor.AllowedParallelism(1) > 0 && queue.TryDequeue(out var id))
                                 await GenerateAsync(id);
                         }
                         finally

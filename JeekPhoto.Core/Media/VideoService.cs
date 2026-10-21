@@ -94,12 +94,10 @@ public sealed class VideoService : IDisposable
         return new VideoState("converting", _progress.GetValueOrDefault(media.Id));
     }
 
-    public int CountPending()
-    {
-        using var connection = _library.Database.Open();
-        return connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE kind = 1 AND width > 0")
-            .Count(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !_failed.ContainsKey(m.Id));
-    }
+    public int CountPending() => _library.Database.Reads.Read("Videos.Count", connection =>
+        connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE kind = 1 AND width > 0")
+            .Count(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !_failed.ContainsKey(m.Id)),
+        !Paused && _governor.AllowedParallelism(1) > 0);
 
     private async Task LoopAsync(CancellationToken cancellationToken)
     {
@@ -107,14 +105,16 @@ public sealed class VideoService : IDisposable
         {
             try
             {
-                var next = NextItem(includeBackground: !Paused && _governor.AllowedParallelism(1) > 0);
+                var allowed = !Paused && _governor.AllowedParallelism(1) > 0;
+                var next = NextItem(allowed, out var background);
                 if (next is null)
                 {
-                    await _wake.WaitAsync(TimeSpan.FromMinutes(5), cancellationToken);
+                    await _wake.WaitAsync(allowed ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(2), cancellationToken);
                     continue;
                 }
 
-                await ConvertAsync(next, cancellationToken);
+                try { await ConvertAsync(next, background, cancellationToken); }
+                finally { _library.Database.Reads.Invalidate(); }
             }
             catch (OperationCanceledException)
             {
@@ -128,8 +128,9 @@ public sealed class VideoService : IDisposable
         }
     }
 
-    private MediaRecord? NextItem(bool includeBackground)
+    private MediaRecord? NextItem(bool includeBackground, out bool background)
     {
+        background = false;
         while (_urgent.TryDequeue(out var id))
         {
             if (_library.GetMediaRecord(id) is { } media && PlanFor(media) != VideoPlan.Direct && !IsReady(media) && !_failed.ContainsKey(id))
@@ -138,12 +139,13 @@ public sealed class VideoService : IDisposable
 
         if (!includeBackground)
             return null;
-        using var connection = _library.Database.Open();
-        return connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE kind = 1 AND width > 0 ORDER BY taken_at DESC")
-            .FirstOrDefault(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !_failed.ContainsKey(m.Id));
+        background = true;
+        return _library.Database.Reads.Read("Videos.Next", connection => connection.Query<MediaRecord>(
+                $"SELECT {MediaRecord.Columns} FROM media WHERE kind = 1 AND width > 0 ORDER BY taken_at DESC")
+            .FirstOrDefault(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !_failed.ContainsKey(m.Id)));
     }
 
-    private async Task ConvertAsync(MediaRecord media, CancellationToken cancellationToken)
+    private async Task ConvertAsync(MediaRecord media, bool background, CancellationToken cancellationToken)
     {
         if (_ffmpeg.FfmpegPath is not { } ffmpeg)
         {
@@ -168,6 +170,7 @@ public sealed class VideoService : IDisposable
         var watch = Stopwatch.StartNew();
         _progress[media.Id] = 0;
         using var process = Process.Start(start)!;
+        _governor.TrackBackgroundProcess(process.Id, true);
         try
         {
             process.PriorityClass = ProcessPriorityClass.BelowNormal;
@@ -176,31 +179,43 @@ public sealed class VideoService : IDisposable
         {
         }
 
-        var errors = process.StandardError.ReadToEndAsync(cancellationToken);
+        // Progress and stderr must both be drained while a separate loop checks pause, even
+        // when ffmpeg is not producing progress. Incomplete output is never published.
+        var errors = process.StandardError.ReadToEndAsync();
+        var progress = ReadProgressAsync(process, media);
+        var interrupted = false;
         try
         {
-            while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
+            while (!process.HasExited)
             {
-                if (line.StartsWith("out_time_us=", StringComparison.Ordinal)
-                    && long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var micros)
-                    && media.DurationMs > 0)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (background && (Paused || _governor.AllowedParallelism(1) == 0))
                 {
-                    _progress[media.Id] = Math.Clamp(micros / 1000.0 / media.DurationMs, 0, 1);
+                    interrupted = true;
+                    process.Kill(entireProcessTree: true);
+                    break;
                 }
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
             }
-
             await process.WaitForExitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {
-            process.Kill(entireProcessTree: true);
-            File.Delete(temp);
+            interrupted = true;
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
             throw;
         }
         finally
         {
+            await process.WaitForExitAsync();
+            await progress;
+            await errors;
+            _governor.TrackBackgroundProcess(process.Id, false);
             _progress.TryRemove(media.Id, out _);
+            if (interrupted) File.Delete(temp);
         }
+
+        if (interrupted) return; // Retry on resume; a pause is not a conversion failure.
 
         if (process.ExitCode != 0 || !File.Exists(temp))
         {
@@ -213,6 +228,15 @@ public sealed class VideoService : IDisposable
 
         File.Move(temp, output, overwrite: true);
         Log.ZLogInformation($"Converted {media.RelPath} ({plan}) in {watch.Elapsed.TotalSeconds:F0} s");
+    }
+
+    private async Task ReadProgressAsync(Process process, MediaRecord media)
+    {
+        while (await process.StandardOutput.ReadLineAsync() is { } line)
+            if (line.StartsWith("out_time_us=", StringComparison.Ordinal)
+                && long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var micros)
+                && media.DurationMs > 0)
+                _progress[media.Id] = Math.Clamp(micros / 1000.0 / media.DurationMs, 0, 1);
     }
 
     private static IEnumerable<string> Arguments(VideoPlan plan, MediaRecord media, string input, string output)
