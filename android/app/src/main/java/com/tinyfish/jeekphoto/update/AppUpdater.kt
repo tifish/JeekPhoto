@@ -1,19 +1,34 @@
 package com.tinyfish.jeekphoto.update
 
+import android.app.Activity
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
-import androidx.core.content.FileProvider
+import android.util.Log
+import androidx.core.content.IntentCompat
 import com.tinyfish.jeekphoto.BuildConfig
+import com.tinyfish.jeekphoto.MainActivity
 import com.tinyfish.jeekphoto.api.models.AppRelease
 import com.tinyfish.jeekphoto.net.ServerConnection
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
@@ -25,6 +40,7 @@ sealed interface UpdateState {
     data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
     /** The user has to allow this app to install apps once; then [AppUpdater.install] again. */
     data class NeedsPermission(val file: File) : UpdateState
+    data class Installing(val sessionId: Int? = null, val awaitingConfirmation: Boolean = false) : UpdateState
     data class Failed(val message: String) : UpdateState
 }
 
@@ -34,6 +50,14 @@ sealed interface UpdateState {
  * APK with this app's own package id is offered, so a debug build never "updates" to release.
  */
 object AppUpdater {
+    private const val TAG = "JeekPhotoUpdate"
+    private const val PREFS = "app_update_install"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var preparingInstall = false
+    private var finishingSession: Int? = null
+    // Controlled only by the receiver in src/debug; Release has no such entry point.
+    internal var forceConfirmationForTesting = false
+    internal var lastInstallStatus: Int? = null
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
 
@@ -48,12 +72,16 @@ object AppUpdater {
 
     val currentVersion: Int get() = BuildConfig.VERSION_CODE
 
+    private fun busy() = _state.value is UpdateState.Downloading ||
+        _state.value is UpdateState.NeedsPermission || _state.value is UpdateState.Installing
+
     /**
      * A quiet check (app start, back to the foreground) runs at most every 10 minutes and only
      * pops up a dialog for a version not postponed yet; a manual check also reports "up to date"
      * and errors.
      */
     suspend fun check(context: Context, connection: ServerConnection, manual: Boolean) {
+        if (busy() || prefs(context).contains("session")) return
         if (!manual) {
             val now = System.currentTimeMillis()
             if (now - lastQuietCheck < QUIET_INTERVAL_MS) return
@@ -64,14 +92,14 @@ object AppUpdater {
             val response = connection.app.getAppRelease()
             if (response.code() == 404) null else response.body()
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             if (manual) _state.value = UpdateState.Failed("无法连接服务器：${e.message}")
             return
         }
         val newer = release?.takeIf { it.applicationId == context.packageName && it.versionCode > BuildConfig.VERSION_CODE }
         _available.value = newer
-        val busy = _state.value is UpdateState.Downloading || _state.value is UpdateState.NeedsPermission
         when {
-            busy -> Unit
+            busy() -> Unit
             newer != null && (manual || newer.versionCode != postponedVersion) -> _state.value = UpdateState.Available(newer)
             manual -> _state.value = UpdateState.UpToDate
             _state.value is UpdateState.Checking -> _state.value = UpdateState.Idle
@@ -80,10 +108,15 @@ object AppUpdater {
 
     /** Shows the update dialog again, from the home screen's update button. */
     fun offer() {
+        if (busy()) return
         _available.value?.let { _state.value = UpdateState.Available(it) }
     }
 
     fun dismiss() {
+        if (_state.value is UpdateState.Downloading || _state.value is UpdateState.Installing) return
+        (_state.value as? UpdateState.NeedsPermission)?.file?.let { file ->
+            scope.launch(Dispatchers.IO) { file.delete() }
+        }
         (_state.value as? UpdateState.Available)?.let { postponedVersion = it.release.versionCode }
         _state.value = UpdateState.Idle
     }
@@ -91,12 +124,15 @@ object AppUpdater {
     private const val QUIET_INTERVAL_MS = 10 * 60 * 1000L
 
     suspend fun download(context: Context, connection: ServerConnection, release: AppRelease) {
+        if (busy()) return
         _state.value = UpdateState.Downloading(release, 0f)
-        val directory = File(context.cacheDir, "updates").apply { mkdirs() }
-        directory.listFiles()?.forEach { it.delete() }
-        val target = File(directory, "JeekPhoto-${release.versionCode}.apk")
+        val directory = File(context.cacheDir, "updates")
+        // A deferred permission-dialog cleanup must never delete a subsequent retry's file.
+        val target = File(directory, "JeekPhoto-${release.versionCode}-${UUID.randomUUID()}.apk")
         try {
             withContext(Dispatchers.IO) {
+                directory.mkdirs()
+                directory.listFiles()?.forEach { it.delete() }
                 val request = Request.Builder().url("${ServerConnection.BASE_URL}api/v1/app/apk").build()
                 connection.client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -107,6 +143,7 @@ object AppUpdater {
                         target.outputStream().use { output ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 output.write(buffer, 0, read)
@@ -117,33 +154,198 @@ object AppUpdater {
                         }
                     }
                     val hash = digest.digest().joinToString("") { "%02X".format(it) }
-                    if (!hash.equals(release.sha256, ignoreCase = true)) throw IOException("安装包校验失败")
+                    if (done != release.propertySize || !hash.equals(release.sha256, ignoreCase = true)) {
+                        throw IOException("安装包校验失败")
+                    }
                 }
             }
         } catch (e: Exception) {
-            target.delete()
+            withContext(NonCancellable + Dispatchers.IO) { target.delete() }
+            if (e is CancellationException) {
+                _state.value = UpdateState.Idle
+                throw e
+            }
             _state.value = UpdateState.Failed("下载失败：${e.message}")
             return
         }
         install(context, target)
     }
 
-    /** Opens the system installer, or asks for the "install unknown apps" permission first. */
-    fun install(context: Context, file: File) {
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            _state.value = UpdateState.NeedsPermission(file)
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            return
+    /** All supported Android versions use sessions; Android 12+ may omit confirmation. */
+    suspend fun install(context: Context, file: File) {
+        if (_state.value is UpdateState.Installing) return
+        val app = context.applicationContext
+        var sessionId: Int? = null
+        var committed = false
+        try {
+            if (!app.packageManager.canRequestPackageInstalls()) {
+                _state.value = UpdateState.NeedsPermission(file)
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                return
+            }
+            preparingInstall = true
+            lastInstallStatus = null
+            _state.value = UpdateState.Installing()
+            withContext(Dispatchers.IO) {
+                val installer = app.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                    setAppPackageName(app.packageName)
+                    setSize(file.length())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setRequireUserAction(if (BuildConfig.DEBUG && forceConfirmationForTesting)
+                            PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                            else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    }
+                }
+                val id = installer.createSession(params)
+                sessionId = id
+                val token = UUID.randomUUID().toString()
+                // Persist before commit: callbacks and recovery must also work after process death.
+                check(prefs(app).edit().putInt("session", id).putString("token", token)
+                    .putInt("version", currentVersion).commit()) { "无法保存安装状态" }
+                installer.openSession(id).use { session ->
+                    session.openWrite("base.apk", 0, file.length()).use { output ->
+                        file.inputStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                        session.fsync(output)
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val options = when {
+                        Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
+                            .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS)
+                            .toBundle()
+                        Build.VERSION.SDK_INT >= 34 -> @Suppress("DEPRECATION") ActivityOptions.makeBasic()
+                            .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                            .toBundle()
+                        else -> null
+                    }
+                    val callback = PendingIntent.getActivity(app, id, statusIntent(app, token), pendingFlags(), options)
+                    session.commit(callback.intentSender)
+                    committed = true
+                    Log.i(TAG, "Committed session $id; version=$currentVersion")
+                }
+            }
+            // Do not offer cancellation while APK staging still owns an open writer.
+            // A callback may already have changed the state while commit returned.
+            if (_state.value == UpdateState.Installing()) _state.value = UpdateState.Installing(sessionId)
+        } catch (e: Exception) {
+            if (!committed) {
+                withContext(NonCancellable + Dispatchers.IO) { finish(app, sessionId) }
+                _state.value = if (e is CancellationException) UpdateState.Idle
+                    else UpdateState.Failed("安装失败：${e.message}")
+            }
+            if (e is CancellationException) throw e
+        } finally {
+            preparingInstall = false
+            if (_state.value !is UpdateState.NeedsPermission) {
+                withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+            }
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        _state.value = UpdateState.Idle
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun pendingFlags() = PendingIntent.FLAG_UPDATE_CURRENT or
+        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+    private fun statusIntent(context: Context, token: String) = Intent(context, MainActivity::class.java)
+        .setAction("${context.packageName}.INSTALL_STATUS")
+        .setData(Uri.parse("jeekphoto-update://status/$token"))
+
+    /** The exported activity only accepts callbacks bearing our private, persisted session token. */
+    fun handleStatus(activity: Activity, intent: Intent?): Boolean {
+        if (intent?.action != "${activity.packageName}.INSTALL_STATUS") return false
+        val saved = prefs(activity)
+        val id = saved.getInt("session", -1)
+        val token = saved.getString("token", null)
+        if (id < 0 || token == null || intent.data != statusIntent(activity, token).data ||
+            intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return true
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        lastInstallStatus = status
+        Log.i(TAG, "Session $id status=$status")
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            if (_state.value == UpdateState.Installing(id, awaitingConfirmation = true)) return true
+            _state.value = UpdateState.Installing(id, awaitingConfirmation = true)
+            val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+            try {
+                checkNotNull(confirm) { "无法打开安装确认界面" }
+                activity.startActivity(confirm)
+            } catch (e: Exception) {
+                complete(activity.applicationContext, id, UpdateState.Failed("安装失败：${e.message}"))
+            }
+        } else {
+            val result = when (status) {
+                PackageInstaller.STATUS_SUCCESS -> UpdateState.Idle
+                PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateState.Failed("已取消更新")
+                else -> UpdateState.Failed("安装失败：" +
+                    (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "未知错误"))
+            }
+            if (status == PackageInstaller.STATUS_SUCCESS) _available.value = null
+            complete(activity.applicationContext, id, result)
+        }
+        return true
+    }
+
+    private fun complete(context: Context, id: Int, result: UpdateState) {
+        if (finishingSession == id) return
+        finishingSession = id
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { finish(context, id) }
+                _state.value = result
+            } finally {
+                finishingSession = null
+            }
+        }
+    }
+
+    /** Release both the system staging files and the callback; called on IO. */
+    private fun finish(context: Context, id: Int?) {
+        val saved = prefs(context)
+        val savedId = saved.getInt("session", -1)
+        if (id != null) runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+        if (id == null || savedId == id) {
+            saved.getString("token", null)?.let { token ->
+                PendingIntent.getActivity(context, savedId, statusIntent(context, token),
+                    PendingIntent.FLAG_NO_CREATE or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))?.cancel()
+            }
+            saved.edit().clear().commit()
+            File(context.cacheDir, "updates").listFiles()?.forEach { it.delete() }
+        }
+    }
+
+    /** Recover an install whose final callback was lost, including after process replacement. */
+    suspend fun recover(context: Context) {
+        if (preparingInstall || finishingSession != null) return
+        val app = context.applicationContext
+        val saved = prefs(app)
+        val id = saved.getInt("session", -1)
+        if (id < 0) return
+        val installed = currentVersion > saved.getInt("version", currentVersion)
+        val info = withContext(Dispatchers.IO) { app.packageManager.packageInstaller.getSessionInfo(id) }
+        if (preparingInstall || finishingSession != null || saved.getInt("session", -1) != id) return
+        when {
+            installed -> {
+                _available.value = null
+                complete(app, id, UpdateState.Idle)
+            }
+            info == null -> {
+                complete(app, id, UpdateState.Failed("更新未完成，请重试"))
+            }
+            _state.value !is UpdateState.Installing -> _state.value = UpdateState.Installing(id)
+        }
+    }
+
+    fun cancelInstall(context: Context) {
+        val id = (_state.value as? UpdateState.Installing)?.sessionId ?: return
+        complete(context.applicationContext, id, UpdateState.Failed("已取消更新"))
     }
 }

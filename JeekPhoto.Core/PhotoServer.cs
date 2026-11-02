@@ -88,7 +88,13 @@ public sealed class PhotoServer : IAsyncDisposable
     public DeviceStore Devices { get; }
 
     /// <summary>The Android app offered to phones for self-update.</summary>
-    public AppUpdates AppUpdates { get; }
+    public AppUpdates AppUpdates { get; private set; }
+
+#if DEBUG
+    /// <summary>Swap only the Debug instance's update source; never overwrite deployed APKs.</summary>
+    public void SetAppUpdateSourceForTesting(string? directory) =>
+        AppUpdates = new AppUpdates(directory ?? _paths.AndroidDirectory);
+#endif
 
     /// <summary>The standalone PC client offered for download and self-update.</summary>
     public WindowsClientUpdates WindowsClient { get; }

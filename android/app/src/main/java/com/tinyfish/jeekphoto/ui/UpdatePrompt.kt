@@ -41,7 +41,8 @@ fun UpdatePrompt() {
             title = { Text("发现新版本") },
             text = {
                 Text("服务器上有新版本 ${s.release.versionCode}（当前 ${AppUpdater.currentVersion}），" +
-                    "大小 ${"%.1f".format(s.release.propertySize / 1024.0 / 1024.0)} MB。现在更新吗？")
+                    "大小 ${"%.1f".format(s.release.propertySize / 1024.0 / 1024.0)} MB。现在更新吗？" +
+                    "更新后应用可能关闭，请重新打开。")
             },
             confirmButton = {
                 TextButton(onClick = { scope.launch { AppUpdater.download(context, connection, s.release) } }) { Text("更新") }
@@ -63,8 +64,19 @@ fun UpdatePrompt() {
             onDismissRequest = AppUpdater::dismiss,
             title = { Text("需要安装权限") },
             text = { Text("请在打开的设置页里允许 JeekPhoto 安装应用，然后回来点“安装”。") },
-            confirmButton = { TextButton(onClick = { AppUpdater.install(context, s.file) }) { Text("安装") } },
+            confirmButton = { TextButton(onClick = { scope.launch { AppUpdater.install(context, s.file) } }) { Text("安装") } },
             dismissButton = { TextButton(onClick = AppUpdater::dismiss) { Text("取消") } },
+        )
+        is UpdateState.Installing -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text(if (s.awaitingConfirmation) "等待系统安装确认" else "正在安装更新") },
+            text = { Text("更新后应用可能关闭，请重新打开。系统要求确认时，请在安装界面继续。") },
+            confirmButton = {},
+            dismissButton = {
+                if (s.sessionId != null) {
+                    TextButton(onClick = { AppUpdater.cancelInstall(context) }) { Text("取消更新") }
+                }
+            },
         )
         is UpdateState.Failed -> AlertDialog(
             onDismissRequest = AppUpdater::dismiss,

@@ -23,6 +23,8 @@ bin/*
 bin/Cache/
 
 # Android
+!android/app/src/debug/
+!android/app/src/debug/**
 android/.gradle/
 android/build/
 android/app/build/

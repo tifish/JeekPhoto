@@ -66,6 +66,22 @@ public static class DebugMcpContract
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
                 ["package"] = Prop("string", "Android package (default com.tinyfish.jeekphoto.debug)."),
             }),
+        Tool("android_update_source",
+            "Temporarily serve an Android debug APK from a test directory containing output-metadata.json, without touching bin/Android. " +
+            "Omit directory to inspect; reset=true restores the deployed source. Only com.tinyfish.jeekphoto.debug is accepted.",
+            new()
+            {
+                ["directory"] = Prop("string", "Absolute test directory containing APK and Gradle metadata."),
+                ["reset"] = Prop("boolean", "Restore this worktree's bin/Android source."),
+            }),
+        Tool("android_update_probe",
+            "Query the Android debug updater through an explicit adb broadcast. Reports state, session/cache counts and last actual installer status, never secrets. " +
+            "require_confirmation makes the next session request Android confirmation; normal restores the default.",
+            new()
+            {
+                ["serial"] = Prop("string", "adb serial; always explicit to avoid connected phones."),
+                ["mode"] = Prop("string", "status (default), require_confirmation or normal."),
+            }, ["serial"]),
         Tool("read_logs", "Read the current app log tail.",
             new() { ["lines"] = Prop("integer", "Lines, 1-2000 (default 200)."), ["filter"] = Prop("string", "Case-insensitive filter.") }),
         Tool("push_pairing_qr_image",

@@ -118,6 +118,33 @@ internal static partial class DebugMcpServer
         host.AddTool("show_download_link_window", async _ =>
             ToolText(await OnUiAsync(() => CurrentApp.ShowDownloadLink() is not null) ? "Opened the download link window." : "No main window."));
         host.AddTool("pair_android_device", PairAndroidDeviceAsync);
+        host.AddTool("android_update_probe", AndroidUpdateProbeAsync);
+        host.AddTool("android_update_source", async args => await OnUiAsync(() =>
+        {
+#if DEBUG
+            if (args["reset"]?.GetValue<bool>() == true)
+                Server.SetAppUpdateSourceForTesting(null);
+            else if (args["directory"]?.GetValue<string>() is { } directory)
+            {
+                if (!Path.IsPathFullyQualified(directory))
+                    throw new ArgumentException("An absolute test directory is required.");
+                var test = new AppUpdates(directory);
+                if (test.Current()?.Release.ApplicationId != "com.tinyfish.jeekphoto.debug")
+                    throw new ArgumentException("The test source must offer com.tinyfish.jeekphoto.debug.");
+                Server.SetAppUpdateSourceForTesting(directory);
+            }
+            var current = Server.AppUpdates.Current()?.Release;
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                directory = Server.AppUpdates.Directory,
+                applicationId = current?.ApplicationId,
+                versionCode = current?.VersionCode,
+                size = current?.Size,
+            }, PrettyOptions));
+#else
+            return ToolText("Only available in Debug builds.", isError: true);
+#endif
+        }));
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
@@ -574,6 +601,35 @@ internal static partial class DebugMcpServer
         // Started by this process, which runs outside the agent's job, so the viewer outlives the agent too.
         Process.Start(start);
         return ToolText("Started the viewer with a fresh pairing link; poll its describe (Tools\\DebugMcp.ps1 describe -Viewer) to see it paired.");
+    }
+
+    private static async Task<JsonObject> AndroidUpdateProbeAsync(JsonObject args)
+    {
+        var mode = args["mode"]?.GetValue<string>() ?? "status";
+        if (mode is not ("status" or "require_confirmation" or "normal"))
+            throw new ArgumentException("mode must be status, require_confirmation or normal.");
+        var start = new ProcessStartInfo("adb")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true,
+        };
+        foreach (var argument in new[] { "-s", McpHost.RequiredString(args, "serial"), "shell", "am", "broadcast",
+                     "--receiver-foreground", "-n", "com.tinyfish.jeekphoto.debug/com.tinyfish.jeekphoto.update.UpdateDebugReceiver",
+                     "-a", "com.tinyfish.jeekphoto.debug.UPDATE_PROBE", "--es", "mode", mode })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        catch
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            throw;
+        }
+        return ToolText((await output + await error).Trim(), isError: process.ExitCode != 0);
     }
 
     private static HttpClient CreatePinnedClient()
