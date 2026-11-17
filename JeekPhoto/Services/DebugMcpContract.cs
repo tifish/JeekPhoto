@@ -74,6 +74,9 @@ public static class DebugMcpContract
                 ["directory"] = Prop("string", "Absolute test directory containing APK and Gradle metadata."),
                 ["reset"] = Prop("boolean", "Restore this worktree's bin/Android source."),
             }),
+        Tool("android_local_photos_probe",
+            "Read Android local photo permission, album counts, day groups and sort order through an explicit adb broadcast; no image content or URIs.",
+            new() { ["serial"] = Prop("string", "Explicit adb serial of the test emulator.") }, ["serial"]),
         Tool("android_update_probe",
             "Query the Android debug updater through an explicit adb broadcast. Reports state, session/cache counts and last actual installer status, never secrets. " +
             "require_confirmation makes the next session request Android confirmation; normal restores the default.",

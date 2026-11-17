@@ -119,6 +119,7 @@ internal static partial class DebugMcpServer
             ToolText(await OnUiAsync(() => CurrentApp.ShowDownloadLink() is not null) ? "Opened the download link window." : "No main window."));
         host.AddTool("pair_android_device", PairAndroidDeviceAsync);
         host.AddTool("android_update_probe", AndroidUpdateProbeAsync);
+        host.AddTool("android_local_photos_probe", args => AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.LocalPhotosDebugReceiver", "status"));
         host.AddTool("android_update_source", async args => await OnUiAsync(() =>
         {
 #if DEBUG
@@ -608,13 +609,19 @@ internal static partial class DebugMcpServer
         var mode = args["mode"]?.GetValue<string>() ?? "status";
         if (mode is not ("status" or "require_confirmation" or "normal"))
             throw new ArgumentException("mode must be status, require_confirmation or normal.");
+        return await AndroidProbeAsync(args, "com.tinyfish.jeekphoto.update.UpdateDebugReceiver", mode);
+    }
+
+    private static async Task<JsonObject> AndroidProbeAsync(JsonObject args, string receiver, string mode)
+    {
         var start = new ProcessStartInfo("adb")
         {
             RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false, CreateNoWindow = true,
         };
         foreach (var argument in new[] { "-s", McpHost.RequiredString(args, "serial"), "shell", "am", "broadcast",
-                     "--receiver-foreground", "-n", "com.tinyfish.jeekphoto.debug/com.tinyfish.jeekphoto.update.UpdateDebugReceiver",
+                     "--receiver-foreground", "-n", $"com.tinyfish.jeekphoto.debug/{receiver}",
                      "-a", "com.tinyfish.jeekphoto.debug.UPDATE_PROBE", "--es", "mode", mode })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
@@ -667,6 +674,13 @@ internal static partial class DebugMcpServer
         var apk = await client.GetAsync($"/d/{link.Token}/JeekPhoto.apk", HttpCompletionOption.ResponseHeadersRead);
         Check(apk.IsSuccessStatusCode && apk.Content.Headers.ContentLength == release?.Size,
             $"APK through the link: HTTP {(int)apk.StatusCode}, {apk.Content.Headers.ContentLength} bytes, {apk.Content.Headers.ContentType?.MediaType}");
+        if (apk.IsSuccessStatusCode && release is not null)
+        {
+            await using var stream = await apk.Content.ReadAsStreamAsync();
+            var hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream));
+            Check(hash.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase),
+                $"downloaded APK matches version {release.VersionCode}, size {release.Size}, SHA-256 {hash}");
+        }
 
         var wrong = await client.GetAsync("/d/not-a-real-link");
         Check(wrong.StatusCode == System.Net.HttpStatusCode.NotFound, $"wrong link: HTTP {(int)wrong.StatusCode}");

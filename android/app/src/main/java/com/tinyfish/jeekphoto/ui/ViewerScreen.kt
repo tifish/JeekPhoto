@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import com.tinyfish.jeekphoto.BuildConfig
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -566,7 +567,7 @@ object HdrWindow {
  */
 @Composable
 fun HdrWindowMode(hdrThumbs: Boolean) {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
     val hdr = hdrThumbs || HdrWindow.viewerShowsHdr
     LaunchedEffect(hdr) {
@@ -584,7 +585,7 @@ internal fun logGainmap(id: Long, result: coil3.request.SuccessResult) {
 /** Hides the system bars while the viewer chrome is hidden. */
 @Composable
 private fun ImmersiveMode(enabled: Boolean) {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     LaunchedEffect(enabled) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

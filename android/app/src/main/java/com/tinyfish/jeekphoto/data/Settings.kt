@@ -10,6 +10,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -44,9 +46,23 @@ class Settings(private val context: Context) {
         val cacheSizeMb = intPreferencesKey("cache_size_mb")
         val recentSearches = stringPreferencesKey("recent_searches")
         val hdrThumbnails = booleanPreferencesKey("hdr_thumbnails")
+        val localAlbums = stringPreferencesKey("local_albums")
     }
 
     private val data: Flow<Preferences> get() = context.dataStore.data
+
+    val localAlbums: Flow<List<LocalAlbum>> = data.map { prefs ->
+        val array = JSONArray(prefs[Keys.localAlbums] ?: "[]")
+        List(array.length()) { index -> array.getJSONObject(index).let { LocalAlbum(it.getString("id"), it.getString("name")) } }
+    }
+
+    suspend fun saveLocalAlbums(albums: List<LocalAlbum>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.localAlbums] = JSONArray().apply {
+                albums.distinctBy { it.id }.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
+            }.toString()
+        }
+    }
 
     val pairing: Flow<PairingConfig?> = data.map { it.toPairing() }
 

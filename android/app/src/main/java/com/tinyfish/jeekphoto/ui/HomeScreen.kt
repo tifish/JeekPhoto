@@ -64,6 +64,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenOfflineSet: (String) -> Unit,
     onOpenPerson: (String, String) -> Unit,
+    onOpenLocalPhotos: () -> Unit,
 ) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
@@ -116,6 +117,9 @@ fun HomeScreen(
                     Text(if (favoritesOnly && selected in FilteredTabs) "$title · 收藏" else title)
                 },
                 actions = {
+                    IconButton(onClick = onOpenLocalPhotos, modifier = Modifier.testTag("openLocalPhotos")) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = "手机照片")
+                    }
                     if (selected in FilteredTabs) FavoritesFilterButton()
                     val (icon, tint) = when (state) {
                         is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary

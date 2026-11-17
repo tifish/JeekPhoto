@@ -1,0 +1,108 @@
+package com.tinyfish.jeekphoto.data
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+
+data class LocalPhoto(val uri: Uri, val name: String, val takenAt: Long) {
+    val day: String get() = if (takenAt > 0) Instant.ofEpochMilli(takenAt)
+        .atZone(ZoneId.systemDefault()).toLocalDate().toString() else "日期未知"
+}
+
+data class LocalAlbum(val id: String, val name: String)
+
+/** Device-only image sources. No server connection, upload, or filesystem write access. */
+object LocalPhotos {
+    val defaults = listOf(LocalAlbum("photos", "照片"), LocalAlbum("screenshots", "截图"))
+
+    fun permissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun fullAccess(context: Context): Boolean = granted(context, if (Build.VERSION.SDK_INT >= 33)
+        Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    fun hasAccess(context: Context): Boolean = fullAccess(context) ||
+        (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
+
+    private fun granted(context: Context, permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    suspend fun album(context: Context, uri: Uri): LocalAlbum = withContext(Dispatchers.IO) {
+        val document = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        val name = context.contentResolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "自定义目录"
+        LocalAlbum(uri.toString(), name)
+    }
+
+    suspend fun load(context: Context, id: String): List<LocalPhoto> = withContext(Dispatchers.IO) {
+        val photos = if (id == "photos" || id == "screenshots") mediaStore(context, id == "screenshots")
+            else documents(context, Uri.parse(id))
+        photos.sortedWith(compareByDescending<LocalPhoto> { it.takenAt }.thenBy { it.uri.toString() })
+    }
+
+    private suspend fun mediaStore(context: Context, screenshots: Boolean): List<LocalPhoto> {
+        if (!hasAccess(context)) return emptyList()
+        val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val pathColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH else MediaStore.Images.Media.DATA
+        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.BUCKET_DISPLAY_NAME, pathColumn)
+        val result = ArrayList<LocalPhoto>()
+        context.contentResolver.query(collection, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                currentCoroutineContext().ensureActive()
+                val bucket = cursor.getString(5).orEmpty()
+                val path = cursor.getString(6).orEmpty().replace('\\', '/')
+                val isScreenshot = (path.split('/') + bucket).any {
+                    it.equals("Screenshots", true) || it.equals("Screenshot", true) || it == "截图" || it == "截屏"
+                }
+                if (isScreenshot != screenshots) continue
+                val time = cursor.getLong(2).takeIf { it > 0 }
+                    ?: (cursor.getLong(4).takeIf { it > 0 } ?: cursor.getLong(3)) * 1000
+                result += LocalPhoto(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1).orEmpty(), time)
+            }
+        }
+        return result
+    }
+
+    private suspend fun documents(context: Context, tree: Uri): List<LocalPhoto> {
+        val result = ArrayList<LocalPhoto>()
+        val pending = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        pending.add(DocumentsContract.getTreeDocumentId(tree))
+        while (pending.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
+            val parent = pending.removeFirst()
+            if (!visited.add(parent)) continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
+            context.contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
+                    val id = cursor.getString(0)
+                    val mime = cursor.getString(2).orEmpty()
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) pending.add(id)
+                    else if (mime.startsWith("image/")) result += LocalPhoto(
+                        DocumentsContract.buildDocumentUriUsingTree(tree, id), cursor.getString(1).orEmpty(), cursor.getLong(3))
+                }
+            } ?: error("目录无法读取，请重新添加目录以授权。")
+        }
+        return result
+    }
+}

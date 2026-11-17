@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 
 /** Pairs by scanning the QR code with the camera, or by reading it from a picture (a forwarded screenshot). */
 @Composable
-fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit) {
+fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpenLocalPhotos: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
@@ -103,6 +103,11 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit) {
                     Icon(Icons.Default.Image, contentDescription = null)
                     Text("  从图片识别")
                 }
+            }
+            Spacer(Modifier.height(24.dp))
+            OutlinedButton(onClick = onOpenLocalPhotos, modifier = Modifier.testTag("openLocalPhotos")) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                Text("  手机照片")
             }
             val message = imageError ?: error
             if (message != null) {

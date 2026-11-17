@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
@@ -27,6 +28,7 @@ object Routes {
     const val FOLDER = "folder/{id}"
     const val VIEWER = "viewer"
     const val SETTINGS = "settings"
+    const val LOCAL_PHOTOS = "local_photos"
     const val OFFLINE_SET = "offline/{id}"
     const val PERSON = "person/{key}?name={name}"
 
@@ -47,6 +49,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
     val scope = rememberCoroutineScope()
     var pairing by remember { mutableStateOf(false) }
     var pairError by remember { mutableStateOf<String?>(null) }
+    var localPhotos by rememberSaveable { mutableStateOf(false) }
 
     fun pair(link: String) {
         val uri = PairingUri.parse(link)
@@ -77,8 +80,13 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
 
     val current = connection
     val loader = imageLoader
+    if (localPhotos) {
+        androidx.activity.compose.BackHandler { localPhotos = false }
+        LocalPhotosScreen(onBack = { localPhotos = false })
+        return
+    }
     if (current == null || loader == null) {
-        PairScreen(busy = pairing, error = pairError, onScanned = ::pair)
+        PairScreen(busy = pairing, error = pairError, onScanned = ::pair, onOpenLocalPhotos = { localPhotos = true })
         return
     }
 
@@ -119,6 +127,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                         onOpenSettings = { entry.go(Routes.SETTINGS) },
                         onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
                         onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
+                        onOpenLocalPhotos = { entry.go(Routes.LOCAL_PHOTOS) },
                     )
                 }
                 composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -152,6 +161,9 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                 }
                 composable(Routes.SETTINGS) { entry ->
                     SettingsScreen(onBack = { entry.back() })
+                }
+                composable(Routes.LOCAL_PHOTOS) { entry ->
+                    LocalPhotosScreen(onBack = { entry.back() })
                 }
             }
         }
