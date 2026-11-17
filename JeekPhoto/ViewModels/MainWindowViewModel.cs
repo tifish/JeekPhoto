@@ -17,7 +17,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _host = host;
         Title = DebugInstanceContext.DecorateTitle("JeekPhoto 照片服务");
         LoadSettings(host.Server.Settings);
-        _ = LoadAutoStartAsync();
+        _ = LoadAutoStartAsync(reportInitializationError: true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => _ = RefreshStatusAsync();
         _timer.Start();
@@ -111,6 +111,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _systemMessage = "";
 
+    [ObservableProperty]
+    private bool _autoStartBusy = true;
+
     private bool _loadingAutoStart;
 
     partial void OnAutoStartEnabledChanged(bool value)
@@ -123,19 +126,24 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     // click could re-enter the window creation and open another management window.
     private async Task SetAutoStartAsync(bool value)
     {
-        var error = await Task.Run(() => value ? AutoStart.Enable() : AutoStart.Disable());
+        AutoStartBusy = true;
+        var error = await _host.SetAutoStartAsync(value);
         SystemMessage = error is null
             ? value ? "已设置：登录 Windows 后自动启动，意外退出时每分钟自动重启。" : "已取消登录时自动启动。"
             : $"设置失败：{error}";
         await LoadAutoStartAsync();
     }
 
-    private async Task LoadAutoStartAsync()
+    private async Task LoadAutoStartAsync(bool reportInitializationError = false)
     {
+        var error = await _host.AutoStartInitialization;
+        if (reportInitializationError && error is not null)
+            SystemMessage = $"设置自动启动失败：{error}";
         var enabled = await Task.Run(AutoStart.IsEnabled);
         _loadingAutoStart = true;
         AutoStartEnabled = enabled;
         _loadingAutoStart = false;
+        AutoStartBusy = false;
     }
 
     [RelayCommand]

@@ -149,6 +149,23 @@ internal static partial class DebugMcpServer
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
+        host.AddTool("auto_start_status", async _ =>
+        {
+            var host = CurrentApp.Host;
+            var error = await host.AutoStartInitialization;
+            var enabled = await Task.Run(AutoStart.IsEnabled);
+            bool? savedEnabled = null;
+            try { savedEnabled = AutoStart.SavedPreference(host.Paths.DataDirectory); }
+            catch (Exception ex) { error ??= ex.Message; }
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                taskName = AutoStart.TaskName,
+                enabled,
+                savedEnabled,
+                defaultEnabled = true,
+                initializationError = error,
+            }, PrettyOptions));
+        });
         host.AddTool("background_activity", async args => await OnUiAsync(() =>
         {
             var governor = CurrentApp.Host.Governor;

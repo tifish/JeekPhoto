@@ -97,7 +97,7 @@
 
                     <StackPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="3" Spacing="10" Margin="0,16,0,0">
                         <TextBlock Text="系统" FontWeight="SemiBold" />
-                        <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}"
+                        <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
                                   Content="登录 Windows 时自动启动（意外退出后每分钟自动重启）" />
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <Button x:Name="FirewallButton" Content="允许通过防火墙…" Command="{Binding AllowFirewallCommand}" />

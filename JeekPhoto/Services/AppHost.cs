@@ -19,6 +19,7 @@ public sealed class AppHost
             settings.Save(Paths);
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
         Models = new ModelInstaller(Paths, Server);
+        AutoStartInitialization = InitializeAutoStartAsync();
     }
 
     public ActivityGovernor Governor { get; } = new();
@@ -28,6 +29,22 @@ public sealed class AppHost
     public PhotoServer Server { get; }
 
     public ModelInstaller Models { get; }
+
+    public Task<string?> AutoStartInitialization { get; }
+
+    private async Task<string?> InitializeAutoStartAsync()
+    {
+        var error = await Task.Run(() => AutoStart.EnsureDefault(Paths.DataDirectory));
+        if (error is not null)
+            Log.ZLogWarning($"Could not enable automatic startup: {error}");
+        return error;
+    }
+
+    public async Task<string?> SetAutoStartAsync(bool enabled)
+    {
+        await AutoStartInitialization;
+        return await Task.Run(() => AutoStart.SetEnabled(enabled, Paths.DataDirectory));
+    }
 
     /// <summary>No settings file existed before this run.</summary>
     public bool IsFirstRun { get; }

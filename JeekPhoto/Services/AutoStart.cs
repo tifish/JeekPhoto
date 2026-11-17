@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Security;
 using System.Text;
+using System.Text.Json;
+using JeekTools;
 
 namespace JeekPhoto.Services;
 
@@ -10,6 +12,53 @@ namespace JeekPhoto.Services;
 /// </summary>
 public static class AutoStart
 {
+    private static readonly object Gate = new();
+
+    public static bool? SavedPreference(string dataDirectory)
+    {
+        var path = Path.Combine(dataDirectory, "AutoStart.json");
+        if (!File.Exists(path))
+            return null;
+        using var json = JsonDocument.Parse(File.ReadAllText(path));
+        return json.RootElement.GetProperty("Enabled").GetBoolean();
+    }
+
+    /// <summary>New and upgraded installs opt in once; an explicit opt-out survives restarts.</summary>
+    public static string? EnsureDefault(string dataDirectory)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                return SavedPreference(dataDirectory) == false ? null : SetEnabled(true, dataDirectory);
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+    }
+
+    public static string? SetEnabled(bool enabled, string dataDirectory)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                var error = enabled ? IsEnabled() ? null : Enable() : IsEnabled() ? Disable() : null;
+                if (error is not null)
+                    return error;
+                SharedDataFile.WriteAllTextAtomic(Path.Combine(dataDirectory, "AutoStart.json"),
+                    JsonSettingsFile.Serialize(new { Enabled = enabled }));
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+    }
+
     public static string TaskName => DebugInstanceContext.IsDebugBuild
         ? $"JeekPhoto (Debug {DebugInstanceContext.InstanceId})"
         : "JeekPhoto";
