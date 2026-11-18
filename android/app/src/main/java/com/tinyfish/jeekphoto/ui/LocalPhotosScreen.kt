@@ -1,16 +1,23 @@
 package com.tinyfish.jeekphoto.ui
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.IntentSenderRequest
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -20,8 +27,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,17 +42,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.core.content.ContextCompat
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.LocalPhoto
 import com.tinyfish.jeekphoto.data.LocalPhotos
+import com.tinyfish.jeekphoto.data.deleteLocalPhotos
+import com.tinyfish.jeekphoto.data.shareLocalPhotos
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -56,6 +73,7 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     val albums = LocalPhotos.defaults + custom
     var selected by rememberSaveable { mutableStateOf("photos") }
     val album = albums.firstOrNull { it.id == selected } ?: albums.first()
+    val builtin = album.id == "photos" || album.id == "screenshots"
     val scope = rememberCoroutineScope()
     val loader = remember(context) { ImageLoader.Builder(context).build() }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
@@ -69,12 +87,113 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     var viewer by rememberSaveable { mutableIntStateOf(-1) }
     var viewerPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
     var removing by remember { mutableStateOf(false) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable { mutableStateOf(arrayListOf<Uri>()) }
+    val picked = remember(selection) { selection.toSet() }
+    var deleting by remember { mutableStateOf(false) }
+    var confirmDeletion by rememberSaveable { mutableStateOf(false) }
+    var needsFolderWrite by rememberSaveable { mutableStateOf(false) }
+    var writeTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var consent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val grid = key(album.id) { rememberLazyGridState() }
+
+    fun closeSelection() {
+        selecting = false
+        selection = arrayListOf()
+    }
+
+    fun togglePhoto(uri: Uri) {
+        selection = ArrayList(selection).apply { if (!remove(uri)) add(uri) }
+    }
+
+    BackHandler(enabled = selecting) { if (!deleting) closeSelection() }
     fun refresh() {
         fullAccess = LocalPhotos.fullAccess(context)
         hasAccess = LocalPhotos.hasAccess(context)
         revision++
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
+    val systemDeletion = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        consent?.complete(it.resultCode == Activity.RESULT_OK)
+    }
+    suspend fun requestConsent(sender: IntentSender): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        consent = answer
+        return try {
+            systemDeletion.launch(IntentSenderRequest.Builder(sender).build())
+            answer.await()
+        } finally {
+            consent = null
+        }
+    }
+
+    val oldStorageWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) confirmDeletion = true
+        else actionError = "未获得存储写入权限，无法删除照片。"
+    }
+    val folderWrite = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val expected = writeTarget
+        writeTarget = null
+        if (expected != null && result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data
+            val writable = (result.data?.flags ?: 0) and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
+            if (uri == null || uri.toString() != expected) {
+                actionError = "请选择原来的目录以授权删除。"
+            } else if (!writable) {
+                actionError = "此目录未授予写入权限，无法删除照片。"
+            } else {
+                try {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    actionError = null
+                    confirmDeletion = true
+                } catch (_: SecurityException) {
+                    actionError = "无法保存目录写入权限。"
+                }
+            }
+        }
+    }
+    fun startDeletion() {
+        val targets = selection.toSet()
+        if (targets.isEmpty() || deleting) return
+        actionError = null
+        deleting = true
+        scope.launch {
+            try {
+                val result = deleteLocalPhotos(context, targets, builtin, ::requestConsent)
+                if (result.deleted.isNotEmpty()) {
+                    selection = ArrayList(selection.filterNot { it in result.deleted })
+                    if (selection.isEmpty()) closeSelection()
+                }
+                if (result.failedCount > 0 || result.cancelled && result.deleted.isNotEmpty()) {
+                    actionError = buildString {
+                        append("已删除 ${result.deleted.size} 张照片。")
+                        if (result.failedCount > 0) append("${result.failedCount} 张无法删除，请检查权限或文件是否仍在。")
+                        if (result.cancelled) append("已取消剩余删除。")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                actionError = "无法完成删除，请重试。"
+            } finally {
+                deleting = false
+                refresh()
+            }
+        }
+    }
+    fun prepareDeletion() {
+        actionError = null
+        when {
+            builtin && Build.VERSION.SDK_INT >= 30 -> startDeletion()
+            builtin && Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(
+                context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != PackageManager.PERMISSION_GRANTED -> oldStorageWrite.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            !builtin && context.contentResolver.persistedUriPermissions.none {
+                it.uri.toString() == album.id && it.isWritePermission
+            } -> needsFolderWrite = true
+            else -> confirmDeletion = true
+        }
+    }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -103,6 +222,10 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
         photos = emptyList()
         try {
             photos = LocalPhotos.load(context, album.id)
+            if (!deleting && selection.isNotEmpty()) {
+                val visible = photos.mapTo(HashSet()) { it.uri }
+                selection = ArrayList(selection.filter { it in visible })
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = "无法读取照片。请检查照片权限，或移除此目录后重新添加。"
@@ -112,25 +235,53 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
         LocalPhotoViewer(viewerPhotos, viewer.coerceAtMost(viewerPhotos.lastIndex), loader) { viewer = -1 }
         return
     }
-    val builtin = album.id in setOf("photos", "screenshots")
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("手机照片") }, navigationIcon = {
-                if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            }, actions = {
-                IconButton(onClick = { refresh() }, modifier = Modifier.testTag("refreshLocalPhotos")) { Icon(Icons.Default.Refresh, "刷新") }
-                if (!builtin) IconButton(onClick = { removing = true }, modifier = Modifier.testTag("removeLocalAlbum")) {
-                    Icon(Icons.Default.DeleteOutline, "移除目录")
-                }
-                IconButton(onClick = { directory.launch(null) }, modifier = Modifier.testTag("addLocalAlbum")) { Icon(Icons.Default.Add, "添加目录") }
-            })
+            if (selecting) {
+                TopAppBar(
+                    title = { Text(if (deleting) "正在删除…" else "已选 ${picked.size} 张") },
+                    navigationIcon = {
+                        IconButton(onClick = ::closeSelection, enabled = !deleting, modifier = Modifier.testTag("closeLocalSelection")) {
+                            Icon(Icons.Default.Close, "退出选择模式")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            try {
+                                shareLocalPhotos(context, picked)
+                            } catch (_: Exception) {
+                                actionError = "无法分享所选照片。"
+                            }
+                        }, enabled = picked.isNotEmpty() && !loading && !deleting, modifier = Modifier.testTag("shareLocalSelection")) {
+                            Icon(Icons.Default.Share, "分享所选照片")
+                        }
+                        IconButton(onClick = ::prepareDeletion, enabled = picked.isNotEmpty() && !loading && !deleting,
+                            modifier = Modifier.testTag("deleteLocalSelection")) {
+                            Icon(Icons.Default.DeleteOutline, "删除所选照片")
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(title = { Text("手机照片") }, navigationIcon = {
+                    if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                }, actions = {
+                    if (photos.isNotEmpty() && !loading) IconButton(onClick = { selecting = true }, modifier = Modifier.testTag("selectLocalPhotos")) {
+                        Icon(Icons.Default.Checklist, "选择照片")
+                    }
+                    IconButton(onClick = { refresh() }, modifier = Modifier.testTag("refreshLocalPhotos")) { Icon(Icons.Default.Refresh, "刷新") }
+                    if (!builtin) IconButton(onClick = { removing = true }, modifier = Modifier.testTag("removeLocalAlbum")) {
+                        Icon(Icons.Default.DeleteOutline, "移除目录")
+                    }
+                    IconButton(onClick = { directory.launch(null) }, modifier = Modifier.testTag("addLocalAlbum")) { Icon(Icons.Default.Add, "添加目录") }
+                })
+            }
         },
-        bottomBar = bottomBar,
+        bottomBar = { if (!selecting) bottomBar() },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 albums.forEach { item ->
-                    FilterChip(selected = album.id == item.id, onClick = { selected = item.id },
+                    FilterChip(selected = album.id == item.id, enabled = !selecting, onClick = { selected = item.id },
                         label = { Text(item.name) }, modifier = Modifier.testTag("localAlbum_${item.id}"))
                 }
             }
@@ -153,19 +304,39 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
                 else -> key(album.id) {
                     val groups = remember(photos) { photos.groupBy { it.day } }
                     val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
-                    val grid = rememberLazyGridState()
                     BoxWithConstraints(Modifier.weight(1f)) {
                         LazyVerticalGrid(GridCells.Fixed(GridColumns.forWidth(maxWidth)), state = grid,
                             modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid")) {
                             groups.forEach { (day, items) ->
                                 item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("${formatDay(day)}  ${items.size} 项") }
                                 items(items, key = { it.uri.toString() }) { photo ->
-                                    AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name, contentScale = ContentScale.Crop,
+                                    val checked = photo.uri in picked
+                                    Box(
                                         modifier = Modifier.aspectRatio(1f).padding(1.dp).background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .testTag("localPhoto_${indexes.getValue(photo.uri)}").clickable {
-                                                viewerPhotos = photos
-                                                viewer = indexes.getValue(photo.uri)
-                                            })
+                                            .testTag("localPhoto_${indexes.getValue(photo.uri)}")
+                                            .semantics { if (selecting) this.selected = checked }
+                                            .combinedClickable(
+                                                enabled = !deleting,
+                                                onLongClickLabel = if (selecting) "切换选择" else "选择照片",
+                                                onClick = {
+                                                    if (selecting) togglePhoto(photo.uri)
+                                                    else {
+                                                        viewerPhotos = photos
+                                                        viewer = indexes.getValue(photo.uri)
+                                                    }
+                                                },
+                                                onLongClick = { selecting = true; togglePhoto(photo.uri) },
+                                            ),
+                                    ) {
+                                        AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
+                                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        if (checked) {
+                                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)))
+                                            Icon(Icons.Default.CheckCircle, contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primaryContainer,
+                                                modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -175,12 +346,45 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
             }
         }
     }
+    if (confirmDeletion) AlertDialog(
+        onDismissRequest = { confirmDeletion = false },
+        title = { Text("删除 ${picked.size} 张照片？") },
+        text = { Text("将从设备中永久删除所选照片。") },
+        confirmButton = { TextButton(enabled = picked.isNotEmpty() && !loading, onClick = {
+            confirmDeletion = false
+            startDeletion()
+        }) { Text("删除") } },
+        dismissButton = { TextButton(onClick = { confirmDeletion = false }) { Text("取消") } },
+    )
+    if (needsFolderWrite) AlertDialog(
+        onDismissRequest = { needsFolderWrite = false },
+        title = { Text("授权删除目录中的照片") },
+        text = { Text("请在系统文件选择器中重新选择“${album.name}”，允许 JeekPhoto 写入此目录。") },
+        confirmButton = { TextButton(onClick = {
+            needsFolderWrite = false
+            writeTarget = album.id
+            val tree = Uri.parse(album.id)
+            val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            folderWrite.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, root)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            })
+        }) { Text("选择目录") } },
+        dismissButton = { TextButton(onClick = { needsFolderWrite = false }) { Text("取消") } },
+    )
     if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("移除目录？") },
         text = { Text("从列表移除“${album.name}”，手机中的照片会保留。") },
         confirmButton = { TextButton(onClick = {
             scope.launch {
                 settings.saveLocalAlbums(custom.filter { it.id != album.id })
-                runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(album.id), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                val tree = Uri.parse(album.id)
+                val grant = context.contentResolver.persistedUriPermissions.firstOrNull { it.uri == tree }
+                if (grant != null) {
+                    val flags = (if (grant.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                        (if (grant.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+                    runCatching { context.contentResolver.releasePersistableUriPermission(tree, flags) }
+                }
                 selected = "photos"
                 removing = false
             }

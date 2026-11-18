@@ -23,7 +23,7 @@ data class LocalPhoto(val uri: Uri, val name: String, val takenAt: Long) {
 
 data class LocalAlbum(val id: String, val name: String)
 
-/** Device-only image sources. No server connection, upload, or filesystem write access. */
+/** Device-only image sources accessed through MediaStore or a user-selected document tree. */
 object LocalPhotos {
     val defaults = listOf(LocalAlbum("photos", "照片"), LocalAlbum("screenshots", "截图"))
 
@@ -59,11 +59,12 @@ object LocalPhotos {
         if (!hasAccess(context)) return emptyList()
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val pathColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH else MediaStore.Images.Media.DATA
-        val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
+        val projection = mutableListOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED,
             MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.BUCKET_DISPLAY_NAME, pathColumn)
+        if (Build.VERSION.SDK_INT >= 29) projection += MediaStore.Images.Media.VOLUME_NAME
         val result = ArrayList<LocalPhoto>()
-        context.contentResolver.query(collection, projection, null, null, null)?.use { cursor ->
+        context.contentResolver.query(collection, projection.toTypedArray(), null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
                 val bucket = cursor.getString(5).orEmpty()
@@ -74,7 +75,9 @@ object LocalPhotos {
                 if (isScreenshot != screenshots) continue
                 val time = cursor.getLong(2).takeIf { it > 0 }
                     ?: (cursor.getLong(4).takeIf { it > 0 } ?: cursor.getLong(3)) * 1000
-                result += LocalPhoto(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1).orEmpty(), time)
+                val volume = if (Build.VERSION.SDK_INT >= 29) cursor.getString(7) else null
+                val source = if (volume.isNullOrBlank()) collection else MediaStore.Images.Media.getContentUri(volume)
+                result += LocalPhoto(ContentUris.withAppendedId(source, cursor.getLong(0)), cursor.getString(1).orEmpty(), time)
             }
         }
         return result
