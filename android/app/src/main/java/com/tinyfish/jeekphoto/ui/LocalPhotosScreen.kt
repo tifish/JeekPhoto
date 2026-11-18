@@ -519,9 +519,9 @@ private fun LocalPhotoViewer(
             actions = {
                 BoxWithConstraints {
                     val actions = listOf(
-                        LocalPhotoAction("照片信息", Icons.Default.Info, "localPhotoInfoButton") { showInfo = true },
-                        LocalPhotoAction("分享", Icons.Default.Share, "localPhotoShareButton") { onShare(photo.uri) },
                         LocalPhotoAction("删除", Icons.Default.DeleteOutline, "localPhotoDeleteButton") { onDelete(photo.uri) },
+                        LocalPhotoAction("分享", Icons.Default.Share, "localPhotoShareButton") { onShare(photo.uri) },
+                        LocalPhotoAction("照片信息", Icons.Default.Info, "localPhotoInfoButton") { showInfo = true },
                     )
                     val positionSize = rememberTextMeasurer().measure(
                         position, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
