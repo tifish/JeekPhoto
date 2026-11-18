@@ -435,7 +435,7 @@ private class Rotation {
 }
 
 /**
- * Swipe down to close, swipe up for the info sheet. Only a clearly vertical drag counts
+ * Swipe up for the info sheet, or down to close when a dismiss action is supplied. Only a clearly vertical drag counts
  * (vertical movement at least twice the horizontal when it passes the touch slop); anything
  * more sideways is left to the pager, so a slightly curved left/right swipe still turns the
  * page. Closing takes a short drag or a downward flick; the info sheet needs a deliberate drag
@@ -443,9 +443,11 @@ private class Rotation {
  * image consumes its own drags (panning), so they never reach this.
  */
 @Composable
-private fun VerticalSwipe(onDismiss: () -> Unit, onShowInfo: () -> Unit, content: @Composable () -> Unit) {
+internal fun VerticalSwipe(onDismiss: (() -> Unit)? = null, onShowInfo: () -> Unit, content: @Composable () -> Unit) {
     val offsetY = remember { androidx.compose.animation.core.Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    val showInfo by androidx.compose.runtime.rememberUpdatedState(onShowInfo)
     Box(
         Modifier
             .fillMaxSize()
@@ -457,17 +459,21 @@ private fun VerticalSwipe(onDismiss: () -> Unit, onShowInfo: () -> Unit, content
                     var dragging = false
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.changes.size > 1) break // a pinch is for zooming
+                        if (event.changes.size > 1) {
+                            if (dragging) scope.launch { offsetY.animateTo(0f) }
+                            break // a pinch is for zooming
+                        }
                         val change = event.changes.first()
                         if (!change.pressed) {
                             if (dragging) {
                                 val height = size.height.toFloat()
                                 val speed = velocity.calculateVelocity().y
                                 val dy = offsetY.value
+                                val close = dismiss
                                 when {
-                                    dy > height * DISMISS_SWIPE_RATIO || (dy > 0 && speed > FLICK_VELOCITY) -> onDismiss()
+                                    close != null && (dy > height * DISMISS_SWIPE_RATIO || (dy > 0 && speed > FLICK_VELOCITY)) -> close()
                                     dy < -height * INFO_SWIPE_RATIO -> {
-                                        onShowInfo()
+                                        showInfo()
                                         scope.launch { offsetY.animateTo(0f) }
                                     }
                                     else -> scope.launch { offsetY.animateTo(0f) }
@@ -480,6 +486,7 @@ private fun VerticalSwipe(onDismiss: () -> Unit, onShowInfo: () -> Unit, content
                             total += change.positionChange()
                             if (total.getDistance() > viewConfiguration.touchSlop) {
                                 if (abs(total.y) < 2 * abs(total.x)) break // sideways: the pager's
+                                if (total.y > 0 && dismiss == null) break
                                 dragging = true
                             }
                         }

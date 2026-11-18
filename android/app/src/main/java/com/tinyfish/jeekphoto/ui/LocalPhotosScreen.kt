@@ -571,11 +571,15 @@ private fun LocalPhotoViewer(
             HorizontalPager(pager, key = { photos[it].uri.toString() }, userScrollEnabled = !deleting,
                 modifier = Modifier.fillMaxSize().padding(padding).testTag("localPhotoViewer")) { index ->
                 var failed by remember(photos[index].uri) { mutableStateOf(false) }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    ZoomableAsyncImage(model = ImageRequest.Builder(context).data(photos[index].uri)
-                        .listener(onError = { _, _ -> failed = true }).build(), imageLoader = loader,
-                        contentDescription = photos[index].name, modifier = Modifier.fillMaxSize())
-                    if (failed) Text("照片无法读取，可能已被移动或撤销授权。", color = Color.White, modifier = Modifier.padding(24.dp))
+                VerticalSwipe(onShowInfo = {
+                    if (!deleting && !pager.isScrollInProgress && pager.currentPage == index) showInfo = true
+                }) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        ZoomableAsyncImage(model = ImageRequest.Builder(context).data(photos[index].uri)
+                            .listener(onError = { _, _ -> failed = true }).build(), imageLoader = loader,
+                            contentDescription = photos[index].name, modifier = Modifier.fillMaxSize())
+                        if (failed) Text("照片无法读取，可能已被移动或撤销授权。", color = Color.White, modifier = Modifier.padding(24.dp))
+                    }
                 }
             }
         }
