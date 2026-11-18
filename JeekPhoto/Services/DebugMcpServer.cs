@@ -166,6 +166,21 @@ internal static partial class DebugMcpServer
                 initializationError = error,
             }, PrettyOptions));
         });
+        host.AddTool("firewall_status", async args =>
+        {
+            var host = CurrentApp.Host;
+            if (args["repair"]?.GetValue<bool>() == true)
+                await OnUiAsync(() => { host.EnsureFirewall(); return true; });
+            var state = args["inspect"]?.GetValue<bool>() == true
+                ? await host.Firewall.InspectAsync(Server.Port) : host.Firewall.Status;
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                state = state.State, port = state.Port, ready = state.Ready, error = state.Error,
+                ruleName = state.RuleName, automaticBlockCount = state.AutomaticBlockCount,
+                customBlockCount = state.CustomBlockCount,
+                isAdministrator = Firewall.IsElevated,
+            }, PrettyOptions));
+        });
         host.AddTool("background_activity", async args => await OnUiAsync(() =>
         {
             var governor = CurrentApp.Host.Governor;

@@ -14,6 +14,8 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
+    public void ShowSettings() => Tabs.SelectedIndex = 2;
+
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
 
     private void OnDownloadLinkClicked(object? sender, RoutedEventArgs e) => ShowDownloadLink();

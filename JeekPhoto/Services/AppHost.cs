@@ -29,6 +29,16 @@ public sealed class AppHost
     public PhotoServer Server { get; }
 
     public ModelInstaller Models { get; }
+    public Firewall Firewall { get; } = new();
+
+    public void EnsureFirewall() => Firewall.Start(Server.Port);
+
+    public async Task ApplySettingsAsync(ServerSettings settings)
+    {
+        var previousPort = Server.Port;
+        await Server.ApplySettingsAsync(settings);
+        if (Server.IsRunning && previousPort != Server.Port) EnsureFirewall();
+    }
 
     public Task<string?> AutoStartInitialization { get; }
 
@@ -54,6 +64,7 @@ public sealed class AppHost
         try
         {
             await Server.StartAsync();
+            if (Server.IsRunning) EnsureFirewall();
         }
         catch (Exception ex)
         {

@@ -100,10 +100,11 @@
                         <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
                                   Content="登录 Windows 时自动启动（意外退出后每分钟自动重启）" />
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Button x:Name="FirewallButton" Content="允许通过防火墙…" Command="{Binding AllowFirewallCommand}" />
-                            <TextBlock Text="添加入站规则，让手机能连上监听端口（需要管理员授权）。" VerticalAlignment="Center" Opacity="0.7" />
+                            <Button x:Name="FirewallButton" Content="重试防火墙配置…" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />
+                            <TextBlock Text="启动和端口变更时自动检查，必要时请求管理员授权。" VerticalAlignment="Center" Opacity="0.7" />
                         </StackPanel>
                         <TextBlock x:Name="SystemMessageText" Text="{Binding SystemMessage}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="FirewallText" Text="{Binding FirewallText}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>

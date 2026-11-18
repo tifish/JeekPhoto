@@ -114,6 +114,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _autoStartBusy = true;
 
+    [ObservableProperty]
+    private string _firewallText = "防火墙：等待检查";
+
+    [ObservableProperty]
+    private bool _firewallBusy;
+
     private bool _loadingAutoStart;
 
     partial void OnAutoStartEnabledChanged(bool value)
@@ -147,11 +153,27 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task AllowFirewallAsync()
+    private void AllowFirewall()
     {
-        SystemMessage = "正在请求管理员权限…";
-        var error = await Firewall.AllowPortAsync(Server.Port);
-        SystemMessage = error is null ? $"已允许 TCP {Server.Port} 端口的入站连接（规则名“{Firewall.RuleName}”）。" : $"未能添加防火墙规则：{error}";
+        _host.EnsureFirewall();
+        RefreshFirewall();
+    }
+
+    private void RefreshFirewall()
+    {
+        var state = _host.Firewall.Status;
+        FirewallBusy = state.State is "checking" or "repairing" or "awaiting_user";
+        FirewallText = state.State switch
+        {
+            "ready" => $"防火墙：已允许本程序的 TCP {state.Port} 入站连接。",
+            "checking" => "防火墙：正在检查…",
+            "repairing" => "防火墙：正在自动配置…",
+            "awaiting_user" => "防火墙：请在 Windows 管理员授权窗口中确认。",
+            "repair_needed" => $"防火墙：TCP {state.Port} 尚未放行，请点击重试防火墙配置。",
+            "blocked" => $"防火墙：有自定义或策略阻止规则，请在 Windows 防火墙中检查。{state.Error}",
+            "error" or "cancelled" => $"防火墙：{state.Error}",
+            _ => "防火墙：等待服务启动。",
+        };
     }
 
     public string DefaultCacheDirectory => _host.Paths.DefaultCacheDirectory;
@@ -175,6 +197,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task RefreshStatusAsync()
     {
+        RefreshFirewall();
         if (_refreshing)
             return;
         _refreshing = true;
@@ -276,7 +299,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await Task.Run(() => Server.ApplySettingsAsync(settings));
+        await Task.Run(() => _host.ApplySettingsAsync(settings));
         LoadSettings(Server.Settings);
         await RefreshStatusAsync();
         SettingsMessage = $"已保存（{DateTime.Now:HH:mm:ss}）";

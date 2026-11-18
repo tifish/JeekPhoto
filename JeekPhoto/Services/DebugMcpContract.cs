@@ -97,6 +97,8 @@ public static class DebugMcpContract
             }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
         Tool("auto_start_status", "Wait for startup registration, then read this instance's actual scheduled-task state, saved preference and initialization error. Change the GUI switch through MainVm.AutoStartEnabled.", new()),
+        Tool("firewall_status", "Read automatic firewall state. repair=true starts the same repair as the GUI and returns immediately; poll awaiting_user while UAC is open. inspect=true reads actual rules without changing them.",
+            new() { ["repair"] = Prop("boolean", "Start repair for this worktree and its current HTTPS port."), ["inspect"] = Prop("boolean", "Read current Windows rules.") }),
         Tool("background_activity", "Read CPU/GPU, fullscreen/media signals, pause reason and database cache refresh count. Optional scenario simulates scheduling only, expires within 120 seconds; real restores native signals.",
             new() { ["scenario"] = Prop("string", "real, idle, active, fullscreen, media, cpu or gpu; omit to inspect only."), ["seconds"] = Prop("integer", "Simulation lifetime, 1-120 (default 60).") }),
         Tool("download_link_check",

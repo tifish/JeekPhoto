@@ -37,6 +37,14 @@ public partial class App : Application
             // Closing the window only hides it; the server keeps running until Exit in the tray.
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Host = new AppHost();
+            Host.Firewall.BeforeElevation = async () =>
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    ShowMainWindow();
+                    (Desktop.MainWindow as MainWindow)?.ShowSettings();
+                });
+            };
             McpAdapterInstaller.Install();
             DebugMcpServer.Start();
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
