@@ -539,7 +539,7 @@ private fun MediaInfoSheet(item: MediaItem) {
 private fun trimNumber(value: Double): String = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
 
 @Composable
-private fun InfoLine(label: String, value: String) {
+internal fun InfoLine(label: String, value: String) {
     Row(Modifier.padding(vertical = 4.dp)) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp).width(72.dp))
         Text(value, modifier = Modifier.weight(1f))

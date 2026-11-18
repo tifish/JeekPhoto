@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
@@ -409,9 +410,11 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalTelephotoApi::class)
 @Composable
 private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: ImageLoader, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
     val pager = rememberPagerState(initialPage = start) { photos.size }
     val context = LocalContext.current
+    val photo = photos[pager.currentPage]
+    var infoFor by remember { mutableStateOf<LocalPhoto?>(null) }
+    BackHandler { if (infoFor != null) infoFor = null else onClose() }
     Scaffold(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
         // The viewer owns the whole screen, including areas without a clickable control.
         awaitPointerEventScope { while (true) awaitPointerEvent() }
@@ -419,10 +422,16 @@ private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: Image
         TopAppBar(title = {
             Column {
                 Text("${pager.currentPage + 1} / ${photos.size}", modifier = Modifier.testTag("localViewerPosition"))
-                Text(photos[pager.currentPage].name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Text(photo.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
         }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回照片") } },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black, titleContentColor = Color.White, navigationIconContentColor = Color.White))
+            actions = {
+                IconButton(onClick = { infoFor = photo }, modifier = Modifier.testTag("localPhotoInfoButton")) {
+                    Icon(Icons.Default.Info, "照片信息")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black, titleContentColor = Color.White,
+                navigationIconContentColor = Color.White, actionIconContentColor = Color.White))
     }) { padding ->
         HorizontalPager(pager, key = { photos[it].uri.toString() }, modifier = Modifier.fillMaxSize().padding(padding).testTag("localPhotoViewer")) { index ->
             var failed by remember(photos[index].uri) { mutableStateOf(false) }
@@ -433,5 +442,8 @@ private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: Image
                 if (failed) Text("照片无法读取，可能已被移动或撤销授权。", color = Color.White, modifier = Modifier.padding(24.dp))
             }
         }
+    }
+    infoFor?.let { selectedPhoto ->
+        ModalBottomSheet(onDismissRequest = { infoFor = null }) { LocalPhotoInfoSheet(selectedPhoto) }
     }
 }

@@ -92,6 +92,7 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation(libs.core.ktx)
+    implementation(libs.exifinterface)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.ktx)
     implementation(libs.lifecycle.runtime.compose)
