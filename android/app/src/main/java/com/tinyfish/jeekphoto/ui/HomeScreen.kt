@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinyfish.jeekphoto.JeekPhotoApp
@@ -52,7 +53,7 @@ private val Tabs = listOf(
     TabInfo(HomeTab.PEOPLE, "人物", Icons.Default.People),
     TabInfo(HomeTab.SEARCH, "搜索", Icons.Default.Search),
     TabInfo(HomeTab.OFFLINE, "离线", Icons.Default.DownloadForOffline),
-    TabInfo(HomeTab.LOCAL_PHOTOS, "手机照片", Icons.Default.Photo),
+    TabInfo(HomeTab.LOCAL_PHOTOS, "本地", Icons.Default.Photo),
 )
 
 /** Tabs that the favorites filter applies to. */
@@ -100,7 +101,7 @@ fun HomeScreen(
                     selected = selected == info.tab,
                     onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
                     icon = { Icon(info.icon, contentDescription = null) },
-                    label = { Text(info.label) },
+                    label = { Text(info.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("tab_${info.tab.name}"),
                 )
             }
