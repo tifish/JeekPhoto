@@ -42,13 +42,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -69,6 +72,8 @@ import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
 private data class LocalViewerSession(val photos: List<LocalPhoto>, val start: Int)
+
+private data class LocalPhotoAction(val label: String, val icon: ImageVector, val tag: String, val run: () -> Unit)
 
 /** Independent of pairing and the remote viewer: every image is opened through a local content URI. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -497,38 +502,58 @@ private fun LocalPhotoViewer(
     val photo = photos[pager.currentPage]
     SideEffect { onPhotoChanged(photo.uri) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
-    var menu by remember(photo.uri) { mutableStateOf(false) }
+    val position = "${pager.currentPage + 1} / ${photos.size}"
+    val buttonWidth = 48.dp
     BackHandler { if (showInfo) showInfo = false else if (!deleting) onClose() }
     Scaffold(modifier = Modifier.viewerOverlay(), containerColor = Color.Black, topBar = {
         TopAppBar(title = {
             Column {
-                Text("${pager.currentPage + 1} / ${photos.size}", modifier = Modifier.testTag("localViewerPosition"))
+                Text(position, modifier = Modifier.testTag("localViewerPosition"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(photo.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
-        }, navigationIcon = { IconButton(onClick = onClose, enabled = !deleting) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回照片") } },
+        }, navigationIcon = {
+            IconButton(onClick = onClose, enabled = !deleting, modifier = Modifier.width(buttonWidth)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回照片")
+            }
+        },
             actions = {
-                Box {
-                    IconButton(onClick = { menu = true }, enabled = !deleting && !pager.isScrollInProgress,
-                        modifier = Modifier.testTag("localPhotoMenu")) {
-                        Icon(Icons.Default.MoreVert, "更多照片操作")
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("照片信息") },
-                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
-                            onClick = { menu = false; showInfo = true },
-                            modifier = Modifier.testTag("localPhotoInfoButton"),
-                        )
-                        DropdownMenuItem(
-                            text = { Text("分享") },
-                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-                            onClick = { menu = false; onShare(photo.uri) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除") },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null) },
-                            onClick = { menu = false; onDelete(photo.uri) },
-                        )
+                BoxWithConstraints {
+                    val actions = listOf(
+                        LocalPhotoAction("照片信息", Icons.Default.Info, "localPhotoInfoButton") { showInfo = true },
+                        LocalPhotoAction("分享", Icons.Default.Share, "localPhotoShareButton") { onShare(photo.uri) },
+                        LocalPhotoAction("删除", Icons.Default.DeleteOutline, "localPhotoDeleteButton") { onDelete(photo.uri) },
+                    )
+                    val positionSize = rememberTextMeasurer().measure(
+                        position, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
+                    ).size
+                    // Leave room for the back button, the count and a readable part of the filename.
+                    val titleWidth = with(LocalDensity.current) { maxOf(96.dp, positionSize.width.toDp()) }
+                    val slots = ((maxWidth - buttonWidth - titleWidth - 8.dp) / buttonWidth).toInt().coerceAtLeast(1)
+                    val visibleCount = if (slots >= actions.size) actions.size else slots - 1
+                    val enabled = !deleting && !pager.isScrollInProgress
+                    var menu by remember(photo.uri, visibleCount) { mutableStateOf(false) }
+
+                    Row {
+                        actions.take(visibleCount).forEach { action ->
+                            IconButton(onClick = action.run, enabled = enabled, modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
+                                Icon(action.icon, action.label)
+                            }
+                        }
+                        if (visibleCount < actions.size) Box {
+                            IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.width(buttonWidth).testTag("localPhotoMenu")) {
+                                Icon(Icons.Default.MoreVert, "更多照片操作")
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                actions.drop(visibleCount).forEach { action ->
+                                    DropdownMenuItem(
+                                        text = { Text(action.label) },
+                                        leadingIcon = { Icon(action.icon, contentDescription = null) },
+                                        onClick = { menu = false; action.run() },
+                                        modifier = Modifier.testTag(action.tag),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             },
