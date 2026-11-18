@@ -10,6 +10,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -70,6 +72,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.data.PhotoCoordinates
 import com.tinyfish.jeekphoto.api.models.MediaDetail
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.MediaKind
@@ -503,7 +506,8 @@ private fun MediaInfoSheet(item: MediaItem) {
     val detail by produceState<MediaDetail?>(null, item.id) {
         value = runCatching { connection.media.getMedia(item.id).body() }.getOrNull()
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 24.dp).testTag("infoSheet")) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+        .navigationBarsPadding().padding(bottom = 24.dp).testTag("infoSheet")) {
         Text(formatTaken(item.takenAt), style = MaterialTheme.typography.titleLarge)
         val d = detail
         if (d == null) {
@@ -524,7 +528,7 @@ private fun MediaInfoSheet(item: MediaItem) {
             d.exposureTime,
             d.iso?.let { "ISO $it" },
         ).takeIf { it.isNotEmpty() }?.let { InfoLine("参数", it.joinToString("  ")) }
-        if (d.latitude != null && d.longitude != null) InfoLine("位置", "%.5f, %.5f".format(d.latitude, d.longitude))
+        PhotoCoordinates.from(d.latitude, d.longitude)?.let { PhotoLocation(it) }
         InfoLine("时间来源", when (d.takenSource) {
             "ExifOriginal" -> "拍摄时间（EXIF）"
             "ExifModified" -> "修改时间（EXIF）"

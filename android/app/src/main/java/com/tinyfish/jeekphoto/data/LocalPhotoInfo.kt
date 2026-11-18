@@ -1,7 +1,9 @@
 package com.tinyfish.jeekphoto.data
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -10,6 +12,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.MediaStore.Images.Media
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
 import java.math.BigDecimal
@@ -36,6 +39,8 @@ internal data class LocalPhotoInfo(
     val camera: String?,
     val lens: String?,
     val exposure: String?,
+    val coordinates: PhotoCoordinates?,
+    val locationPermissionNeeded: Boolean,
 )
 
 /** Only the photo in the open information panel is inspected, using the existing URI grant. */
@@ -43,7 +48,12 @@ internal suspend fun readLocalPhotoInfo(context: Context, photo: LocalPhoto): Lo
     val resolver = context.contentResolver
     val inMediaStore = photo.uri.authority == MediaStore.AUTHORITY
     val indexed = if (inMediaStore) readIndexedInfo(resolver, photo) else null
-    val exif = readOrNull { resolver.openInputStream(photo.uri)?.use(::ExifInterface) }
+    val locationPermissionNeeded = inMediaStore && Build.VERSION.SDK_INT >= 29 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
+    val originalExif = if (inMediaStore && Build.VERSION.SDK_INT >= 29 && !locationPermissionNeeded) {
+        readOrNull { resolver.openInputStream(MediaStore.setRequireOriginal(photo.uri))?.use(::ExifInterface) }
+    } else null
+    val exif = originalExif ?: readOrNull { resolver.openInputStream(photo.uri)?.use(::ExifInterface) }
     val bounds = if (indexed?.width == null || indexed.height == null) {
         readOrNull {
             resolver.openInputStream(photo.uri)?.use { input ->
@@ -79,6 +89,7 @@ internal suspend fun readLocalPhotoInfo(context: Context, photo: LocalPhoto): Lo
         exif.positive(ExifInterface.TAG_EXPOSURE_TIME)?.let(::shutterSpeed),
         exif.positive(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.let { "ISO ${it.compact()}" },
     ).joinToString("  ").ifBlank { null }
+    val coordinates = readOrNull { exif?.latLong }?.let { PhotoCoordinates.from(it.getOrNull(0), it.getOrNull(1)) }
 
     LocalPhotoInfo(
         date, dateLabel,
@@ -86,6 +97,7 @@ internal suspend fun readLocalPhotoInfo(context: Context, photo: LocalPhoto): Lo
         indexed?.height ?: bounds?.outHeight?.takeIf { it > 0 },
         size, indexed?.path ?: storageDocumentPath(photo.uri),
         camera, exif.text(ExifInterface.TAG_LENS_MODEL), exposure,
+        coordinates, locationPermissionNeeded && coordinates == null,
     )
 }
 

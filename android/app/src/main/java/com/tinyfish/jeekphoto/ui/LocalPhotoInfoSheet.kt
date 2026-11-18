@@ -1,6 +1,9 @@
 package com.tinyfish.jeekphoto.ui
 
+import android.Manifest
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -10,9 +13,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -28,7 +35,11 @@ private val photoInfoDateFormat = DateTimeFormatter.ofPattern("uuuu年M月d日 H
 @Composable
 internal fun LocalPhotoInfoSheet(photo: LocalPhoto) {
     val context = LocalContext.current
-    val details by produceState<LocalPhotoInfo?>(null, photo.uri) {
+    var locationRevision by remember(photo.uri) { mutableIntStateOf(0) }
+    val grantLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) locationRevision++
+    }
+    val details by produceState<LocalPhotoInfo?>(null, photo.uri, locationRevision) {
         value = readLocalPhotoInfo(context, photo)
     }
     Column(
@@ -49,6 +60,16 @@ internal fun LocalPhotoInfoSheet(photo: LocalPhoto) {
         info.camera?.let { InfoLine("相机", it) }
         info.lens?.let { InfoLine("镜头", it) }
         info.exposure?.let { InfoLine("参数", it) }
+        val coordinates = info.coordinates
+        when {
+            coordinates != null -> PhotoLocation(coordinates)
+            info.locationPermissionNeeded -> {
+                InfoLine("地点", "需要授权读取照片的拍摄地点")
+                TextButton(onClick = { grantLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
+                    modifier = Modifier.testTag("grantPhotoLocation")) { Text("授权读取地点") }
+            }
+            else -> InfoLine("地点", "未读取到拍摄地点")
+        }
         if (info.width == null && info.sizeBytes == null) {
             Text("无法读取尺寸和文件大小。", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp))
