@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 
@@ -25,6 +27,8 @@ data class LocalAlbum(val id: String, val name: String)
 
 /** Device-only image sources accessed through MediaStore or a user-selected document tree. */
 object LocalPhotos {
+    private const val CAMERA_DIRECTORY = "DCIM/Camera"
+
     val defaults = listOf(LocalAlbum("photos", "照片"), LocalAlbum("screenshots", "截图"))
 
     fun permissions(): Array<String> = when {
@@ -58,7 +62,9 @@ object LocalPhotos {
     private suspend fun mediaStore(context: Context, screenshots: Boolean): List<LocalPhoto> {
         if (!hasAccess(context)) return emptyList()
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val pathColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH else MediaStore.Images.Media.DATA
+        val relativePaths = Build.VERSION.SDK_INT >= 29
+        val pathColumn = if (relativePaths) MediaStore.Images.Media.RELATIVE_PATH else MediaStore.Images.Media.DATA
+        val legacyCameraDirs = if (!relativePaths && !screenshots) legacyCameraDirectories(context) else emptyList()
         val projection = mutableListOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED,
             MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.BUCKET_DISPLAY_NAME, pathColumn)
@@ -67,12 +73,15 @@ object LocalPhotos {
         context.contentResolver.query(collection, projection.toTypedArray(), null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
-                val bucket = cursor.getString(5).orEmpty()
                 val path = cursor.getString(6).orEmpty().replace('\\', '/')
-                val isScreenshot = (path.split('/') + bucket).any {
-                    it.equals("Screenshots", true) || it.equals("Screenshot", true) || it == "截图" || it == "截屏"
+                val matchesAlbum = when {
+                    screenshots -> (path.split('/') + cursor.getString(5).orEmpty()).any {
+                        it.equals("Screenshots", true) || it.equals("Screenshot", true) || it == "截图" || it == "截屏"
+                    }
+                    relativePaths -> path.trimEnd('/').equals(CAMERA_DIRECTORY, ignoreCase = true)
+                    else -> isLegacyCameraFile(path, legacyCameraDirs)
                 }
-                if (isScreenshot != screenshots) continue
+                if (!matchesAlbum) continue
                 val time = cursor.getLong(2).takeIf { it > 0 }
                     ?: (cursor.getLong(4).takeIf { it > 0 } ?: cursor.getLong(3)) * 1000
                 val volume = if (Build.VERSION.SDK_INT >= 29) cursor.getString(7) else null
@@ -81,6 +90,31 @@ object LocalPhotos {
             }
         }
         return result
+    }
+
+    private fun legacyCameraDirectories(context: Context): List<String> {
+        // Android 8–9 expose absolute MediaStore paths. Use the roots of the actual storage volumes.
+        val appDirectorySuffix = "/Android/data/${context.packageName}/files"
+        return context.getExternalFilesDirs(null).mapNotNull { directory ->
+            val path = directory?.path ?: return@mapNotNull null
+            if (!path.endsWith(appDirectorySuffix)) return@mapNotNull null
+            val cameraDirectory = "${path.removeSuffix(appDirectorySuffix)}/$CAMERA_DIRECTORY"
+            canonicalPath(cameraDirectory) ?: cameraDirectory
+        }
+    }
+
+    private fun isLegacyCameraFile(path: String, cameraDirs: List<String>): Boolean {
+        val parent = path.substringBeforeLast('/', "")
+        if (!parent.endsWith("/$CAMERA_DIRECTORY", ignoreCase = true)) return false
+        if (cameraDirs.any { it.equals(parent, ignoreCase = true) }) return true
+        val resolved = canonicalPath(parent) ?: return false // An alias such as /sdcard may point to a volume root.
+        return cameraDirs.any { it.equals(resolved, ignoreCase = true) }
+    }
+
+    private fun canonicalPath(path: String): String? = try {
+        File(path).canonicalPath
+    } catch (_: IOException) {
+        null
     }
 
     private suspend fun documents(context: Context, tree: Uri): List<LocalPhoto> {
