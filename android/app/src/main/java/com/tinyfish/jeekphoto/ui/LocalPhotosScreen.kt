@@ -39,9 +39,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,12 +82,15 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     var revision by remember { mutableIntStateOf(0) }
     var fullAccess by remember { mutableStateOf(LocalPhotos.fullAccess(context)) }
     var hasAccess by remember { mutableStateOf(LocalPhotos.hasAccess(context)) }
-    var photos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
+    var loadedPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
+    var loadedAlbum by remember { mutableStateOf<String?>(null) }
+    val photos = if (loadedAlbum == album.id) loadedPhotos else emptyList()
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    var viewer by rememberSaveable { mutableIntStateOf(-1) }
+    var viewer by remember { mutableIntStateOf(-1) }
     var viewerPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
+    val viewing = viewer >= 0 && viewerPhotos.isNotEmpty()
     var removing by remember { mutableStateOf(false) }
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf(arrayListOf<Uri>()) }
@@ -110,6 +115,8 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     fun refresh() {
         fullAccess = LocalPhotos.fullAccess(context)
         hasAccess = LocalPhotos.hasAccess(context)
+        // A partial or revoked grant may no longer include photos from the last query.
+        if (builtin && !fullAccess) loadedPhotos = emptyList()
         revision++
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
@@ -219,130 +226,138 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     LaunchedEffect(album.id, revision) {
         loading = true
         error = null
-        photos = emptyList()
         try {
-            photos = LocalPhotos.load(context, album.id)
+            val updated = LocalPhotos.load(context, album.id)
+            loadedPhotos = updated
+            loadedAlbum = album.id
             if (!deleting && selection.isNotEmpty()) {
-                val visible = photos.mapTo(HashSet()) { it.uri }
+                val visible = updated.mapTo(HashSet()) { it.uri }
                 selection = ArrayList(selection.filter { it in visible })
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            loadedPhotos = emptyList()
             error = "无法读取照片。请检查照片权限，或移除此目录后重新添加。"
         } finally { loading = false }
     }
-    if (viewer >= 0 && viewerPhotos.isNotEmpty()) {
-        LocalPhotoViewer(viewerPhotos, viewer.coerceAtMost(viewerPhotos.lastIndex), loader) { viewer = -1 }
-        return
-    }
-    Scaffold(
-        topBar = {
-            if (selecting) {
-                TopAppBar(
-                    title = { Text(if (deleting) "正在删除…" else "已选 ${picked.size} 张") },
-                    navigationIcon = {
-                        IconButton(onClick = ::closeSelection, enabled = !deleting, modifier = Modifier.testTag("closeLocalSelection")) {
-                            Icon(Icons.Default.Close, "退出选择模式")
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = {
-                            try {
-                                shareLocalPhotos(context, picked)
-                            } catch (_: Exception) {
-                                actionError = "无法分享所选照片。"
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = if (viewing) Modifier.semantics { hideFromAccessibility() } else Modifier,
+            topBar = {
+                if (selecting) {
+                    TopAppBar(
+                        title = { Text(if (deleting) "正在删除…" else "已选 ${picked.size} 张") },
+                        navigationIcon = {
+                            IconButton(onClick = ::closeSelection, enabled = !deleting, modifier = Modifier.testTag("closeLocalSelection")) {
+                                Icon(Icons.Default.Close, "退出选择模式")
                             }
-                        }, enabled = picked.isNotEmpty() && !loading && !deleting, modifier = Modifier.testTag("shareLocalSelection")) {
-                            Icon(Icons.Default.Share, "分享所选照片")
+                        },
+                        actions = {
+                            IconButton(onClick = {
+                                try {
+                                    shareLocalPhotos(context, picked)
+                                } catch (_: Exception) {
+                                    actionError = "无法分享所选照片。"
+                                }
+                            }, enabled = picked.isNotEmpty() && !loading && !deleting, modifier = Modifier.testTag("shareLocalSelection")) {
+                                Icon(Icons.Default.Share, "分享所选照片")
+                            }
+                            IconButton(onClick = ::prepareDeletion, enabled = picked.isNotEmpty() && !loading && !deleting,
+                                modifier = Modifier.testTag("deleteLocalSelection")) {
+                                Icon(Icons.Default.DeleteOutline, "删除所选照片")
+                            }
+                        },
+                    )
+                } else {
+                    TopAppBar(title = { Text("手机照片") }, navigationIcon = {
+                        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    }, actions = {
+                        if (photos.isNotEmpty() && !loading) IconButton(onClick = { selecting = true }, modifier = Modifier.testTag("selectLocalPhotos")) {
+                            Icon(Icons.Default.Checklist, "选择照片")
                         }
-                        IconButton(onClick = ::prepareDeletion, enabled = picked.isNotEmpty() && !loading && !deleting,
-                            modifier = Modifier.testTag("deleteLocalSelection")) {
-                            Icon(Icons.Default.DeleteOutline, "删除所选照片")
+                        IconButton(onClick = { refresh() }, modifier = Modifier.testTag("refreshLocalPhotos")) { Icon(Icons.Default.Refresh, "刷新") }
+                        if (!builtin) IconButton(onClick = { removing = true }, modifier = Modifier.testTag("removeLocalAlbum")) {
+                            Icon(Icons.Default.DeleteOutline, "移除目录")
                         }
-                    },
-                )
-            } else {
-                TopAppBar(title = { Text("手机照片") }, navigationIcon = {
-                    if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                }, actions = {
-                    if (photos.isNotEmpty() && !loading) IconButton(onClick = { selecting = true }, modifier = Modifier.testTag("selectLocalPhotos")) {
-                        Icon(Icons.Default.Checklist, "选择照片")
-                    }
-                    IconButton(onClick = { refresh() }, modifier = Modifier.testTag("refreshLocalPhotos")) { Icon(Icons.Default.Refresh, "刷新") }
-                    if (!builtin) IconButton(onClick = { removing = true }, modifier = Modifier.testTag("removeLocalAlbum")) {
-                        Icon(Icons.Default.DeleteOutline, "移除目录")
-                    }
-                    IconButton(onClick = { directory.launch(null) }, modifier = Modifier.testTag("addLocalAlbum")) { Icon(Icons.Default.Add, "添加目录") }
-                })
-            }
-        },
-        bottomBar = { if (!selecting) bottomBar() },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                albums.forEach { item ->
-                    FilterChip(selected = album.id == item.id, enabled = !selecting, onClick = { selected = item.id },
-                        label = { Text(item.name) }, modifier = Modifier.testTag("localAlbum_${item.id}"))
+                        IconButton(onClick = { directory.launch(null) }, modifier = Modifier.testTag("addLocalAlbum")) { Icon(Icons.Default.Add, "添加目录") }
+                    })
                 }
-            }
-            actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
-            if (builtin && !fullAccess) {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    Text(if (hasAccess) "仅显示已授权的照片。" else "允许访问手机照片后，即可按天浏览照片和截图。")
-                    TextButton(onClick = { permission.launch(LocalPhotos.permissions()) }, modifier = Modifier.testTag("grantLocalPhotos")) {
-                        Text(if (hasAccess) "管理照片授权" else "授权访问照片")
+            },
+            bottomBar = { if (!selecting) bottomBar() },
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    albums.forEach { item ->
+                        FilterChip(selected = album.id == item.id, enabled = !selecting, onClick = { selected = item.id },
+                            label = { Text(item.name) }, modifier = Modifier.testTag("localAlbum_${item.id}"))
                     }
-                    if (!hasAccess) TextButton(onClick = {
-                        context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                    }) { Text("打开系统设置") }
                 }
-            }
-            when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                error != null -> CenterMessage(error!!)
-                photos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
-                else -> key(album.id) {
-                    val groups = remember(photos) { photos.groupBy { it.day } }
-                    val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
-                    BoxWithConstraints(Modifier.weight(1f)) {
-                        LazyVerticalGrid(GridCells.Fixed(GridColumns.forWidth(maxWidth)), state = grid,
-                            modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid")) {
-                            groups.forEach { (day, items) ->
-                                item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("${formatDay(day)}  ${items.size} 项") }
-                                items(items, key = { it.uri.toString() }) { photo ->
-                                    val checked = photo.uri in picked
-                                    Box(
-                                        modifier = Modifier.aspectRatio(1f).padding(1.dp).background(MaterialTheme.colorScheme.surfaceVariant)
-                                            .testTag("localPhoto_${indexes.getValue(photo.uri)}")
-                                            .semantics { if (selecting) this.selected = checked }
-                                            .combinedClickable(
-                                                enabled = !deleting,
-                                                onLongClickLabel = if (selecting) "切换选择" else "选择照片",
-                                                onClick = {
-                                                    if (selecting) togglePhoto(photo.uri)
-                                                    else {
-                                                        viewerPhotos = photos
-                                                        viewer = indexes.getValue(photo.uri)
-                                                    }
-                                                },
-                                                onLongClick = { selecting = true; togglePhoto(photo.uri) },
-                                            ),
-                                    ) {
-                                        AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
-                                            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                        if (checked) {
-                                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)))
-                                            Icon(Icons.Default.CheckCircle, contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primaryContainer,
-                                                modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+                actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+                if (builtin && !fullAccess) {
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        Text(if (hasAccess) "仅显示已授权的照片。" else "允许访问手机照片后，即可按天浏览照片和截图。")
+                        TextButton(onClick = { permission.launch(LocalPhotos.permissions()) }, modifier = Modifier.testTag("grantLocalPhotos")) {
+                            Text(if (hasAccess) "管理照片授权" else "授权访问照片")
+                        }
+                        if (!hasAccess) TextButton(onClick = {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        }) { Text("打开系统设置") }
+                    }
+                }
+                when {
+                    loading && photos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    error != null -> CenterMessage(error!!)
+                    photos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
+                    else -> key(album.id) {
+                        val groups = remember(photos) { photos.groupBy { it.day } }
+                        val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
+                        BoxWithConstraints(Modifier.weight(1f)) {
+                            LazyVerticalGrid(GridCells.Fixed(GridColumns.forWidth(maxWidth)), state = grid,
+                                modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid")) {
+                                groups.forEach { (day, items) ->
+                                    item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("${formatDay(day)}  ${items.size} 项") }
+                                    items(items, key = { it.uri.toString() }) { photo ->
+                                        val checked = photo.uri in picked
+                                        Box(
+                                            modifier = Modifier.aspectRatio(1f).padding(1.dp).background(MaterialTheme.colorScheme.surfaceVariant)
+                                                .testTag("localPhoto_${indexes.getValue(photo.uri)}")
+                                                .semantics { if (selecting) this.selected = checked }
+                                                .combinedClickable(
+                                                    enabled = !deleting,
+                                                    onLongClickLabel = if (selecting) "切换选择" else "选择照片",
+                                                    onClick = {
+                                                        if (selecting) togglePhoto(photo.uri)
+                                                        else {
+                                                            viewerPhotos = photos
+                                                            viewer = indexes.getValue(photo.uri)
+                                                        }
+                                                    },
+                                                    onLongClick = { selecting = true; togglePhoto(photo.uri) },
+                                                ),
+                                        ) {
+                                            AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
+                                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                            if (checked) {
+                                                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)))
+                                                Icon(Icons.Default.CheckCircle, contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primaryContainer,
+                                                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
+                            GridScrollbar(grid)
                         }
-                        GridScrollbar(grid)
                     }
                 }
+            }
+        }
+        // Keep the same lazy grid and scroll state mounted behind the full-screen viewer.
+        if (viewing) {
+            LocalPhotoViewer(viewerPhotos, viewer, loader) {
+                viewer = -1
+                viewerPhotos = emptyList()
             }
         }
     }
@@ -397,7 +412,10 @@ private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: Image
     BackHandler(onBack = onClose)
     val pager = rememberPagerState(initialPage = start) { photos.size }
     val context = LocalContext.current
-    Scaffold(containerColor = Color.Black, topBar = {
+    Scaffold(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+        // The viewer owns the whole screen, including areas without a clickable control.
+        awaitPointerEventScope { while (true) awaitPointerEvent() }
+    }, containerColor = Color.Black, topBar = {
         TopAppBar(title = {
             Column {
                 Text("${pager.currentPage + 1} / ${photos.size}", modifier = Modifier.testTag("localViewerPosition"))
