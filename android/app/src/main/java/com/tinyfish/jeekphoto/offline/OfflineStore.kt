@@ -73,7 +73,7 @@ data class OfflineSet(
 /**
  * Kept-offline (downloaded) items, one JSON file per set, with a complete copy of each item in
  * files/offline/media: thumbnail, preview and, for photos, the original. Unlike the automatic
- * cache these are never evicted; the user deletes them in the offline tab. Downloaded items are
+ * cache these are never evicted; the user deletes them in the offline manager. Downloaded items are
  * never also kept in the automatic cache: the download moves cached copies over, and loads of
  * downloaded items read these files, which Coil does not cache on disk.
  */

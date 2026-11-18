@@ -52,7 +52,6 @@ private val Tabs = listOf(
     TabInfo(HomeTab.TIMELINE, "时间", Icons.Default.PhotoLibrary),
     TabInfo(HomeTab.PEOPLE, "人物", Icons.Default.People),
     TabInfo(HomeTab.SEARCH, "搜索", Icons.Default.Search),
-    TabInfo(HomeTab.OFFLINE, "离线", Icons.Default.DownloadForOffline),
     TabInfo(HomeTab.LOCAL_PHOTOS, "本地", Icons.Default.Photo),
 )
 
@@ -66,7 +65,6 @@ fun HomeScreen(
     onOpenFolder: (Long) -> Unit,
     onOpenViewer: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenOfflineSet: (String) -> Unit,
     onOpenPerson: (String, String) -> Unit,
 ) {
     val app = JeekPhotoApp.instance
@@ -167,7 +165,6 @@ fun HomeScreen(
             HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier)
             HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, modifier)
             HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, modifier)
-            HomeTab.OFFLINE -> OfflineContent(onOpenOfflineSet, modifier)
             HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
         }
     }

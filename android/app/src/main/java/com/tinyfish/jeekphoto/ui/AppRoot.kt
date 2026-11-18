@@ -29,6 +29,7 @@ object Routes {
     const val VIEWER = "viewer"
     const val SETTINGS = "settings"
     const val LOCAL_PHOTOS = "local_photos"
+    const val OFFLINE_MANAGER = "offline"
     const val OFFLINE_SET = "offline/{id}"
     const val PERSON = "person/{key}?name={name}"
 
@@ -125,7 +126,6 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                         onOpenFolder = { entry.go(Routes.folder(it)) },
                         onOpenViewer = { entry.go(Routes.VIEWER) },
                         onOpenSettings = { entry.go(Routes.SETTINGS) },
-                        onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
                         onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
                     )
                 }
@@ -139,6 +139,12 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                 }
                 composable(Routes.VIEWER) { entry ->
                     ViewerScreen(onClose = { entry.back() })
+                }
+                composable(Routes.OFFLINE_MANAGER) { entry ->
+                    OfflineManagerScreen(
+                        onOpenSet = { entry.go(Routes.offlineSet(it)) },
+                        onBack = { entry.back() },
+                    )
                 }
                 composable(Routes.OFFLINE_SET) { entry ->
                     OfflineSetScreen(
@@ -159,7 +165,10 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                     )
                 }
                 composable(Routes.SETTINGS) { entry ->
-                    SettingsScreen(onBack = { entry.back() })
+                    SettingsScreen(
+                        onOpenOfflineManager = { entry.go(Routes.OFFLINE_MANAGER) },
+                        onBack = { entry.back() },
+                    )
                 }
                 // Accept navigation state saved by versions that opened local photos as a separate screen.
                 composable(Routes.LOCAL_PHOTOS) { entry ->

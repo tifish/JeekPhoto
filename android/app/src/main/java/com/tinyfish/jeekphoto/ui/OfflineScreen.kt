@@ -52,9 +52,24 @@ import com.tinyfish.jeekphoto.api.models.MediaKind
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import com.tinyfish.jeekphoto.offline.OfflineSet
 
-/** Kept-offline folders, months and selections with their download progress. */
+/** Kept-offline folders, dates and selections with their download progress. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier = Modifier) {
+fun OfflineManagerScreen(onOpenSet: (String) -> Unit, onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("离线内容") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
+            )
+        },
+    ) { padding ->
+        OfflineContent(onOpenSet, Modifier.padding(padding))
+    }
+}
+
+@Composable
+private fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier) {
     val store = JeekPhotoApp.instance.offline
     val sets by store.sets.collectAsState()
     var deleting by remember { mutableStateOf<OfflineSet?>(null) }

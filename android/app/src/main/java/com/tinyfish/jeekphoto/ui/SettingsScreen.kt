@@ -53,7 +53,7 @@ private val CacheSizes = listOf(512, 1024, 2048, 4096, 8192)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
     val loader = LocalImageLoader.current
@@ -133,6 +133,12 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
             OutlinedButton(onClick = { editingHost = true }, modifier = Modifier.testTag("manualHostButton")) { Text("设置域名和端口") }
             Text("证书指纹：${connection.config.fingerprint.take(16)}…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            OutlinedButton(
+                onClick = onOpenOfflineManager,
+                modifier = Modifier.testTag("offlineManagerButton"),
+            ) { Text("管理离线内容") }
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("自动缓存", style = MaterialTheme.typography.titleMedium)
