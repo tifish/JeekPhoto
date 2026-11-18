@@ -22,7 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -66,13 +66,16 @@ import kotlinx.coroutines.launch
 import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
+private data class LocalViewerSession(val photos: List<LocalPhoto>, val start: Int)
+
 /** Independent of pairing and the remote viewer: every image is opened through a local content URI. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val settings = JeekPhotoApp.instance.settings
-    val custom by settings.localAlbums.collectAsState(initial = emptyList())
+    val savedAlbums by settings.localAlbums.collectAsState(initial = null)
+    val custom = savedAlbums ?: return
     val albums = LocalPhotos.defaults + custom
     var selected by rememberSaveable { mutableStateOf("photos") }
     val album = albums.firstOrNull { it.id == selected } ?: albums.first()
@@ -86,12 +89,18 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     var loadedPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
     var loadedAlbum by remember { mutableStateOf<String?>(null) }
     val photos = if (loadedAlbum == album.id) loadedPhotos else emptyList()
+    val groups = remember(photos) { photos.groupBy { it.day } }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    var viewer by remember { mutableIntStateOf(-1) }
-    var viewerPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
-    val viewing = viewer >= 0 && viewerPhotos.isNotEmpty()
+    // Persist the visible photo's identity, not a page number or the album's whole photo list.
+    var viewerUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var viewerSession by remember { mutableStateOf<LocalViewerSession?>(null) }
+    val viewing = viewerUri != null
+    var returnGridKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var returnGridIndex by rememberSaveable { mutableIntStateOf(0) }
+    var returnGridOffset by rememberSaveable { mutableIntStateOf(0) }
+    var restoreGridOnClose by remember { mutableStateOf(viewing) }
     var removing by remember { mutableStateOf(false) }
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf(arrayListOf<Uri>()) }
@@ -103,6 +112,25 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     var consent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     val grid = key(album.id) { rememberLazyGridState() }
 
+    fun openViewer(items: List<LocalPhoto>, start: Int) {
+        returnGridIndex = grid.firstVisibleItemIndex
+        returnGridOffset = grid.firstVisibleItemScrollOffset
+        returnGridKey = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == returnGridIndex }?.key as? String
+        viewerSession = LocalViewerSession(items, start)
+        viewerUri = items[start].uri
+    }
+
+    fun closeViewer() {
+        // Grid rows can realign to different columns as Android recreates the screen.
+        if (restoreGridOnClose) {
+            val index = returnGridKey?.let { groups.gridIndexOf(it) } ?: returnGridIndex
+            grid.requestScrollToItem(index, returnGridOffset)
+            restoreGridOnClose = false
+        }
+        viewerUri = null
+        viewerSession = null
+    }
+
     fun closeSelection() {
         selecting = false
         selection = arrayListOf()
@@ -113,6 +141,7 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
     }
 
     BackHandler(enabled = selecting) { if (!deleting) closeSelection() }
+    BackHandler(enabled = viewing && viewerSession == null, onBack = ::closeViewer)
     fun refresh() {
         fullAccess = LocalPhotos.fullAccess(context)
         hasAccess = LocalPhotos.hasAccess(context)
@@ -231,12 +260,22 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
             val updated = LocalPhotos.load(context, album.id)
             loadedPhotos = updated
             loadedAlbum = album.id
+            val savedPhoto = viewerUri
+            if (savedPhoto != null && viewerSession == null) {
+                val index = updated.indexOfFirst { it.uri == savedPhoto }
+                if (index >= 0) viewerSession = LocalViewerSession(updated, index)
+                else {
+                    closeViewer()
+                    actionError = "上次查看的照片已无法读取。"
+                }
+            }
             if (!deleting && selection.isNotEmpty()) {
                 val visible = updated.mapTo(HashSet()) { it.uri }
                 selection = ArrayList(selection.filter { it in visible })
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            if (viewerSession == null) closeViewer()
             loadedPhotos = emptyList()
             error = "无法读取照片。请检查照片权限，或移除此目录后重新添加。"
         } finally { loading = false }
@@ -310,7 +349,6 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
                     error != null -> CenterMessage(error!!)
                     photos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
                     else -> key(album.id) {
-                        val groups = remember(photos) { photos.groupBy { it.day } }
                         val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
                         BoxWithConstraints(Modifier.weight(1f)) {
                             LazyVerticalGrid(GridCells.Fixed(GridColumns.forWidth(maxWidth)), state = grid,
@@ -329,8 +367,7 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
                                                     onClick = {
                                                         if (selecting) togglePhoto(photo.uri)
                                                         else {
-                                                            viewerPhotos = photos
-                                                            viewer = indexes.getValue(photo.uri)
+                                                        openViewer(photos, indexes.getValue(photo.uri))
                                                         }
                                                     },
                                                     onLongClick = { selecting = true; togglePhoto(photo.uri) },
@@ -355,10 +392,12 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
             }
         }
         // Keep the same lazy grid and scroll state mounted behind the full-screen viewer.
-        if (viewing) {
-            LocalPhotoViewer(viewerPhotos, viewer, loader) {
-                viewer = -1
-                viewerPhotos = emptyList()
+        val session = viewerSession
+        if (session != null) {
+            LocalPhotoViewer(session, loader, onPhotoChanged = { viewerUri = it }, onClose = ::closeViewer)
+        } else if (viewing) {
+            Box(Modifier.viewerOverlay().background(Color.Black), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color.White)
             }
         }
     }
@@ -409,16 +448,20 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalTelephotoApi::class)
 @Composable
-private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: ImageLoader, onClose: () -> Unit) {
-    val pager = rememberPagerState(initialPage = start) { photos.size }
+private fun LocalPhotoViewer(
+    session: LocalViewerSession,
+    loader: ImageLoader,
+    onPhotoChanged: (Uri) -> Unit,
+    onClose: () -> Unit,
+) {
+    val photos = session.photos
+    val pager = remember(session) { PagerState(currentPage = session.start) { photos.size } }
     val context = LocalContext.current
     val photo = photos[pager.currentPage]
-    var infoFor by remember { mutableStateOf<LocalPhoto?>(null) }
-    BackHandler { if (infoFor != null) infoFor = null else onClose() }
-    Scaffold(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-        // The viewer owns the whole screen, including areas without a clickable control.
-        awaitPointerEventScope { while (true) awaitPointerEvent() }
-    }, containerColor = Color.Black, topBar = {
+    SideEffect { onPhotoChanged(photo.uri) }
+    var showInfo by rememberSaveable { mutableStateOf(false) }
+    BackHandler { if (showInfo) showInfo = false else onClose() }
+    Scaffold(modifier = Modifier.viewerOverlay(), containerColor = Color.Black, topBar = {
         TopAppBar(title = {
             Column {
                 Text("${pager.currentPage + 1} / ${photos.size}", modifier = Modifier.testTag("localViewerPosition"))
@@ -426,7 +469,7 @@ private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: Image
             }
         }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回照片") } },
             actions = {
-                IconButton(onClick = { infoFor = photo }, modifier = Modifier.testTag("localPhotoInfoButton")) {
+                IconButton(onClick = { showInfo = true }, modifier = Modifier.testTag("localPhotoInfoButton")) {
                     Icon(Icons.Default.Info, "照片信息")
                 }
             },
@@ -443,7 +486,24 @@ private fun LocalPhotoViewer(photos: List<LocalPhoto>, start: Int, loader: Image
             }
         }
     }
-    infoFor?.let { selectedPhoto ->
-        ModalBottomSheet(onDismissRequest = { infoFor = null }) { LocalPhotoInfoSheet(selectedPhoto) }
+    if (showInfo) {
+        ModalBottomSheet(onDismissRequest = { showInfo = false }) { LocalPhotoInfoSheet(photo) }
     }
+}
+
+private fun Modifier.viewerOverlay() = fillMaxSize().pointerInput(Unit) {
+    // The viewer owns the whole screen, including areas without a clickable control.
+    awaitPointerEventScope { while (true) awaitPointerEvent() }
+}
+
+/** Resolves a saved grid key after the album is reloaded, accounting for the date headers. */
+private fun Map<String, List<LocalPhoto>>.gridIndexOf(key: String): Int? {
+    var headerIndex = 0
+    for ((day, items) in this) {
+        if (key == "day_$day") return headerIndex
+        val itemIndex = items.indexOfFirst { it.uri.toString() == key }
+        if (itemIndex >= 0) return headerIndex + 1 + itemIndex
+        headerIndex += 1 + items.size
+    }
+    return null
 }
