@@ -531,16 +531,22 @@ private fun LocalPhotoViewer(
                     val slots = ((maxWidth - buttonWidth - titleWidth - 8.dp) / buttonWidth).toInt().coerceAtLeast(1)
                     val visibleCount = if (slots >= actions.size) actions.size else slots - 1
                     val enabled = !deleting && !pager.isScrollInProgress
+                    val defaultColors = IconButtonDefaults.iconButtonColors()
+                    // During a swipe, keep the toolbar steady while the action target changes.
+                    val buttonColors = if (deleting) defaultColors else
+                        defaultColors.copy(disabledContentColor = defaultColors.contentColor)
                     var menu by remember(photo.uri, visibleCount) { mutableStateOf(false) }
 
                     Row {
                         actions.take(visibleCount).forEach { action ->
-                            IconButton(onClick = action.run, enabled = enabled, modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
+                            IconButton(onClick = action.run, enabled = enabled, colors = buttonColors,
+                                modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
                                 Icon(action.icon, action.label)
                             }
                         }
                         if (visibleCount < actions.size) Box {
-                            IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.width(buttonWidth).testTag("localPhotoMenu")) {
+                            IconButton(onClick = { menu = true }, enabled = enabled, colors = buttonColors,
+                                modifier = Modifier.width(buttonWidth).testTag("localPhotoMenu")) {
                                 Icon(Icons.Default.MoreVert, "更多照片操作")
                             }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
