@@ -49,7 +49,7 @@ import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 /** Independent of pairing and the remote viewer: every image is opened through a local content URI. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LocalPhotosScreen(onBack: () -> Unit) {
+fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val settings = JeekPhotoApp.instance.settings
     val custom by settings.localAlbums.collectAsState(initial = emptyList())
@@ -116,7 +116,7 @@ fun LocalPhotosScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(title = { Text("手机照片") }, navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             }, actions = {
                 IconButton(onClick = { refresh() }, modifier = Modifier.testTag("refreshLocalPhotos")) { Icon(Icons.Default.Refresh, "刷新") }
                 if (!builtin) IconButton(onClick = { removing = true }, modifier = Modifier.testTag("removeLocalAlbum")) {
@@ -125,6 +125,7 @@ fun LocalPhotosScreen(onBack: () -> Unit) {
                 IconButton(onClick = { directory.launch(null) }, modifier = Modifier.testTag("addLocalAlbum")) { Icon(Icons.Default.Add, "添加目录") }
             })
         },
+        bottomBar = bottomBar,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

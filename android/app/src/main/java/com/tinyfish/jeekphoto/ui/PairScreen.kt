@@ -4,11 +4,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
@@ -62,7 +65,17 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpe
         }
     }
 
-    Scaffold { padding ->
+    Scaffold(bottomBar = {
+        Box(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            OutlinedButton(onClick = onOpenLocalPhotos, modifier = Modifier.testTag("openLocalPhotos")) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                Text("  手机照片")
+            }
+        }
+    }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -103,11 +116,6 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpe
                     Icon(Icons.Default.Image, contentDescription = null)
                     Text("  从图片识别")
                 }
-            }
-            Spacer(Modifier.height(24.dp))
-            OutlinedButton(onClick = onOpenLocalPhotos, modifier = Modifier.testTag("openLocalPhotos")) {
-                Icon(Icons.Default.PhotoLibrary, contentDescription = null)
-                Text("  手机照片")
             }
             val message = imageError ?: error
             if (message != null) {

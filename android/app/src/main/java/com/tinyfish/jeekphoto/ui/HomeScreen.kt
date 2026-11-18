@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -31,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +52,7 @@ private val Tabs = listOf(
     TabInfo(HomeTab.PEOPLE, "人物", Icons.Default.People),
     TabInfo(HomeTab.SEARCH, "搜索", Icons.Default.Search),
     TabInfo(HomeTab.OFFLINE, "离线", Icons.Default.DownloadForOffline),
+    TabInfo(HomeTab.LOCAL_PHOTOS, "手机照片", Icons.Default.Photo),
 )
 
 /** Tabs that the favorites filter applies to. */
@@ -64,7 +67,6 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenOfflineSet: (String) -> Unit,
     onOpenPerson: (String, String) -> Unit,
-    onOpenLocalPhotos: () -> Unit,
 ) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
@@ -89,6 +91,26 @@ fun HomeScreen(
             if (timeline.error != null || timeline.stale) timeline.revalidate()
             if (people.error != null || people.stale) people.revalidate()
         }
+    }
+    val localPhotosState = rememberSaveableStateHolder()
+    val bottomBar: @Composable () -> Unit = {
+        NavigationBar {
+            Tabs.forEach { info ->
+                NavigationBarItem(
+                    selected = selected == info.tab,
+                    onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
+                    icon = { Icon(info.icon, contentDescription = null) },
+                    label = { Text(info.label) },
+                    modifier = Modifier.testTag("tab_${info.tab.name}"),
+                )
+            }
+        }
+    }
+    if (selected == HomeTab.LOCAL_PHOTOS) {
+        localPhotosState.SaveableStateProvider(HomeTab.LOCAL_PHOTOS.name) {
+            LocalPhotosScreen(bottomBar = bottomBar)
+        }
+        return
     }
     Scaffold(
         topBar = {
@@ -117,9 +139,6 @@ fun HomeScreen(
                     Text(if (favoritesOnly && selected in FilteredTabs) "$title · 收藏" else title)
                 },
                 actions = {
-                    IconButton(onClick = onOpenLocalPhotos, modifier = Modifier.testTag("openLocalPhotos")) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = "手机照片")
-                    }
                     if (selected in FilteredTabs) FavoritesFilterButton()
                     val (icon, tint) = when (state) {
                         is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary
@@ -139,19 +158,7 @@ fun HomeScreen(
                 },
             )
         },
-        bottomBar = {
-            NavigationBar {
-                Tabs.forEach { info ->
-                    NavigationBarItem(
-                        selected = selected == info.tab,
-                        onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
-                        icon = { Icon(info.icon, contentDescription = null) },
-                        label = { Text(info.label) },
-                        modifier = Modifier.testTag("tab_${info.tab.name}"),
-                    )
-                }
-            }
-        },
+        bottomBar = bottomBar,
     ) { padding ->
         val modifier = Modifier.padding(padding)
         when (selected) {
@@ -160,6 +167,7 @@ fun HomeScreen(
             HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, modifier)
             HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, modifier)
             HomeTab.OFFLINE -> OfflineContent(onOpenOfflineSet, modifier)
+            HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
         }
     }
 }

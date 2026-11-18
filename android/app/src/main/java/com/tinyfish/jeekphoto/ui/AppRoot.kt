@@ -127,7 +127,6 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                         onOpenSettings = { entry.go(Routes.SETTINGS) },
                         onOpenOfflineSet = { entry.go(Routes.offlineSet(it)) },
                         onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
-                        onOpenLocalPhotos = { entry.go(Routes.LOCAL_PHOTOS) },
                     )
                 }
                 composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -162,6 +161,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                 composable(Routes.SETTINGS) { entry ->
                     SettingsScreen(onBack = { entry.back() })
                 }
+                // Accept navigation state saved by versions that opened local photos as a separate screen.
                 composable(Routes.LOCAL_PHOTOS) { entry ->
                     LocalPhotosScreen(onBack = { entry.back() })
                 }
