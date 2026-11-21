@@ -73,20 +73,28 @@ import coil3.request.ImageRequest
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.LocalPhoto
 import com.tinyfish.jeekphoto.data.LocalPhotos
-import com.tinyfish.jeekphoto.data.MoveUploadResult
+import com.tinyfish.jeekphoto.data.MoveJob
+import com.tinyfish.jeekphoto.data.MovePhotoState
+import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.deleteLocalPhotos
 import com.tinyfish.jeekphoto.data.filterBusyDays
+import com.tinyfish.jeekphoto.data.hiddenUrisOf
 import com.tinyfish.jeekphoto.data.shareLocalPhotos
-import com.tinyfish.jeekphoto.data.uploadPhotosToPc
 import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
 private data class LocalViewerSession(val photos: List<LocalPhoto>, val start: Int)
+
+private data class PendingMoveNetworkChoice(
+    val photos: List<LocalPhoto>,
+    val year: String,
+    val folderName: String,
+    val cellular: Boolean,
+)
 
 private data class LocalPhotoAction(
     val label: String,
@@ -110,7 +118,13 @@ fun LocalPhotosScreen(
     onMovedToPc: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val settings = JeekPhotoApp.instance.settings
+    val app = JeekPhotoApp.instance
+    val settings = app.settings
+    val moveQueue = app.moveQueue
+    val moveJobs by moveQueue.jobs.collectAsState()
+    val movePaused by moveQueue.paused.collectAsState()
+    val localMoveUpdates by moveQueue.localUpdates.collectAsState()
+    val hiddenUris = remember(moveJobs) { hiddenUrisOf(moveJobs) }
     val savedAlbums by settings.localAlbums.collectAsState(initial = null)
     val custom = savedAlbums ?: return
     val albums = LocalPhotos.defaults + custom
@@ -126,7 +140,9 @@ fun LocalPhotosScreen(
     var loadedPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
     var loadedAlbum by remember { mutableStateOf<String?>(null) }
     var onlyBusyDays by rememberSaveable { mutableStateOf(false) }
-    val allPhotos = if (loadedAlbum == album.id) loadedPhotos else emptyList()
+    val allPhotos = remember(loadedPhotos, loadedAlbum, album.id, hiddenUris) {
+        if (loadedAlbum == album.id) loadedPhotos.filterNot { it.uri.toString() in hiddenUris } else emptyList()
+    }
     val photos = remember(allPhotos, onlyBusyDays) { if (onlyBusyDays) filterBusyDays(allPhotos) else allPhotos }
     val groups = remember(photos) { photos.groupBy { it.day } }
     var loading by remember { mutableStateOf(true) }
@@ -152,10 +168,10 @@ fun LocalPhotosScreen(
     var writeTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var consent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     var moveCandidates by remember { mutableStateOf<List<LocalPhoto>?>(null) }
-    var moveProgress by remember { mutableStateOf<MoveProgressState?>(null) }
-    var moveJob by remember { mutableStateOf<Job?>(null) }
-    var pendingMoveSummary by remember { mutableStateOf<MoveUploadResult?>(null) }
-    val busy = deleting || moveProgress != null
+    var pendingNetworkChoice by remember { mutableStateOf<PendingMoveNetworkChoice?>(null) }
+    var showMoveQueueSheet by remember { mutableStateOf(false) }
+    var pendingDeleteJob by remember { mutableStateOf<MoveJob?>(null) }
+    val busy = deleting
     val grid = key(album.id, onlyBusyDays) { rememberLazyGridState() }
 
     fun openViewer(items: List<LocalPhoto>, start: Int) {
@@ -226,14 +242,15 @@ fun LocalPhotosScreen(
     fun startDeletion() {
         val targets = deletionTargets.toSet()
         if (targets.isEmpty() || deleting) return
-        val moveSummary = pendingMoveSummary
-        pendingMoveSummary = null
+        val jobForDelete = pendingDeleteJob
+        pendingDeleteJob = null
+        val targetMediaStore = jobForDelete?.mediaStore ?: builtin
         deletionTargets = arrayListOf()
         actionError = null
         deleting = true
         scope.launch {
             try {
-                val result = deleteLocalPhotos(context, targets, builtin, ::requestConsent)
+                val result = deleteLocalPhotos(context, targets, targetMediaStore, ::requestConsent)
                 if (result.deleted.isNotEmpty()) {
                     val session = viewerSession
                     if (session != null && viewerUri in result.deleted) {
@@ -249,23 +266,18 @@ fun LocalPhotosScreen(
                     loadedPhotos = loadedPhotos.filterNot { it.uri in result.deleted }
                     selection = ArrayList(selection.filterNot { it in result.deleted })
                     if (selection.isEmpty()) closeSelection()
-                }
-                if (moveSummary != null) {
-                    val extra = buildList {
-                        if (moveSummary.duplicateCount > 0) add("${moveSummary.duplicateCount} 张电脑已有相同文件")
-                        if (moveSummary.renamedCount > 0) add("${moveSummary.renamedCount} 张重名已自动改名")
+                    if (jobForDelete != null) {
+                        moveQueue.markPhotosDeleted(jobForDelete.id, result.deleted.mapTo(HashSet()) { it.toString() })
                     }
-                    val detail = if (extra.isEmpty()) "" else "（${extra.joinToString("，")}）"
+                }
+                if (jobForDelete != null) {
                     when {
-                        result.failedCount == 0 && !result.cancelled -> {
-                            actionNotice = "已将 ${result.deleted.size} 张照片移动到电脑：${moveSummary.targetPath}$detail"
-                        }
+                        result.failedCount == 0 && !result.cancelled -> Unit
                         result.cancelled && result.deleted.isEmpty() -> {
-                            actionNotice = "已上传 ${moveSummary.uploaded.size} 张照片到电脑：${moveSummary.targetPath}$detail，已保留手机原图。"
+                            actionNotice = "已取消删除 ${jobForDelete.targetPath} 的手机原图，可在后台队列中再次确认或选择保留。"
                         }
                         else -> {
                             reportActionError(buildString {
-                                append("照片已上传到电脑：${moveSummary.targetPath}$detail。")
                                 append("已删除手机原图 ${result.deleted.size} 张")
                                 if (result.failedCount > 0) append("，${result.failedCount} 张未能删除")
                                 if (result.cancelled) append("，其余原图已保留")
@@ -283,10 +295,7 @@ fun LocalPhotosScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                reportActionError(
-                    if (moveSummary != null) "照片已上传到电脑：${moveSummary.targetPath}，但未能删除手机原图。"
-                    else "无法完成删除，请重试。",
-                )
+                reportActionError("无法完成删除，请重试。")
             } finally {
                 deleting = false
                 refresh()
@@ -295,15 +304,11 @@ fun LocalPhotosScreen(
     }
     val oldStorageWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            if (pendingMoveSummary != null) startDeletion() else confirmDeletion = true
+            if (pendingDeleteJob != null) startDeletion() else confirmDeletion = true
         } else {
-            val moveSummary = pendingMoveSummary
-            pendingMoveSummary = null
+            pendingDeleteJob = null
             deletionTargets = arrayListOf()
-            reportActionError(
-                if (moveSummary != null) "照片已上传到电脑：${moveSummary.targetPath}，但未获得存储写入权限，手机原图已保留。"
-                else "未获得存储写入权限，无法删除照片。",
-            )
+            reportActionError("未获得存储写入权限，无法删除照片。")
         }
     }
     val folderWrite = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -328,69 +333,68 @@ fun LocalPhotosScreen(
             }
         }
         if (grantedWrite) {
-            if (pendingMoveSummary != null) startDeletion() else confirmDeletion = true
+            if (pendingDeleteJob != null) startDeletion() else confirmDeletion = true
         } else {
-            val moveSummary = pendingMoveSummary
-            pendingMoveSummary = null
+            pendingDeleteJob = null
             deletionTargets = arrayListOf()
-            if (moveSummary != null && actionError == null) {
-                actionNotice = "照片已上传到电脑：${moveSummary.targetPath}，未授权删除手机原图。"
-            }
         }
     }
-    fun prepareDeletion(targets: Set<Uri>, afterMove: MoveUploadResult? = null) {
+    fun prepareDeletion(targets: Set<Uri>, forMoveJob: MoveJob? = null) {
         if (targets.isEmpty() || deleting) return
         deletionTargets = ArrayList(targets)
-        pendingMoveSummary = afterMove
+        pendingDeleteJob = forMoveJob
         actionError = null
+        val targetMediaStore = forMoveJob?.mediaStore ?: builtin
+        val targetAlbumId = forMoveJob?.albumId ?: album.id
         when {
-            builtin && Build.VERSION.SDK_INT >= 30 -> startDeletion()
-            builtin && Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(
+            targetMediaStore && Build.VERSION.SDK_INT >= 30 -> startDeletion()
+            targetMediaStore && Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(
                 context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
             ) != PackageManager.PERMISSION_GRANTED -> oldStorageWrite.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            !builtin && context.contentResolver.persistedUriPermissions.none {
-                it.uri.toString() == album.id && it.isWritePermission
+            !targetMediaStore && context.contentResolver.persistedUriPermissions.none {
+                it.uri.toString() == targetAlbumId && it.isWritePermission
             } -> needsFolderWrite = true
-            afterMove != null -> startDeletion()
+            forMoveJob != null -> startDeletion()
             else -> confirmDeletion = true
         }
     }
-    fun startMoveToPc(targets: List<LocalPhoto>, year: String, folderName: String) {
-        val server = connection ?: return
-        if (targets.isEmpty() || busy) return
+    fun confirmDeleteMoveJob(job: MoveJob) {
+        val pendingUris = job.entries
+            .filter { it.state == MovePhotoState.UPLOADED }
+            .mapTo(HashSet()) { Uri.parse(it.uri) }
+        if (pendingUris.isEmpty()) {
+            moveQueue.markPhotosDeleted(job.id, job.entries.mapTo(HashSet()) { it.uri })
+            return
+        }
+        prepareDeletion(pendingUris, forMoveJob = job)
+    }
+    fun enqueueMoveToPc(targets: List<LocalPhoto>, year: String, folderName: String, wifiOnly: Boolean) {
+        if (targets.isEmpty()) return
         moveCandidates = null
+        pendingNetworkChoice = null
         actionError = null
         actionNotice = null
-        val targetPath = "$year/$folderName"
-        moveProgress = MoveProgressState(0, targets.size, targets.first().name, targetPath)
-        moveJob = scope.launch {
-            try {
-                val result = uploadPhotosToPc(context, server, targets, year, folderName) { done, total, current ->
-                    moveProgress = MoveProgressState(done, total, current, targetPath)
-                }
-                moveProgress = null
-                moveJob = null
-                if (result.uploaded.isNotEmpty()) onMovedToPc?.invoke()
-                if (result.failed.isEmpty()) {
-                    prepareDeletion(result.uploaded.mapTo(HashSet()) { it.uri }, afterMove = result)
-                } else {
-                    val reason = result.failed.first().reason
-                    actionError = if (result.uploaded.isEmpty()) {
-                        "移动到电脑失败：$reason"
-                    } else {
-                        "已上传 ${result.uploaded.size} 张到 ${result.targetPath}，${result.failed.size} 张失败（$reason）。手机原图已保留，重试时会自动跳过已上传的照片。"
-                    }
-                }
-            } catch (e: CancellationException) {
-                moveProgress = null
-                moveJob = null
-                actionNotice = "已取消移动到电脑，手机中的原图未删除。"
-                throw e
-            } catch (e: Exception) {
-                moveProgress = null
-                moveJob = null
-                actionError = "移动到电脑失败：${e.message ?: "请检查电脑连接后重试"}"
-            }
+        moveQueue.enqueue(
+            photos = targets,
+            year = year,
+            folderName = folderName,
+            albumId = album.id,
+            mediaStore = builtin,
+            wifiOnly = wifiOnly,
+        )
+        if (selecting) closeSelection()
+    }
+    fun handleMoveConfirmed(targets: List<LocalPhoto>, year: String, folderName: String) {
+        moveCandidates = null
+        if (app.isUnmetered()) {
+            enqueueMoveToPc(targets, year, folderName, wifiOnly = false)
+        } else {
+            pendingNetworkChoice = PendingMoveNetworkChoice(
+                photos = targets,
+                year = year,
+                folderName = folderName,
+                cellular = app.isCellularNetwork(),
+            )
         }
     }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -407,7 +411,15 @@ fun LocalPhotosScreen(
             }
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refresh()
+        if (connection != null) {
+            moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+        }
+    }
+    LaunchedEffect(localMoveUpdates) {
+        if (localMoveUpdates > 0L) revision++
+    }
     DisposableEffect(context) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { revision++ }
@@ -657,6 +669,17 @@ fun LocalPhotosScreen(
                             )
                         }
                     }
+                    if (connection != null) {
+                        MoveQueueBanner(
+                            jobs = moveJobs,
+                            paused = movePaused,
+                            onOpenSheet = { showMoveQueueSheet = true },
+                            onPause = moveQueue::pause,
+                            onResume = { moveQueue.resume(canSilentDeleteAwaiting = canManageMedia()) },
+                            onConfirmDelete = ::confirmDeleteMoveJob,
+                            onDismissCompleted = moveQueue::dismissCompleted,
+                        )
+                    }
                     actionNotice?.let { notice ->
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -809,43 +832,71 @@ fun LocalPhotosScreen(
         }) { Text("删除") } },
         dismissButton = { TextButton(onClick = { confirmDeletion = false; deletionTargets = arrayListOf() }) { Text("取消") } },
     )
-    if (needsFolderWrite) AlertDialog(
-        onDismissRequest = { needsFolderWrite = false; pendingMoveSummary = null; deletionTargets = arrayListOf() },
-        title = { Text("授权删除目录中的照片") },
-        text = { Text("请在系统文件选择器中重新选择“${album.name}”，允许 JeekPhoto 写入此目录。") },
-        confirmButton = { TextButton(onClick = {
-            needsFolderWrite = false
-            writeTarget = album.id
-            val tree = Uri.parse(album.id)
-            val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            folderWrite.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, root)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-            })
-        }) { Text("选择目录") } },
-        dismissButton = { TextButton(onClick = {
-            needsFolderWrite = false
-            val moveSummary = pendingMoveSummary
-            pendingMoveSummary = null
-            deletionTargets = arrayListOf()
-            if (moveSummary != null) actionNotice = "照片已上传到电脑：${moveSummary.targetPath}，手机原图已保留。"
-        }) { Text("取消") } },
-    )
+    if (needsFolderWrite) {
+        val writeAlbumId = pendingDeleteJob?.albumId ?: album.id
+        val writeAlbumName = albums.firstOrNull { it.id == writeAlbumId }?.name ?: album.name
+        AlertDialog(
+            onDismissRequest = { needsFolderWrite = false; pendingDeleteJob = null; deletionTargets = arrayListOf() },
+            title = { Text("授权删除目录中的照片") },
+            text = { Text("请在系统文件选择器中重新选择“$writeAlbumName”，允许 JeekPhoto 写入此目录。") },
+            confirmButton = { TextButton(onClick = {
+                needsFolderWrite = false
+                writeTarget = writeAlbumId
+                val tree = Uri.parse(writeAlbumId)
+                val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                folderWrite.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    putExtra(DocumentsContract.EXTRA_INITIAL_URI, root)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+                })
+            }) { Text("选择目录") } },
+            dismissButton = { TextButton(onClick = {
+                needsFolderWrite = false
+                pendingDeleteJob = null
+                deletionTargets = arrayListOf()
+            }) { Text("取消") } },
+        )
+    }
     val candidates = moveCandidates
     if (candidates != null && connection != null) {
         MoveToPcConfirmDialog(
             photos = candidates,
+            albumId = album.id,
+            mediaStore = builtin,
             connection = connection,
             onDismiss = { moveCandidates = null },
-            onConfirm = { targetYear, targetFolder -> startMoveToPc(candidates, targetYear, targetFolder) },
+            onConfirm = { targetYear, targetFolder -> handleMoveConfirmed(candidates, targetYear, targetFolder) },
         )
     }
-    moveProgress?.let { progress ->
-        MoveToPcProgressDialog(
-            progress = progress,
-            onCancel = { moveJob?.cancel() },
+    val networkChoice = pendingNetworkChoice
+    if (networkChoice != null && connection != null) {
+        MoveNetworkChoiceDialog(
+            targetPath = "${networkChoice.year}/${networkChoice.folderName}",
+            count = networkChoice.photos.size,
+            cellular = networkChoice.cellular,
+            onDismiss = { pendingNetworkChoice = null },
+            onStartNow = { enqueueMoveToPc(networkChoice.photos, networkChoice.year, networkChoice.folderName, wifiOnly = false) },
+            onWaitWifi = { enqueueMoveToPc(networkChoice.photos, networkChoice.year, networkChoice.folderName, wifiOnly = true) },
         )
+    }
+    if (showMoveQueueSheet) {
+        ModalBottomSheet(onDismissRequest = { showMoveQueueSheet = false }) {
+            MoveQueueSheetContent(
+                jobs = moveJobs,
+                paused = movePaused,
+                onPause = moveQueue::pause,
+                onResume = { moveQueue.resume(canSilentDeleteAwaiting = canManageMedia()) },
+                onStartNow = { moveQueue.startNow(it.id) },
+                onRetry = { moveQueue.retryJob(it.id, wifiOnly = false) },
+                onCancel = { moveQueue.cancelJob(it.id) },
+                onConfirmDelete = {
+                    showMoveQueueSheet = false
+                    confirmDeleteMoveJob(it)
+                },
+                onKeepOriginals = { moveQueue.markCompletedKeepingOriginals(it.id) },
+                onDismissCompleted = moveQueue::dismissCompleted,
+            )
+        }
     }
     if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("移除目录？") },
         text = { Text("从列表移除“${album.name}”，手机中的照片会保留。") },

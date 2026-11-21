@@ -10,8 +10,10 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.tinyfish.jeekphoto.data.MoveQueueStore
 import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.Settings
+import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.offline.OfflineInterceptor
@@ -51,6 +53,13 @@ class JeekPhotoApp : Application() {
     /** Items the user chose to keep on the phone. */
     val offline: OfflineStore by lazy { OfflineStore(this) }
 
+    /** Persisted FIFO queue for moving local photos to the PC in the background. */
+    val moveQueue: MoveQueueStore by lazy { MoveQueueStore(this) }
+
+    // Controlled only by the debug receiver in src/debug; Release always uses real network state.
+    @Volatile
+    internal var forceMeteredForTesting: Boolean = false
+
     /** Last answers of list requests, for browsing what was seen before without a network. */
     val apiCache: OfflineApiCache by lazy { OfflineApiCache(java.io.File(filesDir, "api-cache")) }
 
@@ -62,7 +71,10 @@ class JeekPhotoApp : Application() {
         rebuildImageLoader(runBlocking { settings.cacheSizeMbNow() })
         GridColumns.count = runBlocking { settings.gridColumnsNow() }
         watchNetwork()
-        if (_connection.value != null && offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
+        if (_connection.value != null) {
+            if (offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
+            moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+        }
     }
 
     suspend fun pairWith(config: PairingConfig) {
@@ -77,6 +89,7 @@ class JeekPhotoApp : Application() {
     }
 
     suspend fun unpair() {
+        MoveQueueStore.cancelWork(this)
         settings.clearPairing()
         apiCache.clear()
         _connection.value?.close()
@@ -157,15 +170,34 @@ class JeekPhotoApp : Application() {
             override fun onAvailable(network: Network) {
                 if (last != null && last != network) _connection.value?.reconnect()
                 last = network
+                if (_connection.value != null && isUnmetered()) {
+                    moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (_connection.value != null && isUnmetered()) {
+                    moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+                }
             }
         })
     }
 
-    /** Wi-Fi or other unmetered network: originals load automatically when zooming in. */
+    /** Wi-Fi or other unmetered network: originals load automatically and queued moves start on their own. */
     fun isUnmetered(): Boolean {
+        if (BuildConfig.DEBUG && forceMeteredForTesting) return false
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    /** Whether the phone is currently on a metered mobile network (as opposed to offline). */
+    fun isCellularNetwork(): Boolean {
+        if (BuildConfig.DEBUG && forceMeteredForTesting) return true
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     companion object {

@@ -83,8 +83,13 @@ public static class DebugMcpContract
                 ["reset"] = Prop("boolean", "Restore the library's real PhotoRoot."),
             }),
         Tool("android_local_photos_probe",
-            "Read Android local photo permission, album counts, day groups and sort order through an explicit adb broadcast; no image content or URIs.",
-            new() { ["serial"] = Prop("string", "Explicit adb serial of the test emulator.") }, ["serial"]),
+            "Read Android local photo permissions, media-management status, background move queue state, album counts and day groups through an explicit adb broadcast; no image content or URIs. " +
+            "mode can also be force_cellular, normal_network or clear_move_queue for testing move network rules.",
+            new()
+            {
+                ["serial"] = Prop("string", "Explicit adb serial of the test emulator."),
+                ["mode"] = Prop("string", "status (default), force_cellular, normal_network or clear_move_queue."),
+            }, ["serial"]),
         Tool("android_update_probe",
             "Query the Android debug updater through an explicit adb broadcast. Reports state, session/cache counts and last actual installer status, never secrets. " +
             "require_confirmation makes the next session request Android confirmation; normal restores the default.",

@@ -119,7 +119,13 @@ internal static partial class DebugMcpServer
             ToolText(await OnUiAsync(() => CurrentApp.ShowDownloadLink() is not null) ? "Opened the download link window." : "No main window."));
         host.AddTool("pair_android_device", PairAndroidDeviceAsync);
         host.AddTool("android_update_probe", AndroidUpdateProbeAsync);
-        host.AddTool("android_local_photos_probe", args => AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.LocalPhotosDebugReceiver", "status"));
+        host.AddTool("android_local_photos_probe", args =>
+        {
+            var mode = args["mode"]?.GetValue<string>() ?? "status";
+            if (mode is not ("status" or "force_cellular" or "normal_network" or "clear_move_queue"))
+                throw new ArgumentException("mode must be status, force_cellular, normal_network or clear_move_queue.");
+            return AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.LocalPhotosDebugReceiver", mode);
+        });
         host.AddTool("android_update_source", async args => await OnUiAsync(() =>
         {
 #if DEBUG

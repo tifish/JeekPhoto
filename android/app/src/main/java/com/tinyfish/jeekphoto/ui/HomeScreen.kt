@@ -86,6 +86,9 @@ fun HomeScreen(
     val tab by app.settings.lastTab.collectAsState(initial = null)
     val state by connection.state.collectAsState()
     val update by AppUpdater.available.collectAsState()
+    val moveJobs by app.moveQueue.jobs.collectAsState()
+    val remoteMoveUpdates by app.moveQueue.remoteUpdates.collectAsState()
+    val activeMoveCount = moveJobs.count { it.isActive || it.status == com.tinyfish.jeekphoto.data.MoveJobStatus.FAILED }
     val scope = rememberCoroutineScope()
     val selected = tab ?: return
     val compactLandscape = isCompactLandscape()
@@ -106,6 +109,13 @@ fun HomeScreen(
             if (people.error != null || people.stale) people.revalidate()
         }
     }
+    LaunchedEffect(remoteMoveUpdates) {
+        if (remoteMoveUpdates > 0L) {
+            folders.revalidate()
+            timeline.revalidate()
+            people.revalidate()
+        }
+    }
     val localPhotosState = rememberSaveableStateHolder()
     val bottomBar: @Composable () -> Unit = {
         NavigationBar {
@@ -113,7 +123,13 @@ fun HomeScreen(
                 NavigationBarItem(
                     selected = selected == info.tab,
                     onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
-                    icon = { Icon(info.icon, contentDescription = null) },
+                    icon = {
+                        if (info.tab == HomeTab.LOCAL_PHOTOS && activeMoveCount > 0) {
+                            BadgedBox(badge = { Badge { Text("$activeMoveCount") } }) { Icon(info.icon, contentDescription = null) }
+                        } else {
+                            Icon(info.icon, contentDescription = null)
+                        }
+                    },
                     label = { Text(info.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("tab_${info.tab.name}"),
                 )
@@ -134,7 +150,13 @@ fun HomeScreen(
                     NavigationRailItem(
                         selected = selected == info.tab,
                         onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
-                        icon = { Icon(info.icon, contentDescription = null) },
+                        icon = {
+                            if (info.tab == HomeTab.LOCAL_PHOTOS && activeMoveCount > 0) {
+                                BadgedBox(badge = { Badge { Text("$activeMoveCount") } }) { Icon(info.icon, contentDescription = null) }
+                            } else {
+                                Icon(info.icon, contentDescription = null)
+                            }
+                        },
                         label = { Text(info.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.testTag("tab_${info.tab.name}"),
                     )

@@ -266,7 +266,7 @@ internal suspend fun uploadPhotosToPc(
     return MoveUploadResult(uploaded, savedCount, duplicateCount, renamedCount, failed, targetPath)
 }
 
-private fun uploadSinglePhoto(
+internal fun uploadSinglePhoto(
     resolver: ContentResolver,
     connection: ServerConnection,
     photo: LocalPhoto,

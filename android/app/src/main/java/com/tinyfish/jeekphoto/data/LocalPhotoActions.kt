@@ -1,19 +1,94 @@
 package com.tinyfish.jeekphoto.data
 
+import android.Manifest
 import android.app.RecoverableSecurityException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+internal fun supportsSilentMediaDelete(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+internal fun canManageMedia(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+
+internal fun manageMediaSettingsIntent(context: Context): Intent =
+    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+
+/** Whether photos in this album can be deleted in the background without an interactive system dialog. */
+internal fun canDeleteSilently(context: Context, mediaStore: Boolean, albumId: String): Boolean = when {
+    mediaStore && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> canManageMedia()
+    mediaStore && Build.VERSION.SDK_INT <= 28 -> ContextCompat.checkSelfPermission(
+        context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
+    ) == PackageManager.PERMISSION_GRANTED
+    !mediaStore -> context.contentResolver.persistedUriPermissions.any {
+        it.uri.toString() == albumId && it.isWritePermission
+    }
+    else -> false
+}
+
+internal enum class SilentDeleteOutcome {
+    DELETED,
+    NEEDS_CONSENT,
+    FAILED,
+}
+
+/** Deletes one local photo in the background when permission allows silent deletion. */
+internal suspend fun deleteLocalPhotoSilent(
+    context: Context,
+    uri: Uri,
+    mediaStore: Boolean,
+): SilentDeleteOutcome = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    try {
+        if (mediaStore) {
+            if (Build.VERSION.SDK_INT >= 30 && !canManageMedia()) {
+                return@withContext SilentDeleteOutcome.NEEDS_CONSENT
+            }
+            val removed = resolver.delete(uri, null, null) > 0
+            if (removed || !mediaUriExists(resolver, uri)) SilentDeleteOutcome.DELETED
+            else SilentDeleteOutcome.FAILED
+        } else {
+            val removed = DocumentsContract.deleteDocument(resolver, uri)
+            if (removed || !documentUriExists(resolver, uri)) SilentDeleteOutcome.DELETED
+            else SilentDeleteOutcome.FAILED
+        }
+    } catch (e: SecurityException) {
+        android.util.Log.w("JeekPhotoMove", "Silent delete SecurityException (allFilesAccess=${canManageMedia()}): ${e.message}")
+        SilentDeleteOutcome.NEEDS_CONSENT
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("JeekPhotoMove", "Silent delete error: ${e.message}")
+        if (mediaStore && !mediaUriExists(resolver, uri)) SilentDeleteOutcome.DELETED
+        else SilentDeleteOutcome.FAILED
+    }
+}
+
+private fun mediaUriExists(resolver: android.content.ContentResolver, uri: Uri): Boolean = try {
+    resolver.query(uri, arrayOf(MediaStore.Images.Media._ID), null, null, null)?.use { it.moveToFirst() } == true
+} catch (_: Exception) {
+    true
+}
+
+private fun documentUriExists(resolver: android.content.ContentResolver, uri: Uri): Boolean = try {
+    resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+} catch (_: Exception) {
+    false
+}
 
 internal fun shareLocalPhotos(context: Context, photos: Set<Uri>) {
     require(photos.isNotEmpty())
@@ -43,6 +118,31 @@ internal suspend fun deleteLocalPhotos(
     val deleted = mutableSetOf<Uri>()
     var failed = 0
     if (mediaStore && Build.VERSION.SDK_INT >= 30) {
+        if (canManageMedia()) {
+            val needsConsent = mutableListOf<Uri>()
+            for (uri in photos) {
+                currentCoroutineContext().ensureActive()
+                when (deleteLocalPhotoSilent(context, uri, mediaStore = true)) {
+                    SilentDeleteOutcome.DELETED -> deleted += uri
+                    SilentDeleteOutcome.NEEDS_CONSENT -> needsConsent += uri
+                    SilentDeleteOutcome.FAILED -> failed++
+                }
+            }
+            if (needsConsent.isEmpty()) return LocalDeleteResult(deleted, failed)
+            for (batch in needsConsent.chunked(1000)) {
+                val request = try {
+                    withContext(Dispatchers.IO) { MediaStore.createDeleteRequest(resolver, batch) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed += batch.size
+                    continue
+                }
+                if (!requestConsent(request.intentSender)) return LocalDeleteResult(deleted, failed, cancelled = true)
+                deleted += batch
+            }
+            return LocalDeleteResult(deleted, failed)
+        }
         // Keep requests within the platform's URI limit even for a large selection.
         for (batch in photos.chunked(1000)) {
             val request = try {

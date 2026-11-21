@@ -42,7 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.data.canManageMedia
+import com.tinyfish.jeekphoto.data.manageMediaSettingsIntent
+import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
 import com.tinyfish.jeekphoto.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +74,14 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
 
     var editingCustom by remember { mutableStateOf(false) }
     var editingHost by remember { mutableStateOf(false) }
+    var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val granted = canManageMedia()
+        if (granted && !manageMediaGranted) {
+            app.moveQueue.schedulePendingWork(canSilentDeleteAwaiting = true)
+        }
+        manageMediaGranted = granted
+    }
 
     LaunchedEffect(cacheMb) {
         withContext(Dispatchers.IO) {
@@ -154,6 +167,21 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                 onClick = onOpenOfflineManager,
                 modifier = Modifier.testTag("offlineManagerButton"),
             ) { Text("管理离线内容") }
+
+            if (supportsSilentMediaDelete()) {
+                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                Text("手机本地照片", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (manageMediaGranted) "免弹窗删除原图（所有文件访问权限）：已开启（后台移动照片到电脑后自动删除原图）"
+                    else "免弹窗删除原图（所有文件访问权限）：未开启（开启后后台移动照片到电脑可自动删除手机原图，不再每次弹出系统确认）",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("manageMediaStatus"),
+                )
+                OutlinedButton(
+                    onClick = { runCatching { context.startActivity(manageMediaSettingsIntent(context)) } },
+                    modifier = Modifier.padding(top = 8.dp).testTag("manageMediaButton"),
+                ) { Text(if (manageMediaGranted) "管理文件访问权限" else "开启免弹窗删除权限") }
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("自动缓存", style = MaterialTheme.typography.titleMedium)
