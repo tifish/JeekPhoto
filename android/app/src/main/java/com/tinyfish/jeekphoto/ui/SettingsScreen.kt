@@ -46,7 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.canManageMedia
-import com.tinyfish.jeekphoto.data.manageMediaSettingsIntent
+import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
 import com.tinyfish.jeekphoto.update.AppUpdater
@@ -178,7 +178,7 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                     modifier = Modifier.testTag("manageMediaStatus"),
                 )
                 OutlinedButton(
-                    onClick = { runCatching { context.startActivity(manageMediaSettingsIntent(context)) } },
+                    onClick = { openManageAllFilesSettings(context) },
                     modifier = Modifier.padding(top = 8.dp).testTag("manageMediaButton"),
                 ) { Text(if (manageMediaGranted) "管理文件访问权限" else "开启免弹窗删除权限") }
             }

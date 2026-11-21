@@ -19,6 +19,7 @@ class LocalPhotosDebugReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as JeekPhotoApp
+                val settings = Settings(context)
                 when (mode) {
                     "force_cellular" -> app.forceMeteredForTesting = true
                     "normal_network" -> {
@@ -26,14 +27,17 @@ class LocalPhotosDebugReceiver : BroadcastReceiver() {
                         app.moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
                     }
                     "clear_move_queue" -> app.moveQueue.clearAll()
+                    "reset_permission_prompt" -> settings.setSilentDeletePromptDismissed(false)
                 }
-                val custom = Settings(context).localAlbums.first()
+                val custom = settings.localAlbums.first()
+                val silentDeletePromptDismissed = settings.silentDeletePromptDismissed.first()
                 val jobs = app.moveQueue.jobs.value
                 val hiddenUris = hiddenUrisOf(jobs)
                 pending.resultData = JSONObject().apply {
                     put("fullAccess", LocalPhotos.fullAccess(context))
                     put("hasAccess", LocalPhotos.hasAccess(context))
                     put("canManageMedia", canManageMedia())
+                    put("silentDeletePromptDismissed", silentDeletePromptDismissed)
                     put("isUnmetered", app.isUnmetered())
                     put("forceMeteredForTesting", app.forceMeteredForTesting)
                     put("customAlbumCount", custom.size)

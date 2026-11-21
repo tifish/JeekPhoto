@@ -1,6 +1,7 @@
 package com.tinyfish.jeekphoto.data
 
 import android.Manifest
+import android.app.Activity
 import android.app.RecoverableSecurityException
 import android.content.ClipData
 import android.content.Context
@@ -20,13 +21,40 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+internal data class SettingsIntentSpec(val action: String, val dataUri: String? = null)
+
 internal fun supportsSilentMediaDelete(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
 internal fun canManageMedia(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
 
-internal fun manageMediaSettingsIntent(context: Context): Intent =
-    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+internal fun manageAllFilesSettingsSpecs(
+    packageName: String,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): List<SettingsIntentSpec> = buildList {
+    val packageUri = "package:$packageName"
+    if (sdkInt >= Build.VERSION_CODES.R) {
+        add(SettingsIntentSpec(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri))
+        add(SettingsIntentSpec(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+    }
+    add(SettingsIntentSpec(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+}
+
+/**
+ * Jumps directly to this app's "All files access" toggle page on Android 11+, falling back to the
+ * general all-files list or App Info on OEM ROMs that omit the per-app settings intent.
+ */
+internal fun openManageAllFilesSettings(context: Context): Boolean {
+    for (spec in manageAllFilesSettingsSpecs(context.packageName)) {
+        val intent = Intent(spec.action).apply {
+            spec.dataUri?.let { data = Uri.parse(it) }
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = runCatching { context.startActivity(intent) }.isSuccess
+        if (launched) return true
+    }
+    return false
+}
 
 /** Whether photos in this album can be deleted in the background without an interactive system dialog. */
 internal fun canDeleteSilently(context: Context, mediaStore: Boolean, albumId: String): Boolean = when {

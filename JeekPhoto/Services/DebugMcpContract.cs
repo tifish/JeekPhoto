@@ -84,11 +84,11 @@ public static class DebugMcpContract
             }),
         Tool("android_local_photos_probe",
             "Read Android local photo permissions, media-management status, background move queue state, album counts and day groups through an explicit adb broadcast; no image content or URIs. " +
-            "mode can also be force_cellular, normal_network or clear_move_queue for testing move network rules.",
+            "mode can also be force_cellular, normal_network, clear_move_queue or reset_permission_prompt for testing move rules.",
             new()
             {
                 ["serial"] = Prop("string", "Explicit adb serial of the test emulator."),
-                ["mode"] = Prop("string", "status (default), force_cellular, normal_network or clear_move_queue."),
+                ["mode"] = Prop("string", "status (default), force_cellular, normal_network, clear_move_queue or reset_permission_prompt."),
             }, ["serial"]),
         Tool("android_update_probe",
             "Query the Android debug updater through an explicit adb broadcast. Reports state, session/cache counts and last actual installer status, never secrets. " +

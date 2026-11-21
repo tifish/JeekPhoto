@@ -79,7 +79,9 @@ import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.deleteLocalPhotos
 import com.tinyfish.jeekphoto.data.filterBusyDays
 import com.tinyfish.jeekphoto.data.hiddenUrisOf
+import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.shareLocalPhotos
+import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -171,6 +173,13 @@ fun LocalPhotosScreen(
     var pendingNetworkChoice by remember { mutableStateOf<PendingMoveNetworkChoice?>(null) }
     var showMoveQueueSheet by remember { mutableStateOf(false) }
     var pendingDeleteJob by remember { mutableStateOf<MoveJob?>(null) }
+    val silentDeletePromptDismissed by settings.silentDeletePromptDismissed.collectAsState(initial = null)
+    var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
+    var showSilentDeletePrompt by rememberSaveable { mutableStateOf(false) }
+    var silentDeletePromptHandledInSession by rememberSaveable { mutableStateOf(false) }
+    var openedManageMediaSettings by rememberSaveable { mutableStateOf(false) }
+    var pendingMoveAfterPermission by remember { mutableStateOf<List<LocalPhoto>?>(null) }
+    val canOfferSilentDeletePermission = supportsSilentMediaDelete() && !manageMediaGranted
     val busy = deleting
     val grid = key(album.id, onlyBusyDays) { rememberLazyGridState() }
 
@@ -384,6 +393,23 @@ fun LocalPhotosScreen(
         )
         if (selecting) closeSelection()
     }
+    fun launchManageAllFilesSettings() {
+        openedManageMediaSettings = true
+        if (!openManageAllFilesSettings(context)) {
+            openedManageMediaSettings = false
+            reportActionError("无法打开系统权限设置，请在系统设置中手动开启“所有文件访问权限”。")
+        }
+    }
+    fun openMoveDialog(targets: List<LocalPhoto>) {
+        if (targets.isEmpty()) return
+        if (builtin && canOfferSilentDeletePermission && silentDeletePromptDismissed == false && !silentDeletePromptHandledInSession) {
+            pendingMoveAfterPermission = targets
+            silentDeletePromptHandledInSession = true
+            showSilentDeletePrompt = true
+        } else {
+            moveCandidates = targets
+        }
+    }
     fun handleMoveConfirmed(targets: List<LocalPhoto>, year: String, folderName: String) {
         moveCandidates = null
         if (app.isUnmetered()) {
@@ -413,8 +439,49 @@ fun LocalPhotosScreen(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         refresh()
+        val previouslyGranted = manageMediaGranted
+        val nowGranted = canManageMedia()
+        manageMediaGranted = nowGranted
+        if (nowGranted) {
+            if (showSilentDeletePrompt) showSilentDeletePrompt = false
+            if (openedManageMediaSettings || !previouslyGranted) {
+                openedManageMediaSettings = false
+                actionNotice = "已开启免弹窗删除原图权限，后台移动完成后将自动清理原图。"
+                val pendingMove = pendingMoveAfterPermission
+                if (pendingMove != null) {
+                    pendingMoveAfterPermission = null
+                    moveCandidates = pendingMove
+                }
+            }
+        } else if (openedManageMediaSettings) {
+            openedManageMediaSettings = false
+            if (showSilentDeletePrompt) {
+                showSilentDeletePrompt = false
+                val pendingMove = pendingMoveAfterPermission
+                if (pendingMove != null) {
+                    pendingMoveAfterPermission = null
+                    moveCandidates = pendingMove
+                }
+            }
+        }
         if (connection != null) {
-            moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+            moveQueue.schedulePendingWork(canSilentDeleteAwaiting = nowGranted)
+        }
+    }
+    LaunchedEffect(connection, builtin, hasAccess, manageMediaGranted, silentDeletePromptDismissed, viewing, moveCandidates, pendingNetworkChoice) {
+        if (connection != null &&
+            builtin &&
+            hasAccess &&
+            supportsSilentMediaDelete() &&
+            !manageMediaGranted &&
+            silentDeletePromptDismissed == false &&
+            !silentDeletePromptHandledInSession &&
+            !viewing &&
+            moveCandidates == null &&
+            pendingNetworkChoice == null
+        ) {
+            silentDeletePromptHandledInSession = true
+            showSilentDeletePrompt = true
         }
     }
     LaunchedEffect(localMoveUpdates) {
@@ -498,7 +565,7 @@ fun LocalPhotosScreen(
                                     IconButton(
                                         onClick = {
                                             val selectedPhotos = photos.filter { it.uri in picked }
-                                            if (selectedPhotos.isNotEmpty()) moveCandidates = selectedPhotos
+                                            openMoveDialog(selectedPhotos)
                                         },
                                         enabled = picked.isNotEmpty() && !loading && !busy,
                                         modifier = Modifier.testTag("moveLocalSelectionToPc"),
@@ -673,9 +740,11 @@ fun LocalPhotosScreen(
                         MoveQueueBanner(
                             jobs = moveJobs,
                             paused = movePaused,
+                            canOfferSilentDeletePermission = canOfferSilentDeletePermission,
                             onOpenSheet = { showMoveQueueSheet = true },
                             onPause = moveQueue::pause,
                             onResume = { moveQueue.resume(canSilentDeleteAwaiting = canManageMedia()) },
+                            onOpenSilentDeleteSettings = ::launchManageAllFilesSettings,
                             onConfirmDelete = ::confirmDeleteMoveJob,
                             onDismissCompleted = moveQueue::dismissCompleted,
                         )
@@ -757,7 +826,7 @@ fun LocalPhotosScreen(
                                                     ) { Text(if (allPicked) "取消全选" else "全选当天") }
                                                 } else if (connection != null) {
                                                     TextButton(
-                                                        onClick = { moveCandidates = items },
+                                                        onClick = { openMoveDialog(items) },
                                                         enabled = !busy && !loading,
                                                         modifier = Modifier.testTag("moveDayToPc_$day"),
                                                     ) {
@@ -857,6 +926,21 @@ fun LocalPhotosScreen(
             }) { Text("取消") } },
         )
     }
+    if (showSilentDeletePrompt && connection != null && canOfferSilentDeletePermission) {
+        SilentDeletePermissionDialog(
+            forMoveAction = pendingMoveAfterPermission != null,
+            onOpenSettings = ::launchManageAllFilesSettings,
+            onDismiss = {
+                showSilentDeletePrompt = false
+                scope.launch { settings.setSilentDeletePromptDismissed(true) }
+                val pendingMove = pendingMoveAfterPermission
+                if (pendingMove != null) {
+                    pendingMoveAfterPermission = null
+                    moveCandidates = pendingMove
+                }
+            },
+        )
+    }
     val candidates = moveCandidates
     if (candidates != null && connection != null) {
         MoveToPcConfirmDialog(
@@ -884,8 +968,13 @@ fun LocalPhotosScreen(
             MoveQueueSheetContent(
                 jobs = moveJobs,
                 paused = movePaused,
+                canOfferSilentDeletePermission = canOfferSilentDeletePermission,
                 onPause = moveQueue::pause,
                 onResume = { moveQueue.resume(canSilentDeleteAwaiting = canManageMedia()) },
+                onOpenSilentDeleteSettings = {
+                    showMoveQueueSheet = false
+                    launchManageAllFilesSettings()
+                },
                 onStartNow = { moveQueue.startNow(it.id) },
                 onRetry = { moveQueue.retryJob(it.id, wifiOnly = false) },
                 onCancel = { moveQueue.cancelJob(it.id) },

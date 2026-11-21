@@ -59,7 +59,7 @@ import com.tinyfish.jeekphoto.data.buildMoveFolderName
 import com.tinyfish.jeekphoto.data.canDeleteSilently
 import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.defaultsForMove
-import com.tinyfish.jeekphoto.data.manageMediaSettingsIntent
+import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.samplePhotoCoordinates
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.data.validateMoveFolderName
@@ -220,7 +220,7 @@ internal fun MoveToPcConfirmDialog(
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
-                                onClick = { runCatching { context.startActivity(manageMediaSettingsIntent(context)) } },
+                                onClick = { openManageAllFilesSettings(context) },
                                 modifier = Modifier.testTag("moveGrantManageMedia"),
                             ) { Text("去开启") }
                         }
@@ -368,12 +368,54 @@ internal fun MoveNetworkChoiceDialog(
 }
 
 @Composable
+internal fun SilentDeletePermissionDialog(
+    forMoveAction: Boolean,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("开启免弹窗删除原图权限") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().testTag("silentDeletePermissionDialog"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "将手机照片移到电脑后，后台需要权限自动删除手机原图。开启“所有文件访问权限”后，每次后台移动完成即可直接清理原图，不再反复弹出系统确认框。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "点击“去开启”将直接跳转到本应用的权限设置页，打开开关后返回即可。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("grantSilentDeleteNow"),
+            ) { Text("去开启") }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("dismissSilentDeletePrompt"),
+            ) { Text(if (forMoveAction) "先继续移动" else "暂不开启") }
+        },
+    )
+}
+
+@Composable
 internal fun MoveQueueBanner(
     jobs: List<MoveJob>,
     paused: Boolean,
+    canOfferSilentDeletePermission: Boolean,
     onOpenSheet: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onOpenSilentDeleteSettings: () -> Unit,
     onConfirmDelete: (MoveJob) -> Unit,
     onDismissCompleted: () -> Unit,
 ) {
@@ -431,7 +473,11 @@ internal fun MoveQueueBanner(
                 icon = Icons.Default.TaskAlt,
                 title = if (count == 1) "${awaitingDelete.targetPath} 已上传，等待删除手机原图"
                 else "$count 个目录已上传到电脑，等待删除手机原图",
-                subtitle = awaitingDelete.error ?: "点右侧按钮确认删除手机原图",
+                subtitle = awaitingDelete.error ?: if (canOfferSilentDeletePermission) {
+                    "开启所有文件访问权限后可自动删图，或点确认删除"
+                } else {
+                    "点右侧按钮确认删除手机原图"
+                },
                 progress = null,
                 container = MaterialTheme.colorScheme.tertiaryContainer,
                 content = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -519,10 +565,18 @@ internal fun MoveQueueBanner(
                             modifier = Modifier.testTag("moveBannerOpenQueue"),
                         ) { Text("队列") }
                     }
-                    awaitingDelete != null -> TextButton(
-                        onClick = { onConfirmDelete(awaitingDelete) },
-                        modifier = Modifier.testTag("moveBannerConfirmDelete"),
-                    ) { Text("确认删除") }
+                    awaitingDelete != null -> {
+                        if (canOfferSilentDeletePermission) {
+                            TextButton(
+                                onClick = onOpenSilentDeleteSettings,
+                                modifier = Modifier.testTag("moveBannerGrantSilentDelete"),
+                            ) { Text("去开启") }
+                        }
+                        TextButton(
+                            onClick = { onConfirmDelete(awaitingDelete) },
+                            modifier = Modifier.testTag("moveBannerConfirmDelete"),
+                        ) { Text("确认删除") }
+                    }
                     waitingWifiCount > 0 -> {
                         TextButton(
                             onClick = onPause,
@@ -568,8 +622,10 @@ private data class BannerModel(
 internal fun MoveQueueSheetContent(
     jobs: List<MoveJob>,
     paused: Boolean,
+    canOfferSilentDeletePermission: Boolean,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onOpenSilentDeleteSettings: () -> Unit,
     onStartNow: (MoveJob) -> Unit,
     onRetry: (MoveJob) -> Unit,
     onCancel: (MoveJob) -> Unit,
@@ -664,6 +720,9 @@ internal fun MoveQueueSheetContent(
                             TextButton(onClick = { onCancel(job) }) { Text("取消") }
                         }
                         MoveJobStatus.AWAITING_DELETE -> {
+                            if (canOfferSilentDeletePermission) {
+                                TextButton(onClick = onOpenSilentDeleteSettings) { Text("去开启权限") }
+                            }
                             TextButton(onClick = { onConfirmDelete(job) }) { Text("确认删除原图") }
                             TextButton(onClick = { onKeepOriginals(job) }) { Text("保留手机原图") }
                         }

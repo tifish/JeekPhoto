@@ -1,5 +1,6 @@
 package com.tinyfish.jeekphoto.data
 
+import android.provider.Settings
 import com.tinyfish.jeekphoto.ui.cleanPlaceName
 import com.tinyfish.jeekphoto.ui.shortFolderPlace
 import java.time.LocalDate
@@ -84,5 +85,18 @@ class LocalPhotoMoveTest {
             repeat(15) { add(LocalPhoto.UNKNOWN_DAY) } // undated -> exclude
         }
         assertEquals(setOf("2026-08-08", "2026-08-07"), busyDaysOf(days))
+    }
+
+    @Test
+    fun manageAllFilesSettingsSpecsPreferAppPageWithFallbacks() {
+        val specs = manageAllFilesSettingsSpecs("com.tinyfish.jeekphoto", sdkInt = 35)
+        assertEquals(
+            listOf(
+                SettingsIntentSpec(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:com.tinyfish.jeekphoto"),
+                SettingsIntentSpec(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, null),
+                SettingsIntentSpec(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:com.tinyfish.jeekphoto"),
+            ),
+            specs,
+        )
     }
 }

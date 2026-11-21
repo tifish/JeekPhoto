@@ -122,8 +122,8 @@ internal static partial class DebugMcpServer
         host.AddTool("android_local_photos_probe", args =>
         {
             var mode = args["mode"]?.GetValue<string>() ?? "status";
-            if (mode is not ("status" or "force_cellular" or "normal_network" or "clear_move_queue"))
-                throw new ArgumentException("mode must be status, force_cellular, normal_network or clear_move_queue.");
+            if (mode is not ("status" or "force_cellular" or "normal_network" or "clear_move_queue" or "reset_permission_prompt"))
+                throw new ArgumentException("mode must be status, force_cellular, normal_network, clear_move_queue or reset_permission_prompt.");
             return AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.LocalPhotosDebugReceiver", mode);
         });
         host.AddTool("android_update_source", async args => await OnUiAsync(() =>

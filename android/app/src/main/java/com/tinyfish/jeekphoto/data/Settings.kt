@@ -47,6 +47,7 @@ class Settings(private val context: Context) {
         val recentSearches = stringPreferencesKey("recent_searches")
         val hdrThumbnails = booleanPreferencesKey("hdr_thumbnails")
         val localAlbums = stringPreferencesKey("local_albums")
+        val silentDeletePromptDismissed = booleanPreferencesKey("silent_delete_prompt_dismissed")
     }
 
     private val data: Flow<Preferences> get() = context.dataStore.data
@@ -133,6 +134,13 @@ class Settings(private val context: Context) {
 
     suspend fun setHdrThumbnails(enabled: Boolean) {
         context.dataStore.edit { it[Keys.hdrThumbnails] = enabled }
+    }
+
+    /** Whether the user dismissed the automatic prompt to grant all-files access for silent photo deletion. */
+    val silentDeletePromptDismissed: Flow<Boolean> = data.map { it[Keys.silentDeletePromptDismissed] ?: false }
+
+    suspend fun setSilentDeletePromptDismissed(dismissed: Boolean) {
+        context.dataStore.edit { it[Keys.silentDeletePromptDismissed] = dismissed }
     }
 
     val recentSearches: Flow<List<String>> = data.map { prefs ->
