@@ -74,6 +74,14 @@ public static class DebugMcpContract
                 ["directory"] = Prop("string", "Absolute test directory containing APK and Gradle metadata."),
                 ["reset"] = Prop("boolean", "Restore this worktree's bin/Android source."),
             }),
+        Tool("import_test_root",
+            "Temporarily redirect phone photo imports (/api/v1/imports/*) to an isolated test directory so the real photo library is untouched. " +
+            "Omit directory to inspect; reset=true restores the library root.",
+            new()
+            {
+                ["directory"] = Prop("string", "Absolute temporary directory to store test imports in."),
+                ["reset"] = Prop("boolean", "Restore the library's real PhotoRoot."),
+            }),
         Tool("android_local_photos_probe",
             "Read Android local photo permission, album counts, day groups and sort order through an explicit adb broadcast; no image content or URIs.",
             new() { ["serial"] = Prop("string", "Explicit adb serial of the test emulator.") }, ["serial"]),

@@ -1,0 +1,77 @@
+package com.tinyfish.jeekphoto.data
+
+import com.tinyfish.jeekphoto.ui.cleanPlaceName
+import com.tinyfish.jeekphoto.ui.shortFolderPlace
+import java.time.LocalDate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class LocalPhotoMoveTest {
+    @Test
+    fun defaultsForSingleDayFollowYearAndMmddRule() {
+        val defaults = defaultsForDays(listOf("2026-08-07", "2026-08-07"))
+        assertEquals("2026", defaults.year)
+        assertEquals("0807", defaults.datePrefix)
+        assertEquals("2026年8月7日", defaults.daySummary)
+    }
+
+    @Test
+    fun defaultsForMultipleDaysInSameYearUseRangePrefix() {
+        val defaults = defaultsForDays(listOf("2026-08-12", "2026-08-08"))
+        assertEquals("2026", defaults.year)
+        assertEquals("0808~0812", defaults.datePrefix)
+    }
+
+    @Test
+    fun defaultsForUnknownDateFallbackToCurrentYear() {
+        val defaults = defaultsForDays(listOf("日期未知"), today = LocalDate.of(2026, 11, 21))
+        assertEquals("2026", defaults.year)
+        assertEquals("", defaults.datePrefix)
+        assertEquals("日期未知", defaults.daySummary)
+    }
+
+    @Test
+    fun buildMoveFolderNameJoinsPartsWithDots() {
+        assertEquals("0807.成都.博物馆", buildMoveFolderName("0807", "成都", "博物馆"))
+        assertEquals("0812.成都", buildMoveFolderName("0812", "成都", ""))
+        assertEquals("1027.爬山", buildMoveFolderName("1027", "", "爬山"))
+        assertEquals("0807", buildMoveFolderName("0807", "", ""))
+        assertEquals("0809.川西.贡嘎.土拨鼠", buildMoveFolderName("0809", "川西.贡嘎", "土拨鼠"))
+    }
+
+    @Test
+    fun validatesYearAndFolderNames() {
+        assertNull(validateMoveYear("2026"))
+        assertNotNull(validateMoveYear("26"))
+        assertNotNull(validateMoveYear("1899"))
+
+        assertNull(validateMoveFolderName("0807.成都.博物馆"))
+        assertNotNull(validateMoveFolderName(""))
+        assertNotNull(validateMoveFolderName(".."))
+        assertNotNull(validateMoveFolderName("0807/成都"))
+        assertNotNull(validateMoveFolderName("0807:成都"))
+        assertNotNull(validateMoveFolderName(".hidden"))
+        assertNotNull(validateMoveFolderName("0807.成都."))
+        assertNotNull(validateMoveFolderName("CON"))
+    }
+
+    @Test
+    fun normalizesUploadFileName() {
+        assertEquals("IMG_001.jpg", normalizeUploadFileName("IMG_001.jpg", "image/jpeg"))
+        assertEquals("photo.png", normalizeUploadFileName("photo", "image/png"))
+        assertEquals("shot.heic", normalizeUploadFileName(".shot", "image/heic"))
+        assertEquals("test.jpg", normalizeUploadFileName("test.unknown", "image/jpeg"))
+    }
+
+    @Test
+    fun cleansChinesePlaceNamesForFolders() {
+        assertEquals("成都", cleanPlaceName("成都市"))
+        assertEquals("北京", cleanPlaceName("北京市"))
+        assertEquals("澳门", cleanPlaceName("澳门特别行政区"))
+        assertEquals("西藏", cleanPlaceName("西藏自治区"))
+        assertEquals("成都", shortFolderPlace("成都市", "四川省", "青羊区", "中国"))
+        assertEquals("北京", shortFolderPlace(null, "北京市", "海淀区", "中国"))
+    }
+}

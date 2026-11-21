@@ -41,6 +41,13 @@ public sealed partial class PhotoLibrary
         return connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? 0;
     }
 
+    public long? FindFolderId(string relPath)
+    {
+        var normalized = relPath.Replace('/', '\\').Trim('\\');
+        using var connection = Database.Open();
+        return connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = @normalized COLLATE NOCASE", new { normalized });
+    }
+
     /// <summary>
     /// A folder with its non-empty subfolders and breadcrumb; id 0 is the root. With
     /// <paramref name="favoritesOnly"/>, counts, dates and covers cover only favorites, and

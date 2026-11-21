@@ -172,3 +172,28 @@ public sealed record PeopleOverview(bool Available, int Pending, bool Grouping, 
 public sealed record NameRequest(string Name);
 
 public sealed record RemoveFacesRequest(IReadOnlyList<long> MediaIds);
+
+public enum ImportPhotoStatus
+{
+    Saved,
+    Duplicate,
+    Renamed,
+}
+
+/// <summary>Existing folders under one year directory, for matching an existing day folder when moving from a phone.</summary>
+public sealed record ImportFoldersResponse(string Year, IReadOnlyList<string> ExistingFolders);
+
+/// <summary>Result of storing one photo uploaded from a phone into Year/FolderName.</summary>
+public sealed record ImportPhotoResponse(
+    string RelativePath,
+    string Year,
+    string FolderName,
+    string FileName,
+    ImportPhotoStatus Status,
+    long Size,
+    string Sha256);
+
+public sealed record ImportFinishRequest(string Year, string FolderName);
+
+/// <summary>Confirmed library folder after reconciling an imported batch.</summary>
+public sealed record ImportFinishResponse(string RelativePath, long? FolderId);

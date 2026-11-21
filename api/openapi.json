@@ -928,6 +928,207 @@
         }
       }
     },
+    "/api/v1/imports/folders": {
+      "get": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Lists existing subfolders under the given year directory, optionally matching a date prefix.",
+        "operationId": "getImportFolders",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportFoldersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/imports/photo": {
+      "post": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Streams one original photo into Year/FolderName with SHA-256 verification and duplicate detection.",
+        "operationId": "importPhoto",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "folderName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fileName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lastModifiedMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPhotoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/imports/finish": {
+      "post": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Reconciles the imported folder into the library index immediately after a batch finishes.",
+        "operationId": "finishImport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportFinishResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/app": {
       "get": {
         "tags": [
@@ -1184,6 +1385,99 @@
             "nullable": true
           }
         }
+      },
+      "ImportFinishRequest": {
+        "required": [
+          "year",
+          "folderName"
+        ],
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "string"
+          },
+          "folderName": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportFinishResponse": {
+        "required": [
+          "relativePath",
+          "folderId"
+        ],
+        "type": "object",
+        "properties": {
+          "relativePath": {
+            "type": "string"
+          },
+          "folderId": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        }
+      },
+      "ImportFoldersResponse": {
+        "required": [
+          "year",
+          "existingFolders"
+        ],
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "string"
+          },
+          "existingFolders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ImportPhotoResponse": {
+        "required": [
+          "relativePath",
+          "year",
+          "folderName",
+          "fileName",
+          "status",
+          "size",
+          "sha256"
+        ],
+        "type": "object",
+        "properties": {
+          "relativePath": {
+            "type": "string"
+          },
+          "year": {
+            "type": "string"
+          },
+          "folderName": {
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ImportPhotoStatus"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportPhotoStatus": {
+        "enum": [
+          "Saved",
+          "Duplicate",
+          "Renamed"
+        ]
       },
       "MediaDetail": {
         "required": [
@@ -1835,6 +2129,9 @@
     },
     {
       "name": "Timeline"
+    },
+    {
+      "name": "Imports"
     },
     {
       "name": "App"

@@ -59,7 +59,7 @@ class OfflineApiCache(private val directory: File) : Interceptor {
     private fun cacheable(request: okhttp3.Request): Boolean {
         val path = request.url.encodedPath
         return request.method == "GET" && path.startsWith("/api/v1/") && !path.startsWith("/api/v1/media/") &&
-            path != "/api/v1/status" && !path.startsWith("/api/v1/app")
+            path != "/api/v1/status" && !path.startsWith("/api/v1/app") && !path.startsWith("/api/v1/imports")
     }
 
     private fun fileOf(request: okhttp3.Request) = File(directory, sha1(request.url.toString()) + ".json")

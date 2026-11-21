@@ -47,10 +47,43 @@ internal fun PhotoLocation(coordinates: PhotoCoordinates) {
     }
 }
 
-private suspend fun findPlace(context: Context, coordinates: PhotoCoordinates, locale: Locale): String? = withTimeoutOrNull(8000) {
+internal data class FolderPlaceResult(val shortPlace: String, val fullPlace: String)
+
+internal suspend fun lookupFolderPlace(context: Context, coordinates: PhotoCoordinates, locale: Locale): FolderPlaceResult? {
+    if (!Geocoder.isPresent()) return null
+    val address = lookupAddress(context, coordinates, locale) ?: return null
+    val full = address.displayPlace() ?: return null
+    val short = shortFolderPlace(address.locality, address.adminArea, address.subLocality, address.countryName) ?: full
+    return FolderPlaceResult(short, full)
+}
+
+internal fun shortFolderPlace(locality: String?, adminArea: String?, subLocality: String?, countryName: String?): String? {
+    val raw = sequenceOf(locality, adminArea, subLocality, countryName)
+        .mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+        .firstOrNull() ?: return null
+    return cleanPlaceName(raw)
+}
+
+internal fun cleanPlaceName(raw: String): String {
+    var value = raw.trim()
+    for (suffix in listOf("特别行政区", "自治区")) {
+        if (value.length > suffix.length + 1 && value.endsWith(suffix)) {
+            value = value.removeSuffix(suffix)
+        }
+    }
+    if (value.length > 2 && value.endsWith("市")) {
+        value = value.removeSuffix("市")
+    }
+    return value.trim()
+}
+
+private suspend fun findPlace(context: Context, coordinates: PhotoCoordinates, locale: Locale): String? =
+    lookupAddress(context, coordinates, locale)?.displayPlace()
+
+private suspend fun lookupAddress(context: Context, coordinates: PhotoCoordinates, locale: Locale): Address? = withTimeoutOrNull(8000) {
     val geocoder = Geocoder(context, locale)
     try {
-        val address = if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 33) {
             suspendCancellableCoroutine<Address?> { result ->
                 geocoder.getFromLocation(coordinates.latitude, coordinates.longitude, 1, object : Geocoder.GeocodeListener {
                     override fun onGeocode(addresses: List<Address>) = result.resume(addresses.firstOrNull())
@@ -63,7 +96,6 @@ private suspend fun findPlace(context: Context, coordinates: PhotoCoordinates, l
                 geocoder.getFromLocation(coordinates.latitude, coordinates.longitude, 1)?.firstOrNull()
             }
         }
-        address?.displayPlace()
     } catch (_: IOException) {
         null
     } catch (_: IllegalArgumentException) {

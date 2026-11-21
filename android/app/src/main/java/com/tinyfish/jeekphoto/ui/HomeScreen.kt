@@ -150,6 +150,12 @@ fun HomeScreen(
                 onOpenSettings = onOpenSettings,
                 updateVersion = update?.versionCode,
                 onOpenUpdate = if (update != null) AppUpdater::offer else null,
+                connection = connection,
+                onMovedToPc = {
+                    folders.revalidate()
+                    timeline.revalidate()
+                    people.revalidate()
+                },
             )
         }
         return

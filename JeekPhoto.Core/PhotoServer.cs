@@ -94,6 +94,20 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Swap only the Debug instance's update source; never overwrite deployed APKs.</summary>
     public void SetAppUpdateSourceForTesting(string? directory) =>
         AppUpdates = new AppUpdates(directory ?? _paths.AndroidDirectory);
+
+    private string? _importRootOverride;
+
+    /// <summary>Redirect phone photo imports to an isolated test directory so D:\Photo is untouched during tests.</summary>
+    public void SetImportRootForTesting(string? directory) =>
+        _importRootOverride = string.IsNullOrWhiteSpace(directory) ? null : Path.GetFullPath(directory);
+
+    public bool IsImportRootOverridden => _importRootOverride is not null;
+
+    public string ResolveImportRoot() => _importRootOverride ?? Library?.Root ?? Settings.PhotoRoot;
+#else
+    public bool IsImportRootOverridden => false;
+
+    public string ResolveImportRoot() => Library?.Root ?? Settings.PhotoRoot;
 #endif
 
     /// <summary>The standalone PC client offered for download and self-update.</summary>
@@ -493,6 +507,7 @@ public sealed class PhotoServer : IAsyncDisposable
         PhotoApi.Map(web, this);
         MediaFileApi.Map(web, this);
         PeopleApi.Map(web, this);
+        ImportApi.Map(web, this);
         AppUpdateApi.Map(web, this);
         DownloadPageApi.Map(web, this);
         if (exposeOpenApi)

@@ -58,15 +58,16 @@ public sealed partial class PhotoLibrary : IDisposable
 
     /// <summary>
     /// Reconciles the given directories (relative to the root, each with its subtree), or the
-    /// whole root when null.
+    /// whole root when null. Set <paramref name="honorPause"/> to false for user-initiated imports.
     /// </summary>
-    public async Task ReconcileAsync(IReadOnlyCollection<string>? relativeDirectories, CancellationToken cancellationToken)
+    public async Task ReconcileAsync(IReadOnlyCollection<string>? relativeDirectories, CancellationToken cancellationToken, bool honorPause = true)
     {
         if (_disposed)
             return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
         cancellationToken = linked.Token;
-        await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
+        Func<bool> paused = honorPause ? BackgroundPaused : static () => false;
+        await BackgroundWork.WaitAsync(paused, cancellationToken);
         await _writeLock.WaitAsync(cancellationToken);
         var watch = Stopwatch.StartNew();
         State.Begin(relativeDirectories is null);
@@ -75,13 +76,13 @@ public sealed partial class PhotoLibrary : IDisposable
             if (!System.IO.Directory.Exists(Root))
                 throw new DirectoryNotFoundException($"Photo root not found: {Root}");
 
-            await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
+            await BackgroundWork.WaitAsync(paused, cancellationToken);
             using var connection = Database.Open();
-            var plan = PlanReconcile(connection, relativeDirectories, cancellationToken);
-            await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
+            var plan = PlanReconcile(connection, relativeDirectories, paused, cancellationToken);
+            await BackgroundWork.WaitAsync(paused, cancellationToken);
             ApplyRemovals(connection, plan);
-            await InspectAndStoreAsync(connection, plan.Pending, cancellationToken);
-            await BackgroundWork.WaitAsync(BackgroundPaused, cancellationToken);
+            await InspectAndStoreAsync(connection, plan.Pending, paused, cancellationToken);
+            await BackgroundWork.WaitAsync(paused, cancellationToken);
             if (plan.HasChanges)
                 UpdateFolderStatistics(connection);
 
@@ -137,7 +138,7 @@ public sealed partial class PhotoLibrary : IDisposable
                                   || CompanionUpdates.Count > 0 || FoldersAdded;
     }
 
-    private ReconcilePlan PlanReconcile(SqliteConnection connection, IReadOnlyCollection<string>? relativeDirectories, CancellationToken cancellationToken)
+    private ReconcilePlan PlanReconcile(SqliteConnection connection, IReadOnlyCollection<string>? relativeDirectories, Func<bool> paused, CancellationToken cancellationToken)
     {
         var plan = new ReconcilePlan();
         var folders = connection.Query<FolderRow>("SELECT id, parent_id AS ParentId, rel_path AS RelPath FROM folders")
@@ -151,7 +152,7 @@ public sealed partial class PhotoLibrary : IDisposable
             if (System.IO.Directory.Exists(fullStart))
             {
                 EnsureFolder(connection, folders, start, plan);
-                Walk(connection, folders, start, visited, plan, cancellationToken);
+                Walk(connection, folders, start, visited, plan, paused, cancellationToken);
             }
 
             // Folders below the start that no longer exist on disk.
@@ -172,13 +173,14 @@ public sealed partial class PhotoLibrary : IDisposable
         string start,
         HashSet<string> visited,
         ReconcilePlan plan,
+        Func<bool> paused,
         CancellationToken cancellationToken)
     {
         var stack = new Stack<string>();
         stack.Push(start);
         while (stack.Count > 0)
         {
-            BackgroundWork.Wait(BackgroundPaused, cancellationToken);
+            BackgroundWork.Wait(paused, cancellationToken);
             var relDir = stack.Pop();
             visited.Add(relDir);
             var folderId = EnsureFolder(connection, folders, relDir, plan);
@@ -339,7 +341,7 @@ public sealed partial class PhotoLibrary : IDisposable
         transaction.Commit();
     }
 
-    private async Task InspectAndStoreAsync(SqliteConnection connection, List<PendingFile> pending, CancellationToken cancellationToken)
+    private async Task InspectAndStoreAsync(SqliteConnection connection, List<PendingFile> pending, Func<bool> paused, CancellationToken cancellationToken)
     {
         if (pending.Count == 0)
             return;
@@ -358,7 +360,7 @@ public sealed partial class PhotoLibrary : IDisposable
                 CancellationToken = cancellationToken,
             }, async (i, token) =>
             {
-                await BackgroundWork.WaitAsync(BackgroundPaused, token);
+                await BackgroundWork.WaitAsync(paused, token);
                 var file = batch[i];
                 var info = _inspector.Inspect(file.FullPath, file.Format);
                 rows[i] = MediaRow.Create(file, info, folderDates[file.FolderRelPath]);

@@ -2,6 +2,7 @@ package com.tinyfish.jeekphoto.net
 
 import com.tinyfish.jeekphoto.api.apis.AppApi
 import com.tinyfish.jeekphoto.api.apis.FoldersApi
+import com.tinyfish.jeekphoto.api.apis.ImportsApi
 import com.tinyfish.jeekphoto.api.apis.MediaApi
 import com.tinyfish.jeekphoto.api.apis.PeopleApi
 import com.tinyfish.jeekphoto.api.apis.SearchApi
@@ -75,6 +76,12 @@ class ServerConnection(
         .addInterceptor(HostRewriteInterceptor())
         .build()
 
+    /** Longer write/read timeouts for streaming original photos to the server over mobile networks. */
+    val uploadClient: OkHttpClient = client.newBuilder()
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
     private val retrofit: Retrofit = Retrofit.Builder()
         .baseUrl(BASE_URL)
         .client(client)
@@ -89,6 +96,7 @@ class ServerConnection(
     val people: PeopleApi = retrofit.create(PeopleApi::class.java)
     val server: ServerApi = retrofit.create(ServerApi::class.java)
     val app: AppApi = retrofit.create(AppApi::class.java)
+    val imports: ImportsApi = retrofit.create(ImportsApi::class.java)
 
     /** The list APIs answered from the offline copies only, never the network. */
     val cached = CachedApis(

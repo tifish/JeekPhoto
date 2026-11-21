@@ -32,6 +32,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
@@ -70,10 +71,14 @@ import coil3.request.ImageRequest
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.LocalPhoto
 import com.tinyfish.jeekphoto.data.LocalPhotos
+import com.tinyfish.jeekphoto.data.MoveUploadResult
 import com.tinyfish.jeekphoto.data.deleteLocalPhotos
 import com.tinyfish.jeekphoto.data.shareLocalPhotos
+import com.tinyfish.jeekphoto.data.uploadPhotosToPc
+import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -98,6 +103,8 @@ fun LocalPhotosScreen(
     onOpenSettings: (() -> Unit)? = null,
     updateVersion: Long? = null,
     onOpenUpdate: (() -> Unit)? = null,
+    connection: ServerConnection? = null,
+    onMovedToPc: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val settings = JeekPhotoApp.instance.settings
@@ -120,6 +127,7 @@ fun LocalPhotosScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var actionNotice by remember { mutableStateOf<String?>(null) }
     // Persist the visible photo's identity, not a page number or the album's whole photo list.
     var viewerUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var viewerSession by remember { mutableStateOf<LocalViewerSession?>(null) }
@@ -138,6 +146,11 @@ fun LocalPhotosScreen(
     var needsFolderWrite by rememberSaveable { mutableStateOf(false) }
     var writeTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var consent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    var moveCandidates by remember { mutableStateOf<List<LocalPhoto>?>(null) }
+    var moveProgress by remember { mutableStateOf<MoveProgressState?>(null) }
+    var moveJob by remember { mutableStateOf<Job?>(null) }
+    var pendingMoveSummary by remember { mutableStateOf<MoveUploadResult?>(null) }
+    val busy = deleting || moveProgress != null
     val grid = key(album.id) { rememberLazyGridState() }
 
     fun openViewer(items: List<LocalPhoto>, start: Int) {
@@ -181,7 +194,7 @@ fun LocalPhotosScreen(
         }
     }
 
-    BackHandler(enabled = selecting) { if (!deleting) closeSelection() }
+    BackHandler(enabled = selecting) { if (!busy) closeSelection() }
     BackHandler(enabled = viewing && viewerSession == null, onBack = ::closeViewer)
     fun refresh() {
         fullAccess = LocalPhotos.fullAccess(context)
@@ -205,38 +218,11 @@ fun LocalPhotosScreen(
         }
     }
 
-    val oldStorageWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) confirmDeletion = true
-        else {
-            deletionTargets = arrayListOf()
-            reportActionError("未获得存储写入权限，无法删除照片。")
-        }
-    }
-    val folderWrite = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val expected = writeTarget
-        writeTarget = null
-        if (expected != null && result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data
-            val writable = (result.data?.flags ?: 0) and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
-            if (uri == null || uri.toString() != expected) {
-                reportActionError("请选择原来的目录以授权删除。")
-            } else if (!writable) {
-                reportActionError("此目录未授予写入权限，无法删除照片。")
-            } else {
-                try {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                    actionError = null
-                    confirmDeletion = true
-                } catch (_: SecurityException) {
-                    reportActionError("无法保存目录写入权限。")
-                }
-            }
-        }
-        if (!confirmDeletion) deletionTargets = arrayListOf()
-    }
     fun startDeletion() {
         val targets = deletionTargets.toSet()
         if (targets.isEmpty() || deleting) return
+        val moveSummary = pendingMoveSummary
+        pendingMoveSummary = null
         deletionTargets = arrayListOf()
         actionError = null
         deleting = true
@@ -259,7 +245,30 @@ fun LocalPhotosScreen(
                     selection = ArrayList(selection.filterNot { it in result.deleted })
                     if (selection.isEmpty()) closeSelection()
                 }
-                if (result.failedCount > 0 || result.cancelled && result.deleted.isNotEmpty()) {
+                if (moveSummary != null) {
+                    val extra = buildList {
+                        if (moveSummary.duplicateCount > 0) add("${moveSummary.duplicateCount} 张电脑已有相同文件")
+                        if (moveSummary.renamedCount > 0) add("${moveSummary.renamedCount} 张重名已自动改名")
+                    }
+                    val detail = if (extra.isEmpty()) "" else "（${extra.joinToString("，")}）"
+                    when {
+                        result.failedCount == 0 && !result.cancelled -> {
+                            actionNotice = "已将 ${result.deleted.size} 张照片移动到电脑：${moveSummary.targetPath}$detail"
+                        }
+                        result.cancelled && result.deleted.isEmpty() -> {
+                            actionNotice = "已上传 ${moveSummary.uploaded.size} 张照片到电脑：${moveSummary.targetPath}$detail，已保留手机原图。"
+                        }
+                        else -> {
+                            reportActionError(buildString {
+                                append("照片已上传到电脑：${moveSummary.targetPath}$detail。")
+                                append("已删除手机原图 ${result.deleted.size} 张")
+                                if (result.failedCount > 0) append("，${result.failedCount} 张未能删除")
+                                if (result.cancelled) append("，其余原图已保留")
+                                append("。")
+                            })
+                        }
+                    }
+                } else if (result.failedCount > 0 || result.cancelled && result.deleted.isNotEmpty()) {
                     reportActionError(buildString {
                         append("已删除 ${result.deleted.size} 张照片。")
                         if (result.failedCount > 0) append("${result.failedCount} 张无法删除，请检查权限或文件是否仍在。")
@@ -269,16 +278,65 @@ fun LocalPhotosScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                reportActionError("无法完成删除，请重试。")
+                reportActionError(
+                    if (moveSummary != null) "照片已上传到电脑：${moveSummary.targetPath}，但未能删除手机原图。"
+                    else "无法完成删除，请重试。",
+                )
             } finally {
                 deleting = false
                 refresh()
             }
         }
     }
-    fun prepareDeletion(targets: Set<Uri>) {
+    val oldStorageWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            if (pendingMoveSummary != null) startDeletion() else confirmDeletion = true
+        } else {
+            val moveSummary = pendingMoveSummary
+            pendingMoveSummary = null
+            deletionTargets = arrayListOf()
+            reportActionError(
+                if (moveSummary != null) "照片已上传到电脑：${moveSummary.targetPath}，但未获得存储写入权限，手机原图已保留。"
+                else "未获得存储写入权限，无法删除照片。",
+            )
+        }
+    }
+    val folderWrite = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val expected = writeTarget
+        writeTarget = null
+        var grantedWrite = false
+        if (expected != null && result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data
+            val writable = (result.data?.flags ?: 0) and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
+            if (uri == null || uri.toString() != expected) {
+                reportActionError("请选择原来的目录以授权删除。")
+            } else if (!writable) {
+                reportActionError("此目录未授予写入权限，无法删除照片。")
+            } else {
+                try {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    actionError = null
+                    grantedWrite = true
+                } catch (_: SecurityException) {
+                    reportActionError("无法保存目录写入权限。")
+                }
+            }
+        }
+        if (grantedWrite) {
+            if (pendingMoveSummary != null) startDeletion() else confirmDeletion = true
+        } else {
+            val moveSummary = pendingMoveSummary
+            pendingMoveSummary = null
+            deletionTargets = arrayListOf()
+            if (moveSummary != null && actionError == null) {
+                actionNotice = "照片已上传到电脑：${moveSummary.targetPath}，未授权删除手机原图。"
+            }
+        }
+    }
+    fun prepareDeletion(targets: Set<Uri>, afterMove: MoveUploadResult? = null) {
         if (targets.isEmpty() || deleting) return
         deletionTargets = ArrayList(targets)
+        pendingMoveSummary = afterMove
         actionError = null
         when {
             builtin && Build.VERSION.SDK_INT >= 30 -> startDeletion()
@@ -288,7 +346,46 @@ fun LocalPhotosScreen(
             !builtin && context.contentResolver.persistedUriPermissions.none {
                 it.uri.toString() == album.id && it.isWritePermission
             } -> needsFolderWrite = true
+            afterMove != null -> startDeletion()
             else -> confirmDeletion = true
+        }
+    }
+    fun startMoveToPc(targets: List<LocalPhoto>, year: String, folderName: String) {
+        val server = connection ?: return
+        if (targets.isEmpty() || busy) return
+        moveCandidates = null
+        actionError = null
+        actionNotice = null
+        val targetPath = "$year/$folderName"
+        moveProgress = MoveProgressState(0, targets.size, targets.first().name, targetPath)
+        moveJob = scope.launch {
+            try {
+                val result = uploadPhotosToPc(context, server, targets, year, folderName) { done, total, current ->
+                    moveProgress = MoveProgressState(done, total, current, targetPath)
+                }
+                moveProgress = null
+                moveJob = null
+                if (result.uploaded.isNotEmpty()) onMovedToPc?.invoke()
+                if (result.failed.isEmpty()) {
+                    prepareDeletion(result.uploaded.mapTo(HashSet()) { it.uri }, afterMove = result)
+                } else {
+                    val reason = result.failed.first().reason
+                    actionError = if (result.uploaded.isEmpty()) {
+                        "移动到电脑失败：$reason"
+                    } else {
+                        "已上传 ${result.uploaded.size} 张到 ${result.targetPath}，${result.failed.size} 张失败（$reason）。手机原图已保留，重试时会自动跳过已上传的照片。"
+                    }
+                }
+            } catch (e: CancellationException) {
+                moveProgress = null
+                moveJob = null
+                actionNotice = "已取消移动到电脑，手机中的原图未删除。"
+                throw e
+            } catch (e: Exception) {
+                moveProgress = null
+                moveJob = null
+                actionError = "移动到电脑失败：${e.message ?: "请检查电脑连接后重试"}"
+            }
         }
     }
     val directory = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -370,16 +467,28 @@ fun LocalPhotosScreen(
                                 )
                             },
                             navigationIcon = {
-                                IconButton(onClick = ::closeSelection, enabled = !deleting, modifier = Modifier.testTag("closeLocalSelection")) {
+                                IconButton(onClick = ::closeSelection, enabled = !busy, modifier = Modifier.testTag("closeLocalSelection")) {
                                     Icon(Icons.Default.Close, "退出选择模式")
                                 }
                             },
                             actions = {
+                                if (connection != null) {
+                                    IconButton(
+                                        onClick = {
+                                            val selectedPhotos = photos.filter { it.uri in picked }
+                                            if (selectedPhotos.isNotEmpty()) moveCandidates = selectedPhotos
+                                        },
+                                        enabled = picked.isNotEmpty() && !loading && !busy,
+                                        modifier = Modifier.testTag("moveLocalSelectionToPc"),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.DriveFileMove, "将所选照片移到电脑")
+                                    }
+                                }
                                 IconButton(onClick = { sharePhotos(picked) },
-                                    enabled = picked.isNotEmpty() && !loading && !deleting, modifier = Modifier.testTag("shareLocalSelection")) {
+                                    enabled = picked.isNotEmpty() && !loading && !busy, modifier = Modifier.testTag("shareLocalSelection")) {
                                     Icon(Icons.Default.Share, "分享所选照片")
                                 }
-                                IconButton(onClick = { prepareDeletion(picked) }, enabled = picked.isNotEmpty() && !loading && !deleting,
+                                IconButton(onClick = { prepareDeletion(picked) }, enabled = picked.isNotEmpty() && !loading && !busy,
                                     modifier = Modifier.testTag("deleteLocalSelection")) {
                                     Icon(Icons.Default.DeleteOutline, "删除所选照片")
                                 }
@@ -510,6 +619,28 @@ fun LocalPhotosScreen(
                             }
                         }
                     }
+                    actionNotice?.let { notice ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("localActionNotice"),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    notice,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = { actionNotice = null }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.Close, "关闭提示", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
                     actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
                     if (builtin && !fullAccess) {
                         Column(Modifier.padding(horizontal = 16.dp)) {
@@ -536,7 +667,41 @@ fun LocalPhotosScreen(
                                     modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid"),
                                 ) {
                                     groups.forEach { (day, items) ->
-                                        item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("${formatDay(day)}  ${items.size} 项") }
+                                        item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                SectionHeader("${formatDay(day)}  ${items.size} 项", modifier = Modifier.weight(1f))
+                                                if (selecting) {
+                                                    val allPicked = items.all { it.uri in picked }
+                                                    TextButton(
+                                                        onClick = {
+                                                            val dayUris = items.mapTo(HashSet()) { it.uri }
+                                                            selection = ArrayList(selection).apply {
+                                                                if (allPicked) removeAll(dayUris)
+                                                                else items.forEach { if (it.uri !in this) add(it.uri) }
+                                                            }
+                                                        },
+                                                        enabled = !busy,
+                                                        modifier = Modifier.testTag("selectDay_$day"),
+                                                    ) { Text(if (allPicked) "取消全选" else "全选当天") }
+                                                } else if (connection != null) {
+                                                    TextButton(
+                                                        onClick = { moveCandidates = items },
+                                                        enabled = !busy && !loading,
+                                                        modifier = Modifier.testTag("moveDayToPc_$day"),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.DriveFileMove,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp).padding(end = 4.dp),
+                                                        )
+                                                        Text("移到电脑")
+                                                    }
+                                                }
+                                            }
+                                        }
                                         items(items, key = { it.uri.toString() }) { photo ->
                                             val checked = photo.uri in picked
                                             Box(
@@ -544,7 +709,7 @@ fun LocalPhotosScreen(
                                                     .testTag("localPhoto_${indexes.getValue(photo.uri)}")
                                                     .semantics { if (selecting) this.selected = checked }
                                                     .combinedClickable(
-                                                        enabled = !deleting,
+                                                        enabled = !busy,
                                                         onLongClickLabel = if (selecting) "切换选择" else "选择照片",
                                                         onClick = {
                                                             if (selecting) togglePhoto(photo.uri)
@@ -599,7 +764,7 @@ fun LocalPhotosScreen(
         dismissButton = { TextButton(onClick = { confirmDeletion = false; deletionTargets = arrayListOf() }) { Text("取消") } },
     )
     if (needsFolderWrite) AlertDialog(
-        onDismissRequest = { needsFolderWrite = false; deletionTargets = arrayListOf() },
+        onDismissRequest = { needsFolderWrite = false; pendingMoveSummary = null; deletionTargets = arrayListOf() },
         title = { Text("授权删除目录中的照片") },
         text = { Text("请在系统文件选择器中重新选择“${album.name}”，允许 JeekPhoto 写入此目录。") },
         confirmButton = { TextButton(onClick = {
@@ -613,8 +778,29 @@ fun LocalPhotosScreen(
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
             })
         }) { Text("选择目录") } },
-        dismissButton = { TextButton(onClick = { needsFolderWrite = false; deletionTargets = arrayListOf() }) { Text("取消") } },
+        dismissButton = { TextButton(onClick = {
+            needsFolderWrite = false
+            val moveSummary = pendingMoveSummary
+            pendingMoveSummary = null
+            deletionTargets = arrayListOf()
+            if (moveSummary != null) actionNotice = "照片已上传到电脑：${moveSummary.targetPath}，手机原图已保留。"
+        }) { Text("取消") } },
     )
+    val candidates = moveCandidates
+    if (candidates != null && connection != null) {
+        MoveToPcConfirmDialog(
+            photos = candidates,
+            connection = connection,
+            onDismiss = { moveCandidates = null },
+            onConfirm = { targetYear, targetFolder -> startMoveToPc(candidates, targetYear, targetFolder) },
+        )
+    }
+    moveProgress?.let { progress ->
+        MoveToPcProgressDialog(
+            progress = progress,
+            onCancel = { moveJob?.cancel() },
+        )
+    }
     if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("移除目录？") },
         text = { Text("从列表移除“${album.name}”，手机中的照片会保留。") },
         confirmButton = { TextButton(onClick = {

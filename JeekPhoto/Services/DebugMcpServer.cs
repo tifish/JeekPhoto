@@ -146,6 +146,27 @@ internal static partial class DebugMcpServer
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
         }));
+        host.AddTool("import_test_root", async args => await OnUiAsync(() =>
+        {
+#if DEBUG
+            if (args["reset"]?.GetValue<bool>() == true)
+                Server.SetImportRootForTesting(null);
+            else if (args["directory"]?.GetValue<string>() is { } directory)
+            {
+                if (!Path.IsPathFullyQualified(directory))
+                    throw new ArgumentException("An absolute test directory is required.");
+                Directory.CreateDirectory(directory);
+                Server.SetImportRootForTesting(directory);
+            }
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                importRoot = Server.ResolveImportRoot(),
+                overridden = Server.IsImportRootOverridden,
+            }, PrettyOptions));
+#else
+            return ToolText("Only available in Debug builds.", isError: true);
+#endif
+        }));
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
