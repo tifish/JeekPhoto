@@ -595,7 +595,7 @@ internal fun logGainmap(id: Long, result: coil3.request.SuccessResult) {
 
 /** Hides the system bars while the viewer chrome is hidden. */
 @Composable
-private fun ImmersiveMode(enabled: Boolean) {
+internal fun ImmersiveMode(enabled: Boolean) {
     val activity = LocalActivity.current ?: return
     LaunchedEffect(enabled) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)

@@ -17,8 +17,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.IntentSenderRequest
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -577,75 +582,18 @@ private fun LocalPhotoViewer(
     val context = LocalContext.current
     val photo = photos[pager.currentPage]
     SideEffect { onPhotoChanged(photo.uri) }
+    // Opens with just the photo; a single tap toggles the top bar and system bars.
+    var chromeVisible by rememberSaveable { mutableStateOf(false) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
     val position = "${pager.currentPage + 1} / ${photos.size}"
     val buttonWidth = 48.dp
+    ImmersiveMode(enabled = !chromeVisible)
     BackHandler { if (showInfo) showInfo = false else if (!deleting) onClose() }
-    Scaffold(modifier = Modifier.viewerOverlay(), containerColor = Color.Black, topBar = {
-        TopAppBar(title = {
-            Column {
-                Text(position, modifier = Modifier.testTag("localViewerPosition"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(photo.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-            }
-        }, navigationIcon = {
-            IconButton(onClick = onClose, enabled = !deleting, modifier = Modifier.width(buttonWidth)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回照片")
-            }
-        },
-            actions = {
-                BoxWithConstraints {
-                    val actions = listOf(
-                        LocalPhotoAction("删除", Icons.Default.DeleteOutline, "localPhotoDeleteButton") { onDelete(photo.uri) },
-                        LocalPhotoAction("分享", Icons.Default.Share, "localPhotoShareButton") { onShare(photo.uri) },
-                        LocalPhotoAction("照片信息", Icons.Default.Info, "localPhotoInfoButton") { showInfo = true },
-                    )
-                    val positionSize = rememberTextMeasurer().measure(
-                        position, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
-                    ).size
-                    // Leave room for the back button, the count and a readable part of the filename.
-                    val titleWidth = with(LocalDensity.current) { maxOf(96.dp, positionSize.width.toDp()) }
-                    val slots = ((maxWidth - buttonWidth - titleWidth - 8.dp) / buttonWidth).toInt().coerceAtLeast(1)
-                    val visibleCount = if (slots >= actions.size) actions.size else slots - 1
-                    val enabled = !deleting && !pager.isScrollInProgress
-                    val defaultColors = IconButtonDefaults.iconButtonColors()
-                    // During a swipe, keep the toolbar steady while the action target changes.
-                    val buttonColors = if (deleting) defaultColors else
-                        defaultColors.copy(disabledContentColor = defaultColors.contentColor)
-                    var menu by remember(photo.uri, visibleCount) { mutableStateOf(false) }
-
-                    Row {
-                        actions.take(visibleCount).forEach { action ->
-                            IconButton(onClick = action.run, enabled = enabled, colors = buttonColors,
-                                modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
-                                Icon(action.icon, action.label)
-                            }
-                        }
-                        if (visibleCount < actions.size) Box {
-                            IconButton(onClick = { menu = true }, enabled = enabled, colors = buttonColors,
-                                modifier = Modifier.width(buttonWidth).testTag("localPhotoMenu")) {
-                                Icon(Icons.Default.MoreVert, "更多照片操作")
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                actions.drop(visibleCount).forEach { action ->
-                                    DropdownMenuItem(
-                                        text = { Text(action.label) },
-                                        leadingIcon = { Icon(action.icon, contentDescription = null) },
-                                        onClick = { menu = false; action.run() },
-                                        modifier = Modifier.testTag(action.tag),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black, titleContentColor = Color.White,
-                navigationIconContentColor = Color.White, actionIconContentColor = Color.White))
-    }) { padding ->
+    Box(Modifier.viewerOverlay().background(Color.Black)) {
         // Replace the layout along with its state so old page indices never reach the shorter list.
         key(pager) {
             HorizontalPager(pager, key = { photos[it].uri.toString() }, userScrollEnabled = !deleting,
-                modifier = Modifier.fillMaxSize().padding(padding).testTag("localPhotoViewer")) { index ->
+                modifier = Modifier.fillMaxSize().testTag("localPhotoViewer")) { index ->
                 var failed by remember(photos[index].uri) { mutableStateOf(false) }
                 VerticalSwipe(onShowInfo = {
                     if (!deleting && !pager.isScrollInProgress && pager.currentPage == index) showInfo = true
@@ -653,11 +601,90 @@ private fun LocalPhotoViewer(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         ZoomableAsyncImage(model = ImageRequest.Builder(context).data(photos[index].uri)
                             .listener(onError = { _, _ -> failed = true }).build(), imageLoader = loader,
-                            contentDescription = photos[index].name, modifier = Modifier.fillMaxSize())
+                            contentDescription = photos[index].name, modifier = Modifier.fillMaxSize(),
+                            onClick = { chromeVisible = !chromeVisible })
                         if (failed) Text("照片无法读取，可能已被移动或撤销授权。", color = Color.White, modifier = Modifier.padding(24.dp))
                     }
                 }
             }
+        }
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            TopAppBar(
+                modifier = Modifier.clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = {},
+                ),
+                title = {
+                    Column {
+                        Text(position, modifier = Modifier.testTag("localViewerPosition"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(photo.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onClose, enabled = !deleting, modifier = Modifier.width(buttonWidth)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回照片")
+                    }
+                },
+                actions = {
+                    BoxWithConstraints {
+                        val actions = listOf(
+                            LocalPhotoAction("删除", Icons.Default.DeleteOutline, "localPhotoDeleteButton") { onDelete(photo.uri) },
+                            LocalPhotoAction("分享", Icons.Default.Share, "localPhotoShareButton") { onShare(photo.uri) },
+                            LocalPhotoAction("照片信息", Icons.Default.Info, "localPhotoInfoButton") { showInfo = true },
+                        )
+                        val positionSize = rememberTextMeasurer().measure(
+                            position, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
+                        ).size
+                        // Leave room for the back button, the count and a readable part of the filename.
+                        val titleWidth = with(LocalDensity.current) { maxOf(96.dp, positionSize.width.toDp()) }
+                        val slots = ((maxWidth - buttonWidth - titleWidth - 8.dp) / buttonWidth).toInt().coerceAtLeast(1)
+                        val visibleCount = if (slots >= actions.size) actions.size else slots - 1
+                        val enabled = !deleting && !pager.isScrollInProgress
+                        val defaultColors = IconButtonDefaults.iconButtonColors()
+                        // During a swipe, keep the toolbar steady while the action target changes.
+                        val buttonColors = if (deleting) defaultColors else
+                            defaultColors.copy(disabledContentColor = defaultColors.contentColor)
+                        var menu by remember(photo.uri, visibleCount) { mutableStateOf(false) }
+
+                        Row {
+                            actions.take(visibleCount).forEach { action ->
+                                IconButton(onClick = action.run, enabled = enabled, colors = buttonColors,
+                                    modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
+                                    Icon(action.icon, action.label)
+                                }
+                            }
+                            if (visibleCount < actions.size) Box {
+                                IconButton(onClick = { menu = true }, enabled = enabled, colors = buttonColors,
+                                    modifier = Modifier.width(buttonWidth).testTag("localPhotoMenu")) {
+                                    Icon(Icons.Default.MoreVert, "更多照片操作")
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    actions.drop(visibleCount).forEach { action ->
+                                        DropdownMenuItem(
+                                            text = { Text(action.label) },
+                                            leadingIcon = { Icon(action.icon, contentDescription = null) },
+                                            onClick = { menu = false; action.run() },
+                                            modifier = Modifier.testTag(action.tag),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0x88000000),
+                    titleContentColor = Color.White,
+                    navigationIconContentColor = Color.White,
+                    actionIconContentColor = Color.White,
+                ),
+            )
         }
     }
     if (showInfo) {
