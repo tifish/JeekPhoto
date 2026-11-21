@@ -34,10 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -73,6 +75,7 @@ import com.tinyfish.jeekphoto.data.LocalPhoto
 import com.tinyfish.jeekphoto.data.LocalPhotos
 import com.tinyfish.jeekphoto.data.MoveUploadResult
 import com.tinyfish.jeekphoto.data.deleteLocalPhotos
+import com.tinyfish.jeekphoto.data.filterBusyDays
 import com.tinyfish.jeekphoto.data.shareLocalPhotos
 import com.tinyfish.jeekphoto.data.uploadPhotosToPc
 import com.tinyfish.jeekphoto.net.ServerConnection
@@ -122,7 +125,9 @@ fun LocalPhotosScreen(
     var hasAccess by remember { mutableStateOf(LocalPhotos.hasAccess(context)) }
     var loadedPhotos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
     var loadedAlbum by remember { mutableStateOf<String?>(null) }
-    val photos = if (loadedAlbum == album.id) loadedPhotos else emptyList()
+    var onlyBusyDays by rememberSaveable { mutableStateOf(false) }
+    val allPhotos = if (loadedAlbum == album.id) loadedPhotos else emptyList()
+    val photos = remember(allPhotos, onlyBusyDays) { if (onlyBusyDays) filterBusyDays(allPhotos) else allPhotos }
     val groups = remember(photos) { photos.groupBy { it.day } }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -151,7 +156,7 @@ fun LocalPhotosScreen(
     var moveJob by remember { mutableStateOf<Job?>(null) }
     var pendingMoveSummary by remember { mutableStateOf<MoveUploadResult?>(null) }
     val busy = deleting || moveProgress != null
-    val grid = key(album.id) { rememberLazyGridState() }
+    val grid = key(album.id, onlyBusyDays) { rememberLazyGridState() }
 
     fun openViewer(items: List<LocalPhoto>, start: Int) {
         returnGridIndex = grid.firstVisibleItemIndex
@@ -419,11 +424,16 @@ fun LocalPhotosScreen(
             loadedAlbum = album.id
             val savedPhoto = viewerUri
             if (savedPhoto != null && viewerSession == null) {
-                val index = updated.indexOfFirst { it.uri == savedPhoto }
-                if (index >= 0) viewerSession = LocalViewerSession(updated, index)
+                val filtered = if (onlyBusyDays) filterBusyDays(updated) else updated
+                val filteredIndex = filtered.indexOfFirst { it.uri == savedPhoto }
+                if (filteredIndex >= 0) viewerSession = LocalViewerSession(filtered, filteredIndex)
                 else {
-                    closeViewer()
-                    actionError = "上次查看的照片已无法读取。"
+                    val fullIndex = updated.indexOfFirst { it.uri == savedPhoto }
+                    if (fullIndex >= 0) viewerSession = LocalViewerSession(updated, fullIndex)
+                    else {
+                        closeViewer()
+                        actionError = "上次查看的照片已无法读取。"
+                    }
                 }
             }
             if (!deleting && selection.isNotEmpty()) {
@@ -527,6 +537,20 @@ fun LocalPhotosScreen(
                                                     modifier = Modifier.testTag("localAlbum_${item.id}"),
                                                 )
                                             }
+                                            FilterChip(
+                                                selected = onlyBusyDays,
+                                                enabled = !selecting,
+                                                onClick = { onlyBusyDays = !onlyBusyDays },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        if (onlyBusyDays) Icons.Default.Check else Icons.Default.FilterList,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                                    )
+                                                },
+                                                label = { Text("单日 >10 张", maxLines = 1) },
+                                                modifier = Modifier.testTag("localFilterOver10"),
+                                            )
                                         }
                                     }
                                 } else {
@@ -617,6 +641,20 @@ fun LocalPhotosScreen(
                                 FilterChip(selected = album.id == item.id, enabled = !selecting, onClick = { selected = item.id },
                                     label = { Text(item.name) }, modifier = Modifier.testTag("localAlbum_${item.id}"))
                             }
+                            FilterChip(
+                                selected = onlyBusyDays,
+                                enabled = !selecting,
+                                onClick = { onlyBusyDays = !onlyBusyDays },
+                                leadingIcon = {
+                                    Icon(
+                                        if (onlyBusyDays) Icons.Default.Check else Icons.Default.FilterList,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                },
+                                label = { Text("单日 >10 张") },
+                                modifier = Modifier.testTag("localFilterOver10"),
+                            )
                         }
                     }
                     actionNotice?.let { notice ->
@@ -654,10 +692,18 @@ fun LocalPhotosScreen(
                         }
                     }
                     when {
-                        loading && photos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        loading && allPhotos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         error != null -> CenterMessage(error!!)
-                        photos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
-                        else -> key(album.id) {
+                        allPhotos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
+                        photos.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("没有单日超过 10 张照片的日期。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { onlyBusyDays = false }, modifier = Modifier.testTag("clearLocalFilterOver10")) {
+                                    Text("显示全部")
+                                }
+                            }
+                        }
+                        else -> key(album.id, onlyBusyDays) {
                             val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
                             BoxWithConstraints(Modifier.weight(1f)) {
                                 LazyVerticalGrid(

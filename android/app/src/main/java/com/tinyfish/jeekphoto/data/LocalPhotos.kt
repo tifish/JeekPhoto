@@ -20,8 +20,26 @@ import java.time.ZoneId
 
 data class LocalPhoto(val uri: Uri, val name: String, val takenAt: Long) {
     val day: String get() = if (takenAt > 0) Instant.ofEpochMilli(takenAt)
-        .atZone(ZoneId.systemDefault()).toLocalDate().toString() else "日期未知"
+        .atZone(ZoneId.systemDefault()).toLocalDate().toString() else UNKNOWN_DAY
+
+    companion object {
+        const val UNKNOWN_DAY = "日期未知"
+    }
 }
+
+internal const val BUSY_DAY_MIN_PHOTOS = 10
+
+/** Keeps only photos belonging to dated days that have strictly more than [threshold] items. */
+internal fun filterBusyDays(photos: List<LocalPhoto>, threshold: Int = BUSY_DAY_MIN_PHOTOS): List<LocalPhoto> {
+    val eligible = busyDaysOf(photos.map { it.day }, threshold)
+    return photos.filter { it.day in eligible }
+}
+
+internal fun busyDaysOf(days: List<String>, threshold: Int = BUSY_DAY_MIN_PHOTOS): Set<String> =
+    days.groupingBy { it }
+        .eachCount()
+        .filter { (day, count) -> day != LocalPhoto.UNKNOWN_DAY && count > threshold }
+        .keys
 
 data class LocalAlbum(val id: String, val name: String)
 

@@ -74,4 +74,15 @@ class LocalPhotoMoveTest {
         assertEquals("成都", shortFolderPlace("成都市", "四川省", "青羊区", "中国"))
         assertEquals("北京", shortFolderPlace(null, "北京市", "海淀区", "中国"))
     }
+
+    @Test
+    fun busyDaysFilterKeepsOnlyDatedDaysStrictlyOverTen() {
+        val days = buildList {
+            repeat(11) { add("2026-08-07") } // 11 -> keep
+            repeat(10) { add("2026-08-06") } // 10 -> exclude
+            repeat(3) { add("2026-08-05") }  // 3 -> exclude
+            repeat(15) { add(LocalPhoto.UNKNOWN_DAY) } // undated -> exclude
+        }
+        assertEquals(setOf("2026-08-07"), busyDaysOf(days))
+    }
 }
