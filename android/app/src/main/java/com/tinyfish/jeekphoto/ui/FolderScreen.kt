@@ -2,6 +2,7 @@ package com.tinyfish.jeekphoto.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -17,9 +18,12 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -132,20 +136,23 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
     androidx.compose.runtime.LaunchedEffect(connected) { if (connected && (model.error != null || model.stale)) model.revalidate() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val compactLandscape = isCompactLandscape()
+    val scrollBehavior = if (compactLandscape) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
+    androidx.compose.runtime.LaunchedEffect(folderId, compactLandscape) {
+        scrollBehavior?.state?.heightOffset = 0f
+        scrollBehavior?.state?.contentOffset = 0f
+    }
     Scaffold(
+        modifier = Modifier.maybeNestedScroll(scrollBehavior),
+        contentWindowInsets = listScaffoldInsets(),
         topBar = {
             TopAppBar(
+                expandedHeight = listTopBarHeight(compactLandscape),
+                windowInsets = listTopBarInsets(),
+                scrollBehavior = scrollBehavior,
                 title = {
-                    Column {
-                        Text(model.detail?.folder?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        model.detail?.folder?.let { folder ->
-                            Text(
-                                "${folder.totalCount} 项" + if (favoritesOnly) "收藏" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    val count = model.detail?.folder?.let { "${it.totalCount} 项" + if (favoritesOnly) "收藏" else "" }
+                    ListTitleWithCount(model.detail?.folder?.name ?: "", count, compactLandscape)
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
@@ -183,14 +190,26 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
             )
         },
     ) { padding ->
-        FolderContent(model, onOpenFolder, onOpenViewer, Modifier.padding(padding))
+        FolderContent(
+            model,
+            onOpenFolder,
+            onOpenViewer,
+            Modifier.edgeToEdgeContentPadding(padding, consumeBottom = false),
+            bottomPadding = padding.calculateBottomPadding(),
+        )
     }
 }
 
 /** Subfolders as album cards, then the folder's own items as a grid. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
+fun FolderContent(
+    model: FolderViewModel,
+    onOpenFolder: (Long) -> Unit,
+    onOpenViewer: () -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 0.dp,
+) {
     val detail = model.detail
     androidx.compose.runtime.LaunchedEffect(model, Favorites.changes) {
         if (model.favoritesOnly && model.loadedChanges >= 0 && model.loadedChanges != Favorites.changes) model.refresh()
@@ -205,6 +224,7 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(grid.columns),
                     state = gridState,
+                    contentPadding = PaddingValues(bottom = bottomPadding),
                     modifier = Modifier.fillMaxSize().testTag("folderGrid").pinchToChangeColumns(),
                 ) {
                     items(detail.children, key = { "f${it.id}" }, span = { GridItemSpan(grid.folderSpan) }) { child ->
@@ -241,7 +261,7 @@ fun FolderContent(model: FolderViewModel, onOpenFolder: (Long) -> Unit, onOpenVi
                     gridState.scrollToItem(firstItem + index, -gridState.layoutInfo.viewportSize.height / 3)
                     PhotoJump.take(item)
                 }
-                GridScrollbar(gridState) { index -> model.items.getOrNull(index - firstItem)?.let { formatDay(it.takenAt.take(10)) } }
+                GridScrollbar(gridState, bottomPadding = bottomPadding) { index -> model.items.getOrNull(index - firstItem)?.let { formatDay(it.takenAt.take(10)) } }
             }
         }
     }

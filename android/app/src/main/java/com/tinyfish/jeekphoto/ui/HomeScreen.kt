@@ -1,6 +1,15 @@
 package com.tinyfish.jeekphoto.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -16,7 +25,12 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import com.tinyfish.jeekphoto.update.AppUpdater
 import androidx.compose.material3.Icon
@@ -74,6 +88,7 @@ fun HomeScreen(
     val update by AppUpdater.available.collectAsState()
     val scope = rememberCoroutineScope()
     val selected = tab ?: return
+    val compactLandscape = isCompactLandscape()
 
     // Filtering by favorites switches to models of their own, so each view keeps its place.
     val favoritesOnly = Favorites.only
@@ -105,10 +120,33 @@ fun HomeScreen(
             }
         }
     }
+    val navigationRail: @Composable () -> Unit = {
+        NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            windowInsets = safeBarInsets().only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Tabs.forEach { info ->
+                    NavigationRailItem(
+                        selected = selected == info.tab,
+                        onClick = { scope.launch { app.settings.setLastTab(info.tab) } },
+                        icon = { Icon(info.icon, contentDescription = null) },
+                        label = { Text(info.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.testTag("tab_${info.tab.name}"),
+                    )
+                }
+            }
+        }
+    }
     if (selected == HomeTab.LOCAL_PHOTOS) {
         localPhotosState.SaveableStateProvider(HomeTab.LOCAL_PHOTOS.name) {
             LocalPhotosScreen(
-                bottomBar = bottomBar,
+                bottomBar = if (compactLandscape) null else bottomBar,
+                navigationRail = if (compactLandscape) navigationRail else null,
                 onOpenSettings = onOpenSettings,
                 updateVersion = update?.versionCode,
                 onOpenUpdate = if (update != null) AppUpdater::offer else null,
@@ -116,61 +154,93 @@ fun HomeScreen(
         }
         return
     }
-    Scaffold(
-        topBar = {
-            if (selected == HomeTab.TIMELINE && timeline.selection.isNotEmpty()) {
+    val selectingTimeline = selected == HomeTab.TIMELINE && timeline.selection.isNotEmpty()
+    val allowCollapse = compactLandscape && !selectingTimeline && (selected != HomeTab.SEARCH || search.result != null)
+    val scrollBehavior = if (allowCollapse) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
+    LaunchedEffect(selected, selectingTimeline, compactLandscape) {
+        scrollBehavior?.state?.heightOffset = 0f
+        scrollBehavior?.state?.contentOffset = 0f
+    }
+    Row(Modifier.fillMaxSize()) {
+        if (compactLandscape) navigationRail()
+        Scaffold(
+            modifier = Modifier.weight(1f).maybeNestedScroll(scrollBehavior),
+            contentWindowInsets = listScaffoldInsets(hasStartRail = compactLandscape),
+            topBar = {
+                if (selectingTimeline) {
+                    TopAppBar(
+                        expandedHeight = listTopBarHeight(compactLandscape),
+                        windowInsets = listTopBarInsets(hasStartRail = compactLandscape),
+                        title = {
+                            Text(
+                                "已选 ${timeline.selection.size} 项",
+                                style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { timeline.selection.clear() }) { Icon(Icons.Default.Close, contentDescription = "取消选择") }
+                        },
+                        actions = {
+                            IconButton(onClick = {
+                                val items = timeline.selection.values.sortedByDescending { it.takenAt }
+                                val range = listOf(items.last().takenAt, items.first().takenAt).map { formatTaken(it).substringBefore(' ') }.distinct()
+                                keepOffline(context, OfflineKind.SELECTION, "选中的 ${items.size} 项", range.joinToString(" ~ "), items)
+                                timeline.selection.clear()
+                            }, modifier = Modifier.testTag("keepSelection")) {
+                                Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存")
+                            }
+                        },
+                    )
+                    return@Scaffold
+                }
                 TopAppBar(
-                    title = { Text("已选 ${timeline.selection.size} 项") },
-                    navigationIcon = {
-                        IconButton(onClick = { timeline.selection.clear() }) { Icon(Icons.Default.Close, contentDescription = "取消选择") }
+                    expandedHeight = if (compactLandscape && selected == HomeTab.SEARCH) 52.dp else listTopBarHeight(compactLandscape),
+                    windowInsets = listTopBarInsets(hasStartRail = compactLandscape),
+                    scrollBehavior = scrollBehavior,
+                    title = {
+                        if (compactLandscape && selected == HomeTab.SEARCH) {
+                            CompactSearchBar(search, Modifier.fillMaxWidth().padding(end = 4.dp))
+                        } else {
+                            val title = if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label
+                            Text(
+                                if (favoritesOnly && selected in FilteredTabs) "$title · 收藏" else title,
+                                style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            val items = timeline.selection.values.sortedByDescending { it.takenAt }
-                            val range = listOf(items.last().takenAt, items.first().takenAt).map { formatTaken(it).substringBefore(' ') }.distinct()
-                            keepOffline(context, OfflineKind.SELECTION, "选中的 ${items.size} 项", range.joinToString(" ~ "), items)
-                            timeline.selection.clear()
-                        }, modifier = Modifier.testTag("keepSelection")) {
-                            Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存")
+                        if (selected in FilteredTabs) FavoritesFilterButton()
+                        val (icon, tint) = when (state) {
+                            is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary
+                            is ConnectionState.Offline -> Icons.Default.CloudOff to MaterialTheme.colorScheme.error
+                            ConnectionState.Connecting -> Icons.Default.CloudOff to MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        update?.let { release ->
+                            TextButton(onClick = AppUpdater::offer, modifier = Modifier.testTag("updateButton")) {
+                                BadgedBox(badge = { Badge() }) { Icon(Icons.Default.SystemUpdate, contentDescription = null) }
+                                Text("更新到 ${release.versionCode}", Modifier.padding(start = 6.dp))
+                            }
+                        }
+                        IconButton(onClick = { connection.reconnect() }) { Icon(icon, contentDescription = "连接状态", tint = tint) }
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("settingsButton")) {
+                            Icon(Icons.Default.Settings, contentDescription = "设置")
                         }
                     },
                 )
-                return@Scaffold
+            },
+            bottomBar = { if (!compactLandscape) bottomBar() },
+        ) { padding ->
+            val modifier = Modifier.edgeToEdgeContentPadding(padding, consumeBottom = !compactLandscape)
+            val bottomPadding = if (compactLandscape) padding.calculateBottomPadding() else 0.dp
+            when (selected) {
+                HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, modifier, bottomPadding)
+                HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier, bottomPadding)
+                HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, modifier, bottomPadding)
+                HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, modifier, showSearchField = !compactLandscape, bottomPadding = bottomPadding)
+                HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
             }
-            TopAppBar(
-                title = {
-                    val title = if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label
-                    Text(if (favoritesOnly && selected in FilteredTabs) "$title · 收藏" else title)
-                },
-                actions = {
-                    if (selected in FilteredTabs) FavoritesFilterButton()
-                    val (icon, tint) = when (state) {
-                        is ConnectionState.Connected -> Icons.Default.CloudDone to MaterialTheme.colorScheme.primary
-                        is ConnectionState.Offline -> Icons.Default.CloudOff to MaterialTheme.colorScheme.error
-                        ConnectionState.Connecting -> Icons.Default.CloudOff to MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    update?.let { release ->
-                        TextButton(onClick = AppUpdater::offer, modifier = Modifier.testTag("updateButton")) {
-                            BadgedBox(badge = { Badge() }) { Icon(Icons.Default.SystemUpdate, contentDescription = null) }
-                            Text("更新到 ${release.versionCode}", Modifier.padding(start = 6.dp))
-                        }
-                    }
-                    IconButton(onClick = { connection.reconnect() }) { Icon(icon, contentDescription = "连接状态", tint = tint) }
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("settingsButton")) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置")
-                    }
-                },
-            )
-        },
-        bottomBar = bottomBar,
-    ) { padding ->
-        val modifier = Modifier.padding(padding)
-        when (selected) {
-            HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, modifier)
-            HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier)
-            HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, modifier)
-            HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, modifier)
-            HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
         }
     }
 }

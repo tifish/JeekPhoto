@@ -2,12 +2,16 @@ package com.tinyfish.jeekphoto.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -212,11 +216,12 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier: Modifier = Modifier) {
+fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
     val app = JeekPhotoApp.instance
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
+    val compactLandscape = isCompactLandscape()
     val days = model.days
     LaunchedEffect(model, Favorites.changes) { if (model.favoritesOnly && model.loadedChanges >= 0 && model.loadedChanges != Favorites.changes) model.refresh() }
 
@@ -249,6 +254,7 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(GridColumns.forWidth(maxWidth)),
                     state = gridState,
+                    contentPadding = PaddingValues(bottom = bottomPadding),
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("timelineGrid")
@@ -259,12 +265,20 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                             // Keep the button clear of the fast scroller's strip, which takes taps on the right edge.
                             Row(Modifier.padding(end = FastScrollerStripWidth), verticalAlignment = Alignment.CenterVertically) {
                                 SectionHeader("${formatDay(day.day)}  ${day.count} 项", Modifier.weight(1f))
-                                IconButton(onClick = {
-                                    scope.launch {
-                                        keepOffline(context, OfflineKind.DAY, formatDay(day.day), "", model.fetchDay(day.day))
-                                    }
-                                }, modifier = Modifier.testTag("keepDay_${day.day}")) {
-                                    Icon(Icons.Default.DownloadForOffline, contentDescription = "离线保存这一天", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            keepOffline(context, OfflineKind.DAY, formatDay(day.day), "", model.fetchDay(day.day))
+                                        }
+                                    },
+                                    modifier = (if (compactLandscape) Modifier.size(36.dp) else Modifier).testTag("keepDay_${day.day}"),
+                                ) {
+                                    Icon(
+                                        Icons.Default.DownloadForOffline,
+                                        contentDescription = "离线保存这一天",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = if (compactLandscape) Modifier.size(20.dp) else Modifier,
+                                    )
                                 }
                             }
                         }
@@ -289,7 +303,7 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                         }
                     }
                 }
-                GridScrollbar(gridState) { index ->
+                GridScrollbar(gridState, bottomPadding = bottomPadding) { index ->
                     val dayIndex = headerIndexes.indexOfLast { it <= index }.coerceAtLeast(0)
                     formatMonth(days[dayIndex].day.take(7))
                 }

@@ -1,19 +1,27 @@
 package com.tinyfish.jeekphoto.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
@@ -23,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,9 +43,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -98,6 +110,61 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
     }
 }
 
+/** Compact search field placed inside the top bar in landscape to save vertical room. */
+@Composable
+fun CompactSearchBar(model: SearchViewModel, modifier: Modifier = Modifier) {
+    val focus = LocalFocusManager.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = modifier.height(38.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Default.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Box(
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (model.query.isEmpty()) {
+                    Text(
+                        "人名、地点、日期，或描述画面：海边日落",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = model.query,
+                    onValueChange = model::onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        model.submit()
+                        focus.clearFocus()
+                    }),
+                    modifier = Modifier.fillMaxWidth().testTag("searchField"),
+                )
+            }
+            if (model.query.isNotEmpty()) {
+                IconButton(onClick = { model.onQueryChange("") }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Clear, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchContent(
@@ -106,43 +173,49 @@ fun SearchContent(
     onOpenViewer: () -> Unit,
     onOpenPerson: (String, String) -> Unit,
     modifier: Modifier = Modifier,
+    showSearchField: Boolean = true,
+    bottomPadding: Dp = 0.dp,
 ) {
     val app = JeekPhotoApp.instance
     val recent by app.settings.recentSearches.collectAsState(initial = emptyList())
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     Column(modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = model.query,
-            onValueChange = model::onQueryChange,
-            singleLine = true,
-            placeholder = { Text("人名、地点、日期，或描述画面：海边日落") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (model.query.isNotEmpty()) {
-                    IconButton(onClick = { model.onQueryChange("") }) { Icon(Icons.Default.Clear, contentDescription = "清除") }
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                model.submit()
-                focus.clearFocus()
-            }),
-            modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("searchField"),
-        )
+        if (showSearchField) {
+            OutlinedTextField(
+                value = model.query,
+                onValueChange = model::onQueryChange,
+                singleLine = true,
+                placeholder = { Text("人名、地点、日期，或描述画面：海边日落") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (model.query.isNotEmpty()) {
+                        IconButton(onClick = { model.onQueryChange("") }) { Icon(Icons.Default.Clear, contentDescription = "清除") }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    model.submit()
+                    focus.clearFocus()
+                }),
+                modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("searchField"),
+            )
+        }
         if (model.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
         model.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
 
         val result = model.result
         if (model.query.isBlank() || result == null) {
             if (recent.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("最近搜索", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { scope.launch { app.settings.clearRecentSearches() } }) { Text("清除") }
-                }
-                FlowRow(Modifier.padding(horizontal = 12.dp)) {
-                    recent.forEach { text ->
-                        AssistChip(onClick = { model.submit(text) }, label = { Text(text) }, modifier = Modifier.padding(end = 8.dp))
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottomPadding)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("最近搜索", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { scope.launch { app.settings.clearRecentSearches() } }) { Text("清除") }
+                    }
+                    FlowRow(Modifier.padding(horizontal = 12.dp)) {
+                        recent.forEach { text ->
+                            AssistChip(onClick = { model.submit(text) }, label = { Text(text) }, modifier = Modifier.padding(end = 8.dp))
+                        }
                     }
                 }
             }
@@ -163,6 +236,7 @@ fun SearchContent(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(grid.columns),
                 state = gridState,
+                contentPadding = PaddingValues(bottom = bottomPadding),
                 modifier = Modifier.fillMaxSize().testTag("searchResults").pinchToChangeColumns(),
             ) {
                 if (people.isNotEmpty()) {
@@ -212,7 +286,7 @@ fun SearchContent(
             }
             // Grid items before the first day of the photos: each section's header and entries.
             val firstDay = (if (people.isNotEmpty()) 1 + people.size else 0) + (if (result.folders.isNotEmpty()) 1 + result.folders.size else 0) + 1
-            GridScrollbar(gridState) { index -> sections.dayAt(index - firstDay)?.let(::formatDay) }
+            GridScrollbar(gridState, bottomPadding = bottomPadding) { index -> sections.dayAt(index - firstDay)?.let(::formatDay) }
         }
     }
 }

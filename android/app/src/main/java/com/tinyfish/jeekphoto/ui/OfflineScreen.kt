@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,12 +26,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tinyfish.jeekphoto.JeekPhotoApp
@@ -56,20 +61,40 @@ import com.tinyfish.jeekphoto.offline.OfflineSet
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OfflineManagerScreen(onOpenSet: (String) -> Unit, onBack: () -> Unit) {
+    val compactLandscape = isCompactLandscape()
+    val scrollBehavior = if (compactLandscape) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
+    LaunchedEffect(compactLandscape) {
+        scrollBehavior?.state?.heightOffset = 0f
+        scrollBehavior?.state?.contentOffset = 0f
+    }
     Scaffold(
+        modifier = Modifier.maybeNestedScroll(scrollBehavior),
+        contentWindowInsets = listScaffoldInsets(),
         topBar = {
             TopAppBar(
-                title = { Text("离线内容") },
+                expandedHeight = listTopBarHeight(compactLandscape),
+                windowInsets = listTopBarInsets(),
+                scrollBehavior = scrollBehavior,
+                title = {
+                    Text(
+                        "离线内容",
+                        style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+                    )
+                },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
             )
         },
     ) { padding ->
-        OfflineContent(onOpenSet, Modifier.padding(padding))
+        OfflineContent(
+            onOpenSet,
+            Modifier.edgeToEdgeContentPadding(padding, consumeBottom = false),
+            bottomPadding = padding.calculateBottomPadding(),
+        )
     }
 }
 
 @Composable
-private fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier) {
+private fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier, bottomPadding: Dp = 0.dp) {
     val store = JeekPhotoApp.instance.offline
     val sets by store.sets.collectAsState()
     var deleting by remember { mutableStateOf<OfflineSet?>(null) }
@@ -79,7 +104,10 @@ private fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier) {
         return
     }
 
-    LazyColumn(modifier.fillMaxSize().testTag("offlineList")) {
+    LazyColumn(
+        modifier.fillMaxSize().testTag("offlineList"),
+        contentPadding = PaddingValues(bottom = bottomPadding),
+    ) {
         item {
             Text(
                 "共 ${sets.sumOf { it.entries.size }} 项，占用 ${store.sizeBytes() / 1024 / 1024} MB",
@@ -148,20 +176,40 @@ fun OfflineSetScreen(setId: String, onOpenViewer: () -> Unit, onBack: () -> Unit
     // Newest first, like the timeline, so each day is one section.
     val items = remember(set) { set?.entries?.map { it.toMediaItem() }?.sortedByDescending { it.takenAt } ?: emptyList() }
     val sections = remember(items) { DaySections(items) }
+    val compactLandscape = isCompactLandscape()
+    val scrollBehavior = if (compactLandscape) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
+    LaunchedEffect(setId, compactLandscape) {
+        scrollBehavior?.state?.heightOffset = 0f
+        scrollBehavior?.state?.contentOffset = 0f
+    }
     Scaffold(
+        modifier = Modifier.maybeNestedScroll(scrollBehavior),
+        contentWindowInsets = listScaffoldInsets(),
         topBar = {
             TopAppBar(
-                title = { Text(set?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                expandedHeight = listTopBarHeight(compactLandscape),
+                windowInsets = listTopBarInsets(),
+                scrollBehavior = scrollBehavior,
+                title = {
+                    Text(
+                        set?.title ?: "",
+                        style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
             )
         },
     ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        val bottomPadding = padding.calculateBottomPadding()
+        BoxWithConstraints(Modifier.fillMaxSize().edgeToEdgeContentPadding(padding, consumeBottom = false)) {
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 GridCells.Fixed(GridColumns.forWidth(maxWidth)),
                 Modifier.fillMaxSize().testTag("offlineSetGrid").pinchToChangeColumns(),
                 state = gridState,
+                contentPadding = PaddingValues(bottom = bottomPadding),
             ) {
                 daySections(sections, "") { index ->
                     MediaCell(items[index], onClick = {
@@ -171,7 +219,7 @@ fun OfflineSetScreen(setId: String, onOpenViewer: () -> Unit, onBack: () -> Unit
                     })
                 }
             }
-            GridScrollbar(gridState) { index -> sections.dayAt(index)?.let(::formatDay) }
+            GridScrollbar(gridState, bottomPadding = bottomPadding) { index -> sections.dayAt(index)?.let(::formatDay) }
         }
     }
 }

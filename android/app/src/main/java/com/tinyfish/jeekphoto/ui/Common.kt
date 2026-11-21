@@ -300,11 +300,17 @@ fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = 
 
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
+    val compact = isCompactLandscape()
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold,
-        modifier = modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+        modifier = modifier.padding(
+            start = 12.dp,
+            end = 12.dp,
+            top = if (compact) 8.dp else 16.dp,
+            bottom = if (compact) 4.dp else 8.dp,
+        ),
     )
 }
 

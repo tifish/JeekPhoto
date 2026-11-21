@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,12 +29,14 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +56,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -142,7 +146,7 @@ class PeopleViewModel(private val connection: ServerConnection) : ViewModel() {
 /** Named people first, then unnamed groups of faces, as round avatars. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PeopleContent(model: PeopleViewModel, onOpenPerson: (String, String) -> Unit, modifier: Modifier = Modifier) {
+fun PeopleContent(model: PeopleViewModel, onOpenPerson: (String, String) -> Unit, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
     LaunchedEffect(PeopleChanges.count) {
         if (model.loadedChanges >= 0 && model.loadedChanges != PeopleChanges.count) model.refresh()
     }
@@ -154,7 +158,11 @@ fun PeopleContent(model: PeopleViewModel, onOpenPerson: (String, String) -> Unit
             !overview.available -> CenterMessage("服务器上没有安装人脸识别模型。")
             else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                 val columns = (maxWidth / AvatarMinWidth).toInt().coerceAtLeast(3)
-                LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxSize().testTag("peopleGrid")) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(bottom = bottomPadding),
+                    modifier = Modifier.fillMaxSize().testTag("peopleGrid"),
+                ) {
                     val status = when {
                         overview.pending > 0 -> "正在识别人脸，还有 ${overview.pending} 张照片。"
                         overview.grouping -> "正在给人脸分组……"
@@ -355,22 +363,41 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val selecting = model.selection.isNotEmpty()
+    val compactLandscape = isCompactLandscape()
+    val scrollBehavior = if (compactLandscape && !selecting) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
+    LaunchedEffect(selecting, compactLandscape) {
+        scrollBehavior?.state?.heightOffset = 0f
+        scrollBehavior?.state?.contentOffset = 0f
+    }
     Scaffold(
+        modifier = Modifier.maybeNestedScroll(scrollBehavior),
+        contentWindowInsets = listScaffoldInsets(),
         topBar = {
             if (selecting) {
                 TopAppBar(
-                    title = { Text("已选 ${model.selection.size} 项") },
+                    expandedHeight = listTopBarHeight(compactLandscape),
+                    windowInsets = listTopBarInsets(),
+                    title = {
+                        Text(
+                            "已选 ${model.selection.size} 项",
+                            style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+                        )
+                    },
                     navigationIcon = { IconButton(onClick = { model.selection.clear() }) { Icon(Icons.Default.Close, contentDescription = "取消选择") } },
                     actions = { TextButton(onClick = { confirmRemove = true }, modifier = Modifier.testTag("notThemButton")) { Text("不是 TA") } },
                 )
                 return@Scaffold
             }
             TopAppBar(
+                expandedHeight = listTopBarHeight(compactLandscape),
+                windowInsets = listTopBarInsets(),
+                scrollBehavior = scrollBehavior,
                 title = {
-                    Column {
-                        Text(if (model.isGroup) "未命名" else model.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        model.items?.let { Text("${it.size} 项", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
+                    ListTitleWithCount(
+                        if (model.isGroup) "未命名" else model.name,
+                        model.items?.let { "${it.size} 项" },
+                        compactLandscape,
+                    )
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
                 actions = {
@@ -388,7 +415,12 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
         },
     ) { padding ->
         val items = model.items
-        PullToRefreshBox(isRefreshing = model.loading && items != null, onRefresh = model::refresh, modifier = Modifier.padding(padding).fillMaxSize()) {
+        val bottomPadding = padding.calculateBottomPadding()
+        PullToRefreshBox(
+            isRefreshing = model.loading && items != null,
+            onRefresh = model::refresh,
+            modifier = Modifier.edgeToEdgeContentPadding(padding, consumeBottom = false).fillMaxSize(),
+        ) {
             when {
                 items == null && model.error != null -> CenterMessage(model.error!!)
                 items == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -399,6 +431,7 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(GridColumns.forWidth(maxWidth)),
                         state = gridState,
+                        contentPadding = PaddingValues(bottom = bottomPadding),
                         modifier = Modifier.fillMaxSize().testTag("personGrid").pinchToChangeColumns(),
                     ) {
                         if (hint) {
@@ -427,7 +460,7 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                             )
                         }
                     }
-                    GridScrollbar(gridState) { index -> sections.dayAt(index - if (hint) 1 else 0)?.let(::formatDay) }
+                    GridScrollbar(gridState, bottomPadding = bottomPadding) { index -> sections.dayAt(index - if (hint) 1 else 0)?.let(::formatDay) }
                 }
             }
         }

@@ -139,7 +139,7 @@ fun LazyGridScope.daySections(sections: DaySections, keyPrefix: String, span: In
  * [labelAt] names the place of a grid item index, shown next to the thumb while dragging.
  */
 @Composable
-fun BoxScope.GridScrollbar(state: LazyGridState, labelAt: (Int) -> String? = { null }) {
+fun BoxScope.GridScrollbar(state: LazyGridState, bottomPadding: Dp = 0.dp, labelAt: (Int) -> String? = { null }) {
     val scrollable by remember(state) { derivedStateOf { state.canScrollForward || state.canScrollBackward } }
     if (!scrollable) return
     val scope = rememberCoroutineScope()
@@ -150,7 +150,7 @@ fun BoxScope.GridScrollbar(state: LazyGridState, labelAt: (Int) -> String? = { n
         scrollFraction = { state.firstVisibleItemIndex.toFloat() / range() },
         labelAt = { labelAt(target(it)) },
         onScrollTo = { scope.launch { state.scrollToItem(target(it)) } },
-        modifier = Modifier.align(Alignment.CenterEnd),
+        modifier = Modifier.align(Alignment.CenterEnd).padding(bottom = bottomPadding),
     )
 }
 

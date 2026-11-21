@@ -106,15 +106,30 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
         )
     }
 
+    val compactLandscape = isCompactLandscape()
     Scaffold(
+        contentWindowInsets = listScaffoldInsets(),
         topBar = {
             TopAppBar(
-                title = { Text("设置") },
+                expandedHeight = listTopBarHeight(compactLandscape),
+                windowInsets = listTopBarInsets(),
+                title = {
+                    Text(
+                        "设置",
+                        style = if (compactLandscape) MaterialTheme.typography.titleMedium else androidx.compose.material3.LocalTextStyle.current,
+                    )
+                },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .edgeToEdgeContentPadding(padding, consumeBottom = false)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
+        ) {
             Text("服务器", style = MaterialTheme.typography.titleMedium)
             Text("名称：${connection.config.serverName}")
             Text(

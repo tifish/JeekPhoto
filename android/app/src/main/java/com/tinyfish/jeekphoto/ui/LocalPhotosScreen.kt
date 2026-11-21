@@ -93,7 +93,8 @@ private data class LocalPhotoAction(
 @Composable
 fun LocalPhotosScreen(
     onBack: (() -> Unit)? = null,
-    bottomBar: @Composable () -> Unit = {},
+    bottomBar: (@Composable () -> Unit)? = null,
+    navigationRail: (@Composable () -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     updateVersion: Long? = null,
     onOpenUpdate: (() -> Unit)? = null,
@@ -339,169 +340,235 @@ fun LocalPhotosScreen(
             error = "无法读取照片。请检查照片权限，或移除此目录后重新添加。"
         } finally { loading = false }
     }
+    val compactLandscape = isCompactLandscape()
+    val startRail = if (!selecting) navigationRail else null
+    val activeBottomBar = if (!selecting && navigationRail == null) bottomBar else null
+    val hasStartRail = startRail != null
+    val hasBottomBar = activeBottomBar != null
+    val scrollBehavior = if (compactLandscape && !selecting) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
+    LaunchedEffect(album.id, selecting, compactLandscape) {
+        scrollBehavior?.state?.heightOffset = 0f
+        scrollBehavior?.state?.contentOffset = 0f
+    }
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = if (viewing) Modifier.semantics { hideFromAccessibility() } else Modifier,
-            topBar = {
-                if (selecting) {
-                    TopAppBar(
-                        title = { Text(if (deleting) "正在删除…" else "已选 ${picked.size} 张") },
-                        navigationIcon = {
-                            IconButton(onClick = ::closeSelection, enabled = !deleting, modifier = Modifier.testTag("closeLocalSelection")) {
-                                Icon(Icons.Default.Close, "退出选择模式")
-                            }
-                        },
-                        actions = {
-                            IconButton(onClick = { sharePhotos(picked) },
-                                enabled = picked.isNotEmpty() && !loading && !deleting, modifier = Modifier.testTag("shareLocalSelection")) {
-                                Icon(Icons.Default.Share, "分享所选照片")
-                            }
-                            IconButton(onClick = { prepareDeletion(picked) }, enabled = picked.isNotEmpty() && !loading && !deleting,
-                                modifier = Modifier.testTag("deleteLocalSelection")) {
-                                Icon(Icons.Default.DeleteOutline, "删除所选照片")
-                            }
-                        },
-                    )
-                } else {
-                    val title = "手机照片"
-                    val buttonWidth = 48.dp
-                    TopAppBar(
-                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        navigationIcon = {
-                            if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.width(buttonWidth)) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                            }
-                        },
-                        actions = {
-                            BoxWithConstraints {
-                                val actions = buildList {
-                                    if (photos.isNotEmpty() && !loading) add(
-                                        LocalPhotoAction("选择照片", Icons.Default.Checklist, "selectLocalPhotos") { selecting = true },
-                                    )
-                                    add(LocalPhotoAction("刷新", Icons.Default.Refresh, "refreshLocalPhotos") { refresh() })
-                                    if (!builtin) add(
-                                        LocalPhotoAction("移除目录", Icons.Default.DeleteOutline, "removeLocalAlbum") { removing = true },
-                                    )
-                                    add(LocalPhotoAction("添加目录", Icons.Default.Add, "addLocalAlbum") { directory.launch(null) })
-                                    if (updateVersion != null && onOpenUpdate != null) add(
-                                        LocalPhotoAction(
-                                            "更新到 $updateVersion",
-                                            Icons.Default.SystemUpdate,
-                                            "updateButton",
-                                            badged = true,
-                                            run = onOpenUpdate,
-                                        ),
-                                    )
-                                    if (onOpenSettings != null) add(
-                                        LocalPhotoAction("设置", Icons.Default.Settings, "settingsButton", run = onOpenSettings),
-                                    )
+        Row(Modifier.fillMaxSize()) {
+            startRail?.invoke()
+            Scaffold(
+                modifier = (if (viewing) Modifier.semantics { hideFromAccessibility() } else Modifier)
+                    .weight(1f)
+                    .maybeNestedScroll(scrollBehavior),
+                contentWindowInsets = listScaffoldInsets(hasStartRail = hasStartRail),
+                topBar = {
+                    if (selecting) {
+                        TopAppBar(
+                            expandedHeight = listTopBarHeight(compactLandscape),
+                            windowInsets = listTopBarInsets(hasStartRail = false),
+                            title = {
+                                Text(
+                                    if (deleting) "正在删除…" else "已选 ${picked.size} 张",
+                                    style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = ::closeSelection, enabled = !deleting, modifier = Modifier.testTag("closeLocalSelection")) {
+                                    Icon(Icons.Default.Close, "退出选择模式")
                                 }
-                                val titleSize = rememberTextMeasurer().measure(
-                                    title, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
-                                ).size
-                                val leadingWidth = if (onBack != null) buttonWidth + 8.dp else 16.dp
-                                val titleWidth = with(LocalDensity.current) { titleSize.width.toDp() }
-                                val slots = ((maxWidth - leadingWidth - titleWidth - 12.dp) / buttonWidth).toInt().coerceAtLeast(1)
-                                val visibleCount = if (slots >= actions.size) actions.size else slots - 1
-                                var menu by remember(visibleCount, album.id) { mutableStateOf(false) }
-
-                                Row {
-                                    actions.take(visibleCount).forEach { action ->
-                                        IconButton(onClick = action.run, modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
-                                            if (action.badged) BadgedBox(badge = { Badge() }) { Icon(action.icon, action.label) }
-                                            else Icon(action.icon, action.label)
-                                        }
-                                    }
-                                    if (visibleCount < actions.size) Box {
-                                        val overflowActions = actions.drop(visibleCount)
-                                        val overflowBadged = overflowActions.any { it.badged }
-                                        IconButton(onClick = { menu = true }, modifier = Modifier.width(buttonWidth).testTag("localPhotosMenu")) {
-                                            if (overflowBadged) BadgedBox(badge = { Badge() }) { Icon(Icons.Default.MoreVert, "更多选项") }
-                                            else Icon(Icons.Default.MoreVert, "更多选项")
-                                        }
-                                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                            overflowActions.forEach { action ->
-                                                DropdownMenuItem(
-                                                    text = { Text(action.label) },
-                                                    leadingIcon = {
-                                                        if (action.badged) BadgedBox(badge = { Badge() }) { Icon(action.icon, contentDescription = null) }
-                                                        else Icon(action.icon, contentDescription = null)
-                                                    },
-                                                    onClick = { menu = false; action.run() },
-                                                    modifier = Modifier.testTag(action.tag),
+                            },
+                            actions = {
+                                IconButton(onClick = { sharePhotos(picked) },
+                                    enabled = picked.isNotEmpty() && !loading && !deleting, modifier = Modifier.testTag("shareLocalSelection")) {
+                                    Icon(Icons.Default.Share, "分享所选照片")
+                                }
+                                IconButton(onClick = { prepareDeletion(picked) }, enabled = picked.isNotEmpty() && !loading && !deleting,
+                                    modifier = Modifier.testTag("deleteLocalSelection")) {
+                                    Icon(Icons.Default.DeleteOutline, "删除所选照片")
+                                }
+                            },
+                        )
+                    } else {
+                        val title = "手机照片"
+                        val buttonWidth = 48.dp
+                        TopAppBar(
+                            expandedHeight = listTopBarHeight(compactLandscape),
+                            windowInsets = listTopBarInsets(hasStartRail = hasStartRail),
+                            scrollBehavior = scrollBehavior,
+                            title = {
+                                if (compactLandscape) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            albums.forEach { item ->
+                                                FilterChip(
+                                                    selected = album.id == item.id,
+                                                    enabled = !selecting,
+                                                    onClick = { selected = item.id },
+                                                    label = { Text(item.name, maxLines = 1) },
+                                                    modifier = Modifier.testTag("localAlbum_${item.id}"),
                                                 )
                                             }
                                         }
                                     }
+                                } else {
+                                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                            }
-                        },
-                    )
-                }
-            },
-            bottomBar = { if (!selecting) bottomBar() },
-        ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    albums.forEach { item ->
-                        FilterChip(selected = album.id == item.id, enabled = !selecting, onClick = { selected = item.id },
-                            label = { Text(item.name) }, modifier = Modifier.testTag("localAlbum_${item.id}"))
-                    }
-                }
-                actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
-                if (builtin && !fullAccess) {
-                    Column(Modifier.padding(horizontal = 16.dp)) {
-                        Text(if (hasAccess) "仅显示已授权的照片。" else "允许访问手机照片后，即可按天浏览照片和截图。")
-                        TextButton(onClick = { permission.launch(LocalPhotos.permissions()) }, modifier = Modifier.testTag("grantLocalPhotos")) {
-                            Text(if (hasAccess) "管理照片授权" else "授权访问照片")
-                        }
-                        if (!hasAccess) TextButton(onClick = {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                        }) { Text("打开系统设置") }
-                    }
-                }
-                when {
-                    loading && photos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    error != null -> CenterMessage(error!!)
-                    photos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
-                    else -> key(album.id) {
-                        val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
-                        BoxWithConstraints(Modifier.weight(1f)) {
-                            LazyVerticalGrid(GridCells.Fixed(GridColumns.forWidth(maxWidth)), state = grid,
-                                modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid")) {
-                                groups.forEach { (day, items) ->
-                                    item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("${formatDay(day)}  ${items.size} 项") }
-                                    items(items, key = { it.uri.toString() }) { photo ->
-                                        val checked = photo.uri in picked
-                                        Box(
-                                            modifier = Modifier.aspectRatio(1f).padding(1.dp).background(MaterialTheme.colorScheme.surfaceVariant)
-                                                .testTag("localPhoto_${indexes.getValue(photo.uri)}")
-                                                .semantics { if (selecting) this.selected = checked }
-                                                .combinedClickable(
-                                                    enabled = !deleting,
-                                                    onLongClickLabel = if (selecting) "切换选择" else "选择照片",
-                                                    onClick = {
-                                                        if (selecting) togglePhoto(photo.uri)
-                                                        else {
-                                                        openViewer(photos, indexes.getValue(photo.uri))
-                                                        }
-                                                    },
-                                                    onLongClick = { selecting = true; togglePhoto(photo.uri) },
-                                                ),
-                                        ) {
-                                            AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
-                                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                            if (checked) {
-                                                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)))
-                                                Icon(Icons.Default.CheckCircle, contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primaryContainer,
-                                                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+                            },
+                            navigationIcon = {
+                                if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.width(buttonWidth)) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                                }
+                            },
+                            actions = {
+                                BoxWithConstraints {
+                                    val actions = buildList {
+                                        if (photos.isNotEmpty() && !loading) add(
+                                            LocalPhotoAction("选择照片", Icons.Default.Checklist, "selectLocalPhotos") { selecting = true },
+                                        )
+                                        add(LocalPhotoAction("刷新", Icons.Default.Refresh, "refreshLocalPhotos") { refresh() })
+                                        if (!builtin) add(
+                                            LocalPhotoAction("移除目录", Icons.Default.DeleteOutline, "removeLocalAlbum") { removing = true },
+                                        )
+                                        add(LocalPhotoAction("添加目录", Icons.Default.Add, "addLocalAlbum") { directory.launch(null) })
+                                        if (updateVersion != null && onOpenUpdate != null) add(
+                                            LocalPhotoAction(
+                                                "更新到 $updateVersion",
+                                                Icons.Default.SystemUpdate,
+                                                "updateButton",
+                                                badged = true,
+                                                run = onOpenUpdate,
+                                            ),
+                                        )
+                                        if (onOpenSettings != null) add(
+                                            LocalPhotoAction("设置", Icons.Default.Settings, "settingsButton", run = onOpenSettings),
+                                        )
+                                    }
+                                    val titleStyle = if (compactLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
+                                    val titleSize = rememberTextMeasurer().measure(
+                                        title, style = titleStyle, maxLines = 1, softWrap = false,
+                                    ).size
+                                    val leadingWidth = if (onBack != null) buttonWidth + 8.dp else 16.dp
+                                    val titleWidth = with(LocalDensity.current) { titleSize.width.toDp() }
+                                    val chipsReserve = if (compactLandscape) 200.dp else 0.dp
+                                    val slots = ((maxWidth - leadingWidth - titleWidth - chipsReserve - 12.dp) / buttonWidth).toInt().coerceAtLeast(1)
+                                    val visibleCount = if (slots >= actions.size) actions.size else slots - 1
+                                    var menu by remember(visibleCount, album.id) { mutableStateOf(false) }
+
+                                    Row {
+                                        actions.take(visibleCount).forEach { action ->
+                                            IconButton(onClick = action.run, modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
+                                                if (action.badged) BadgedBox(badge = { Badge() }) { Icon(action.icon, action.label) }
+                                                else Icon(action.icon, action.label)
+                                            }
+                                        }
+                                        if (visibleCount < actions.size) Box {
+                                            val overflowActions = actions.drop(visibleCount)
+                                            val overflowBadged = overflowActions.any { it.badged }
+                                            IconButton(onClick = { menu = true }, modifier = Modifier.width(buttonWidth).testTag("localPhotosMenu")) {
+                                                if (overflowBadged) BadgedBox(badge = { Badge() }) { Icon(Icons.Default.MoreVert, "更多选项") }
+                                                else Icon(Icons.Default.MoreVert, "更多选项")
+                                            }
+                                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                                overflowActions.forEach { action ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(action.label) },
+                                                        leadingIcon = {
+                                                            if (action.badged) BadgedBox(badge = { Badge() }) { Icon(action.icon, contentDescription = null) }
+                                                            else Icon(action.icon, contentDescription = null)
+                                                        },
+                                                        onClick = { menu = false; action.run() },
+                                                        modifier = Modifier.testTag(action.tag),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
+                            },
+                        )
+                    }
+                },
+                bottomBar = { activeBottomBar?.invoke() },
+            ) { padding ->
+                val listBottomPadding = if (hasBottomBar) 0.dp else padding.calculateBottomPadding()
+                Column(Modifier.fillMaxSize().edgeToEdgeContentPadding(padding, consumeBottom = hasBottomBar)) {
+                    if (!compactLandscape) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            albums.forEach { item ->
+                                FilterChip(selected = album.id == item.id, enabled = !selecting, onClick = { selected = item.id },
+                                    label = { Text(item.name) }, modifier = Modifier.testTag("localAlbum_${item.id}"))
                             }
-                            GridScrollbar(grid)
+                        }
+                    }
+                    actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+                    if (builtin && !fullAccess) {
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            Text(if (hasAccess) "仅显示已授权的照片。" else "允许访问手机照片后，即可按天浏览照片和截图。")
+                            TextButton(onClick = { permission.launch(LocalPhotos.permissions()) }, modifier = Modifier.testTag("grantLocalPhotos")) {
+                                Text(if (hasAccess) "管理照片授权" else "授权访问照片")
+                            }
+                            if (!hasAccess) TextButton(onClick = {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                            }) { Text("打开系统设置") }
+                        }
+                    }
+                    when {
+                        loading && photos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        error != null -> CenterMessage(error!!)
+                        photos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
+                        else -> key(album.id) {
+                            val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
+                            BoxWithConstraints(Modifier.weight(1f)) {
+                                LazyVerticalGrid(
+                                    GridCells.Fixed(GridColumns.forWidth(maxWidth)),
+                                    state = grid,
+                                    contentPadding = PaddingValues(bottom = listBottomPadding),
+                                    modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid"),
+                                ) {
+                                    groups.forEach { (day, items) ->
+                                        item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) { SectionHeader("${formatDay(day)}  ${items.size} 项") }
+                                        items(items, key = { it.uri.toString() }) { photo ->
+                                            val checked = photo.uri in picked
+                                            Box(
+                                                modifier = Modifier.aspectRatio(1f).padding(1.dp).background(MaterialTheme.colorScheme.surfaceVariant)
+                                                    .testTag("localPhoto_${indexes.getValue(photo.uri)}")
+                                                    .semantics { if (selecting) this.selected = checked }
+                                                    .combinedClickable(
+                                                        enabled = !deleting,
+                                                        onLongClickLabel = if (selecting) "切换选择" else "选择照片",
+                                                        onClick = {
+                                                            if (selecting) togglePhoto(photo.uri)
+                                                            else {
+                                                                openViewer(photos, indexes.getValue(photo.uri))
+                                                            }
+                                                        },
+                                                        onLongClick = { selecting = true; togglePhoto(photo.uri) },
+                                                    ),
+                                            ) {
+                                                AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
+                                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                if (checked) {
+                                                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)))
+                                                    Icon(Icons.Default.CheckCircle, contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primaryContainer,
+                                                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                GridScrollbar(grid, bottomPadding = listBottomPadding)
+                            }
                         }
                     }
                 }
