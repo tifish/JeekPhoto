@@ -29,7 +29,7 @@ data class LocalPhoto(val uri: Uri, val name: String, val takenAt: Long) {
 
 internal const val BUSY_DAY_MIN_PHOTOS = 10
 
-/** Keeps only photos belonging to dated days that have strictly more than [threshold] items. */
+/** Keeps only photos belonging to dated days that have at least [threshold] items. */
 internal fun filterBusyDays(photos: List<LocalPhoto>, threshold: Int = BUSY_DAY_MIN_PHOTOS): List<LocalPhoto> {
     val eligible = busyDaysOf(photos.map { it.day }, threshold)
     return photos.filter { it.day in eligible }
@@ -38,7 +38,7 @@ internal fun filterBusyDays(photos: List<LocalPhoto>, threshold: Int = BUSY_DAY_
 internal fun busyDaysOf(days: List<String>, threshold: Int = BUSY_DAY_MIN_PHOTOS): Set<String> =
     days.groupingBy { it }
         .eachCount()
-        .filter { (day, count) -> day != LocalPhoto.UNKNOWN_DAY && count > threshold }
+        .filter { (day, count) -> day != LocalPhoto.UNKNOWN_DAY && count >= threshold }
         .keys
 
 data class LocalAlbum(val id: String, val name: String)

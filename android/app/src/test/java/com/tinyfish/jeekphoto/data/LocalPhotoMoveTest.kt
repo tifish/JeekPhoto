@@ -76,13 +76,13 @@ class LocalPhotoMoveTest {
     }
 
     @Test
-    fun busyDaysFilterKeepsOnlyDatedDaysStrictlyOverTen() {
+    fun busyDaysFilterKeepsOnlyDatedDaysWithAtLeastTen() {
         val days = buildList {
-            repeat(11) { add("2026-08-07") } // 11 -> keep
-            repeat(10) { add("2026-08-06") } // 10 -> exclude
-            repeat(3) { add("2026-08-05") }  // 3 -> exclude
+            repeat(11) { add("2026-08-08") } // 11 -> keep
+            repeat(10) { add("2026-08-07") } // 10 -> keep
+            repeat(9) { add("2026-08-06") }  // 9 -> exclude
             repeat(15) { add(LocalPhoto.UNKNOWN_DAY) } // undated -> exclude
         }
-        assertEquals(setOf("2026-08-07"), busyDaysOf(days))
+        assertEquals(setOf("2026-08-08", "2026-08-07"), busyDaysOf(days))
     }
 }

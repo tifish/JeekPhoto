@@ -548,7 +548,7 @@ fun LocalPhotosScreen(
                                                         modifier = Modifier.size(FilterChipDefaults.IconSize),
                                                     )
                                                 },
-                                                label = { Text("单日 >10 张", maxLines = 1) },
+                                                label = { Text("单日 ≥10 张", maxLines = 1) },
                                                 modifier = Modifier.testTag("localFilterOver10"),
                                             )
                                         }
@@ -652,7 +652,7 @@ fun LocalPhotosScreen(
                                         modifier = Modifier.size(FilterChipDefaults.IconSize),
                                     )
                                 },
-                                label = { Text("单日 >10 张") },
+                                label = { Text("单日 ≥10 张") },
                                 modifier = Modifier.testTag("localFilterOver10"),
                             )
                         }
@@ -697,7 +697,7 @@ fun LocalPhotosScreen(
                         allPhotos.isEmpty() -> CenterMessage(if (builtin && !hasAccess) "也可以通过右上角添加目录单独授权。" else "这个目录还没有照片。")
                         photos.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("没有单日超过 10 张照片的日期。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("没有单日 ≥10 张照片的日期。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 TextButton(onClick = { onlyBusyDays = false }, modifier = Modifier.testTag("clearLocalFilterOver10")) {
                                     Text("显示全部")
                                 }
