@@ -35,7 +35,9 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,12 +75,24 @@ import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
 private data class LocalViewerSession(val photos: List<LocalPhoto>, val start: Int)
 
-private data class LocalPhotoAction(val label: String, val icon: ImageVector, val tag: String, val run: () -> Unit)
+private data class LocalPhotoAction(
+    val label: String,
+    val icon: ImageVector,
+    val tag: String,
+    val badged: Boolean = false,
+    val run: () -> Unit,
+)
 
 /** Independent of pairing and the remote viewer: every image is opened through a local content URI. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () -> Unit = {}) {
+fun LocalPhotosScreen(
+    onBack: (() -> Unit)? = null,
+    bottomBar: @Composable () -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
+    updateVersion: Long? = null,
+    onOpenUpdate: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val settings = JeekPhotoApp.instance.settings
     val savedAlbums by settings.localAlbums.collectAsState(initial = null)
@@ -344,18 +358,80 @@ fun LocalPhotosScreen(onBack: (() -> Unit)? = null, bottomBar: @Composable () ->
                         },
                     )
                 } else {
-                    TopAppBar(title = { Text("手机照片") }, navigationIcon = {
-                        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                    }, actions = {
-                        if (photos.isNotEmpty() && !loading) IconButton(onClick = { selecting = true }, modifier = Modifier.testTag("selectLocalPhotos")) {
-                            Icon(Icons.Default.Checklist, "选择照片")
-                        }
-                        IconButton(onClick = { refresh() }, modifier = Modifier.testTag("refreshLocalPhotos")) { Icon(Icons.Default.Refresh, "刷新") }
-                        if (!builtin) IconButton(onClick = { removing = true }, modifier = Modifier.testTag("removeLocalAlbum")) {
-                            Icon(Icons.Default.DeleteOutline, "移除目录")
-                        }
-                        IconButton(onClick = { directory.launch(null) }, modifier = Modifier.testTag("addLocalAlbum")) { Icon(Icons.Default.Add, "添加目录") }
-                    })
+                    val title = "手机照片"
+                    val buttonWidth = 48.dp
+                    TopAppBar(
+                        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        navigationIcon = {
+                            if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.width(buttonWidth)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                            }
+                        },
+                        actions = {
+                            BoxWithConstraints {
+                                val actions = buildList {
+                                    if (photos.isNotEmpty() && !loading) add(
+                                        LocalPhotoAction("选择照片", Icons.Default.Checklist, "selectLocalPhotos") { selecting = true },
+                                    )
+                                    add(LocalPhotoAction("刷新", Icons.Default.Refresh, "refreshLocalPhotos") { refresh() })
+                                    if (!builtin) add(
+                                        LocalPhotoAction("移除目录", Icons.Default.DeleteOutline, "removeLocalAlbum") { removing = true },
+                                    )
+                                    add(LocalPhotoAction("添加目录", Icons.Default.Add, "addLocalAlbum") { directory.launch(null) })
+                                    if (updateVersion != null && onOpenUpdate != null) add(
+                                        LocalPhotoAction(
+                                            "更新到 $updateVersion",
+                                            Icons.Default.SystemUpdate,
+                                            "updateButton",
+                                            badged = true,
+                                            run = onOpenUpdate,
+                                        ),
+                                    )
+                                    if (onOpenSettings != null) add(
+                                        LocalPhotoAction("设置", Icons.Default.Settings, "settingsButton", run = onOpenSettings),
+                                    )
+                                }
+                                val titleSize = rememberTextMeasurer().measure(
+                                    title, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
+                                ).size
+                                val leadingWidth = if (onBack != null) buttonWidth + 8.dp else 16.dp
+                                val titleWidth = with(LocalDensity.current) { titleSize.width.toDp() }
+                                val slots = ((maxWidth - leadingWidth - titleWidth - 12.dp) / buttonWidth).toInt().coerceAtLeast(1)
+                                val visibleCount = if (slots >= actions.size) actions.size else slots - 1
+                                var menu by remember(visibleCount, album.id) { mutableStateOf(false) }
+
+                                Row {
+                                    actions.take(visibleCount).forEach { action ->
+                                        IconButton(onClick = action.run, modifier = Modifier.width(buttonWidth).testTag(action.tag)) {
+                                            if (action.badged) BadgedBox(badge = { Badge() }) { Icon(action.icon, action.label) }
+                                            else Icon(action.icon, action.label)
+                                        }
+                                    }
+                                    if (visibleCount < actions.size) Box {
+                                        val overflowActions = actions.drop(visibleCount)
+                                        val overflowBadged = overflowActions.any { it.badged }
+                                        IconButton(onClick = { menu = true }, modifier = Modifier.width(buttonWidth).testTag("localPhotosMenu")) {
+                                            if (overflowBadged) BadgedBox(badge = { Badge() }) { Icon(Icons.Default.MoreVert, "更多选项") }
+                                            else Icon(Icons.Default.MoreVert, "更多选项")
+                                        }
+                                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                            overflowActions.forEach { action ->
+                                                DropdownMenuItem(
+                                                    text = { Text(action.label) },
+                                                    leadingIcon = {
+                                                        if (action.badged) BadgedBox(badge = { Badge() }) { Icon(action.icon, contentDescription = null) }
+                                                        else Icon(action.icon, contentDescription = null)
+                                                    },
+                                                    onClick = { menu = false; action.run() },
+                                                    modifier = Modifier.testTag(action.tag),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    )
                 }
             },
             bottomBar = { if (!selecting) bottomBar() },

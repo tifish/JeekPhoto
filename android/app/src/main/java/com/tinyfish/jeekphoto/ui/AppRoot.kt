@@ -172,7 +172,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                 }
                 // Accept navigation state saved by versions that opened local photos as a separate screen.
                 composable(Routes.LOCAL_PHOTOS) { entry ->
-                    LocalPhotosScreen(onBack = { entry.back() })
+                    LocalPhotosScreen(onBack = { entry.back() }, onOpenSettings = { entry.go(Routes.SETTINGS) })
                 }
             }
         }

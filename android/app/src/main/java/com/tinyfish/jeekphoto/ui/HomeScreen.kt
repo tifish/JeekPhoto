@@ -107,7 +107,12 @@ fun HomeScreen(
     }
     if (selected == HomeTab.LOCAL_PHOTOS) {
         localPhotosState.SaveableStateProvider(HomeTab.LOCAL_PHOTOS.name) {
-            LocalPhotosScreen(bottomBar = bottomBar)
+            LocalPhotosScreen(
+                bottomBar = bottomBar,
+                onOpenSettings = onOpenSettings,
+                updateVersion = update?.versionCode,
+                onOpenUpdate = if (update != null) AppUpdater::offer else null,
+            )
         }
         return
     }
