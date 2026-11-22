@@ -427,16 +427,49 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                 else -> androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val gridState = rememberLazyGridState()
                     val sections = remember(items) { DaySections(items) }
-                    val hint = !model.isGroup && model.selection.isEmpty() && items.isNotEmpty()
+                    var dragging by remember { mutableStateOf(false) }
+                    val hint = !model.isGroup && !dragging && model.selection.isEmpty() && items.isNotEmpty()
+                    val headerOffset = if (hint) 1 else 0
+                    var dragBaseSelection by remember { mutableStateOf<Map<Long, MediaItem>>(emptyMap()) }
+                    fun applyDragRange(anchor: Int, current: Int, selectMode: Boolean) {
+                        val desired = LinkedHashMap(dragBaseSelection)
+                        val from = minOf(anchor, current)
+                        val to = maxOf(anchor, current)
+                        for (i in from..to) {
+                            val media = items.getOrNull(i) ?: continue
+                            if (selectMode) desired[media.id] = media else desired.remove(media.id)
+                        }
+                        syncSelectionMap(model.selection, desired)
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(GridColumns.forWidth(maxWidth)),
                         state = gridState,
                         contentPadding = PaddingValues(bottom = bottomPadding),
-                        modifier = Modifier.fillMaxSize().testTag("personGrid").pinchToChangeColumns(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("personGrid")
+                            .pinchToChangeColumns()
+                            .photoDragSelect(
+                                gridState = gridState,
+                                enabled = !model.isGroup,
+                                selecting = selecting,
+                                startOnLongPressWhenNotSelecting = false,
+                                photoIndexOf = { info -> sections.itemIndexAt(info.index - headerOffset) },
+                                isSelected = { idx -> items.getOrNull(idx)?.let { it.id in model.selection } == true },
+                                onDragStart = { anchor, selectMode ->
+                                    dragging = true
+                                    dragBaseSelection = model.selection.toMap()
+                                    applyDragRange(anchor, anchor, selectMode)
+                                },
+                                onDragRangeChanged = { anchor, current, selectMode ->
+                                    applyDragRange(anchor, current, selectMode)
+                                },
+                                onDragEnd = { dragging = false },
+                            ),
                     ) {
                         if (hint) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text("长按照片选“选择”可以多选，标记“不是 TA”。", style = MaterialTheme.typography.bodySmall,
+                                Text("长按照片选“选择”进入多选（多选时可拖动连选），标记“不是 TA”。", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                             }
                         }
@@ -448,6 +481,7 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                             MediaCell(
                                 item,
                                 selected = item.id in model.selection,
+                                selecting = selecting,
                                 onClick = {
                                     if (selecting) toggle() else {
                                         ViewerSession.source = ListMediaSource(items)
@@ -455,7 +489,6 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
                                         onOpenViewer()
                                     }
                                 },
-                                onLongClick = if (selecting) ({ toggle() }) else null,
                                 onSelect = if (model.isGroup) null else ({ toggle() }),
                             )
                         }

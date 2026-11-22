@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using JeekPhoto.Client.Imaging;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
@@ -53,6 +54,10 @@ public sealed partial class MediaGrid : Control
     public static readonly StyledProperty<IReadOnlySet<long>?> SelectionProperty =
         AvaloniaProperty.Register<MediaGrid, IReadOnlySet<long>?>(nameof(Selection));
 
+    /// <summary>Whether dragging on cells selects a range.</summary>
+    public static readonly StyledProperty<bool> CanSelectProperty =
+        AvaloniaProperty.Register<MediaGrid, bool>(nameof(CanSelect));
+
     /// <summary>Bump to redraw after the selection set changed.</summary>
     public static readonly StyledProperty<int> SelectionVersionProperty =
         AvaloniaProperty.Register<MediaGrid, int>(nameof(SelectionVersion));
@@ -77,15 +82,28 @@ public sealed partial class MediaGrid : Control
     private readonly Dictionary<string, FormattedText> _texts = [];
     private readonly HashSet<IMediaList> _watched = [];
     private double[] _tops = [];
+    private int[] _sectionStarts = [];
+    private int _totalItems;
     private int _columns = 1;
     private double _cell = 1;
     private double _width;
     private double _height;
     private Rect _viewport;
     private (int Section, int Index)? _hover;
-    private (int Section, int Index, Point At)? _pressed;
+    private (int Section, int Index, Point At, MouseButton Button)? _pressed;
+    private readonly DragSelectionTracker<long> _dragTracker = new();
+    private bool _dragging;
+    private ScrollViewer? _dragScroller;
+    private Point _dragScrollerPoint;
+    private IPointer? _dragPointer;
+    private DateTime _lastAutoScrollAt;
     private DateTime _scrolledAt;
     private readonly DispatcherTimer _labelTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
+    private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+
+    private const double DragThreshold = 8;
+    private const double AutoScrollEdge = 48;
+    private const double AutoScrollMaxSpeed = 1400;
 
     static MediaGrid()
     {
@@ -106,6 +124,7 @@ public sealed partial class MediaGrid : Control
             _labelTimer.Stop();
             InvalidateVisual();
         };
+        _autoScrollTimer.Tick += OnAutoScrollTick;
     }
 
     public IReadOnlyList<MediaSection>? Sections
@@ -133,6 +152,12 @@ public sealed partial class MediaGrid : Control
         set => SetValue(SelectionProperty, value);
     }
 
+    public bool CanSelect
+    {
+        get => GetValue(CanSelectProperty);
+        set => SetValue(CanSelectProperty, value);
+    }
+
     public int SelectionVersion
     {
         get => GetValue(SelectionVersionProperty);
@@ -154,6 +179,9 @@ public sealed partial class MediaGrid : Control
     /// <summary>The section header was clicked (e.g. to keep a day offline).</summary>
     public event EventHandler<MediaGridEventArgs>? HeaderInvoked;
 
+    /// <summary>Raised during drag-selection with the full updated set of selected item ids.</summary>
+    public event EventHandler<IReadOnlySet<long>>? SelectionReplaced;
+
     public int Columns => _columns;
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -161,6 +189,8 @@ public sealed partial class MediaGrid : Control
         base.OnPropertyChanged(change);
         if (change.Property == SectionsProperty)
         {
+            StopDrag(null);
+            _pressed = null;
             Watch();
             _hover = null;
             ClampCursor();
@@ -203,6 +233,8 @@ public sealed partial class MediaGrid : Control
         }
 
         Unwatch();
+        StopDrag(null);
+        _pressed = null;
         _labelTimer.Stop();
     }
 
@@ -215,15 +247,22 @@ public sealed partial class MediaGrid : Control
         foreach (var section in sections)
         {
             if (_watched.Add(section.List))
-                section.List.ItemsChanged += InvalidateVisual;
+                section.List.ItemsChanged += OnListItemsChanged;
         }
     }
 
     private void Unwatch()
     {
         foreach (var list in _watched)
-            list.ItemsChanged -= InvalidateVisual;
+            list.ItemsChanged -= OnListItemsChanged;
         _watched.Clear();
+    }
+
+    private void OnListItemsChanged()
+    {
+        if (_dragging && _dragTracker.IsActive)
+            SelectionReplaced?.Invoke(this, _dragTracker.Recompute(TryGetItemIdAtFlat));
+        InvalidateVisual();
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
@@ -266,15 +305,21 @@ public sealed partial class MediaGrid : Control
         _cell = Math.Max(1, (_width - (_columns - 1) * Gap) / _columns);
         var sections = Sections ?? [];
         _tops = new double[sections.Count + 1];
+        _sectionStarts = new int[sections.Count + 1];
         double y = 0;
+        var count = 0;
         for (var i = 0; i < sections.Count; i++)
         {
             _tops[i] = y;
+            _sectionStarts[i] = count;
             y += SectionHeight(sections[i]);
+            count += sections[i].Count;
         }
 
         _tops[sections.Count] = y;
+        _sectionStarts[sections.Count] = count;
         _height = y;
+        _totalItems = count;
     }
 
     private double SectionHeight(MediaSection section)
@@ -485,12 +530,20 @@ public sealed partial class MediaGrid : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        var hit = HitTest(e.GetPosition(this));
+        var point = e.GetPosition(this);
+        var hit = HitTest(point);
         var hover = hit is { Index: >= 0 } ? hit : null;
         if (hover != _hover)
         {
             _hover = hover;
             InvalidateVisual();
+        }
+
+        if (_dragging || (_pressed is { Index: >= 0, Button: MouseButton.Left }))
+        {
+            HandlePointerMove(point, e.GetCurrentPoint(this).Properties.IsLeftButtonPressed, e.Pointer);
+            if (_dragging)
+                e.Handled = true;
         }
     }
 
@@ -508,7 +561,40 @@ public sealed partial class MediaGrid : Control
     {
         base.OnPointerPressed(e);
         var point = e.GetPosition(this);
-        _pressed = HitTest(point) is { } hit ? (hit.Section, hit.Index, point) : null;
+        var props = e.GetCurrentPoint(this).Properties;
+        var button = props.IsLeftButtonPressed ? MouseButton.Left
+            : props.IsRightButtonPressed ? MouseButton.Right
+            : MouseButton.None;
+        BeginPointerPress(point, button, e.KeyModifiers);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (HandlePointerRelease(e.GetPosition(this), e.InitialPressMouseButton, e.KeyModifiers, e.Pointer))
+            e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (_dragging)
+        {
+            StopDrag(null);
+            _pressed = null;
+        }
+    }
+
+    internal void BeginPointerPress(Point point, MouseButton button, KeyModifiers modifiers)
+    {
+        _ = modifiers;
+        if (button is not (MouseButton.Left or MouseButton.Right))
+        {
+            _pressed = null;
+            return;
+        }
+
+        _pressed = HitTest(point) is { } hit ? (hit.Section, hit.Index, point, button) : null;
         if (_pressed is { Index: >= 0 } pressed)
         {
             _cursor = (pressed.Section, pressed.Index);
@@ -516,34 +602,267 @@ public sealed partial class MediaGrid : Control
         }
     }
 
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    internal void HandlePointerMove(Point point, bool leftButtonPressed, IPointer? pointer)
     {
-        base.OnPointerReleased(e);
-        var point = e.GetPosition(this);
+        if (!leftButtonPressed)
+        {
+            if (_dragging)
+            {
+                StopDrag(pointer);
+                _pressed = null;
+            }
+
+            return;
+        }
+
+        if (!_dragging)
+        {
+            if (!CanSelect || Sections is not { Count: > 0 } sections || _pressed is not { Index: >= 0, Button: MouseButton.Left } pressed
+                || Vector.Distance(point, pressed.At) <= DragThreshold)
+            {
+                return;
+            }
+
+            var anchorItem = sections[pressed.Section].ItemAt(pressed.Index);
+            if (anchorItem is null)
+                return;
+
+            var anchorFlat = FlatIndex(pressed.Section, pressed.Index);
+            var anchorSelected = Selection?.Contains(anchorItem.Id) == true;
+            _dragTracker.Start(anchorFlat, Selection ?? (IReadOnlySet<long>)new HashSet<long>(), anchorSelected);
+            _dragging = true;
+            _dragPointer = pointer;
+            pointer?.Capture(this);
+            _dragScroller = this.FindAncestorOfType<ScrollViewer>();
+            _lastAutoScrollAt = DateTime.UtcNow;
+            if (_dragScroller is not null)
+                _autoScrollTimer.Start();
+            Focus(NavigationMethod.Pointer);
+        }
+
+        if (_dragScroller is not null && this.TranslatePoint(point, _dragScroller) is { } scrollerPoint)
+            _dragScrollerPoint = scrollerPoint;
+        UpdateDragTarget(point);
+    }
+
+    internal bool HandlePointerRelease(Point point, MouseButton button, KeyModifiers modifiers, IPointer? pointer)
+    {
+        if (_dragging)
+        {
+            UpdateDragTarget(point);
+            StopDrag(pointer);
+            _pressed = null;
+            return true;
+        }
+
         if (_pressed is not { } pressed || Sections is not { } sections || HitTest(point) is not { } hit
-            || hit != (pressed.Section, pressed.Index) || Vector.Distance(point, pressed.At) > 8)
+            || hit != (pressed.Section, pressed.Index) || Vector.Distance(point, pressed.At) > DragThreshold)
         {
             _pressed = null;
-            return;
+            return false;
         }
 
         _pressed = null;
         var section = sections[hit.Section];
-        var args = new MediaGridEventArgs(section, hit.Index, hit.Index >= 0 ? section.ItemAt(hit.Index) : null, e.KeyModifiers, point);
+        var args = new MediaGridEventArgs(section, hit.Index, hit.Index >= 0 ? section.ItemAt(hit.Index) : null, modifiers, point);
         if (hit.Index < 0)
         {
-            if (e.InitialPressMouseButton == MouseButton.Left)
+            if (button == MouseButton.Left)
                 HeaderInvoked?.Invoke(this, args);
         }
-        else if (e.InitialPressMouseButton == MouseButton.Right)
+        else if (button == MouseButton.Right)
         {
             ItemContextRequested?.Invoke(this, args);
         }
-        else if (e.InitialPressMouseButton == MouseButton.Left)
+        else if (button == MouseButton.Left)
         {
             ItemInvoked?.Invoke(this, args);
         }
 
-        e.Handled = true;
+        return true;
+    }
+
+    /// <summary>Maps any point (including gaps, headers and past edges) to the nearest cell in reading order.</summary>
+    public (int Section, int Index)? HitTestForDrag(Point point)
+    {
+        if (Sections is not { Count: > 0 } sections || _totalItems == 0)
+            return null;
+        if (point.Y <= 0)
+            return FirstCell(sections);
+        if (point.Y >= _height)
+            return LastCell(sections);
+
+        var s = SectionAt(point.Y);
+        if (s < 0)
+            return FirstCell(sections);
+        if (sections[s].Count == 0)
+            return NearestNonEmpty(sections, s);
+
+        var headerHeight = sections[s].Header is null ? 0 : HeaderHeight;
+        var y = point.Y - _tops[s] - headerHeight;
+        if (y < 0)
+        {
+            if (point.Y - _tops[s] < headerHeight / 2)
+            {
+                for (var prev = s - 1; prev >= 0; prev--)
+                {
+                    if (sections[prev].Count > 0)
+                        return (prev, sections[prev].Count - 1);
+                }
+            }
+
+            return (s, 0);
+        }
+
+        var rows = (sections[s].Count + _columns - 1) / _columns;
+        var row = Math.Clamp((int)(y / Pitch), 0, rows - 1);
+        var column = Math.Clamp((int)(Math.Max(0, point.X) / Pitch), 0, _columns - 1);
+        var index = Math.Min(row * _columns + column, sections[s].Count - 1);
+        return (s, index);
+    }
+
+    private static (int Section, int Index)? NearestNonEmpty(IReadOnlyList<MediaSection> sections, int start)
+    {
+        for (var s = start + 1; s < sections.Count; s++)
+        {
+            if (sections[s].Count > 0)
+                return (s, 0);
+        }
+
+        for (var s = start - 1; s >= 0; s--)
+        {
+            if (sections[s].Count > 0)
+                return (s, sections[s].Count - 1);
+        }
+
+        return null;
+    }
+
+    private int FlatIndex(int section, int index) => _sectionStarts[section] + index;
+
+    private bool TryGetItemIdAtFlat(int flatIndex, out long id)
+    {
+        id = 0;
+        if (Sections is not { Count: > 0 } sections || flatIndex < 0 || flatIndex >= _totalItems)
+            return false;
+        var s = Array.BinarySearch(_sectionStarts, 0, sections.Count, flatIndex);
+        if (s < 0)
+            s = ~s - 1;
+        while (s < sections.Count && sections[s].Count == 0)
+            s++;
+        if (s < 0 || s >= sections.Count)
+            return false;
+        var item = sections[s].ItemAt(flatIndex - _sectionStarts[s]);
+        if (item is null)
+            return false;
+        id = item.Id;
+        return true;
+    }
+
+    private void UpdateDragTarget(Point point)
+    {
+        if (!_dragging || !_dragTracker.IsActive || HitTestForDrag(point) is not { } target)
+            return;
+        _cursor = target;
+        var flat = FlatIndex(target.Section, target.Index);
+        var updated = _dragTracker.Update(flat, TryGetItemIdAtFlat);
+        SelectionReplaced?.Invoke(this, updated);
+        InvalidateVisual();
+    }
+
+    private void OnAutoScrollTick(object? sender, EventArgs e)
+    {
+        if (!_dragging || _dragScroller is not { } scroller)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var dt = Math.Clamp((now - _lastAutoScrollAt).TotalSeconds, 0.001, 0.1);
+        _lastAutoScrollAt = now;
+        var viewportHeight = scroller.Viewport.Height;
+        if (viewportHeight <= 0)
+            return;
+
+        double velocity = 0;
+        if (_dragScrollerPoint.Y < AutoScrollEdge)
+        {
+            var factor = Math.Clamp((AutoScrollEdge - _dragScrollerPoint.Y) / AutoScrollEdge, 0, 2.0);
+            velocity = -AutoScrollMaxSpeed * factor;
+        }
+        else if (_dragScrollerPoint.Y > viewportHeight - AutoScrollEdge)
+        {
+            var factor = Math.Clamp((_dragScrollerPoint.Y - (viewportHeight - AutoScrollEdge)) / AutoScrollEdge, 0, 2.0);
+            velocity = AutoScrollMaxSpeed * factor;
+        }
+
+        if (Math.Abs(velocity) <= 0.1)
+            return;
+
+        var maxY = Math.Max(0, scroller.Extent.Height - viewportHeight);
+        var newY = Math.Clamp(scroller.Offset.Y + velocity * dt, 0, maxY);
+        if (Math.Abs(newY - scroller.Offset.Y) > 0.1)
+        {
+            scroller.Offset = new Vector(scroller.Offset.X, newY);
+            if (scroller.TranslatePoint(_dragScrollerPoint, this) is { } gridPoint)
+                UpdateDragTarget(gridPoint);
+        }
+    }
+
+    private void CancelDrag()
+    {
+        if (!_dragging)
+            return;
+        var restored = _dragTracker.Cancel();
+        StopDrag(_dragPointer);
+        _pressed = null;
+        SelectionReplaced?.Invoke(this, restored);
+        InvalidateVisual();
+    }
+
+    private void StopDrag(IPointer? pointer)
+    {
+        _dragging = false;
+        _autoScrollTimer.Stop();
+        _dragScroller = null;
+        var active = pointer ?? _dragPointer;
+        _dragPointer = null;
+        if (active?.Captured == this)
+            active.Capture(null);
+        _dragTracker.End();
+    }
+
+    /// <summary>Drives a drag-selection through the grid's real pointer handlers (for Debug MCP tests).</summary>
+    public void SimulateDragSelect(int fromSection, int fromIndex, int toSection, int toIndex,
+        (int Section, int Index)? through = null, int steps = 8, bool cancelWithEsc = false)
+    {
+        if (Sections is not { Count: > 0 } sections)
+            throw new InvalidOperationException("Grid has no sections.");
+        var start = CellRect(fromSection, fromIndex).Center;
+        var end = CellRect(toSection, toIndex).Center;
+        BeginPointerPress(start, MouseButton.Left, KeyModifiers.None);
+
+        var waypoints = new List<Point> { start };
+        if (through is { } mid)
+            waypoints.Add(CellRect(mid.Section, mid.Index).Center);
+        waypoints.Add(end);
+
+        steps = Math.Max(2, steps);
+        for (var w = 0; w < waypoints.Count - 1; w++)
+        {
+            var a = waypoints[w];
+            var b = waypoints[w + 1];
+            for (var i = 1; i <= steps; i++)
+            {
+                var t = (double)i / steps;
+                HandlePointerMove(new Point(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t), leftButtonPressed: true, pointer: null);
+            }
+        }
+
+        if (cancelWithEsc)
+            CancelDrag();
+        else
+            HandlePointerRelease(end, MouseButton.Left, KeyModifiers.None, pointer: null);
     }
 }

@@ -48,6 +48,19 @@ public static class DebugMcpContract
                 ["keys"] = Prop("string", "Space-separated key chords."),
                 ["path"] = Prop("string", "Window path (default Browser; also RemoteBrowser, MainWindow)."),
             }, ["keys"]),
+        Tool("drag_select_grid",
+            "Simulate a mouse drag-selection on the visible MediaGrid in a browser window, through the grid's real pointer handlers, and return the resulting selection.",
+            new()
+            {
+                ["fromSection"] = Prop("integer", "Starting section index (default 0)."),
+                ["fromIndex"] = Prop("integer", "Starting cell index within fromSection (default 0)."),
+                ["toSection"] = Prop("integer", "Ending section index (default fromSection)."),
+                ["toIndex"] = Prop("integer", "Ending cell index within toSection (default fromIndex)."),
+                ["midSection"] = Prop("integer", "Optional waypoint section index before moving to toSection/toIndex."),
+                ["midIndex"] = Prop("integer", "Optional waypoint cell index within midSection."),
+                ["cancelWithEsc"] = Prop("boolean", "Cancel the drag with Escape instead of releasing (default false)."),
+                ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
+            }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
             "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. With picture=true it gets a " +

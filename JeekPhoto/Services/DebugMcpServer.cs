@@ -108,6 +108,35 @@ internal static partial class DebugMcpServer
             });
             return ToolText(string.Join("\n", log));
         });
+        host.AddTool("drag_select_grid", async args =>
+        {
+            var path = args["path"]?.GetValue<string>() ?? "Browser";
+            var fromSection = args["fromSection"]?.GetValue<int>() ?? 0;
+            var fromIndex = args["fromIndex"]?.GetValue<int>() ?? 0;
+            var toSection = args["toSection"]?.GetValue<int>() ?? fromSection;
+            var toIndex = args["toIndex"]?.GetValue<int>() ?? fromIndex;
+            (int, int)? through = args["midSection"] is not null || args["midIndex"] is not null
+                ? (args["midSection"]?.GetValue<int>() ?? fromSection, args["midIndex"]?.GetValue<int>() ?? fromIndex)
+                : null;
+            var cancelWithEsc = args["cancelWithEsc"]?.GetValue<bool>() == true;
+            var result = await OnUiAsync(() =>
+            {
+                if (Graph.Resolve(path) is not Visual root)
+                    throw new InvalidOperationException($"'{path}' is not a Visual.");
+                var grid = root.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.MediaGrid>()
+                    .FirstOrDefault(g => g.IsEffectivelyVisible)
+                    ?? throw new InvalidOperationException($"No visible MediaGrid under '{path}'.");
+                grid.SimulateDragSelect(fromSection, fromIndex, toSection, toIndex, through, cancelWithEsc: cancelWithEsc);
+                var selection = grid.Selection?.Order().ToList() ?? [];
+                return new
+                {
+                    canSelect = grid.CanSelect,
+                    selectedCount = selection.Count,
+                    selectedIds = selection.Take(50).ToList(),
+                };
+            });
+            return ToolText(JsonSerializer.Serialize(result, PrettyOptions));
+        });
         host.AddTool("show_pairing_window", async _ =>
         {
             await OnUiAsync(() => CurrentApp.ShowPairing() is not null);

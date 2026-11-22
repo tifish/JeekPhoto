@@ -193,6 +193,10 @@ public sealed partial class MediaGrid
                 Raise(ItemContextRequested, cursor, KeyModifiers.None);
                 e.Handled = true;
                 break;
+            case Key.Escape when _dragging:
+                CancelDrag();
+                e.Handled = true;
+                break;
         }
     }
 

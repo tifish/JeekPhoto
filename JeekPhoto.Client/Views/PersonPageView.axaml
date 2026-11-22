@@ -11,13 +11,13 @@
                 <Button x:Name="NameButton" Content="命名…" Click="OnNameClicked" IsVisible="{Binding IsGroup}" />
                 <Button x:Name="RenameButton" Content="改名…" Click="OnNameClicked" IsVisible="{Binding IsNamed}" />
                 <Button x:Name="ForgetButton" Content="忘记这个人…" Click="OnForgetClicked" IsVisible="{Binding IsNamed}" />
-                <TextBlock Text="Ctrl+单击选择照片，再点“不是 TA”纠正" Foreground="#8A8A8A" VerticalAlignment="Center"
+                <TextBlock Text="Ctrl+单击或拖动选择照片，再点“不是 TA”纠正" Foreground="#8A8A8A" VerticalAlignment="Center"
                            IsVisible="{Binding IsNamed}" />
             </StackPanel>
             <views:SelectionBar DockPanel.Dock="Top" />
             <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
                 <c:MediaGrid x:Name="Grid" Margin="16,0,16,24" Sections="{Binding Sections}" Session="{Binding Session}"
-                             CellSize="{Binding Browser.CellSize}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
             </ScrollViewer>
         </DockPanel>
         <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"

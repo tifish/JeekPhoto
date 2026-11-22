@@ -251,6 +251,29 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
             days.isEmpty() && model.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             days.isEmpty() -> CenterMessage(if (model.favoritesOnly) "还没有收藏。在大图里点星标收藏照片。" else "还没有照片。")
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                val selecting = model.selection.isNotEmpty()
+                var dragBaseSelection by remember { mutableStateOf<Map<Long, MediaItem>>(emptyMap()) }
+                fun photoIndexAt(gridIndex: Int): Int? {
+                    if (headerIndexes.isEmpty() || gridIndex < 0) return null
+                    var low = 0
+                    var high = headerIndexes.lastIndex
+                    while (low < high) {
+                        val mid = (low + high + 1) / 2
+                        if (headerIndexes[mid] <= gridIndex) low = mid else high = mid - 1
+                    }
+                    val offsetInDay = gridIndex - headerIndexes[low] - 1
+                    return if (offsetInDay < 0 || offsetInDay >= days[low].count) null else gridIndex - low - 1
+                }
+                fun applyDragRange(anchor: Int, current: Int, selectMode: Boolean) {
+                    val desired = LinkedHashMap(dragBaseSelection)
+                    val from = minOf(anchor, current)
+                    val to = maxOf(anchor, current)
+                    for (i in from..to) {
+                        val media = model.itemAt(i) ?: continue
+                        if (selectMode) desired[media.id] = media else desired.remove(media.id)
+                    }
+                    syncSelectionMap(model.selection, desired)
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(GridColumns.forWidth(maxWidth)),
                     state = gridState,
@@ -258,7 +281,22 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("timelineGrid")
-                        .pinchToChangeColumns(),
+                        .pinchToChangeColumns()
+                        .photoDragSelect(
+                            gridState = gridState,
+                            enabled = true,
+                            selecting = selecting,
+                            startOnLongPressWhenNotSelecting = false,
+                            photoIndexOf = { info -> photoIndexAt(info.index) },
+                            isSelected = { idx -> model.itemAt(idx)?.let { it.id in model.selection } == true },
+                            onDragStart = { anchor, selectMode ->
+                                dragBaseSelection = model.selection.toMap()
+                                applyDragRange(anchor, anchor, selectMode)
+                            },
+                            onDragRangeChanged = { anchor, current, selectMode ->
+                                applyDragRange(anchor, current, selectMode)
+                            },
+                        ),
                 ) {
                     days.forEach { day ->
                         item(key = "h${day.day}", span = { GridItemSpan(maxLineSpan) }) {
@@ -287,8 +325,9 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                             MediaCell(
                                 item,
                                 selected = item != null && model.selection.containsKey(item.id),
+                                selecting = selecting,
                                 onClick = {
-                                    if (model.selection.isNotEmpty()) {
+                                    if (selecting) {
                                         item?.let(model::toggle)
                                     } else {
                                         ViewerSession.source = model
@@ -296,7 +335,6 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                                         onOpenViewer()
                                     }
                                 },
-                                onLongClick = if (model.selection.isNotEmpty()) ({ item?.let(model::toggle) }) else null,
                                 onSelect = { item?.let(model::toggle) },
                                 jumps = setOf(JumpTarget.FOLDER),
                             )

@@ -120,6 +120,19 @@ class DaySections(val items: List<MediaItem>) {
         }
         return days[low]
     }
+
+    /** The index in [items] for a grid item [offset] after the first header, or null for a day header. */
+    fun itemIndexAt(offset: Int): Int? {
+        if (offset < 0 || offset >= days.size + items.size) return null
+        var low = 0
+        var high = days.size - 1
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (starts[mid] + mid <= offset) low = mid else high = mid - 1
+        }
+        val headerOffset = starts[low] + low
+        return if (offset == headerOffset) null else offset - low - 1
+    }
 }
 
 /** A header with the date and count over each day's cells; [cell] gets the index in the items. */

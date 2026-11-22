@@ -160,6 +160,7 @@ fun MediaCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    selecting: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     jumps: Set<JumpTarget> = JumpTarget.entries.toSet(),
@@ -169,12 +170,17 @@ fun MediaCell(
     val jump = LocalPhotoJump.current
     var menu by remember { mutableStateOf(false) }
     val highlighted = item != null && PhotoJump.highlight == item.id
+    val clickModifier = if (selecting) {
+        Modifier.clickable(enabled = item != null, onClick = onClick)
+    } else {
+        Modifier.combinedClickable(enabled = item != null, onClick = onClick, onLongClick = onLongClick ?: { menu = true })
+    }
     Box(
         modifier
             .aspectRatio(1f)
             .padding(if (selected) 6.dp else 1.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(enabled = item != null, onClick = onClick, onLongClick = onLongClick ?: { menu = true })
+            .then(clickModifier)
     ) {
         if (item != null) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

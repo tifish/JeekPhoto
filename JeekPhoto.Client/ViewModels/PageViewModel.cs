@@ -69,6 +69,17 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
         SelectionChanged();
     }
 
+    public void SetSelection(IEnumerable<long> ids)
+    {
+        var next = ids as HashSet<long> ?? [.. ids];
+        if (Selection.SetEquals(next))
+            return;
+        Selection.Clear();
+        foreach (var id in next)
+            Selection.Add(id);
+        SelectionChanged();
+    }
+
     public void ClearSelection()
     {
         Selection.Clear();

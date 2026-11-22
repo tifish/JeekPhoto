@@ -10,7 +10,7 @@
             <views:SelectionBar DockPanel.Dock="Top" />
             <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
                 <c:MediaGrid x:Name="Grid" Margin="16,0,16,24" Sections="{Binding Sections}" Session="{Binding Session}"
-                             CellSize="{Binding Browser.CellSize}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
             </ScrollViewer>
         </DockPanel>
         <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"

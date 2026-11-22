@@ -18,7 +18,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <Button x:Name="ClearSelectionButton" Content="取消选择（Esc）" Click="OnClearClicked" />
-            <TextBlock Text="Ctrl+单击选择更多" VerticalAlignment="Center" Foreground="#9AB" />
+            <TextBlock Text="单击、Ctrl+单击或拖动选择更多" VerticalAlignment="Center" Foreground="#9AB" />
         </StackPanel>
     </Border>
 </UserControl>

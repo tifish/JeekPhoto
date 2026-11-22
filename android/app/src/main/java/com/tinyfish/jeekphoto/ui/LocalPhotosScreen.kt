@@ -22,7 +22,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -59,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -797,12 +797,37 @@ fun LocalPhotosScreen(
                         }
                         else -> key(album.id, onlyBusyDays) {
                             val indexes = remember(photos) { photos.withIndex().associate { it.value.uri to it.index } }
+                            val indexByKey = remember(photos) { photos.withIndex().associate { it.value.uri.toString() to it.index } }
+                            var dragBaseSelection by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+                            fun applyDragRange(anchor: Int, current: Int, selectMode: Boolean) {
+                                val desired = applyDragSelectionRange(dragBaseSelection, anchor, current, selectMode) { photos.getOrNull(it)?.uri }
+                                selection = ArrayList(desired)
+                            }
                             BoxWithConstraints(Modifier.weight(1f)) {
                                 LazyVerticalGrid(
                                     GridCells.Fixed(GridColumns.forWidth(maxWidth)),
                                     state = grid,
                                     contentPadding = PaddingValues(bottom = listBottomPadding),
-                                    modifier = Modifier.fillMaxSize().pinchToChangeColumns().testTag("localPhotoGrid"),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .pinchToChangeColumns()
+                                        .photoDragSelect(
+                                            gridState = grid,
+                                            enabled = !busy,
+                                            selecting = selecting,
+                                            startOnLongPressWhenNotSelecting = true,
+                                            photoIndexOf = { info -> indexByKey[info.key as? String] },
+                                            isSelected = { idx -> photos.getOrNull(idx)?.uri in picked },
+                                            onDragStart = { anchor, selectMode ->
+                                                dragBaseSelection = selection.toSet()
+                                                selecting = true
+                                                applyDragRange(anchor, anchor, selectMode)
+                                            },
+                                            onDragRangeChanged = { anchor, current, selectMode ->
+                                                applyDragRange(anchor, current, selectMode)
+                                            },
+                                        )
+                                        .testTag("localPhotoGrid"),
                                 ) {
                                     groups.forEach { (day, items) ->
                                         item(key = "day_$day", span = { GridItemSpan(maxLineSpan) }) {
@@ -845,18 +870,20 @@ fun LocalPhotosScreen(
                                             Box(
                                                 modifier = Modifier.aspectRatio(1f).padding(1.dp).background(MaterialTheme.colorScheme.surfaceVariant)
                                                     .testTag("localPhoto_${indexes.getValue(photo.uri)}")
-                                                    .semantics { if (selecting) this.selected = checked }
-                                                    .combinedClickable(
-                                                        enabled = !busy,
-                                                        onLongClickLabel = if (selecting) "切换选择" else "选择照片",
-                                                        onClick = {
-                                                            if (selecting) togglePhoto(photo.uri)
-                                                            else {
-                                                                openViewer(photos, indexes.getValue(photo.uri))
+                                                    .semantics {
+                                                        if (selecting) this.selected = checked
+                                                        if (!busy) {
+                                                            onLongClick(label = if (selecting) "切换选择" else "选择照片") {
+                                                                selecting = true
+                                                                togglePhoto(photo.uri)
+                                                                true
                                                             }
-                                                        },
-                                                        onLongClick = { selecting = true; togglePhoto(photo.uri) },
-                                                    ),
+                                                        }
+                                                    }
+                                                    .clickable(enabled = !busy) {
+                                                        if (selecting) togglePhoto(photo.uri)
+                                                        else openViewer(photos, indexes.getValue(photo.uri))
+                                                    },
                                             ) {
                                                 AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
                                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

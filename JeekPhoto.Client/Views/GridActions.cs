@@ -29,6 +29,11 @@ internal static class GridActions
             if (page() is { } vm && e.Item is { } item)
                 Open(ContextMenuFor(vm, item), grid, e.FromKeyboard ? e.Position : null);
         };
+        grid.SelectionReplaced += (_, ids) =>
+        {
+            if (page() is { CanSelect: true } vm)
+                vm.SetSelection(ids);
+        };
     }
 
     private static ContextMenu ContextMenuFor(PageViewModel page, MediaItem item)
