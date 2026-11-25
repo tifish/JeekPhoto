@@ -76,6 +76,8 @@ import coil3.request.ImageRequest
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.LocalPhoto
 import com.tinyfish.jeekphoto.data.LocalPhotos
+import com.tinyfish.jeekphoto.data.LocalVideoThumbKeyer
+import com.tinyfish.jeekphoto.data.LocalVideoThumbModel
 import com.tinyfish.jeekphoto.data.LocalVideoThumbnailFetcher
 import com.tinyfish.jeekphoto.data.MoveJob
 import com.tinyfish.jeekphoto.data.MovePhotoState
@@ -139,8 +141,13 @@ fun LocalPhotosScreen(
     val builtin = album.id == "photos" || album.id == "screenshots"
     val scope = rememberCoroutineScope()
     val loader = remember(context) {
+        val videoCache = LocalVideoThumbnailFetcher.defaultDiskCache(context)
         ImageLoader.Builder(context)
-            .components { add(LocalVideoThumbnailFetcher.Factory(context)) }
+            .components {
+                add(LocalVideoThumbKeyer())
+                add(LocalVideoThumbnailFetcher.ModelFactory(context, videoCache))
+                add(LocalVideoThumbnailFetcher.UriFactory(context, videoCache))
+            }
             .build()
     }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
@@ -894,7 +901,10 @@ fun LocalPhotosScreen(
                                                         else openViewer(photos, indexes.getValue(photo.uri))
                                                     },
                                             ) {
-                                                AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
+                                                val thumbModel: Any = if (photo.isVideo) {
+                                                    LocalVideoThumbModel(photo.uri, photo.takenAt, maxSide = 480)
+                                                } else photo.uri
+                                                AsyncImage(model = thumbModel, imageLoader = loader, contentDescription = photo.name,
                                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                                 if (photo.isVideo) {
                                                     if (photo.durationMs > 0L) {
@@ -1112,7 +1122,8 @@ private fun LocalPhotoViewer(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 AsyncImage(
-                                    model = ImageRequest.Builder(context).data(pagePhoto.uri)
+                                    model = ImageRequest.Builder(context)
+                                        .data(LocalVideoThumbModel(pagePhoto.uri, pagePhoto.takenAt, maxSide = 1280))
                                         .listener(onError = { _, _ -> failed = true }).build(),
                                     imageLoader = loader,
                                     contentDescription = pagePhoto.name,
