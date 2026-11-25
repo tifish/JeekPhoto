@@ -18,7 +18,13 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 
-data class LocalPhoto(val uri: Uri, val name: String, val takenAt: Long) {
+data class LocalPhoto(
+    val uri: Uri,
+    val name: String,
+    val takenAt: Long,
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0L,
+) {
     val day: String get() = if (takenAt > 0) Instant.ofEpochMilli(takenAt)
         .atZone(ZoneId.systemDefault()).toLocalDate().toString() else UNKNOWN_DAY
 
@@ -43,23 +49,47 @@ internal fun busyDaysOf(days: List<String>, threshold: Int = BUSY_DAY_MIN_PHOTOS
 
 data class LocalAlbum(val id: String, val name: String)
 
-/** Device-only image sources accessed through MediaStore or a user-selected document tree. */
+/** Device-only image and video sources accessed through MediaStore or a user-selected document tree. */
 object LocalPhotos {
     private const val CAMERA_DIRECTORY = "DCIM/Camera"
 
     val defaults = listOf(LocalAlbum("photos", "照片"), LocalAlbum("screenshots", "截图"))
 
     fun permissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+        )
         else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-    fun fullAccess(context: Context): Boolean = granted(context, if (Build.VERSION.SDK_INT >= 33)
-        Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
+    fun hasImageAccess(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= 34 -> granted(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+            granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> granted(context, Manifest.permission.READ_MEDIA_IMAGES)
+        else -> granted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
 
-    fun hasAccess(context: Context): Boolean = fullAccess(context) ||
-        (Build.VERSION.SDK_INT >= 34 && granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
+    fun hasVideoAccess(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= 34 -> granted(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+            granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> granted(context, Manifest.permission.READ_MEDIA_VIDEO)
+        else -> granted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun fullAccess(context: Context): Boolean = if (Build.VERSION.SDK_INT >= 33) {
+        granted(context, Manifest.permission.READ_MEDIA_IMAGES) &&
+            granted(context, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+        granted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun hasAccess(context: Context): Boolean = hasImageAccess(context) || hasVideoAccess(context)
 
     private fun granted(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -79,22 +109,74 @@ object LocalPhotos {
 
     private suspend fun mediaStore(context: Context, screenshots: Boolean): List<LocalPhoto> {
         if (!hasAccess(context)) return emptyList()
-        val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val relativePaths = Build.VERSION.SDK_INT >= 29
-        val pathColumn = if (relativePaths) MediaStore.Images.Media.RELATIVE_PATH else MediaStore.Images.Media.DATA
-        val legacyCameraDirs = if (!relativePaths && !screenshots) legacyCameraDirectories(context) else emptyList()
-        val projection = mutableListOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATE_TAKEN, MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.BUCKET_DISPLAY_NAME, pathColumn)
-        if (Build.VERSION.SDK_INT >= 29) projection += MediaStore.Images.Media.VOLUME_NAME
         val result = ArrayList<LocalPhoto>()
+        val relativePaths = Build.VERSION.SDK_INT >= 29
+        val legacyCameraDirs = if (!relativePaths && !screenshots) legacyCameraDirectories(context) else emptyList()
+
+        if (hasImageAccess(context)) {
+            queryMediaStoreCollection(
+                context = context,
+                collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                isVideo = false,
+                screenshots = screenshots,
+                relativePaths = relativePaths,
+                legacyCameraDirs = legacyCameraDirs,
+                out = result,
+            )
+        }
+        if (hasVideoAccess(context)) {
+            queryMediaStoreCollection(
+                context = context,
+                collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                isVideo = true,
+                screenshots = screenshots,
+                relativePaths = relativePaths,
+                legacyCameraDirs = legacyCameraDirs,
+                out = result,
+            )
+        }
+        return result
+    }
+
+    private suspend fun queryMediaStoreCollection(
+        context: Context,
+        collection: Uri,
+        isVideo: Boolean,
+        screenshots: Boolean,
+        relativePaths: Boolean,
+        legacyCameraDirs: List<String>,
+        out: MutableList<LocalPhoto>,
+    ) {
+        @Suppress("DEPRECATION")
+        val pathColumn = if (relativePaths) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+        val projection = mutableListOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+            pathColumn,
+        )
+        val volumeIndex = if (Build.VERSION.SDK_INT >= 29) {
+            projection += MediaStore.MediaColumns.VOLUME_NAME
+            projection.lastIndex
+        } else -1
+        val durationIndex = if (isVideo) {
+            projection += MediaStore.Video.Media.DURATION
+            projection.lastIndex
+        } else -1
+
         context.contentResolver.query(collection, projection.toTypedArray(), null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
                 val path = cursor.getString(6).orEmpty().replace('\\', '/')
+                val bucket = cursor.getString(5).orEmpty()
                 val matchesAlbum = when {
-                    screenshots -> (path.split('/') + cursor.getString(5).orEmpty()).any {
-                        it.equals("Screenshots", true) || it.equals("Screenshot", true) || it == "截图" || it == "截屏"
+                    screenshots -> (path.split('/') + bucket).any {
+                        it.equals("Screenshots", true) || it.equals("Screenshot", true) ||
+                            it == "截图" || it == "截屏" || it == "录屏" ||
+                            it.equals("ScreenRecordings", true) || it.equals("ScreenRecorder", true)
                     }
                     relativePaths -> path.trimEnd('/').equals(CAMERA_DIRECTORY, ignoreCase = true)
                     else -> isLegacyCameraFile(path, legacyCameraDirs)
@@ -102,12 +184,24 @@ object LocalPhotos {
                 if (!matchesAlbum) continue
                 val time = cursor.getLong(2).takeIf { it > 0 }
                     ?: (cursor.getLong(4).takeIf { it > 0 } ?: cursor.getLong(3)) * 1000
-                val volume = if (Build.VERSION.SDK_INT >= 29) cursor.getString(7) else null
-                val source = if (volume.isNullOrBlank()) collection else MediaStore.Images.Media.getContentUri(volume)
-                result += LocalPhoto(ContentUris.withAppendedId(source, cursor.getLong(0)), cursor.getString(1).orEmpty(), time)
+                val volume = if (volumeIndex >= 0) cursor.getString(volumeIndex) else null
+                val source = if (volume.isNullOrBlank()) {
+                    collection
+                } else if (isVideo) {
+                    MediaStore.Video.Media.getContentUri(volume)
+                } else {
+                    MediaStore.Images.Media.getContentUri(volume)
+                }
+                val duration = if (durationIndex >= 0 && !cursor.isNull(durationIndex)) cursor.getLong(durationIndex).coerceAtLeast(0L) else 0L
+                out += LocalPhoto(
+                    uri = ContentUris.withAppendedId(source, cursor.getLong(0)),
+                    name = cursor.getString(1).orEmpty(),
+                    takenAt = time,
+                    isVideo = isVideo,
+                    durationMs = duration,
+                )
             }
         }
-        return result
     }
 
     private fun legacyCameraDirectories(context: Context): List<String> {
@@ -153,8 +247,14 @@ object LocalPhotos {
                     val id = cursor.getString(0)
                     val mime = cursor.getString(2).orEmpty()
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) pending.add(id)
-                    else if (mime.startsWith("image/")) result += LocalPhoto(
-                        DocumentsContract.buildDocumentUriUsingTree(tree, id), cursor.getString(1).orEmpty(), cursor.getLong(3))
+                    else if (mime.startsWith("image/") || mime.startsWith("video/")) {
+                        result += LocalPhoto(
+                            uri = DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                            name = cursor.getString(1).orEmpty(),
+                            takenAt = cursor.getLong(3),
+                            isVideo = mime.startsWith("video/"),
+                        )
+                    }
                 }
             } ?: error("目录无法读取，请重新添加目录以授权。")
         }

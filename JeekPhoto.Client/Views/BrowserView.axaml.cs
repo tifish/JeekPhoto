@@ -41,7 +41,12 @@ public partial class BrowserView : UserControl
     {
         base.OnDataContextChanged(e);
         if (Vm is { } vm)
+        {
             vm.Confirm = (title, message, ok) => Dialogs.ConfirmAsync(this, title, message, ok);
+            vm.Prompt = (title, message, initial, ok) => Dialogs.PromptAsync(this, title, message, initial, ok);
+            vm.PickFolder = (title, message, folders, initial, excludeId) =>
+                Dialogs.PickFolderAsync(this, title, message, folders, initial, excludeId);
+        }
     }
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)

@@ -68,7 +68,7 @@ public sealed class VideoService : IDisposable
         var videoOk = media.VideoCodec is { } video && PlayableVideo.Contains(video);
         var audioOk = media.AudioCodec is null || PlayableAudio.Contains(media.AudioCodec);
         var containerOk = media.MediaFormat is MediaFormat.Mp4 or MediaFormat.Mov;
-        if (!videoOk || media.MediaFormat == MediaFormat.Mts)
+        if (!videoOk || media.MediaFormat is MediaFormat.Mts or MediaFormat.Mpg)
             return VideoPlan.Transcode;
         return containerOk && audioOk ? VideoPlan.Direct : VideoPlan.Remux;
     }
@@ -244,8 +244,8 @@ public sealed class VideoService : IDisposable
         string[] head = ["-hide_banner", "-nostats", "-loglevel", "error", "-y", "-progress", "pipe:1", "-i", input];
         var video = plan == VideoPlan.Remux
             ? new[] { "-c:v", "copy" }
-            : media.MediaFormat == MediaFormat.Mts
-                // AVCHD camcorders record interlaced; phones show combing unless it is removed.
+            : media.MediaFormat is MediaFormat.Mts or MediaFormat.Mpg
+                // AVCHD/MPEG camcorders often record interlaced; phones show combing unless it is removed.
                 ? new[] { "-vf", "yadif=deint=interlaced", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p" }
                 : new[] { "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p" };
         string[] audio = media.AudioCodec is null ? ["-an"] : ["-c:a", "aac", "-b:a", "160k"];

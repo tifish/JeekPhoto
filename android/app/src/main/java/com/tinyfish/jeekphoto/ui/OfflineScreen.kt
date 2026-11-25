@@ -234,9 +234,9 @@ fun keepOffline(context: android.content.Context, kind: OfflineKind, title: Stri
     Toast.makeText(context, "已加入离线下载：${items.size} 项，约 ${formatBytes(downloadSize(items))}", Toast.LENGTH_SHORT).show()
 }
 
-/** Rough download size: originals of photos plus about 300 KB of thumbnail and preview per item. */
+/** Rough download size: originals and videos plus about 300 KB of thumbnail and preview per item. */
 fun downloadSize(items: List<MediaItem>): Long =
-    items.sumOf { (if (it.kind == MediaKind.PHOTO) it.propertySize else 0L) + 300L * 1024 }
+    items.sumOf { it.propertySize + 300L * 1024 }
 
 fun formatBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024 * 1024 -> "%.1f GB".format(bytes / 1024.0 / 1024 / 1024)

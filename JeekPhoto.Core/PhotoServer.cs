@@ -146,6 +146,9 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Lossless rotation of photos in the current library.</summary>
     public PhotoRotator? Rotator { get; private set; }
 
+    /// <summary>Renaming, moving and deleting media and folders in the current library.</summary>
+    public LibraryManager? Manager { get; private set; }
+
     /// <summary>Search by what photos show (CLIP); inactive without the model.</summary>
     public ContentSearch? Content { get; private set; }
 
@@ -320,6 +323,7 @@ public sealed class PhotoServer : IAsyncDisposable
         }
 
         Rotator = new PhotoRotator(library, images);
+        Manager = new LibraryManager(library, Favorites, PeopleStore, () => People);
         _scanTask = Task.Run(async () =>
         {
             await library.ScanAsync(token);
@@ -379,6 +383,7 @@ public sealed class PhotoServer : IAsyncDisposable
             return;
         _libraryCancellation?.Cancel();
         Rotator = null;
+        Manager = null;
         lock (_modelGate)
         {
             Content?.Dispose();

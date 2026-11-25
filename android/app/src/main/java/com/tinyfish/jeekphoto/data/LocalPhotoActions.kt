@@ -107,7 +107,7 @@ internal suspend fun deleteLocalPhotoSilent(
 }
 
 private fun mediaUriExists(resolver: android.content.ContentResolver, uri: Uri): Boolean = try {
-    resolver.query(uri, arrayOf(MediaStore.Images.Media._ID), null, null, null)?.use { it.moveToFirst() } == true
+    resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
 } catch (_: Exception) {
     true
 }
@@ -120,8 +120,15 @@ private fun documentUriExists(resolver: android.content.ContentResolver, uri: Ur
 
 internal fun shareLocalPhotos(context: Context, photos: Set<Uri>) {
     require(photos.isNotEmpty())
+    val mimes = photos.mapNotNull { runCatching { context.contentResolver.getType(it) }.getOrNull() }
+    val shareType = when {
+        mimes.isNotEmpty() && mimes.all { it.startsWith("video/") } -> "video/*"
+        mimes.isNotEmpty() && mimes.all { it.startsWith("image/") } -> "image/*"
+        mimes.any { it.startsWith("video/") } -> "*/*"
+        else -> "image/*"
+    }
     val intent = Intent(if (photos.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
-        type = "image/*"
+        type = shareType
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val first = photos.first()
         clipData = ClipData.newRawUri(null, first).apply {

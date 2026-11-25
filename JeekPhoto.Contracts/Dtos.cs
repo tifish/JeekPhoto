@@ -197,3 +197,26 @@ public sealed record ImportFinishRequest(string Year, string FolderName);
 
 /// <summary>Confirmed library folder after reconciling an imported batch.</summary>
 public sealed record ImportFinishResponse(string RelativePath, long? FolderId);
+
+/// <summary>One folder entry for choosing a destination when moving media or folders.</summary>
+public sealed record FolderOption(long Id, long? ParentId, string RelPath, string Name, string Title);
+
+public sealed record FolderListResponse(IReadOnlyList<FolderOption> Folders);
+
+public sealed record RenameMediaRequest(string NewName);
+
+public sealed record RenameMediaResponse(MediaItem Item, MediaDetail Detail);
+
+public sealed record MoveMediaRequest(IReadOnlyList<long> Ids, long? TargetFolderId = null, string? TargetRelativePath = null);
+
+public sealed record MoveMediaResponse(long TargetFolderId, string TargetPath, IReadOnlyList<MediaItem> Moved);
+
+public sealed record DeleteMediaRequest(IReadOnlyList<long> Ids);
+
+public sealed record DeleteMediaResponse(IReadOnlyList<long> DeletedIds);
+
+public sealed record RenameFolderRequest(string NewName);
+
+public sealed record MoveFolderRequest(long? TargetParentFolderId = null, string? TargetParentPath = null);
+
+public sealed record DeleteFolderResponse(long DeletedFolderId, int DeletedMediaCount);

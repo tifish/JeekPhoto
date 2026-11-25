@@ -64,6 +64,20 @@ class LocalPhotoMoveTest {
         assertEquals("photo.png", normalizeUploadFileName("photo", "image/png"))
         assertEquals("shot.heic", normalizeUploadFileName(".shot", "image/heic"))
         assertEquals("test.jpg", normalizeUploadFileName("test.unknown", "image/jpeg"))
+        assertEquals("VID_001.mp4", normalizeUploadFileName("VID_001.mp4", "video/mp4"))
+        assertEquals("clip.mov", normalizeUploadFileName("clip", "video/quicktime"))
+        assertEquals("movie.mkv", normalizeUploadFileName("movie.mkv", "video/x-matroska"))
+        assertEquals("old.mpg", normalizeUploadFileName("old.mpg", "video/mpeg"))
+    }
+
+    @Test
+    fun parsesIso6709VideoCoordinates() {
+        val coords = parseIso6709Coordinates("+30.6586+104.0648/")
+        assertNotNull(coords)
+        assertEquals(30.6586, coords!!.latitude, 0.0001)
+        assertEquals(104.0648, coords.longitude, 0.0001)
+        assertNull(parseIso6709Coordinates("invalid"))
+        assertNull(parseIso6709Coordinates(null))
     }
 
     @Test

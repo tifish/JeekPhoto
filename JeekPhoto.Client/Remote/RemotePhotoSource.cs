@@ -107,19 +107,41 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (!response.IsSuccessStatusCode)
-            throw new PhotoSourceException(response.StatusCode switch
-            {
-                HttpStatusCode.UnprocessableEntity => "这种格式不能无损旋转",
-                HttpStatusCode.Conflict => "照片文件刚刚变过或不能修改，稍后再试",
-                _ => $"服务器出错（HTTP {(int)response.StatusCode}）",
-            });
+            throw new PhotoSourceException(await ReadErrorMessageAsync(response));
         return await response.Content.ReadFromJsonAsync<TResult>(ApiJson.Options);
+    }
+
+    private static async Task<string> ReadErrorMessageAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            var text = await response.Content.ReadAsStringAsync();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.TryGetProperty("detail", out var detail) && detail.GetString() is { Length: > 0 } message)
+                    return message;
+            }
+        }
+        catch
+        {
+        }
+
+        return response.StatusCode switch
+        {
+            HttpStatusCode.UnprocessableEntity => "这种格式不支持该操作",
+            HttpStatusCode.Conflict => "文件刚刚变过或存在同名冲突，稍后再试",
+            _ => $"服务器出错（HTTP {(int)response.StatusCode}）",
+        };
     }
 
     private static string Favorites(bool favorites, char separator = '?') => favorites ? $"{separator}favorites=true" : "";
 
     public Task<FolderDetail?> GetFolderAsync(long id, bool favorites, CancellationToken cancellationToken = default) =>
         GetAsync<FolderDetail>($"/api/v1/folders/{id}{Favorites(favorites)}", cancellationToken);
+
+    public async Task<IReadOnlyList<FolderOption>> GetAllFoldersAsync(CancellationToken cancellationToken = default) =>
+        (await GetAsync<FolderListResponse>("/api/v1/folders/all", cancellationToken))?.Folders ?? [];
 
     public async Task<IReadOnlyList<MediaItem>?> GetFolderMediaAsync(long id, bool recursive, bool favorites, CancellationToken cancellationToken = default)
     {
@@ -172,6 +194,32 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     public Task<MediaItem?> SetFavoriteAsync(long id, bool favorite) =>
         PostAsync<FavoriteRequest, MediaItem>($"/api/v1/media/{id}/favorite", new FavoriteRequest(favorite));
 
+    public Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName) =>
+        PostAsync<RenameMediaRequest, RenameMediaResponse>($"/api/v1/media/{id}/rename", new RenameMediaRequest(newName));
+
+    public Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath) =>
+        PostAsync<MoveMediaRequest, MoveMediaResponse>("/api/v1/media/move", new MoveMediaRequest(ids, targetFolderId, targetRelativePath));
+
+    public async Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids) =>
+        await PostAsync<DeleteMediaRequest, DeleteMediaResponse>("/api/v1/media/delete", new DeleteMediaRequest(ids))
+        ?? new DeleteMediaResponse([]);
+
+    public Task<FolderSummary?> RenameFolderAsync(long id, string newName) =>
+        PostAsync<RenameFolderRequest, FolderSummary>($"/api/v1/folders/{id}/rename", new RenameFolderRequest(newName));
+
+    public Task<FolderSummary?> MoveFolderAsync(long id, long? targetParentFolderId, string? targetParentPath) =>
+        PostAsync<MoveFolderRequest, FolderSummary>($"/api/v1/folders/{id}/move", new MoveFolderRequest(targetParentFolderId, targetParentPath));
+
+    public async Task<DeleteFolderResponse?> DeleteFolderAsync(long id)
+    {
+        using var response = await Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Delete, $"{host}/api/v1/folders/{id}"));
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        if (!response.IsSuccessStatusCode)
+            throw new PhotoSourceException(await ReadErrorMessageAsync(response));
+        return await response.Content.ReadFromJsonAsync<DeleteFolderResponse>(ApiJson.Options);
+    }
+
     /// <summary>The image's path on the server; the version (and render count) make it cacheable forever.</summary>
     internal static string ImagePath(ImageRequest request)
     {
@@ -207,6 +255,8 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
 
     public async Task<VideoSource?> GetVideoAsync(MediaItem item, CancellationToken cancellationToken = default)
     {
+        if (Offline.VideoFileFor(item) is { } offline)
+            return new LocalVideo(offline);
         var path = $"/api/v1/media/{item.Id}/video?v={item.Version}";
         using var response = await Connection.SendAsync(host =>
         {

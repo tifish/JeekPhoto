@@ -16,8 +16,8 @@ public static class PhotoImporter
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(PhotoImporter));
 
-    /// <summary>Maximum accepted size of a single uploaded photo (512 MiB).</summary>
-    public const long MaxUploadBytes = 512L * 1024 * 1024;
+    /// <summary>Maximum accepted size of a single uploaded photo or video (4 GiB).</summary>
+    public const long MaxUploadBytes = 4L * 1024 * 1024 * 1024;
 
     private const int MaxFolderNameLength = 120;
     private const int MaxFileNameLength = 200;

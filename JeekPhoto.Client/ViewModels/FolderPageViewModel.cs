@@ -19,6 +19,60 @@ public sealed partial class FolderPageViewModel : PageViewModel
 
     public bool FavoritesOnly { get; }
 
+    public bool CanManageFolder => FolderId > 0 && Detail is not null;
+
+    public override bool CanSelect => true;
+
+    public override IReadOnlyList<PageAction> SelectionActions => BuildSelectionActions();
+
+    private IReadOnlyList<PageAction> BuildSelectionActions()
+    {
+        var list = new List<PageAction>
+        {
+            new("移动到…", MoveSelectedAsync),
+            new("删除", DeleteSelectedAsync),
+        };
+        if (Browser.CanKeepOffline)
+            list.Add(new("离线保存", KeepSelectedOfflineAsync));
+        return list;
+    }
+
+    private List<MediaItem> SelectedItems() =>
+        Enumerable.Range(0, Items.Count)
+            .Select(Items.ItemAt)
+            .Where(i => i is not null && Selection.Contains(i.Id))
+            .Select(i => Session.Updates.Latest(i!))
+            .ToList();
+
+    private async Task MoveSelectedAsync()
+    {
+        var items = SelectedItems();
+        if (await Browser.MoveMediaAsync(items))
+            ClearSelection();
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        var items = SelectedItems();
+        if (await Browser.DeleteMediaAsync(items))
+            ClearSelection();
+    }
+
+    private async Task KeepSelectedOfflineAsync()
+    {
+        var items = SelectedItems();
+        if (items.Count == 0)
+            return;
+        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, $"{Title} 选中的 {items.Count} 项", "", items);
+        ClearSelection();
+    }
+
+    public Task RenameThisFolderAsync() => Detail is { } detail ? Browser.RenameFolderAsync(detail.Folder) : Task.CompletedTask;
+
+    public Task MoveThisFolderAsync() => Detail is { } detail ? Browser.MoveFolderAsync(detail.Folder) : Task.CompletedTask;
+
+    public Task DeleteThisFolderAsync() => Detail is { } detail ? Browser.DeleteFolderAsync(detail.Folder) : Task.CompletedTask;
+
     [ObservableProperty]
     private FolderDetail? _detail;
 
@@ -74,6 +128,7 @@ public sealed partial class FolderPageViewModel : PageViewModel
     private void Show(FolderDetail detail, IReadOnlyList<MediaItem> items)
     {
         Detail = detail;
+        OnPropertyChanged(nameof(CanManageFolder));
         Title = FolderId == 0 ? Source.Name : detail.Folder.Name;
         Subtitle = $"{detail.Folder.TotalCount:N0} 项" + (FavoritesOnly ? "收藏" : "");
         Crumbs = detail.Path;

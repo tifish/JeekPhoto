@@ -61,6 +61,7 @@ private val reservedWindowsNames = setOf(
 )
 private val supportedPhotoExtensions = setOf(
     "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "pef", "arw", "cr2", "dng", "nef",
+    "mp4", "m4v", "mov", "avi", "m2ts", "mts", "mpg", "mpeg", "mkv", "webm", "3gp",
 )
 
 /** Derives the default PC Year directory and MMDD date prefix from the photos being moved. */
@@ -157,12 +158,20 @@ internal fun normalizeUploadFileName(rawName: String, mimeType: String?): String
         "image/heic" -> "heic"
         "image/heif" -> "heif"
         "image/x-adobe-dng" -> "dng"
-        else -> "jpg"
+        "video/mp4" -> "mp4"
+        "video/quicktime" -> "mov"
+        "video/3gpp" -> "3gp"
+        "video/x-matroska" -> "mkv"
+        "video/webm" -> "webm"
+        "video/x-msvideo" -> "avi"
+        "video/mpeg" -> "mpg"
+        "video/mp2t" -> "mts"
+        else -> if (mimeType?.startsWith("video/", ignoreCase = true) == true) "mp4" else "jpg"
     }
     val stem = (if (dot > 0) cleaned.substring(0, dot) else cleaned)
         .removePrefix("~syncthing~")
         .trim(' ', '.')
-        .ifEmpty { "photo" }
+        .ifEmpty { if (mimeType?.startsWith("video/", ignoreCase = true) == true) "video" else "photo" }
     return "$stem.$inferredExt"
 }
 
@@ -179,7 +188,11 @@ internal suspend fun samplePhotoCoordinates(context: Context, photos: List<Local
     val candidates = selectSampleIndices(photos.size, maxSamples = 16).map { photos[it] }
     for (photo in candidates) {
         currentCoroutineContext().ensureActive()
-        val coords = readPhotoCoordinates(resolver, photo.uri, useOriginal = !permissionNeeded)
+        val coords = if (photo.isVideo) {
+            readVideoMetadata(context, photo.uri, useOriginal = !permissionNeeded)?.coordinates
+        } else {
+            readPhotoCoordinates(resolver, photo.uri, useOriginal = !permissionNeeded)
+        }
         if (coords != null) {
             return@withContext PhotoLocationSample(coords, permissionNeeded = false)
         }

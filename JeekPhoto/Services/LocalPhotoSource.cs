@@ -36,6 +36,9 @@ public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
     public Task<FolderDetail?> GetFolderAsync(long id, bool favorites, CancellationToken cancellationToken = default) =>
         Run(() => Api.GetFolder(id, favorites), cancellationToken);
 
+    public Task<IReadOnlyList<FolderOption>> GetAllFoldersAsync(CancellationToken cancellationToken = default) =>
+        Run(Api.GetAllFolders, cancellationToken);
+
     public Task<IReadOnlyList<MediaItem>?> GetFolderMediaAsync(long id, bool recursive, bool favorites, CancellationToken cancellationToken = default) =>
         Run(() => Api.GetFolderMedia(id, recursive, favorites), cancellationToken);
 
@@ -88,6 +91,36 @@ public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
     }
 
     public Task<MediaItem?> SetFavoriteAsync(long id, bool favorite) => Run(() => Api.SetFavorite(id, favorite));
+
+    public Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName) =>
+        RunMutation(() => Api.RenameMediaAsync(id, newName));
+
+    public Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath) =>
+        RunMutation(() => Api.MoveMediaAsync(ids, targetFolderId, targetRelativePath));
+
+    public Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids) =>
+        RunMutation(() => Api.DeleteMediaAsync(ids));
+
+    public Task<FolderSummary?> RenameFolderAsync(long id, string newName) =>
+        RunMutation(() => Api.RenameFolderAsync(id, newName));
+
+    public Task<FolderSummary?> MoveFolderAsync(long id, long? targetParentFolderId, string? targetParentPath) =>
+        RunMutation(() => Api.MoveFolderAsync(id, targetParentFolderId, targetParentPath));
+
+    public Task<DeleteFolderResponse?> DeleteFolderAsync(long id) =>
+        RunMutation(() => Api.DeleteFolderAsync(id));
+
+    private static async Task<T> RunMutation<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return await Task.Run(action);
+        }
+        catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new PhotoSourceException(ex.Message, ex);
+        }
+    }
 
     public async Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default)
     {

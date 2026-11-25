@@ -48,6 +48,13 @@ internal static class GridActions
         if (page.CanSelect)
             items.Add(MenuItem(page.Selection.Contains(item.Id) ? "取消选择" : "选择", () => page.ToggleSelection(item)));
         items.Add(MenuItem(latest.Favorite ? "取消收藏" : "收藏", () => _ = browser.SetFavoriteAsync(item, !latest.Favorite)));
+        if (page is not OfflineSetPageViewModel)
+        {
+            items.Add(new Separator());
+            items.Add(MenuItem("重命名…", () => _ = browser.RenameMediaAsync(item)));
+            items.Add(MenuItem("移动到…", () => _ = browser.MoveMediaAsync([item])));
+            items.Add(MenuItem("移入回收站…", () => _ = browser.DeleteMediaAsync([item])));
+        }
         if (browser.Session.Source.LocalPath(item.Id) is { } path)
         {
             items.Add(new Separator());

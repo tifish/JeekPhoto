@@ -13,6 +13,10 @@ public enum MediaFormat
     Mov,
     Avi,
     Mts,
+    Mpg,
+    Mkv,
+    Webm,
+    ThreeGp,
 }
 
 /// <summary>The extension whitelist: only these files are indexed.</summary>
@@ -39,6 +43,11 @@ public static class MediaTypes
         [".avi"] = MediaFormat.Avi,
         [".m2ts"] = MediaFormat.Mts,
         [".mts"] = MediaFormat.Mts,
+        [".mpg"] = MediaFormat.Mpg,
+        [".mpeg"] = MediaFormat.Mpg,
+        [".mkv"] = MediaFormat.Mkv,
+        [".webm"] = MediaFormat.Webm,
+        [".3gp"] = MediaFormat.ThreeGp,
     };
 
     public static bool TryGetFormat(string path, out MediaFormat format) =>
@@ -46,7 +55,8 @@ public static class MediaTypes
 
     public static MediaKind KindOf(MediaFormat format) => format switch
     {
-        MediaFormat.Mp4 or MediaFormat.Mov or MediaFormat.Avi or MediaFormat.Mts => MediaKind.Video,
+        MediaFormat.Mp4 or MediaFormat.Mov or MediaFormat.Avi or MediaFormat.Mts
+            or MediaFormat.Mpg or MediaFormat.Mkv or MediaFormat.Webm or MediaFormat.ThreeGp => MediaKind.Video,
         _ => MediaKind.Photo,
     };
 

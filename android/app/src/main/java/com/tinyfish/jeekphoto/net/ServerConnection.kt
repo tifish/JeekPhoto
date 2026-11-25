@@ -76,10 +76,10 @@ class ServerConnection(
         .addInterceptor(HostRewriteInterceptor())
         .build()
 
-    /** Longer write/read timeouts for streaming original photos to the server over mobile networks. */
+    /** Longer write/read timeouts for streaming original photos and videos to the server over mobile networks. */
     val uploadClient: OkHttpClient = client.newBuilder()
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(600, TimeUnit.SECONDS)
+        .readTimeout(600, TimeUnit.SECONDS)
         .build()
 
     private val retrofit: Retrofit = Retrofit.Builder()

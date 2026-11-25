@@ -1,5 +1,6 @@
 package com.tinyfish.jeekphoto.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.People
@@ -45,8 +48,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import com.tinyfish.jeekphoto.api.models.MediaItem
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -116,6 +123,15 @@ fun HomeScreen(
             people.revalidate()
         }
     }
+    LaunchedEffect(LibraryChanges.version) {
+        if (LibraryChanges.version > 0) {
+            folders.revalidate()
+            timeline.revalidate()
+            people.revalidate()
+        }
+    }
+    var moveTimelineSelection by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var deleteTimelineSelection by remember { mutableStateOf<List<MediaItem>?>(null) }
     val localPhotosState = rememberSaveableStateHolder()
     val bottomBar: @Composable () -> Unit = {
         NavigationBar {
@@ -209,6 +225,18 @@ fun HomeScreen(
                             IconButton(onClick = { timeline.selection.clear() }) { Icon(Icons.Default.Close, contentDescription = "取消选择") }
                         },
                         actions = {
+                            IconButton(
+                                onClick = { moveTimelineSelection = timeline.selection.values.toList() },
+                                modifier = Modifier.testTag("moveSelection"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "移动到文件夹")
+                            }
+                            IconButton(
+                                onClick = { deleteTimelineSelection = timeline.selection.values.toList() },
+                                modifier = Modifier.testTag("deleteSelection"),
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "移入回收站")
+                            }
                             IconButton(onClick = {
                                 val items = timeline.selection.values.sortedByDescending { it.takenAt }
                                 val range = listOf(items.last().takenAt, items.first().takenAt).map { formatTaken(it).substringBefore(' ') }.distinct()
@@ -270,5 +298,45 @@ fun HomeScreen(
                 HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
             }
         }
+    }
+
+    moveTimelineSelection?.let { selectedItems ->
+        MoveFolderPickerDialog(
+            title = "移动 ${selectedItems.size} 项到文件夹",
+            connection = connection,
+            onDismiss = { moveTimelineSelection = null },
+            onConfirm = { targetId, targetPath ->
+                moveTimelineSelection = null
+                scope.launch {
+                    when (val res = moveMediaOnServer(connection, selectedItems.map { it.id }, targetId, targetPath)) {
+                        is LibraryResult.Ok -> {
+                            timeline.selection.clear()
+                            val dest = res.value.targetPath.ifEmpty { "根目录" }
+                            Toast.makeText(context, "已将 ${res.value.moved.size} 项移动到 $dest", Toast.LENGTH_SHORT).show()
+                        }
+                        is LibraryResult.Error -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+    deleteTimelineSelection?.let { selectedItems ->
+        DeleteConfirmDialog(
+            title = "移入回收站",
+            message = "将选中的 ${selectedItems.size} 项照片/视频移入电脑的回收站？",
+            onDismiss = { deleteTimelineSelection = null },
+            onConfirm = {
+                deleteTimelineSelection = null
+                scope.launch {
+                    when (val res = deleteMediaOnServer(connection, selectedItems.map { it.id })) {
+                        is LibraryResult.Ok -> {
+                            timeline.selection.clear()
+                            Toast.makeText(context, "已将 ${res.value.deletedIds.size} 项移入回收站", Toast.LENGTH_SHORT).show()
+                        }
+                        is LibraryResult.Error -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
     }
 }

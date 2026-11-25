@@ -30,11 +30,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import coil3.memory.MemoryCache
 import coil3.compose.asPainter
 import androidx.compose.foundation.Image
@@ -114,9 +117,15 @@ fun ViewerScreen(onClose: () -> Unit) {
     // Opens with just the photo; a tap shows the top bar.
     var chromeVisible by remember { mutableStateOf(false) }
     var infoFor by remember { mutableStateOf<MediaItem?>(null) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
+    var moveTarget by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
+    var deleteTarget by remember { mutableStateOf<MediaItem?>(null) }
     var originalRequests by remember { mutableIntStateOf(0) }
     val rotation = remember { Rotation() }
     val connection = LocalConnection.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val itemAt = { index: Int -> source.itemAt(index)?.let(MediaUpdates::latest) }
 
     ImmersiveMode(enabled = !chromeVisible)
@@ -212,12 +221,109 @@ fun ViewerScreen(onClose: () -> Unit) {
                 IconButton(onClick = { infoFor = current }, enabled = current != null, modifier = Modifier.size(40.dp).testTag("infoButton")) {
                     Icon(Icons.Default.Info, contentDescription = "信息", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
+                if (current != null) {
+                    Box {
+                        IconButton(onClick = { moreMenu = true }, modifier = Modifier.size(40.dp).testTag("viewerMoreButton")) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("重命名…") },
+                                onClick = {
+                                    moreMenu = false
+                                    scope.launch {
+                                        val detail = runCatching { connection.media.getMedia(current.id).body() }.getOrNull()
+                                        if (detail != null) renameTarget = current to detail.fileName
+                                        else Toast.makeText(context, "无法读取文件名", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("viewerRenameMenu"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("移动到…") },
+                                onClick = {
+                                    moreMenu = false
+                                    scope.launch {
+                                        val detail = runCatching { connection.media.getMedia(current.id).body() }.getOrNull()
+                                        val initialPath = detail?.path?.replace('\\', '/')?.substringBeforeLast('/', "") ?: ""
+                                        moveTarget = current to initialPath
+                                    }
+                                },
+                                modifier = Modifier.testTag("viewerMoveMenu"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("移入回收站…") },
+                                onClick = {
+                                    moreMenu = false
+                                    deleteTarget = current
+                                },
+                                modifier = Modifier.testTag("viewerDeleteMenu"),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
     infoFor?.let { item ->
         ModalBottomSheet(onDismissRequest = { infoFor = null }) { MediaInfoSheet(item) }
+    }
+    renameTarget?.let { (item, currentName) ->
+        RenameDialog(
+            title = "重命名文件",
+            label = "新文件名",
+            initial = currentName,
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                renameTarget = null
+                scope.launch {
+                    when (val res = renameMediaOnServer(connection, item.id, newName)) {
+                        is LibraryResult.Ok -> Toast.makeText(context, "已重命名为 ${res.value.detail.fileName}", Toast.LENGTH_SHORT).show()
+                        is LibraryResult.Error -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+    moveTarget?.let { (item, initialPath) ->
+        MoveFolderPickerDialog(
+            title = "移动到文件夹",
+            connection = connection,
+            initialPath = initialPath,
+            onDismiss = { moveTarget = null },
+            onConfirm = { folderId, relPath ->
+                moveTarget = null
+                scope.launch {
+                    when (val res = moveMediaOnServer(connection, listOf(item.id), folderId, relPath)) {
+                        is LibraryResult.Ok -> {
+                            val dest = res.value.targetPath.ifEmpty { "根目录" }
+                            Toast.makeText(context, "已移动到 $dest", Toast.LENGTH_SHORT).show()
+                        }
+                        is LibraryResult.Error -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+    deleteTarget?.let { item ->
+        DeleteConfirmDialog(
+            title = "移入回收站",
+            message = "将这项照片/视频移入电脑的回收站？（可在 Windows 回收站中恢复）",
+            onDismiss = { deleteTarget = null },
+            onConfirm = {
+                deleteTarget = null
+                scope.launch {
+                    when (val res = deleteMediaOnServer(connection, listOf(item.id))) {
+                        is LibraryResult.Ok -> {
+                            Toast.makeText(context, "已移入回收站", Toast.LENGTH_SHORT).show()
+                            onClose()
+                        }
+                        is LibraryResult.Error -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
     }
 }
 

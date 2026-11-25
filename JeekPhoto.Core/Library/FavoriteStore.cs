@@ -31,6 +31,45 @@ public sealed class FavoriteStore(string file)
         }
     }
 
+    /// <summary>Updates stored paths after files or folders were renamed or moved.</summary>
+    public bool RenamePaths(IReadOnlyDictionary<string, string> renames)
+    {
+        if (renames.Count == 0)
+            return false;
+        lock (_lock)
+        {
+            var paths = Load();
+            var changed = false;
+            foreach (var (oldPath, newPath) in renames)
+            {
+                if (paths.Remove(oldPath))
+                {
+                    paths.Add(newPath);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                Save(paths);
+            return changed;
+        }
+    }
+
+    /// <summary>Removes stored paths after files or folders were deleted.</summary>
+    public bool RemovePaths(IEnumerable<string> removed)
+    {
+        lock (_lock)
+        {
+            var paths = Load();
+            var changed = false;
+            foreach (var path in removed)
+                changed |= paths.Remove(path);
+            if (changed)
+                Save(paths);
+            return changed;
+        }
+    }
+
     private HashSet<string> Load()
     {
         if (_paths is not null)

@@ -46,7 +46,7 @@ internal fun LocalPhotoInfoSheet(photo: LocalPhoto) {
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .navigationBarsPadding().padding(bottom = 24.dp).testTag("localPhotoInfoSheet"),
     ) {
-        Text("照片信息", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
+        Text(if (photo.isVideo) "视频信息" else "照片信息", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
         InfoLine("文件", photo.name.ifBlank { "未知" })
         val info = details
         if (info == null) {
@@ -54,6 +54,7 @@ internal fun LocalPhotoInfoSheet(photo: LocalPhoto) {
             return@Column
         }
         info.date?.let { InfoLine(info.dateLabel, it.format(photoInfoDateFormat)) }
+        info.durationMs?.let { InfoLine("时长", formatDuration(it)) }
         if (info.width != null && info.height != null) InfoLine("尺寸", "${info.width} × ${info.height} 像素")
         info.sizeBytes?.let { InfoLine("大小", Formatter.formatFileSize(context, it)) }
         info.path?.let { InfoLine("路径", it) }

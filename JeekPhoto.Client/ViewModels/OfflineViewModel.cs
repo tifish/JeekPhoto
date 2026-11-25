@@ -72,7 +72,7 @@ public sealed partial class OfflineViewModel : PageViewModel
 
     /// <summary>Asks to keep items offline, telling how much it will download. Null when there is nothing to keep.</summary>
     public static string Describe(IReadOnlyCollection<MediaItem> items) =>
-        $"{items.Count:N0} 项（照片含原图），大约 {Format.Bytes(OfflineStore.EstimateSize(items))}";
+        $"{items.Count:N0} 项（含照片原图和视频），大约 {Format.Bytes(OfflineStore.EstimateSize(items))}";
 }
 
 /// <summary>One kept folder, day or selection, by day, from the files on this computer.</summary>

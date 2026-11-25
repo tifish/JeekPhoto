@@ -48,6 +48,16 @@ public sealed partial class PhotoLibrary
         return connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = @normalized COLLATE NOCASE", new { normalized });
     }
 
+    /// <summary>Every folder in the library, for choosing a move destination.</summary>
+    public IReadOnlyList<FolderOption> GetAllFolders()
+    {
+        using var connection = Database.Open();
+        return connection.Query<FolderOption>(
+            $"SELECT id AS Id, parent_id AS ParentId, rel_path AS RelPath, name AS Name, title AS Title FROM folders ORDER BY CASE WHEN rel_path = '' THEN 0 ELSE 1 END, {FolderOrder}, rel_path COLLATE NOCASE")
+            .Select(f => f with { RelPath = f.RelPath.Replace('\\', '/') })
+            .ToList();
+    }
+
     /// <summary>
     /// A folder with its non-empty subfolders and breadcrumb; id 0 is the root. With
     /// <paramref name="favoritesOnly"/>, counts, dates and covers cover only favorites, and

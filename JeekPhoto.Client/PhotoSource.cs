@@ -80,6 +80,8 @@ public interface IPhotoSource : IDisposable
 
     Task<FolderDetail?> GetFolderAsync(long id, bool favorites, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<FolderOption>> GetAllFoldersAsync(CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<MediaItem>?> GetFolderMediaAsync(long id, bool recursive, bool favorites, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DayBucket>> GetDaysAsync(bool favorites, CancellationToken cancellationToken = default);
@@ -110,6 +112,18 @@ public interface IPhotoSource : IDisposable
     Task<MediaItem?> RotateAsync(long id, int clockwiseDegrees);
 
     Task<MediaItem?> SetFavoriteAsync(long id, bool favorite);
+
+    Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName);
+
+    Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath);
+
+    Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids);
+
+    Task<FolderSummary?> RenameFolderAsync(long id, string newName);
+
+    Task<FolderSummary?> MoveFolderAsync(long id, long? targetParentFolderId, string? targetParentPath);
+
+    Task<DeleteFolderResponse?> DeleteFolderAsync(long id);
 
     /// <summary>The encoded image, or null when there is none (an item that cannot be rendered).</summary>
     Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default);

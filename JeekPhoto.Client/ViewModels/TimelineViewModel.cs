@@ -31,9 +31,31 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
 
     public override bool CanSelect => true;
 
-    public override IReadOnlyList<PageAction> SelectionActions => Browser.CanKeepOffline
-        ? [new PageAction("离线保存", KeepSelectionOfflineAsync)]
-        : [];
+    public override IReadOnlyList<PageAction> SelectionActions => BuildSelectionActions();
+
+    private IReadOnlyList<PageAction> BuildSelectionActions()
+    {
+        var list = new List<PageAction>
+        {
+            new("移动到…", MoveSelectionAsync),
+            new("删除", DeleteSelectionAsync),
+        };
+        if (Browser.CanKeepOffline)
+            list.Add(new("离线保存", KeepSelectionOfflineAsync));
+        return list;
+    }
+
+    private async Task MoveSelectionAsync()
+    {
+        if (await Browser.MoveMediaAsync(SelectedItems()))
+            ClearSelection();
+    }
+
+    private async Task DeleteSelectionAsync()
+    {
+        if (await Browser.DeleteMediaAsync(SelectedItems()))
+            ClearSelection();
+    }
 
     /// <summary>Selected items: they were on screen, so their months are loaded.</summary>
     private List<MediaItem> SelectedItems() =>

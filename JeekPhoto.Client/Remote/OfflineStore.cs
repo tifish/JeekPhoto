@@ -4,6 +4,7 @@ using System.Text.Json;
 using Avalonia.Threading;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Media;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -73,7 +74,18 @@ public sealed class OfflineStore
             try
             {
                 if (JsonSerializer.Deserialize<OfflineSet>(File.ReadAllText(file), JsonOptions) is { } set)
+                {
+                    // Older sets kept only thumbnails/previews for videos; backfill any missing files.
+                    var missing = set.Items.Where(i => set.Done.Contains(i.Id) && !IsCompleteOnDisk(i)).Select(i => i.Id).ToList();
+                    if (missing.Count > 0)
+                    {
+                        foreach (var id in missing)
+                            set.Done.Remove(id);
+                        Save(set);
+                    }
+
                     _all.Add(set);
+                }
             }
             catch (Exception ex) when (ex is JsonException or IOException)
             {
@@ -110,9 +122,9 @@ public sealed class OfflineStore
             return _all.FirstOrDefault(s => s.Id == id);
     }
 
-    /// <summary>Roughly what keeping these items costs: originals plus about 300 KB of pictures each.</summary>
+    /// <summary>Roughly what keeping these items costs: originals/videos plus about 300 KB of pictures each.</summary>
     public static long EstimateSize(IEnumerable<MediaItem> items) =>
-        items.Sum(i => (i.Kind == MediaKind.Photo ? i.Size : 0) + 300L * 1024);
+        items.Sum(i => i.Size + 300L * 1024);
 
     public OfflineSet Add(OfflineKind kind, string title, string subtitle, IReadOnlyList<MediaItem> items)
     {
@@ -172,18 +184,33 @@ public sealed class OfflineStore
         return File.Exists(path) ? path : null;
     }
 
+    /// <summary>The offline video file, if this video is kept offline in this version.</summary>
+    public string? VideoFileFor(MediaItem item)
+    {
+        if (item.Kind != MediaKind.Video)
+            return null;
+        var path = Path.Combine(_media, VideoName(item.Id, item.Version));
+        return File.Exists(path) ? path : null;
+    }
+
+    private bool IsCompleteOnDisk(MediaItem item) =>
+        Files(item).All(name => File.Exists(Path.Combine(_media, name)));
+
     private static string ThumbName(long id, long version, int rev) => $"{id}_{version}r{rev}.t";
 
     private static string PreviewName(long id, long version, int rev) => $"{id}_{version}r{rev}.p";
 
     private static string OriginalName(long id, long version) => $"{id}_{version}.o";
 
+    private static string VideoName(long id, long version) => $"{id}_{version}.v.mp4";
+
     private static IEnumerable<string> Files(MediaItem item)
     {
         yield return ThumbName(item.Id, item.Version, item.ImageRev);
         yield return PreviewName(item.Id, item.Version, item.ImageRev);
-        if (item.Kind == MediaKind.Photo)
-            yield return OriginalName(item.Id, item.Version);
+        yield return item.Kind == MediaKind.Video
+            ? VideoName(item.Id, item.Version)
+            : OriginalName(item.Id, item.Version);
     }
 
     private static IEnumerable<ImageRequest> Requests(MediaItem item)
@@ -241,6 +268,8 @@ public sealed class OfflineStore
             Notify();
             foreach (var request in Requests(item))
                 await FetchAsync(request);
+            if (item.Kind == MediaKind.Video)
+                await FetchVideoAsync(set, item);
             lock (_gate)
             {
                 // The same photo done in every set that has it.
@@ -301,6 +330,38 @@ public sealed class OfflineStore
         await using (var file = File.Create(temp))
             await response.Content.CopyToAsync(file);
         File.Move(temp, target, overwrite: true);
+    }
+
+    private async Task FetchVideoAsync(OfflineSet set, MediaItem item)
+    {
+        var target = Path.Combine(_media, VideoName(item.Id, item.Version));
+        if (File.Exists(target))
+            return;
+        var path = $"/api/v1/media/{item.Id}/video?v={item.Version}";
+        while (true)
+        {
+            using var response = await _connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + path),
+                HttpCompletionOption.ResponseHeadersRead);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return;
+            if (response.StatusCode == HttpStatusCode.Accepted)
+            {
+                var state = await response.Content.ReadFromJsonAsync<VideoState>(ApiJson.Options);
+                if (state?.Status.StartsWith("failed", StringComparison.Ordinal) == true)
+                    return;
+                Activity = $"正在转码并下载“{set.Title}”：{set.Done.Count + 1:N0} / {set.Items.Count:N0}（{(state?.Progress ?? 0):P0}）";
+                Notify();
+                await Task.Delay(2000);
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            var temp = target + ".tmp";
+            await using (var file = File.Create(temp))
+                await response.Content.CopyToAsync(file);
+            File.Move(temp, target, overwrite: true);
+            return;
+        }
     }
 
     /// <summary>

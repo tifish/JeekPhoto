@@ -67,6 +67,65 @@ public sealed class PeopleStore(string file)
         }
     }
 
+    /// <summary>Updates face references after media files or folders were renamed or moved.</summary>
+    public bool RenamePaths(IReadOnlyDictionary<string, string> renames)
+    {
+        if (renames.Count == 0)
+            return false;
+        lock (_lock)
+        {
+            var people = Load();
+            var changed = false;
+            foreach (var person in people)
+            {
+                changed |= RewriteRefs(person.Faces, renames);
+                changed |= RewriteRefs(person.NotFaces, renames);
+            }
+
+            if (changed)
+                Save(people);
+            return changed;
+        }
+    }
+
+    /// <summary>Drops face references for deleted media paths.</summary>
+    public bool RemovePaths(IReadOnlySet<string> removed)
+    {
+        if (removed.Count == 0)
+            return false;
+        lock (_lock)
+        {
+            var people = Load();
+            var changed = false;
+            foreach (var person in people)
+            {
+                if (person.Faces.RemoveAll(f => removed.Contains(f.Path)) > 0)
+                    changed = true;
+                if (person.NotFaces.RemoveAll(f => removed.Contains(f.Path)) > 0)
+                    changed = true;
+            }
+
+            if (changed)
+                Save(people);
+            return changed;
+        }
+    }
+
+    private static bool RewriteRefs(List<FaceRef> refs, IReadOnlyDictionary<string, string> renames)
+    {
+        var changed = false;
+        for (var i = 0; i < refs.Count; i++)
+        {
+            if (renames.TryGetValue(refs[i].Path, out var updated))
+            {
+                refs[i] = refs[i] with { Path = updated };
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
     private List<PersonRecord> Load()
     {
         if (_people is not null)

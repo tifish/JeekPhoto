@@ -87,6 +87,13 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     /// <summary>Asks the user (title, message, OK button); set by the view. Without one, everything is confirmed.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
 
+    /// <summary>Asks the user for a single line of text (title, message, initial, OK button); set by the view.</summary>
+    public Func<string, string, string, string, Task<string?>> Prompt { get; set; } = (_, _, initial, _) => Task.FromResult<string?>(initial);
+
+    /// <summary>Lets the user choose a target folder (existing id or relative path); set by the view.</summary>
+    public Func<string, string, IReadOnlyList<FolderOption>, string, long?, Task<Views.FolderPickResult?>> PickFolder { get; set; } =
+        (_, _, _, _, _) => Task.FromResult<Views.FolderPickResult?>(null);
+
     /// <summary>Remote only: whether items can be kept on this computer.</summary>
     public bool CanKeepOffline => Session.Source.Offline is not null;
 
@@ -346,6 +353,223 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             Session.Updates.Put(latest, favoriteChanged: true);
             ShowToast(favorite ? $"收藏失败：{ex.Message}" : $"取消收藏失败：{ex.Message}");
         }
+    }
+
+    /// <summary>Renames one photo or video on the server and refreshes the current page.</summary>
+    public async Task<RenameMediaResponse?> RenameMediaAsync(MediaItem item)
+    {
+        try
+        {
+            var detail = await Session.Source.GetMediaDetailAsync(item.Id);
+            if (detail is null)
+            {
+                ShowToast("找不到这个文件。");
+                return null;
+            }
+
+            var newName = await Prompt("重命名文件", "输入新文件名（保留原扩展名或省略扩展名自动保留）：", detail.FileName, "重命名");
+            if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), detail.FileName, StringComparison.Ordinal))
+                return null;
+
+            var renamed = await Session.Source.RenameMediaAsync(item.Id, newName.Trim());
+            if (renamed is null)
+            {
+                ShowToast("找不到这个文件。");
+                return null;
+            }
+
+            Session.Updates.Put(renamed.Item);
+            ShowToast($"已重命名为“{renamed.Detail.FileName}”。");
+            await ReloadAfterMutationAsync();
+            return renamed;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"重命名失败：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Moves one or more photos/videos to another folder.</summary>
+    public async Task<bool> MoveMediaAsync(IReadOnlyList<MediaItem> items)
+    {
+        if (items.Count == 0)
+            return false;
+        try
+        {
+            var folders = await Session.Source.GetAllFoldersAsync();
+            var label = items.Count == 1 ? "这 1 项" : $"选中的 {items.Count} 项";
+            var initial = "";
+            if (await Session.Source.GetMediaDetailAsync(items[0].Id) is { } detail)
+            {
+                var norm = detail.Path.Replace('\\', '/');
+                var slash = norm.LastIndexOf('/');
+                if (slash > 0)
+                    initial = norm[..slash];
+            }
+
+            var picked = await PickFolder("移动到文件夹", $"选择要将{label}移动到的目标文件夹（也可输入新路径）：", folders, initial, null);
+            if (picked is null)
+                return false;
+
+            var moved = await Session.Source.MoveMediaAsync(items.Select(i => i.Id).ToList(), picked.FolderId, picked.RelativePath);
+            if (moved is null)
+            {
+                ShowToast("找不到要移动的文件。");
+                return false;
+            }
+
+            var destLabel = string.IsNullOrEmpty(moved.TargetPath) ? "根目录" : moved.TargetPath;
+            ShowToast($"已将 {moved.Moved.Count} 项移动到“{destLabel}”。");
+            await ReloadAfterMutationAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"移动失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Moves one or more photos/videos to the Windows Recycle Bin after confirmation.</summary>
+    public async Task<bool> DeleteMediaAsync(IReadOnlyList<MediaItem> items)
+    {
+        if (items.Count == 0)
+            return false;
+        var label = items.Count == 1 ? "这 1 项照片/视频" : $"选中的 {items.Count} 项照片/视频";
+        if (!await Confirm("移入回收站", $"将{label}移入电脑的回收站？（可在 Windows 回收站中恢复）", "删除"))
+            return false;
+        try
+        {
+            var deleted = await Session.Source.DeleteMediaAsync(items.Select(i => i.Id).ToList());
+            ShowToast($"已将 {deleted.DeletedIds.Count} 项移入回收站。");
+            await ReloadAfterMutationAsync();
+            return deleted.DeletedIds.Count > 0;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"删除失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Renames a folder on disk and refreshes open pages.</summary>
+    public async Task<bool> RenameFolderAsync(FolderSummary folder)
+    {
+        if (folder.Id <= 0)
+            return false;
+        var newName = await Prompt("重命名文件夹", "输入新的文件夹名称：", folder.Name, "重命名");
+        if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), folder.Name, StringComparison.Ordinal))
+            return false;
+        try
+        {
+            var updated = await Session.Source.RenameFolderAsync(folder.Id, newName.Trim());
+            if (updated is null)
+            {
+                ShowToast("找不到这个文件夹。");
+                return false;
+            }
+
+            ShowToast($"文件夹已重命名为“{updated.Name}”。");
+            await ReloadAfterMutationAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"重命名失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Moves a folder under another parent folder.</summary>
+    public async Task<bool> MoveFolderAsync(FolderSummary folder)
+    {
+        if (folder.Id <= 0)
+            return false;
+        try
+        {
+            var folders = await Session.Source.GetAllFoldersAsync();
+            var self = folders.FirstOrDefault(f => f.Id == folder.Id);
+            var parentRel = "";
+            if (self is not null)
+            {
+                var slash = self.RelPath.LastIndexOf('/');
+                if (slash > 0)
+                    parentRel = self.RelPath[..slash];
+            }
+
+            var picked = await PickFolder("移动文件夹", $"选择“{folder.Name}”的新上级文件夹（留空为根目录）：", folders, parentRel, folder.Id);
+            if (picked is null)
+                return false;
+
+            var updated = await Session.Source.MoveFolderAsync(folder.Id, picked.FolderId, picked.RelativePath);
+            if (updated is null)
+            {
+                ShowToast("找不到这个文件夹。");
+                return false;
+            }
+
+            ShowToast($"已移动文件夹“{updated.Name}”。");
+            await ReloadAfterMutationAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"移动失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Moves a folder and all its contents to the Windows Recycle Bin after confirmation.</summary>
+    public async Task<bool> DeleteFolderAsync(FolderSummary folder)
+    {
+        if (folder.Id <= 0)
+            return false;
+        if (!await Confirm("删除文件夹", $"将文件夹“{folder.Name}”（共 {folder.TotalCount:N0} 项）移入电脑的回收站？", "删除"))
+            return false;
+        try
+        {
+            var deleted = await Session.Source.DeleteFolderAsync(folder.Id);
+            if (deleted is null)
+            {
+                ShowToast("找不到这个文件夹。");
+                return false;
+            }
+
+            ShowToast($"已将文件夹“{folder.Name}”移入回收站。");
+            await ReloadAfterMutationAsync(removedFolderId: folder.Id);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"删除失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Refreshes cached pages after a library mutation, popping a deleted folder off the stack.</summary>
+    public async Task ReloadAfterMutationAsync(long? removedFolderId = null)
+    {
+        if (removedFolderId is { } goneId)
+        {
+            foreach (var key in _folders.Keys.Where(k => k.Folder == goneId).ToList())
+                _folders.Remove(key);
+            while (Stack.Count > 1 && Stack[^1] is FolderPageViewModel f && f.FolderId == goneId)
+                Stack.RemoveAt(Stack.Count - 1);
+            ShowTop();
+        }
+
+        // Reload active page immediately; other cached pages reload lazily or in background.
+        if (Page is { } current)
+            await current.LoadAsync(silent: true);
+        foreach (var page in _folders.Values.Cast<PageViewModel>().Concat(_timelines.Values))
+        {
+            if (!ReferenceEquals(page, Page))
+                _ = page.LoadAsync(silent: true);
+        }
+
+        if (_people is not null && !ReferenceEquals(_people, Page))
+            _ = _people.LoadAsync(silent: true);
     }
 
     private static MediaItem Copy(MediaItem item, bool favorite) => new()

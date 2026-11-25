@@ -28,6 +28,8 @@ public sealed class PhotoService(PhotoServer server)
 
     public FolderDetail? GetFolder(long id, bool favorites) => Library?.GetFolder(id, favorites);
 
+    public IReadOnlyList<FolderOption> GetAllFolders() => Library?.GetAllFolders() ?? [];
+
     public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive, bool favorites) => Library?.GetFolderMedia(id, recursive, favorites);
 
     public IReadOnlyList<MonthBucket> GetMonths(bool favorites) => Library?.GetMonths(favorites) ?? [];
@@ -41,6 +43,24 @@ public sealed class PhotoService(PhotoServer server)
     public IReadOnlyList<MediaItem> LookupMedia(IReadOnlyList<long> ids) => Library?.GetMediaItems(ids) ?? [];
 
     public MediaItem? SetFavorite(long id, bool favorite) => Library?.SetFavorite(id, favorite);
+
+    public Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName, CancellationToken cancellationToken = default) =>
+        server.Manager is { } manager ? manager.RenameMediaAsync(id, newName, cancellationToken) : Task.FromResult<RenameMediaResponse?>(null);
+
+    public Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath, CancellationToken cancellationToken = default) =>
+        server.Manager is { } manager ? manager.MoveMediaAsync(ids, targetFolderId, targetRelativePath, cancellationToken) : Task.FromResult<MoveMediaResponse?>(null);
+
+    public Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
+        server.Manager is { } manager ? manager.DeleteMediaAsync(ids, cancellationToken) : Task.FromResult(new DeleteMediaResponse([]));
+
+    public Task<FolderSummary?> RenameFolderAsync(long id, string newName, CancellationToken cancellationToken = default) =>
+        server.Manager is { } manager ? manager.RenameFolderAsync(id, newName, cancellationToken) : Task.FromResult<FolderSummary?>(null);
+
+    public Task<FolderSummary?> MoveFolderAsync(long id, long? targetParentFolderId, string? targetParentPath, CancellationToken cancellationToken = default) =>
+        server.Manager is { } manager ? manager.MoveFolderAsync(id, targetParentFolderId, targetParentPath, cancellationToken) : Task.FromResult<FolderSummary?>(null);
+
+    public Task<DeleteFolderResponse?> DeleteFolderAsync(long id, CancellationToken cancellationToken = default) =>
+        server.Manager is { } manager ? manager.DeleteFolderAsync(id, cancellationToken) : Task.FromResult<DeleteFolderResponse?>(null);
 
     /// <summary>
     /// Rotates a photo losslessly. Throws <see cref="ArgumentException"/> for a turn that is not a
@@ -219,6 +239,10 @@ public sealed class PhotoService(PhotoServer server)
         MediaFormat.Mov => "video/quicktime",
         MediaFormat.Avi => "video/x-msvideo",
         MediaFormat.Mts => "video/mp2t",
+        MediaFormat.Mpg => "video/mpeg",
+        MediaFormat.Mkv => "video/x-matroska",
+        MediaFormat.Webm => "video/webm",
+        MediaFormat.ThreeGp => "video/3gpp",
         _ => "application/octet-stream",
     };
 

@@ -1,5 +1,6 @@
 package com.tinyfish.jeekphoto.ui
 
+import android.net.Uri
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
@@ -28,10 +29,11 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.R
+import com.tinyfish.jeekphoto.api.infrastructure.Serializer
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.VideoState
-import com.tinyfish.jeekphoto.api.infrastructure.Serializer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -41,22 +43,35 @@ private sealed interface VideoStatus {
     data object Checking : VideoStatus
     data class Converting(val progress: Double) : VideoStatus
     data object Ready : VideoStatus
+    data class OfflineReady(val uri: Uri) : VideoStatus
     data class Failed(val message: String) : VideoStatus
 }
 
 /**
- * Plays a video through the shared OkHttp client (same pinned HTTP/2 connection and token).
- * Videos the server has to convert first report progress until they are ready.
+ * Plays a video from the offline store when kept on the phone, otherwise through the shared OkHttp
+ * client (same pinned HTTP/2 connection and token). Videos the server has to convert first report
+ * progress until they are ready.
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayer(item: MediaItem, modifier: Modifier = Modifier) {
     val connection = LocalConnection.current
     val context = LocalContext.current
+    val offlineFile = remember(item.id, item.version) {
+        JeekPhotoApp.instance.offline.videoFile(item.id, item.version)
+    }
     val url = connection.videoUrl(item.id, item.version)
-    var status by remember(item.id) { mutableStateOf<VideoStatus>(VideoStatus.Checking) }
+    var status by remember(item.id, item.version) {
+        mutableStateOf<VideoStatus>(
+            if (offlineFile.exists()) VideoStatus.OfflineReady(Uri.fromFile(offlineFile)) else VideoStatus.Checking,
+        )
+    }
 
-    LaunchedEffect(item.id) {
+    LaunchedEffect(item.id, item.version) {
+        if (offlineFile.exists()) {
+            status = VideoStatus.OfflineReady(Uri.fromFile(offlineFile))
+            return@LaunchedEffect
+        }
         while (true) {
             status = withContext(Dispatchers.IO) { check(connection.client, url) }
             if (status !is VideoStatus.Converting) break
@@ -72,8 +87,24 @@ fun VideoPlayer(item: MediaItem, modifier: Modifier = Modifier) {
                 Text("服务器正在转换视频格式… ${(s.progress * 100).toInt()}%", color = Color.White, modifier = Modifier.padding(top = 12.dp))
             }
             is VideoStatus.Failed -> Text("无法播放：${s.message}", color = Color.White, modifier = Modifier.padding(24.dp))
+            is VideoStatus.OfflineReady -> {
+                val player = remember(s.uri) {
+                    ExoPlayer.Builder(context)
+                        .build()
+                        .apply {
+                            setMediaItem(ExoMediaItem.fromUri(s.uri))
+                            prepare()
+                            playWhenReady = true
+                        }
+                }
+                DisposableEffect(player) { onDispose { player.release() } }
+                AndroidView(
+                    factory = { (LayoutInflater.from(it).inflate(R.layout.player_view, null) as PlayerView).apply { this.player = player } },
+                    modifier = Modifier.fillMaxSize().testTag("videoPlayer"),
+                )
+            }
             VideoStatus.Ready -> {
-                val player = remember(item.id) {
+                val player = remember(item.id, item.version) {
                     ExoPlayer.Builder(context)
                         .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(connection.client)))
                         .build()
@@ -91,6 +122,42 @@ fun VideoPlayer(item: MediaItem, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/** Plays a local video URI (MediaStore or SAF document) inside the local gallery viewer. */
+@OptIn(UnstableApi::class)
+@Composable
+fun LocalVideoPlayer(
+    uri: Uri,
+    isCurrent: Boolean,
+    onControllerVisibilityChanged: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val player = remember(uri) {
+        ExoPlayer.Builder(context)
+            .build()
+            .apply {
+                setMediaItem(ExoMediaItem.fromUri(uri))
+                prepare()
+                playWhenReady = isCurrent
+            }
+    }
+    LaunchedEffect(isCurrent) {
+        if (!isCurrent && player.isPlaying) player.pause()
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    AndroidView(
+        factory = {
+            (LayoutInflater.from(it).inflate(R.layout.player_view, null) as PlayerView).apply {
+                this.player = player
+                setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                    onControllerVisibilityChanged(visibility == android.view.View.VISIBLE)
+                })
+            }
+        },
+        modifier = modifier.fillMaxSize().testTag("localVideoPlayer"),
+    )
 }
 
 private fun check(client: okhttp3.OkHttpClient, url: String): VideoStatus = try {

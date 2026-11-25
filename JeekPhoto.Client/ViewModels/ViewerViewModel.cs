@@ -580,6 +580,37 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             _browser.ShowInTimeline(item);
     }
 
+    [RelayCommand]
+    private async Task RenameAsync()
+    {
+        if (Item is not { } item)
+            return;
+        if (await _browser.RenameMediaAsync(item) is { } renamed && !_disposed && Item?.Id == item.Id)
+        {
+            Item = renamed.Item;
+            if (InfoVisible)
+                Info = InfoRows(renamed.Detail);
+        }
+    }
+
+    [RelayCommand]
+    private async Task MoveAsync()
+    {
+        if (Item is not { } item)
+            return;
+        if (await _browser.MoveMediaAsync([item]) && !_disposed && Item?.Id == item.Id && InfoVisible)
+            await LoadInfoAsync(item);
+    }
+
+    [RelayCommand]
+    private async Task DeleteAsync()
+    {
+        if (Item is not { } item)
+            return;
+        if (await _browser.DeleteMediaAsync([item]) && !_disposed)
+            _browser.CloseViewer();
+    }
+
     public void Dispose()
     {
         if (_disposed)

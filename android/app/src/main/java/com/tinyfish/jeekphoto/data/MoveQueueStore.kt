@@ -30,8 +30,10 @@ data class MovePhotoEntry(
     val takenAt: Long,
     val state: MovePhotoState = MovePhotoState.PENDING,
     val serverStatus: String? = null,
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0L,
 ) {
-    fun toLocalPhoto(): LocalPhoto = LocalPhoto(Uri.parse(uri), name, takenAt)
+    fun toLocalPhoto(): LocalPhoto = LocalPhoto(Uri.parse(uri), name, takenAt, isVideo, durationMs)
 }
 
 @Serializable
@@ -147,7 +149,7 @@ class MoveQueueStore(
             wifiOnly = wifiOnly,
             createdAt = System.currentTimeMillis(),
             status = if (wifiOnly) MoveJobStatus.WAITING_WIFI else MoveJobStatus.QUEUED,
-            entries = photos.map { MovePhotoEntry(it.uri.toString(), it.name, it.takenAt) },
+            entries = photos.map { MovePhotoEntry(it.uri.toString(), it.name, it.takenAt, isVideo = it.isVideo, durationMs = it.durationMs) },
         )
         synchronized(lock) {
             // Keep at most a few recent completed records while adding new active jobs.

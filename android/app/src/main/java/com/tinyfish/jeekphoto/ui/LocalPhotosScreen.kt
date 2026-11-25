@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -64,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.core.content.ContextCompat
@@ -73,6 +76,7 @@ import coil3.request.ImageRequest
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.LocalPhoto
 import com.tinyfish.jeekphoto.data.LocalPhotos
+import com.tinyfish.jeekphoto.data.LocalVideoThumbnailFetcher
 import com.tinyfish.jeekphoto.data.MoveJob
 import com.tinyfish.jeekphoto.data.MovePhotoState
 import com.tinyfish.jeekphoto.data.canManageMedia
@@ -134,7 +138,11 @@ fun LocalPhotosScreen(
     val album = albums.firstOrNull { it.id == selected } ?: albums.first()
     val builtin = album.id == "photos" || album.id == "screenshots"
     val scope = rememberCoroutineScope()
-    val loader = remember(context) { ImageLoader.Builder(context).build() }
+    val loader = remember(context) {
+        ImageLoader.Builder(context)
+            .components { add(LocalVideoThumbnailFetcher.Factory(context)) }
+            .build()
+    }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
     var revision by remember { mutableIntStateOf(0) }
     var fullAccess by remember { mutableStateOf(LocalPhotos.fullAccess(context)) }
@@ -492,6 +500,7 @@ fun LocalPhotosScreen(
             override fun onChange(selfChange: Boolean) { revision++ }
         }
         context.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        context.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
     LaunchedEffect(album.id, revision) {
@@ -887,6 +896,26 @@ fun LocalPhotosScreen(
                                             ) {
                                                 AsyncImage(model = photo.uri, imageLoader = loader, contentDescription = photo.name,
                                                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                                if (photo.isVideo) {
+                                                    if (photo.durationMs > 0L) {
+                                                        Text(
+                                                            formatDuration(photo.durationMs),
+                                                            color = Color.White,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(4.dp)
+                                                                .background(Color(0x88000000), RoundedCornerShape(4.dp))
+                                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        Icons.Default.PlayCircle,
+                                                        contentDescription = null,
+                                                        tint = Color.White.copy(alpha = 0.85f),
+                                                        modifier = Modifier.align(Alignment.Center).size(28.dp),
+                                                    )
+                                                }
                                                 if (checked) {
                                                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)))
                                                     Icon(Icons.Default.CheckCircle, contentDescription = null,
@@ -1060,16 +1089,52 @@ private fun LocalPhotoViewer(
         key(pager) {
             HorizontalPager(pager, key = { photos[it].uri.toString() }, userScrollEnabled = !deleting,
                 modifier = Modifier.fillMaxSize().testTag("localPhotoViewer")) { index ->
-                var failed by remember(photos[index].uri) { mutableStateOf(false) }
+                val pagePhoto = photos[index]
+                var failed by remember(pagePhoto.uri) { mutableStateOf(false) }
                 VerticalSwipe(onShowInfo = {
                     if (!deleting && !pager.isScrollInProgress && pager.currentPage == index) showInfo = true
                 }) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ZoomableAsyncImage(model = ImageRequest.Builder(context).data(photos[index].uri)
-                            .listener(onError = { _, _ -> failed = true }).build(), imageLoader = loader,
-                            contentDescription = photos[index].name, modifier = Modifier.fillMaxSize(),
-                            onClick = { chromeVisible = !chromeVisible })
-                        if (failed) Text("照片无法读取，可能已被移动或撤销授权。", color = Color.White, modifier = Modifier.padding(24.dp))
+                    if (pagePhoto.isVideo) {
+                        var playing by remember(pagePhoto.uri) { mutableStateOf(false) }
+                        if (pager.currentPage != index) playing = false
+                        if (playing) {
+                            LocalVideoPlayer(
+                                uri = pagePhoto.uri,
+                                isCurrent = pager.currentPage == index,
+                                onControllerVisibilityChanged = { visible -> chromeVisible = visible },
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize().clickable(
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                ) { chromeVisible = !chromeVisible },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(pagePhoto.uri)
+                                        .listener(onError = { _, _ -> failed = true }).build(),
+                                    imageLoader = loader,
+                                    contentDescription = pagePhoto.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                IconButton(
+                                    onClick = { playing = true; chromeVisible = false },
+                                    modifier = Modifier.size(96.dp).testTag("localVideoPlayButton"),
+                                ) {
+                                    Icon(Icons.Default.PlayCircle, contentDescription = "播放视频", tint = Color.White, modifier = Modifier.size(80.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            ZoomableAsyncImage(model = ImageRequest.Builder(context).data(pagePhoto.uri)
+                                .listener(onError = { _, _ -> failed = true }).build(), imageLoader = loader,
+                                contentDescription = pagePhoto.name, modifier = Modifier.fillMaxSize(),
+                                onClick = { chromeVisible = !chromeVisible })
+                            if (failed) Text("照片无法读取，可能已被移动或撤销授权。", color = Color.White, modifier = Modifier.padding(24.dp))
+                        }
                     }
                 }
             }

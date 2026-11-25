@@ -107,6 +107,11 @@
                                 <MenuFlyout>
                                     <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" />
                                     <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" />
+                                    <Separator />
+                                    <MenuItem Header="重命名…" Command="{Binding RenameCommand}" />
+                                    <MenuItem Header="移动到…" Command="{Binding MoveCommand}" />
+                                    <MenuItem Header="移入回收站…" Command="{Binding DeleteCommand}" />
+                                    <Separator IsVisible="{Binding IsLocal}" />
                                     <MenuItem Header="用默认程序打开" Command="{Binding OpenFileCommand}" IsVisible="{Binding IsLocal}" />
                                     <MenuItem Header="在资源管理器中显示" Command="{Binding ShowInExplorerCommand}" IsVisible="{Binding IsLocal}" />
                                 </MenuFlyout>

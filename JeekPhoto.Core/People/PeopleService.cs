@@ -120,6 +120,30 @@ public sealed class PeopleService : IDisposable
 
     public PeopleEntry? FindGroup(long id) => _assignment.GroupsById.GetValueOrDefault(id);
 
+    /// <summary>Updates cached media paths after files or folders were renamed or moved in the library.</summary>
+    public void OnPathsRenamed(IReadOnlyDictionary<long, string> newPaths)
+    {
+        if (newPaths.Count == 0)
+            return;
+        var changed = false;
+        lock (_gate)
+        {
+            foreach (var (mediaId, newPath) in newPaths)
+            {
+                if (_paths.TryGetValue(mediaId, out var oldPath))
+                {
+                    _mediaByPath.Remove(oldPath);
+                    _paths[mediaId] = newPath;
+                    _mediaByPath[newPath] = mediaId;
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+            Reassign();
+    }
+
     public void Wake() => _wake.Release();
 
     public void Start()

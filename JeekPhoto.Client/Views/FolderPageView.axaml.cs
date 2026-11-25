@@ -18,6 +18,19 @@ public partial class FolderPageView : PageView
             if (Vm is { } vm && e.Card.Tag is FolderSummary folder)
                 vm.Browser.PushFolder(folder.Id);
         };
+        Folders.CardContextRequested += (_, e) =>
+        {
+            if (Vm is not { } vm || e.Card.Tag is not FolderSummary folder || folder.Id <= 0)
+                return;
+            var rename = new MenuItem { Header = "重命名文件夹…" };
+            rename.Click += (_, _) => _ = vm.Browser.RenameFolderAsync(folder);
+            var move = new MenuItem { Header = "移动文件夹…" };
+            move.Click += (_, _) => _ = vm.Browser.MoveFolderAsync(folder);
+            var delete = new MenuItem { Header = "移入回收站…" };
+            delete.Click += (_, _) => _ = vm.Browser.DeleteFolderAsync(folder);
+            var menu = new ContextMenu { ItemsSource = new Control[] { rename, move, new Separator(), delete } };
+            GridActions.Open(menu, Folders, e.FromKeyboard ? e.Position : null);
+        };
     }
 
     private FolderPageViewModel? Vm => Page as FolderPageViewModel;
@@ -33,6 +46,24 @@ public partial class FolderPageView : PageView
     {
         if (Vm is { } vm)
             await vm.KeepOfflineAsync();
+    }
+
+    private async void OnRenameFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm)
+            await vm.RenameThisFolderAsync();
+    }
+
+    private async void OnMoveFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm)
+            await vm.MoveThisFolderAsync();
+    }
+
+    private async void OnDeleteFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm)
+            await vm.DeleteThisFolderAsync();
     }
 
     private void OnCrumbClicked(object? sender, RoutedEventArgs e)

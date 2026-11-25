@@ -6,12 +6,15 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import coil3.disk.DiskCache
 import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.api.infrastructure.Serializer
+import com.tinyfish.jeekphoto.api.models.VideoState
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -55,7 +58,8 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
                                     fetch(connection.thumbUrl(id, version, rev = rev), store.thumbFile(id, version, rev), thumbCache)
                                     if (entry.hdr) fetch(connection.thumbUrl(id, version, hdr = true, rev = rev), store.hdrThumbFile(id, version, rev), thumbCache)
                                     fetch(connection.previewUrl(id, version, entry.hdr, rev), store.previewFile(id, version, entry.hdr, rev), fullCache)
-                                    if (!entry.video) fetch(connection.originalUrl(id, version), store.originalFile(id, version), fullCache)
+                                    if (entry.video) downloadVideo(connection.client, connection.videoUrl(id, version), store.videoFile(id, version))
+                                    else fetch(connection.originalUrl(id, version), store.originalFile(id, version), fullCache)
                                     // Files of an older version or render (and SDR previews from before HDR ones) are no longer used.
                                     store.deleteObsoleteFiles(entry)
                                     // Whatever else the automatic cache has of this item (other variants) is now redundant.
@@ -103,5 +107,34 @@ class OfflineDownloadWorker(context: Context, params: WorkerParameters) : Corout
             temp.outputStream().use { response.body.byteStream().copyTo(it) }
             if (!temp.renameTo(target)) throw IOException("Cannot store $target")
         }
+    }
+
+    private suspend fun downloadVideo(client: OkHttpClient, url: String, target: File) {
+        if (target.exists()) return
+        while (!isStopped) {
+            var retryLater = false
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                when (response.code) {
+                    200, 206 -> {
+                        val temp = File(target.path + ".tmp")
+                        temp.outputStream().use { response.body.byteStream().copyTo(it) }
+                        if (!temp.renameTo(target)) throw IOException("Cannot store $target")
+                        return
+                    }
+                    202 -> {
+                        val state = runCatching {
+                            Serializer.kotlinxSerializationJson.decodeFromString(VideoState.serializer(), response.body.string())
+                        }.getOrNull()
+                        if (state?.status?.startsWith("failed") == true) {
+                            throw IOException("Video transcode failed: ${state.status}")
+                        }
+                        retryLater = true
+                    }
+                    else -> throw IOException("HTTP ${response.code} for $url")
+                }
+            }
+            if (retryLater) delay(2000)
+        }
+        throw IOException("Worker stopped while downloading video")
     }
 }

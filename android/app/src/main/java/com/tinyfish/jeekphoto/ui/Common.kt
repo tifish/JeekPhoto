@@ -163,6 +163,9 @@ fun MediaCell(
     selecting: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
+    onRename: ((MediaItem) -> Unit)? = null,
+    onMove: ((MediaItem) -> Unit)? = null,
+    onDelete: ((MediaItem) -> Unit)? = null,
     jumps: Set<JumpTarget> = JumpTarget.entries.toSet(),
 ) {
     val item = item?.let(MediaUpdates::latest)
@@ -194,6 +197,15 @@ fun MediaCell(
                 }
                 if (onSelect != null) {
                     DropdownMenuItem(text = { Text("选择") }, onClick = { menu = false; onSelect() }, modifier = Modifier.testTag("selectMedia"))
+                }
+                if (onRename != null) {
+                    DropdownMenuItem(text = { Text("重命名…") }, onClick = { menu = false; onRename(item) }, modifier = Modifier.testTag("renameMediaMenu"))
+                }
+                if (onMove != null) {
+                    DropdownMenuItem(text = { Text("移动到…") }, onClick = { menu = false; onMove(item) }, modifier = Modifier.testTag("moveMediaMenu"))
+                }
+                if (onDelete != null) {
+                    DropdownMenuItem(text = { Text("移入回收站…") }, onClick = { menu = false; onDelete(item) }, modifier = Modifier.testTag("deleteMediaMenu"))
                 }
             }
             AsyncImage(
@@ -266,41 +278,73 @@ class MixedGrid(width: Dp) {
 }
 
 /** An album card: cover, the full folder name (wrapping when long) and number of items. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun FolderCard(folder: FolderSummary, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun FolderCard(
+    folder: FolderSummary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onRename: ((FolderSummary) -> Unit)? = null,
+    onMove: ((FolderSummary) -> Unit)? = null,
+    onDelete: ((FolderSummary) -> Unit)? = null,
+) {
     val folder = MediaUpdates.latestCover(folder)
     val connection = LocalConnection.current
-    Column(modifier.padding(6.dp).clickable(onClick = onClick)) {
-        Box(
+    var menu by remember { mutableStateOf(false) }
+    val hasMenu = folder.id > 0 && (onRename != null || onMove != null || onDelete != null)
+    Box(modifier) {
+        Column(
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(4f / 3f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(6.dp)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (hasMenu) ({ menu = true }) else null,
+                ),
         ) {
-            folder.coverId?.let { coverId ->
-                AsyncImage(
-                    model = connection.thumbUrl(coverId, folder.coverVersion, folder.coverHdr && LocalHdrThumbs.current, folder.coverImageRev),
-                    imageLoader = LocalThumbLoader.current,
-                    onSuccess = if (com.tinyfish.jeekphoto.BuildConfig.DEBUG && folder.coverHdr) { state -> logGainmap(coverId, state.result) } else null,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(4f / 3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                folder.coverId?.let { coverId ->
+                    AsyncImage(
+                        model = connection.thumbUrl(coverId, folder.coverVersion, folder.coverHdr && LocalHdrThumbs.current, folder.coverImageRev),
+                        imageLoader = LocalThumbLoader.current,
+                        onSuccess = if (com.tinyfish.jeekphoto.BuildConfig.DEBUG && folder.coverHdr) { state -> logGainmap(coverId, state.result) } else null,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Text(
+                folder.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            Text(
+                "${folder.totalCount} 项",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        if (hasMenu) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                onRename?.let {
+                    DropdownMenuItem(text = { Text("重命名文件夹…") }, onClick = { menu = false; it(folder) }, modifier = Modifier.testTag("renameFolderMenu"))
+                }
+                onMove?.let {
+                    DropdownMenuItem(text = { Text("移动文件夹…") }, onClick = { menu = false; it(folder) }, modifier = Modifier.testTag("moveFolderMenu"))
+                }
+                onDelete?.let {
+                    DropdownMenuItem(text = { Text("移入回收站…") }, onClick = { menu = false; it(folder) }, modifier = Modifier.testTag("deleteFolderMenu"))
+                }
             }
         }
-        Text(
-            folder.name,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        Text(
-            "${folder.totalCount} 项",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
 

@@ -102,8 +102,11 @@ class OfflineStore(private val context: Context) {
     fun previewFile(id: Long, version: Long, hdr: Boolean, rev: Int = 0) =
         File(mediaDir, base(id, version, rev) + if (hdr) ".hdr.p.jpg" else ".p.webp")
 
-    /** The original as the server sends it (RAW files as their full-size JPEG); not for videos. */
+    /** The original as the server sends it (RAW files as their full-size JPEG); for photos. */
     fun originalFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.o")
+
+    /** Playable MP4 copy of a video (direct or transcoded by the server). */
+    fun videoFile(id: Long, version: Long) = File(mediaDir, "${id}_$version.v.mp4")
 
     /** Every file a complete entry has. */
     private fun filesOf(entry: OfflineEntry): List<File> = with(entry) {
@@ -111,7 +114,7 @@ class OfflineStore(private val context: Context) {
             thumbFile(id, version, imageRev),
             if (hdr) hdrThumbFile(id, version, imageRev) else null,
             previewFile(id, version, hdr, imageRev),
-            if (video) null else originalFile(id, version),
+            if (video) videoFile(id, version) else originalFile(id, version),
         )
     }
 

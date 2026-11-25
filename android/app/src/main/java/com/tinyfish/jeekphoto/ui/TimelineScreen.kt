@@ -218,11 +218,15 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
 @Composable
 fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
     val app = JeekPhotoApp.instance
+    val connection = LocalConnection.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
     val compactLandscape = isCompactLandscape()
     val days = model.days
+    var renameMedia by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
+    var moveMedia by remember { mutableStateOf<MediaItem?>(null) }
+    var deleteMedia by remember { mutableStateOf<MediaItem?>(null) }
     LaunchedEffect(model, Favorites.changes) { if (model.favoritesOnly && model.loadedChanges >= 0 && model.loadedChanges != Favorites.changes) model.refresh() }
 
     // Grid index of each day's header: one header item followed by the day's cells.
@@ -336,6 +340,15 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                                     }
                                 },
                                 onSelect = { item?.let(model::toggle) },
+                                onRename = { target ->
+                                    scope.launch {
+                                        val info = runCatching { connection.media.getMedia(target.id).body() }.getOrNull()
+                                        if (info != null) renameMedia = target to info.fileName
+                                        else android.widget.Toast.makeText(context, "无法读取文件名", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onMove = { moveMedia = it },
+                                onDelete = { deleteMedia = it },
                                 jumps = setOf(JumpTarget.FOLDER),
                             )
                         }
@@ -344,6 +357,43 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                 GridScrollbar(gridState, bottomPadding = bottomPadding) { index ->
                     val dayIndex = headerIndexes.indexOfLast { it <= index }.coerceAtLeast(0)
                     formatMonth(days[dayIndex].day.take(7))
+                }
+            }
+        }
+    }
+
+    renameMedia?.let { (item, fileName) ->
+        RenameDialog("重命名文件", "新文件名", fileName, onDismiss = { renameMedia = null }) { newName ->
+            renameMedia = null
+            scope.launch {
+                when (val res = renameMediaOnServer(connection, item.id, newName)) {
+                    is LibraryResult.Ok -> android.widget.Toast.makeText(context, "已重命名为 ${res.value.detail.fileName}", android.widget.Toast.LENGTH_SHORT).show()
+                    is LibraryResult.Error -> android.widget.Toast.makeText(context, res.message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    moveMedia?.let { item ->
+        MoveFolderPickerDialog("移动到文件夹", connection, onDismiss = { moveMedia = null }) { targetId, targetPath ->
+            moveMedia = null
+            scope.launch {
+                when (val res = moveMediaOnServer(connection, listOf(item.id), targetId, targetPath)) {
+                    is LibraryResult.Ok -> {
+                        val dest = res.value.targetPath.ifEmpty { "根目录" }
+                        android.widget.Toast.makeText(context, "已移动到 $dest", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    is LibraryResult.Error -> android.widget.Toast.makeText(context, res.message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    deleteMedia?.let { item ->
+        DeleteConfirmDialog("移入回收站", "将这项照片/视频移入电脑的回收站？", onDismiss = { deleteMedia = null }) {
+            deleteMedia = null
+            scope.launch {
+                when (val res = deleteMediaOnServer(connection, listOf(item.id))) {
+                    is LibraryResult.Ok -> android.widget.Toast.makeText(context, "已移入回收站", android.widget.Toast.LENGTH_SHORT).show()
+                    is LibraryResult.Error -> android.widget.Toast.makeText(context, res.message, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }

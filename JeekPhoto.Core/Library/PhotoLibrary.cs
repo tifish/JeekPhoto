@@ -320,6 +320,31 @@ public sealed partial class PhotoLibrary : IDisposable
         return index < 0 ? "" : relPath[..index];
     }
 
+    internal Task AcquireWriteLockAsync(CancellationToken cancellationToken = default) => _writeLock.WaitAsync(cancellationToken);
+
+    internal void ReleaseWriteLock() => _writeLock.Release();
+
+    internal void NotifyMediaRemoved(IReadOnlyCollection<long> ids)
+    {
+        if (ids.Count > 0)
+            MediaRemoved?.Invoke(ids);
+    }
+
+    internal void NotifyChanged() => Changed?.Invoke();
+
+    internal static void RefreshFolderStatistics(SqliteConnection connection) => UpdateFolderStatistics(connection);
+
+    internal long EnsureFolderPath(SqliteConnection connection, string relPath)
+    {
+        var folders = connection.Query<FolderRow>("SELECT id, parent_id AS ParentId, rel_path AS RelPath FROM folders")
+            .ToDictionary(f => f.RelPath, StringComparer.OrdinalIgnoreCase);
+        return EnsureFolder(connection, folders, relPath, new ReconcilePlan());
+    }
+
+    internal static string CombineRelPath(string relDir, string name) => Combine(relDir, name);
+
+    internal static string ParentRelPath(string relPath) => ParentOf(relPath);
+
     public string ToFullPath(string relPath) => relPath.Length == 0 ? Root : Path.Combine(Root, relPath);
 
     #endregion
