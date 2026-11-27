@@ -71,10 +71,11 @@ public static class PhotoImporter
         return trimmed.ToUpperInvariant();
     }
 
-    /// <summary>Lists immediate subfolder names under root/year, optionally filtered by prefix.</summary>
+    /// <summary>Lists immediate subfolder names under root/year, optionally filtered by date prefix.</summary>
     public static ImportFoldersResponse ListExistingFolders(string root, string year, string? prefix)
     {
         var validYear = ValidateYear(year);
+        var yearNumber = FolderNameParser.YearOf(validYear)!.Value;
         var yearPath = ResolvePathInsideRoot(root, validYear);
         if (!Directory.Exists(yearPath))
             return new ImportFoldersResponse(validYear, []);
@@ -84,10 +85,35 @@ public static class PhotoImporter
             .EnumerateDirectories()
             .Where(d => !MediaTypes.IsIgnoredDirectory(d.Name) && !d.Attributes.HasFlag(FileAttributes.ReparsePoint))
             .Select(d => d.Name)
-            .Where(n => string.IsNullOrEmpty(filter) || n.StartsWith(filter, StringComparison.OrdinalIgnoreCase))
+            .Where(n => MatchesFolderFilter(n, yearNumber, filter))
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
         return new ImportFoldersResponse(validYear, names);
+    }
+
+    private static bool MatchesFolderFilter(string folderName, int year, string? filter)
+    {
+        if (string.IsNullOrEmpty(filter))
+            return true;
+
+        if (filter.Length == 4
+            && int.TryParse(filter.AsSpan(0, 2), out var month)
+            && int.TryParse(filter.AsSpan(2, 2), out var day)
+            && month is >= 1 and <= 12
+            && day >= 1 && day <= DateTime.DaysInMonth(year, month))
+        {
+            if (folderName.StartsWith(filter, StringComparison.OrdinalIgnoreCase)
+                && (folderName.Length == 4 || !char.IsDigit(folderName[4])))
+                return true;
+
+            var (parsedDate, _) = FolderNameParser.Parse(folderName, year);
+            return parsedDate.Precision == DatePrecision.Day
+                && parsedDate.Year == year
+                && parsedDate.Month == month
+                && parsedDate.Day == day;
+        }
+
+        return folderName.StartsWith(filter, StringComparison.OrdinalIgnoreCase);
     }
 
     public static async Task<ImportPhotoResponse> SavePhotoAsync(

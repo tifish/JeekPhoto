@@ -17,13 +17,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,7 +34,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,9 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.data.LocalPhoto
+import com.tinyfish.jeekphoto.data.MoveFolderFormState
 import com.tinyfish.jeekphoto.data.MoveJob
 import com.tinyfish.jeekphoto.data.MoveJobStatus
-import com.tinyfish.jeekphoto.data.buildMoveFolderName
 import com.tinyfish.jeekphoto.data.canDeleteSilently
 import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.defaultsForMove
@@ -80,18 +82,12 @@ internal fun MoveToPcConfirmDialog(
     val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     val defaults = remember(photos) { defaultsForMove(photos) }
 
-    var year by remember(photos) { mutableStateOf(defaults.year) }
-    var location by remember(photos) { mutableStateOf("") }
-    var note by remember(photos) { mutableStateOf("") }
-    var folderName by remember(photos) { mutableStateOf(buildMoveFolderName(defaults.datePrefix, "", "")) }
-    var locationEdited by remember(photos) { mutableStateOf(false) }
-    var folderEdited by remember(photos) { mutableStateOf(false) }
+    var form by remember(photos) { mutableStateOf(MoveFolderFormState(defaults.datePrefix, defaults.year)) }
 
     var locationRevision by remember(photos) { mutableIntStateOf(0) }
     var locationPermissionNeeded by remember(photos) { mutableStateOf(false) }
     var lookingUpPlace by remember(photos) { mutableStateOf(true) }
     var detectedFullPlace by remember(photos) { mutableStateOf<String?>(null) }
-    var existingFolders by remember(photos) { mutableStateOf<List<String>>(emptyList()) }
     var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
     val silentDeleteReady = canDeleteSilently(context, mediaStore, albumId) || (mediaStore && manageMediaGranted)
 
@@ -110,32 +106,32 @@ internal fun MoveToPcConfirmDialog(
         locationPermissionNeeded = sample.permissionNeeded
         val place = sample.coordinates?.let { lookupFolderPlace(context, it, locale) }
         detectedFullPlace = place?.fullPlace
-        if (place != null && !locationEdited && !folderEdited) {
-            location = place.shortPlace
-            folderName = buildMoveFolderName(defaults.datePrefix, place.shortPlace, note)
+        if (place != null) {
+            form = form.onDetectedPlace(place.shortPlace)
         }
         lookingUpPlace = false
     }
 
-    // Query existing PC folders under the chosen year matching this date prefix.
-    LaunchedEffect(year, defaults.datePrefix, connection) {
-        val validYear = year.trim()
-        if (validateMoveYear(validYear) != null) {
-            existingFolders = emptyList()
+    // Query existing PC folders under the chosen year matching this date, auto-selecting one if present.
+    LaunchedEffect(form.year, defaults.datePrefix, connection) {
+        val validYear = form.trimmedYear
+        val prefix = defaults.datePrefix.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }
+        if (validateMoveYear(validYear) != null || prefix == null) {
+            form = form.onExistingFoldersLoaded(emptyList())
             return@LaunchedEffect
         }
-        val prefix = defaults.datePrefix.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }
-        existingFolders = runCatching {
+        val fetched = runCatching {
             val response = connection.imports.getImportFolders(validYear, prefix)
             if (response.isSuccessful) response.body()?.existingFolders.orEmpty() else emptyList()
         }.getOrDefault(emptyList())
+        form = form.onExistingFoldersLoaded(fetched)
     }
 
-    val yearError = validateMoveYear(year)
-    val folderError = validateMoveFolderName(folderName)
-    val trimmedYear = year.trim()
-    val trimmedFolder = folderName.trim()
-    val matchesExisting = existingFolders.any { it.equals(trimmedFolder, ignoreCase = true) }
+    val yearError = validateMoveYear(form.year)
+    val folderError = validateMoveFolderName(form.folderName)
+    val trimmedYear = form.trimmedYear
+    val trimmedFolder = form.trimmedFolder
+    val matchesExisting = form.matchesExisting
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -154,10 +150,44 @@ internal fun MoveToPcConfirmDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                if (existingFolders.isNotEmpty()) {
+                form.autoSelectedFolder?.let { selectedExisting ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().testTag("moveAutoSelectedNotice"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                if (form.existingFolders.size > 1) {
+                                    "电脑已有 ${form.existingFolders.size} 个该日期目录，已自动选择「$selectedExisting」，可点选切换或自行修改。"
+                                } else {
+                                    "电脑已有该日期目录，已自动选择「$selectedExisting」，也可自行修改。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                if (form.existingFolders.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "电脑已有同日目录（点击选用）",
+                            when {
+                                !matchesExisting -> "电脑已有同日目录（点击选用）"
+                                form.existingFolders.size > 1 -> "电脑已有同日目录（点击切换）"
+                                else -> "电脑已有同日目录"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -165,11 +195,15 @@ internal fun MoveToPcConfirmDialog(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            existingFolders.forEach { existing ->
-                                SuggestionChip(
-                                    onClick = {
-                                        folderName = existing
-                                        folderEdited = true
+                            form.existingFolders.forEach { existing ->
+                                val isSelected = existing.equals(trimmedFolder, ignoreCase = true)
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { form = form.onExistingFolderClicked(existing) },
+                                    leadingIcon = if (isSelected) {
+                                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else {
+                                        null
                                     },
                                     label = { Text(existing, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     modifier = Modifier.testTag("moveExistingFolder_$existing"),
@@ -228,12 +262,8 @@ internal fun MoveToPcConfirmDialog(
                 }
 
                 OutlinedTextField(
-                    value = location,
-                    onValueChange = {
-                        location = it
-                        locationEdited = true
-                        folderName = buildMoveFolderName(defaults.datePrefix, it, note)
-                    },
+                    value = form.location,
+                    onValueChange = { form = form.onLocationChanged(it) },
                     label = { Text("地点") },
                     placeholder = { Text(if (lookingUpPlace) "正在识别拍摄地点…" else "可选，例如 成都") },
                     supportingText = detectedFullPlace?.let { full ->
@@ -244,11 +274,8 @@ internal fun MoveToPcConfirmDialog(
                 )
 
                 OutlinedTextField(
-                    value = note,
-                    onValueChange = {
-                        note = it
-                        folderName = buildMoveFolderName(defaults.datePrefix, location, it)
-                    },
+                    value = form.note,
+                    onValueChange = { form = form.onNoteChanged(it) },
                     label = { Text("说明") },
                     placeholder = { Text("可选，例如 博物馆、爬山") },
                     singleLine = true,
@@ -261,8 +288,8 @@ internal fun MoveToPcConfirmDialog(
                     verticalAlignment = Alignment.Top,
                 ) {
                     OutlinedTextField(
-                        value = year,
-                        onValueChange = { if (it.length <= 4) year = it },
+                        value = form.year,
+                        onValueChange = { form = form.onYearChanged(it) },
                         label = { Text("年份") },
                         singleLine = true,
                         isError = yearError != null,
@@ -270,11 +297,8 @@ internal fun MoveToPcConfirmDialog(
                         modifier = Modifier.width(88.dp).testTag("moveYearInput"),
                     )
                     OutlinedTextField(
-                        value = folderName,
-                        onValueChange = {
-                            folderName = it
-                            folderEdited = true
-                        },
+                        value = form.folderName,
+                        onValueChange = { form = form.onFolderNameChanged(it) },
                         label = { Text("最终目录名") },
                         singleLine = true,
                         isError = folderError != null,

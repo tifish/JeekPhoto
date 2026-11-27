@@ -5,8 +5,10 @@ import com.tinyfish.jeekphoto.ui.cleanPlaceName
 import com.tinyfish.jeekphoto.ui.shortFolderPlace
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalPhotoMoveTest {
@@ -40,6 +42,87 @@ class LocalPhotoMoveTest {
         assertEquals("1027.爬山", buildMoveFolderName("1027", "", "爬山"))
         assertEquals("0807", buildMoveFolderName("0807", "", ""))
         assertEquals("0809.川西.贡嘎.土拨鼠", buildMoveFolderName("0809", "川西.贡嘎", "土拨鼠"))
+    }
+
+    @Test
+    fun selectsExistingFolderForMatchingDate() {
+        assertNull(selectAutoExistingFolder("0807", emptyList()))
+        assertNull(selectAutoExistingFolder("", listOf("0807.成都")))
+        assertEquals("0807.成都.博物馆", selectAutoExistingFolder("0807", listOf("0807.成都.博物馆")))
+        assertEquals(
+            "0807.成都",
+            selectAutoExistingFolder("0807", listOf("0807~0809.川西", "0807.成都")),
+        )
+        assertEquals(
+            "0807~0809.川西",
+            selectAutoExistingFolder("0807", listOf("0807~0809.川西")),
+        )
+        assertEquals(
+            "2026.08.07.庙湾",
+            selectAutoExistingFolder("0807", listOf("2026.08.07.庙湾")),
+        )
+        assertEquals(
+            "0808~0812.川西",
+            selectAutoExistingFolder("0808~0812", listOf("0808.成都", "0808~0812.川西")),
+        )
+        assertNull(selectAutoExistingFolder("0808~0812", listOf("0808.成都")))
+    }
+
+    @Test
+    fun formAutoSelectsExistingFolderRegardlessOfGeocoderOrderAndAllowsEdits() {
+        // Order A: existing folders arrive before GPS geocoder.
+        val orderA = MoveFolderFormState("0807", "2026")
+            .onExistingFoldersLoaded(listOf("0807.成都.博物馆", "0807.成都.晚饭"))
+            .onDetectedPlace("成都")
+        assertEquals("0807.成都.博物馆", orderA.folderName)
+        assertEquals("0807.成都.博物馆", orderA.autoSelectedFolder)
+        assertEquals("成都", orderA.location)
+        assertTrue(orderA.matchesExisting)
+
+        // Order B: GPS geocoder arrives before existing folders.
+        val orderB = MoveFolderFormState("0807", "2026")
+            .onDetectedPlace("成都")
+            .onExistingFoldersLoaded(listOf("0807.成都.博物馆", "0807.成都.晚饭"))
+        assertEquals(orderA, orderB)
+
+        // User can switch to another existing folder chip.
+        val switched = orderA.onExistingFolderClicked("0807.成都.晚饭")
+        assertEquals("0807.成都.晚饭", switched.folderName)
+        assertNull(switched.autoSelectedFolder)
+        assertTrue(switched.matchesExisting)
+
+        // User can edit final folder name directly.
+        val renamed = orderA.onFolderNameChanged("0807.成都.新目录")
+        assertEquals("0807.成都.新目录", renamed.folderName)
+        assertNull(renamed.autoSelectedFolder)
+        assertFalse(renamed.matchesExisting)
+
+        // User can edit note or location to customize folder name.
+        val editedNote = orderA.onNoteChanged("公园")
+        assertEquals("0807.成都.公园", editedNote.folderName)
+        assertNull(editedNote.autoSelectedFolder)
+        assertFalse(editedNote.matchesExisting)
+
+        val editedLocation = orderA.onLocationChanged("重庆")
+        assertEquals("0807.重庆", editedLocation.folderName)
+        assertNull(editedLocation.autoSelectedFolder)
+
+        // User edits before server responds: server response does not overwrite user's choice.
+        val userFirst = MoveFolderFormState("0807", "2026")
+            .onNoteChanged("自定")
+            .onExistingFoldersLoaded(listOf("0807.成都.博物馆"))
+        assertEquals("0807.自定", userFirst.folderName)
+        assertNull(userFirst.autoSelectedFolder)
+        assertEquals(listOf("0807.成都.博物馆"), userFirst.existingFolders)
+
+        // Changing year without manual folder edits updates auto-selection and falls back cleanly.
+        val otherYearNoMatch = orderA.onYearChanged("2025").onExistingFoldersLoaded(emptyList())
+        assertEquals("0807.成都", otherYearNoMatch.folderName)
+        assertNull(otherYearNoMatch.autoSelectedFolder)
+
+        val otherYearMatch = otherYearNoMatch.onYearChanged("2024").onExistingFoldersLoaded(listOf("0807.三亚"))
+        assertEquals("0807.三亚", otherYearMatch.folderName)
+        assertEquals("0807.三亚", otherYearMatch.autoSelectedFolder)
     }
 
     @Test

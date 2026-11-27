@@ -111,6 +111,101 @@ internal fun buildMoveFolderName(datePrefix: String, location: String, note: Str
         .filter { it.isNotEmpty() }
         .joinToString(".")
 
+/**
+ * Picks the existing PC folder to auto-select when moving photos for [datePrefix].
+ * - Unknown / empty date prefix: never auto-select.
+ * - Multi-day range (`MMDD~MMDD`): auto-select only an existing folder starting with that exact range.
+ * - Single-day (`MMDD`): prefer a non-range folder over a range folder (`MMDD~...`).
+ */
+internal fun selectAutoExistingFolder(datePrefix: String, existingFolders: List<String>): String? {
+    val trimmedPrefix = datePrefix.trim()
+    if (trimmedPrefix.length < 4 || !trimmedPrefix.take(4).all(Char::isDigit) || existingFolders.isEmpty()) {
+        return null
+    }
+    if ('~' in trimmedPrefix) {
+        return existingFolders.firstOrNull { folder ->
+            folder.startsWith(trimmedPrefix, ignoreCase = true) &&
+                (folder.length == trimmedPrefix.length || !folder[trimmedPrefix.length].isDigit())
+        }
+    }
+    val rangeStart = "$trimmedPrefix~"
+    return existingFolders.firstOrNull { !it.startsWith(rangeStart, ignoreCase = true) }
+        ?: existingFolders.firstOrNull()
+}
+
+/** Pure form state for the Move-to-PC dialog so auto-selection and manual edits stay deterministic. */
+internal data class MoveFolderFormState(
+    val datePrefix: String,
+    val year: String,
+    val location: String = "",
+    val note: String = "",
+    val folderName: String = buildMoveFolderName(datePrefix, "", ""),
+    val locationEdited: Boolean = false,
+    val noteEdited: Boolean = false,
+    val folderEdited: Boolean = false,
+    val existingFolders: List<String> = emptyList(),
+    val autoSelectedFolder: String? = null,
+) {
+    val trimmedYear: String get() = year.trim()
+    val trimmedFolder: String get() = folderName.trim()
+    val matchesExisting: Boolean
+        get() = existingFolders.any { it.equals(trimmedFolder, ignoreCase = true) }
+
+    fun onDetectedPlace(shortPlace: String): MoveFolderFormState {
+        if (locationEdited) return this
+        val nextFolder = if (!folderEdited && autoSelectedFolder == null) {
+            buildMoveFolderName(datePrefix, shortPlace, note)
+        } else {
+            folderName
+        }
+        return copy(location = shortPlace, folderName = nextFolder)
+    }
+
+    fun onExistingFoldersLoaded(folders: List<String>): MoveFolderFormState {
+        if (!locationEdited && !noteEdited && !folderEdited) {
+            val preferred = selectAutoExistingFolder(datePrefix, folders)
+            return copy(
+                existingFolders = folders,
+                autoSelectedFolder = preferred,
+                folderName = preferred ?: buildMoveFolderName(datePrefix, location, note),
+            )
+        }
+        val keptAuto = autoSelectedFolder?.takeIf { auto ->
+            folders.any { it.equals(auto, ignoreCase = true) }
+        }
+        return copy(existingFolders = folders, autoSelectedFolder = keptAuto)
+    }
+
+    fun onLocationChanged(value: String): MoveFolderFormState = copy(
+        location = value,
+        locationEdited = true,
+        autoSelectedFolder = null,
+        folderName = buildMoveFolderName(datePrefix, value, note),
+    )
+
+    fun onNoteChanged(value: String): MoveFolderFormState = copy(
+        note = value,
+        noteEdited = true,
+        autoSelectedFolder = null,
+        folderName = buildMoveFolderName(datePrefix, location, value),
+    )
+
+    fun onYearChanged(value: String): MoveFolderFormState =
+        if (value.length <= 4) copy(year = value) else this
+
+    fun onFolderNameChanged(value: String): MoveFolderFormState = copy(
+        folderName = value,
+        folderEdited = true,
+        autoSelectedFolder = null,
+    )
+
+    fun onExistingFolderClicked(existing: String): MoveFolderFormState = copy(
+        folderName = existing,
+        folderEdited = true,
+        autoSelectedFolder = autoSelectedFolder?.takeIf { it.equals(existing, ignoreCase = true) },
+    )
+}
+
 internal fun validateMoveYear(year: String): String? {
     val trimmed = year.trim()
     val parsed = trimmed.toIntOrNull()

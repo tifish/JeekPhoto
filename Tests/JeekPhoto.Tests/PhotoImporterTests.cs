@@ -112,6 +112,41 @@ public class PhotoImporterTests
     }
 
     [Fact]
+    public void Lists_existing_folders_matching_date_across_naming_formats()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var yearDir = Path.Combine(root.FullName, "2026");
+            foreach (var name in new[]
+                     {
+                         "0807.成都.博物馆",
+                         "0807~0809.川西",
+                         "2026.08.07.庙湾",
+                         "2026-08-07 聚餐",
+                         "20260807.活动",
+                         "0808.川西",
+                         "2026.08.生活",
+                         "08071234.其他",
+                         ".hidden",
+                     })
+                Directory.CreateDirectory(Path.Combine(yearDir, name));
+
+            var listed = PhotoImporter.ListExistingFolders(root.FullName, "2026", "0807");
+            Assert.Equal(
+                ["0807.成都.博物馆", "0807~0809.川西", "2026-08-07 聚餐", "2026.08.07.庙湾", "20260807.活动"],
+                listed.ExistingFolders);
+
+            var all = PhotoImporter.ListExistingFolders(root.FullName, "2026", null);
+            Assert.Equal(8, all.ExistingFolders.Count);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task Rejects_sha256_mismatch_and_unsupported_extension()
     {
         var root = Directory.CreateTempSubdirectory();
