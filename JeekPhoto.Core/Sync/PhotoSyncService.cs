@@ -221,18 +221,15 @@ public sealed class PhotoSyncService : IDisposable
     {
         var dir = RequireExistingDirectory(device, category);
         var watched = _cache.GetOrWatch(dir);
-        if (!forceRefresh && sinceRevision is > 0 && watched.GetRevision() == sinceRevision.Value)
-        {
-            return new SyncManifestResponse(category, ComputeDirectoryKey(dir), [], sinceRevision.Value, Unchanged: true);
-        }
-
-        var (revision, files) = watched.GetSnapshot(forceRefresh: forceRefresh);
-        if (!forceRefresh && sinceRevision is > 0 && revision == sinceRevision.Value)
-        {
-            return new SyncManifestResponse(category, ComputeDirectoryKey(dir), [], revision, Unchanged: true);
-        }
-
-        return new SyncManifestResponse(category, ComputeDirectoryKey(dir), files, revision, Unchanged: false);
+        var (revision, unchanged, isDelta, files, deletedFiles) = watched.GetManifestSince(sinceRevision, forceRefresh);
+        return new SyncManifestResponse(
+            category,
+            ComputeDirectoryKey(dir),
+            files,
+            revision,
+            Unchanged: unchanged,
+            IsDelta: isDelta,
+            DeletedFiles: deletedFiles.Count > 0 ? deletedFiles : null);
     }
 
     public async Task<SyncUploadResponse> SaveUploadAsync(

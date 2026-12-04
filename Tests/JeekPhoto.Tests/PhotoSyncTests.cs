@@ -270,10 +270,33 @@ public class PhotoSyncTests
 
             var updated = service.GetManifest(device, SyncCategory.Photos, sinceRevision: initial.Revision);
             Assert.False(updated.Unchanged);
+            Assert.True(updated.IsDelta);
             Assert.Equal(change.Revision, updated.Revision);
             var item = Assert.Single(updated.Files);
             Assert.Equal("PC_ADDED.jpg", item.FileName);
             Assert.Equal(bytes.Length, item.Size);
+            Assert.Null(updated.DeletedFiles);
+
+            // Seed a second file, then delete the first file externally: delta should contain ONLY the delta, not unchanged files.
+            var bytes2 = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 9, 8, 7, 6, 5 };
+            var up2 = await service.SaveUploadAsync(device, SyncCategory.Photos, "KEEP.jpg", new MemoryStream(bytes2), null, overwrite: false, CancellationToken.None);
+            var revAfterKeep = up2.Revision;
+
+            var delTcs = new TaskCompletionSource<SyncDirectoryChange>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.DirectoryChanged += c =>
+            {
+                if (c.OriginDeviceId is null && c.Revision > revAfterKeep)
+                    delTcs.TrySetResult(c);
+            };
+            File.Delete(Path.Combine(photosDir, "PC_ADDED.jpg"));
+            var delChange = await delTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var deltaAfterDelete = service.GetManifest(device, SyncCategory.Photos, sinceRevision: revAfterKeep);
+            Assert.False(deltaAfterDelete.Unchanged);
+            Assert.True(deltaAfterDelete.IsDelta);
+            Assert.Equal(delChange.Revision, deltaAfterDelete.Revision);
+            Assert.Empty(deltaAfterDelete.Files); // KEEP.jpg is NOT resent!
+            Assert.Equal(["PC_ADDED.jpg"], deltaAfterDelete.DeletedFiles);
         }
         finally
         {

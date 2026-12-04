@@ -249,7 +249,9 @@ public sealed record SyncManifestResponse(
     string DirectoryKey,
     IReadOnlyList<SyncFileEntry> Files,
     long Revision = 0,
-    bool Unchanged = false);
+    bool Unchanged = false,
+    bool IsDelta = false,
+    IReadOnlyList<string>? DeletedFiles = null);
 
 public sealed record SyncUploadResponse(
     string FileName,

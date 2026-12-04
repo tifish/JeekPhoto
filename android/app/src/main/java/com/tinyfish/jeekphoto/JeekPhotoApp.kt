@@ -68,9 +68,12 @@ class JeekPhotoApp : Application() {
 
     /** Passive SSE listener for real-time PC FileSystemWatcher sync notifications. */
     private val syncEvents by lazy {
-        SyncEventClient(scope) { category, revision ->
-            onRemoteSyncEvent(category, revision)
-        }
+        SyncEventClient(
+            scope = scope,
+            onInit = { categories -> onRemoteSyncInit(categories) },
+            onRemoteChange = { category, revision -> onRemoteSyncEvent(category, revision) },
+            onDisconnect = { photoSync.clearLiveRemoteCategories() },
+        )
     }
 
     // Controlled only by the debug receiver in src/debug; Release always uses real network state.
@@ -92,7 +95,8 @@ class JeekPhotoApp : Application() {
         if (_connection.value != null) {
             if (offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
             moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
-            scope.launch { refreshSyncSchedule(triggerImmediate = true) }
+            // Check local MediaStore changes on startup (0 network calls if unchanged); SSE init checks PC side.
+            scope.launch { refreshSyncSchedule(triggerImmediate = true, trigger = PhotoSyncStore.TRIGGER_LOCAL) }
         }
     }
 
@@ -190,25 +194,35 @@ class JeekPhotoApp : Application() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             private var last: Network? = null
+            private var wasUnmetered: Boolean = isUnmetered()
 
             override fun onAvailable(network: Network) {
-                if (last != null && last != network) _connection.value?.reconnect()
+                val switched = last != null && last != network
+                if (switched) _connection.value?.reconnect()
                 last = network
-                if (_connection.value != null && isUnmetered()) {
+                val nowUnmetered = isUnmetered()
+                if (_connection.value != null && nowUnmetered && (!wasUnmetered || switched)) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
-                    scheduleSyncIfEnabled(manual = false)
+                    scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
                 }
+                wasUnmetered = nowUnmetered
+                scope.launch { updateSyncEventStream() }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val nowUnmetered = isUnmetered()
                 if (_connection.value != null && isLanPreferredNetwork()) {
                     _connection.value?.preferLanIfAvailable()
                 }
-                if (_connection.value != null && isUnmetered()) {
+                // Edge-trigger only when transitioning onto Wi-Fi; ignore routine Wi-Fi RSSI changes!
+                if (_connection.value != null && nowUnmetered && !wasUnmetered) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
-                    scheduleSyncIfEnabled(manual = false)
+                    scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
                 }
-                scope.launch { updateSyncEventStream() }
+                if (nowUnmetered != wasUnmetered) {
+                    wasUnmetered = nowUnmetered
+                    scope.launch { updateSyncEventStream() }
+                }
             }
         })
     }
@@ -236,7 +250,7 @@ class JeekPhotoApp : Application() {
                 mediaSyncDebounceJob = scope.launch {
                     kotlinx.coroutines.delay(5_000)
                     if (!photoSync.status.value.isRunning) {
-                        scheduleSyncIfEnabled(manual = false)
+                        scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
                     }
                 }
             }
@@ -249,7 +263,33 @@ class JeekPhotoApp : Application() {
 
     private var remoteSyncDebounceJob: kotlinx.coroutines.Job? = null
 
+    private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>) {
+        photoSync.setLiveRemoteCategories(categories)
+        scope.launch {
+            val conn = _connection.value ?: return@launch
+            val deviceId = conn.config.deviceId.ifBlank { "default" }
+            val syncPhotos = settings.syncPhotosNow()
+            val syncScreenshots = settings.syncScreenshotsNow()
+            val needsSync = categories.any { cat ->
+                val enabled = when (cat.category) {
+                    SyncCategory.PHOTOS -> syncPhotos
+                    SyncCategory.SCREENSHOTS -> syncScreenshots
+                }
+                enabled && cat.configured && cat.directoryExists &&
+                    cat.revision > 0L &&
+                    cat.revision != photoSync.lastRemoteRevision(deviceId, cat.category)
+            }
+            if (!needsSync) return@launch
+            val wifiOnly = settings.syncWifiOnlyNow()
+            if (wifiOnly && !isUnmetered()) return@launch
+            if (!photoSync.status.value.isRunning) {
+                scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_REMOTE)
+            }
+        }
+    }
+
     private fun onRemoteSyncEvent(category: SyncCategory, revision: Long) {
+        photoSync.bumpLiveRemoteRevision(category, revision)
         scope.launch {
             val conn = _connection.value ?: return@launch
             val categoryEnabled = when (category) {
@@ -266,7 +306,7 @@ class JeekPhotoApp : Application() {
             remoteSyncDebounceJob = scope.launch {
                 kotlinx.coroutines.delay(500)
                 if (!photoSync.status.value.isRunning) {
-                    scheduleSyncIfEnabled(manual = false)
+                    scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_REMOTE)
                 }
             }
         }
@@ -276,15 +316,17 @@ class JeekPhotoApp : Application() {
         val conn = _connection.value
         val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
         val wifiOnly = settings.syncWifiOnlyNow()
-        val allowed = conn != null && conn.isConnected && enabled && (!wifiOnly || isUnmetered())
-        if (allowed && conn != null) {
+        if (conn != null && conn.isConnected && enabled && (!wifiOnly || isUnmetered())) {
             syncEvents.start(conn)
         } else {
             syncEvents.stop()
         }
     }
 
-    suspend fun refreshSyncSchedule(triggerImmediate: Boolean = false) {
+    suspend fun refreshSyncSchedule(
+        triggerImmediate: Boolean = false,
+        trigger: String = PhotoSyncStore.TRIGGER_CONNECT,
+    ) {
         val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
         val wifiOnly = settings.syncWifiOnlyNow()
         val paired = _connection.value != null
@@ -292,14 +334,18 @@ class JeekPhotoApp : Application() {
         updateSyncEventStream()
         if (enabled && paired && triggerImmediate) {
             if (!wifiOnly || isUnmetered()) {
-                photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = false, replace = false)
+                photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = false, replace = false, trigger = trigger)
             }
         } else if (!enabled) {
             photoSync.requestCancel()
         }
     }
 
-    fun scheduleSyncIfEnabled(manual: Boolean = false, allowMeteredOnce: Boolean = false) {
+    fun scheduleSyncIfEnabled(
+        manual: Boolean = false,
+        allowMeteredOnce: Boolean = false,
+        trigger: String = if (manual) PhotoSyncStore.TRIGGER_MANUAL else PhotoSyncStore.TRIGGER_LOCAL,
+    ) {
         scope.launch {
             if (_connection.value == null) return@launch
             val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
@@ -309,7 +355,7 @@ class JeekPhotoApp : Application() {
                 if (manual) photoSync.markWaitingWifi()
                 return@launch
             }
-            photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = allowMeteredOnce, replace = manual)
+            photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = allowMeteredOnce, replace = manual, trigger = trigger)
         }
     }
 

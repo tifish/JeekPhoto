@@ -18,15 +18,20 @@ internal sealed class WatchedSyncDirectory : IDisposable
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(WatchedSyncDirectory));
     private static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(400);
+    private const int MaxDeltaHistory = 2000;
+
+    private sealed record RevisionDelta(long Revision, List<string> UpsertedNames, List<string> DeletedNames);
 
     private readonly string _directory;
     private readonly Action<SyncDirectoryChange> _onChanged;
     private readonly object _gate = new();
     private readonly Dictionary<string, SyncFileEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<RevisionDelta> _deltas = [];
     private readonly HashSet<string> _dirtyNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly Timer _debounceTimer;
     private FileSystemWatcher? _watcher;
     private long _revision;
+    private long _earliestDeltaBaseRevision;
     private bool _initialized;
     private bool _needsFullRescan;
     private bool _disposed;
@@ -50,7 +55,9 @@ internal sealed class WatchedSyncDirectory : IDisposable
         }
     }
 
-    public (long Revision, List<SyncFileEntry> Files) GetSnapshot(bool forceRefresh = false)
+    public (long Revision, bool Unchanged, bool IsDelta, List<SyncFileEntry> Files, List<string> DeletedFiles) GetManifestSince(
+        long? sinceRevision = null,
+        bool forceRefresh = false)
     {
         if (!Directory.Exists(_directory))
         {
@@ -70,8 +77,44 @@ internal sealed class WatchedSyncDirectory : IDisposable
                 ApplyDirtyNamesLocked(emitIfChanged: false);
             }
 
-            var list = _entries.Values.OrderBy(e => e.FileName, StringComparer.OrdinalIgnoreCase).ToList();
-            return (_revision, list);
+            if (!forceRefresh && sinceRevision is { } rev && rev > 0)
+            {
+                if (rev == _revision)
+                    return (_revision, Unchanged: true, IsDelta: false, [], []);
+
+                if (rev >= _earliestDeltaBaseRevision && rev < _revision)
+                {
+                    var touchedUpserts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var touchedDeletes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var delta in _deltas)
+                    {
+                        if (delta.Revision <= rev)
+                            continue;
+                        foreach (var up in delta.UpsertedNames)
+                            touchedUpserts.Add(up);
+                        foreach (var del in delta.DeletedNames)
+                            touchedDeletes.Add(del);
+                    }
+
+                    var upserted = new List<SyncFileEntry>();
+                    foreach (var name in touchedUpserts)
+                    {
+                        if (_entries.TryGetValue(name, out var entry))
+                            upserted.Add(entry);
+                    }
+                    upserted.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.FileName, b.FileName));
+
+                    var deleted = touchedDeletes
+                        .Where(name => !_entries.ContainsKey(name))
+                        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    return (_revision, Unchanged: false, IsDelta: true, upserted, deleted);
+                }
+            }
+
+            var all = _entries.Values.OrderBy(e => e.FileName, StringComparer.OrdinalIgnoreCase).ToList();
+            return (_revision, Unchanged: false, IsDelta: false, all, []);
         }
     }
 
@@ -120,6 +163,7 @@ internal sealed class WatchedSyncDirectory : IDisposable
             if (changed)
             {
                 _revision++;
+                AppendDeltaLocked([entry.FileName], []);
                 change = new SyncDirectoryChange(_directory, _revision, originDeviceId);
             }
         }
@@ -145,6 +189,7 @@ internal sealed class WatchedSyncDirectory : IDisposable
             if (_entries.Remove(fileName))
             {
                 _revision++;
+                AppendDeltaLocked([], [fileName]);
                 change = new SyncDirectoryChange(_directory, _revision, originDeviceId);
             }
         }
@@ -321,12 +366,16 @@ internal sealed class WatchedSyncDirectory : IDisposable
         {
             _initialized = true;
             _revision = Math.Max(1, _revision);
+            _deltas.Clear();
+            _earliestDeltaBaseRevision = _revision;
             return null;
         }
 
         if (changed)
         {
             _revision++;
+            _deltas.Clear();
+            _earliestDeltaBaseRevision = _revision;
             if (emitIfChanged)
                 return new SyncDirectoryChange(_directory, _revision, originDeviceId);
         }
@@ -338,7 +387,8 @@ internal sealed class WatchedSyncDirectory : IDisposable
     {
         var names = _dirtyNames.ToList();
         _dirtyNames.Clear();
-        var changed = false;
+        var upsertedNames = new List<string>();
+        var deletedNames = new List<string>();
         var retryLater = false;
 
         foreach (var name in names)
@@ -347,7 +397,7 @@ internal sealed class WatchedSyncDirectory : IDisposable
             if (!File.Exists(fullPath))
             {
                 if (_entries.Remove(name))
-                    changed = true;
+                    deletedNames.Add(name);
                 continue;
             }
 
@@ -359,7 +409,7 @@ internal sealed class WatchedSyncDirectory : IDisposable
                     if (stream.Length <= 0)
                     {
                         if (_entries.Remove(name))
-                            changed = true;
+                            deletedNames.Add(name);
                         continue;
                     }
                 }
@@ -373,12 +423,12 @@ internal sealed class WatchedSyncDirectory : IDisposable
                         || !string.Equals(prev.FileName, entry.FileName, StringComparison.Ordinal))
                     {
                         _entries[entry.FileName] = entry;
-                        changed = true;
+                        upsertedNames.Add(entry.FileName);
                     }
                 }
                 else if (_entries.Remove(name))
                 {
-                    changed = true;
+                    deletedNames.Add(name);
                 }
             }
             catch (IOException)
@@ -394,14 +444,26 @@ internal sealed class WatchedSyncDirectory : IDisposable
             }
         }
 
-        if (changed)
+        if (upsertedNames.Count > 0 || deletedNames.Count > 0)
         {
             _revision++;
+            AppendDeltaLocked(upsertedNames, deletedNames);
             if (emitIfChanged)
                 return (new SyncDirectoryChange(_directory, _revision, OriginDeviceId: null), retryLater);
         }
 
         return (null, retryLater);
+    }
+
+    private void AppendDeltaLocked(List<string> upsertedNames, List<string> deletedNames)
+    {
+        _deltas.Add(new RevisionDelta(_revision, upsertedNames, deletedNames));
+        if (_deltas.Count > MaxDeltaHistory)
+        {
+            var drop = _deltas.Count - MaxDeltaHistory;
+            _earliestDeltaBaseRevision = _deltas[drop - 1].Revision;
+            _deltas.RemoveRange(0, drop);
+        }
     }
 
     private static bool IsIgnoredWatcherName(string name) =>

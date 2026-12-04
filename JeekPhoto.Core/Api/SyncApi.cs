@@ -280,6 +280,7 @@ internal static class SyncApi
                 categories = initial.Categories.Select(c => new
                 {
                     category = c.Category.ToString(),
+                    directoryKey = c.DirectoryKey,
                     revision = c.Revision,
                     configured = c.Configured,
                     directoryExists = c.DirectoryExists,
@@ -291,7 +292,7 @@ internal static class SyncApi
             while (!cancellationToken.IsCancellationRequested)
             {
                 using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                heartbeat.CancelAfter(TimeSpan.FromSeconds(30));
+                heartbeat.CancelAfter(TimeSpan.FromSeconds(60));
                 try
                 {
                     var (category, revision) = await channel.Reader.ReadAsync(heartbeat.Token);

@@ -3349,7 +3349,8 @@
           "directoryKey",
           "files",
           "revision",
-          "unchanged"
+          "unchanged",
+          "isDelta"
         ],
         "type": "object",
         "properties": {
@@ -3373,6 +3374,17 @@
           "unchanged": {
             "type": "boolean",
             "default": false
+          },
+          "isDelta": {
+            "type": "boolean",
+            "default": false
+          },
+          "deletedFiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
           }
         }
       },

@@ -18,12 +18,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Event-driven bidirectional photo and screenshot sync worker.
- *
- * Uses O(1) MediaStore generation tokens on Android and FileSystemWatcher revisions on PC so
- * unchanged runs short-circuit with zero local or remote scans. When a side changes, only the
- * changed side is queried (SQL-filtered MediaStore with no per-file stat(), or PC's in-memory
- * watcher cache), and the OS ContentUriTrigger watcher is re-armed on completion.
+ * Pure event-driven, minimal-traffic bidirectional photo and screenshot sync worker:
+ * 1. Local triggers check MediaStore locally BEFORE any HTTP call so unrelated writes (WeChat,
+ *    browsers, etc.) exit with 0 network bytes.
+ * 2. When SSE already provided live PC revisions, skips GET /sync/config and (if PC revision is
+ *    unchanged) skips GET /sync/manifest — uploading new phone photos directly.
+ * 3. When PC changed, GET /sync/manifest?sinceRevision=... returns an incremental delta (only
+ *    added/modified/deleted filenames) instead of the whole directory listing.
+ * 4. Progress POSTs to PC are throttled (skipped for 1-item syncs, >=2s interval mid-sync).
  */
 class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = runMutex.withLock {
@@ -43,7 +45,8 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
             val wifiOnly = app.settings.syncWifiOnlyNow()
             val allowMeteredOnce = inputData.getBoolean(PhotoSyncStore.KEY_ALLOW_METERED_ONCE, false)
-            val isManual = inputData.getBoolean(PhotoSyncStore.KEY_MANUAL, false)
+            val trigger = inputData.getString(PhotoSyncStore.KEY_TRIGGER) ?: PhotoSyncStore.TRIGGER_MANUAL
+            val isManual = inputData.getBoolean(PhotoSyncStore.KEY_MANUAL, false) || trigger == PhotoSyncStore.TRIGGER_MANUAL
 
             try {
                 if (wifiOnly && !allowMeteredOnce && !app.isUnmetered()) {
@@ -79,11 +82,58 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     deletedLocal += processExistingPendingLocalDeletes(app, store, deviceId)
 
                     val initialLocalToken = readLocalMediaToken(app)
-                    val configResponse = connection.sync.getSyncConfig()
-                    if (!configResponse.isSuccessful || configResponse.body() == null) {
-                        throw IOException("获取电脑同步配置失败（HTTP ${configResponse.code()}）")
+                    val preScannedLocal = LinkedHashMap<SyncCategory, List<LocalSyncItem>>()
+
+                    // Local-first zero-network filter: if woken by a MediaStore event (e.g. WeChat saved an image),
+                    // verify locally whether DCIM/Camera or Screenshots actually changed BEFORE making any HTTP call.
+                    if (trigger == PhotoSyncStore.TRIGGER_LOCAL && !isManual && deletedLocal == 0) {
+                        var anyLocalChange = false
+                        var anyUninitialized = false
+                        for (category in enabledCategories) {
+                            val catBaseline = store.getBaseline(deviceId, category)
+                            if (catBaseline.cachedLocalFiles == null || catBaseline.directoryKey.isEmpty()) {
+                                anyUninitialized = true
+                                continue
+                            }
+                            if (initialLocalToken.isNotEmpty() && catBaseline.lastLocalMediaToken == initialLocalToken) {
+                                continue
+                            }
+                            val scanned = scanLocalSyncFiles(app, category)
+                            preScannedLocal[category] = scanned
+                            if (localSnapshotsEqual(scanned, catBaseline.cachedLocalFiles)) {
+                                store.updateLocalMediaTokenOnly(deviceId, category, initialLocalToken)
+                            } else {
+                                anyLocalChange = true
+                            }
+                        }
+                        if (!anyLocalChange && !anyUninitialized && store.status.value.pendingLocalDeletes.isEmpty()) {
+                            // Zero changes in our synced directories -> ZERO network requests!
+                            return@withContext Result.success()
+                        }
                     }
-                    val configByCategory = configResponse.body()!!.categories.associateBy { it.category }
+
+                    // Prefer live category metadata already pushed over SSE; only call GET /sync/config if missing or manual.
+                    val liveRemote = store.liveRemoteSnapshot()
+                    val configByCategory: Map<SyncCategory, LiveRemoteCategory> =
+                        if (!isManual && enabledCategories.all { it in liveRemote }) {
+                            liveRemote
+                        } else {
+                            val configResponse = connection.sync.getSyncConfig()
+                            if (!configResponse.isSuccessful || configResponse.body() == null) {
+                                throw IOException("获取电脑同步配置失败（HTTP ${configResponse.code()}）")
+                            }
+                            val fetched = configResponse.body()!!.categories.map {
+                                LiveRemoteCategory(
+                                    category = it.category,
+                                    configured = it.configured,
+                                    directoryExists = it.directoryExists,
+                                    directoryKey = it.directoryKey,
+                                    revision = it.revision,
+                                )
+                            }
+                            store.setLiveRemoteCategories(fetched)
+                            fetched.associateBy { it.category }
+                        }
 
                     val plans = ArrayList<CategoryPlan>()
                     var readyCategories = 0
@@ -112,43 +162,46 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         val catBaseline = store.getBaseline(deviceId, category)
                         val pendingDeletes = store.pendingDeletesFor(category)
                         val pcRevision = catCfg.revision
+                        val cachedLocal = catBaseline.cachedLocalFiles
+                        val cachedRemote = catBaseline.cachedRemoteFiles
 
-                        val localUnchanged = !isManual && !dirReset &&
+                        val localTokenUnchanged = !isManual && !dirReset &&
                             initialLocalToken.isNotEmpty() &&
                             catBaseline.lastLocalMediaToken == initialLocalToken &&
-                            catBaseline.cachedLocalFiles != null
+                            cachedLocal != null
                         val remoteUnchanged = !isManual && !dirReset &&
                             pcRevision > 0L &&
                             catBaseline.lastRemoteRevision == pcRevision &&
-                            catBaseline.cachedRemoteFiles != null
+                            cachedRemote != null
 
-                        // Fast-path 1: neither MediaStore generation nor PC FileSystemWatcher revision changed.
-                        if (localUnchanged && remoteUnchanged && pendingDeletes.isEmpty()) {
+                        // Fast-path 1: neither MediaStore nor PC watcher changed.
+                        if (localTokenUnchanged && remoteUnchanged && pendingDeletes.isEmpty()) {
                             continue
                         }
 
-                        ensureBannerStarted(category, "正在检查${categoryLabel(category)}变更…")
-                        store.updateProgress(
-                            state = SyncRunState.SCANNING,
-                            category = category,
-                            phase = "正在扫描${categoryLabel(category)}…",
-                            done = 0,
-                            total = 0,
-                            currentFile = "",
-                            uploaded = uploaded,
-                            downloaded = downloaded,
-                            deletedRemote = deletedRemote,
-                            deletedLocal = deletedLocal,
-                        )
+                        // Fast-path 2: reuse cached local snapshot (or pre-scanned list) with zero redundant MediaStore query.
+                        val localFiles = when {
+                            preScannedLocal.containsKey(category) -> preScannedLocal.getValue(category)
+                            localTokenUnchanged && cachedLocal != null -> cachedLocal
+                            else -> scanLocalSyncFiles(app, category)
+                        }
 
-                        // Fast-path 2: reuse cached remote manifest when PC watcher revision is unchanged.
-                        val cachedRemote = catBaseline.cachedRemoteFiles
+                        // If PC didn't change and local snapshot matches cachedLocal, update token and skip HTTP completely!
+                        if (!isManual && !dirReset && remoteUnchanged && pendingDeletes.isEmpty() &&
+                            cachedLocal != null && localSnapshotsEqual(localFiles, cachedLocal)
+                        ) {
+                            store.updateLocalMediaTokenOnly(deviceId, category, initialLocalToken)
+                            continue
+                        }
+
+                        // Fast-path 3: fetch incremental delta (or reuse cached remote when PC revision matches).
                         val remoteFiles: List<RemoteSyncItem>
                         val resolvedRemoteRevision: Long
                         if (remoteUnchanged && cachedRemote != null) {
                             remoteFiles = cachedRemote
                             resolvedRemoteRevision = pcRevision
                         } else {
+                            ensureBannerStarted(category, "正在检查${categoryLabel(category)}变更…")
                             val sinceRev = if (isManual || dirReset) null else catBaseline.lastRemoteRevision.takeIf { it > 0L }
                             val manifestResp = connection.sync.getSyncManifest(category, sinceRevision = sinceRev, refresh = isManual)
                             if (!manifestResp.isSuccessful || manifestResp.body() == null) {
@@ -156,19 +209,15 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             }
                             val manifest = manifestResp.body()!!
                             resolvedRemoteRevision = manifest.revision
-                            remoteFiles = if (manifest.unchanged && cachedRemote != null) {
-                                cachedRemote
-                            } else {
-                                manifest.files.map { RemoteSyncItem(it.fileName, it.propertySize, it.lastModifiedMs) }
+                            remoteFiles = when {
+                                manifest.unchanged && cachedRemote != null -> cachedRemote
+                                manifest.isDelta && cachedRemote != null -> applyRemoteManifestDelta(
+                                    previous = cachedRemote,
+                                    upserted = manifest.files.map { RemoteSyncItem(it.fileName, it.propertySize, it.lastModifiedMs) },
+                                    deleted = manifest.deletedFiles ?: emptyList(),
+                                )
+                                else -> manifest.files.map { RemoteSyncItem(it.fileName, it.propertySize, it.lastModifiedMs) }
                             }
-                        }
-
-                        // Fast-path 3: reuse cached local snapshot when MediaStore generation is unchanged.
-                        val cachedLocal = catBaseline.cachedLocalFiles
-                        val localFiles = if (localUnchanged && cachedLocal != null) {
-                            cachedLocal
-                        } else {
-                            scanLocalSyncFiles(app, category)
                         }
 
                         val skippedUris = hiddenUrisOf(app.moveQueue.jobs.value)
@@ -233,7 +282,9 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         val errorMsg = missingDirError
                             ?: if (unconfiguredCount > 0) "请先在电脑管理窗口的“同步”页指定本地同步目录" else null
                         if (bannerStarted || errorMsg != null) {
-                            reportServerProgress(connection, active = false, category = null, phase = "完成", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = errorMsg)
+                            if (errorMsg != null) {
+                                reportServerProgress(connection, active = false, category = null, phase = "完成", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = errorMsg)
+                            }
                             store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = errorMsg, showBannerIfIdle = isManual)
                         }
                         return@withContext Result.success()
@@ -241,7 +292,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
                     if (plans.isEmpty()) {
                         if (bannerStarted || deletedLocal > 0 || missingDirError != null) {
-                            if (deletedLocal > 0 || isManual || missingDirError != null) {
+                            if (deletedLocal > 0 || missingDirError != null) {
                                 reportServerProgress(connection, active = false, category = null, phase = "完成", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = missingDirError)
                             }
                             store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = missingDirError, showBannerIfIdle = isManual)
@@ -251,6 +302,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
                     val totalActions = plans.sumOf { it.actions.size }
                     var doneActions = 0
+                    var lastProgressPostMs = 0L
 
                     for (plan in plans) {
                         val cat = plan.category
@@ -274,6 +326,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             }
 
                             val phaseText = actionPhase(action)
+                            ensureBannerStarted(cat, phaseText)
                             store.updateProgress(
                                 state = SyncRunState.SYNCING,
                                 category = cat,
@@ -286,25 +339,33 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 deletedRemote = deletedRemote,
                                 deletedLocal = deletedLocal,
                             )
-                            reportServerProgress(
-                                connection,
-                                active = true,
-                                category = cat,
-                                phase = phaseText,
-                                done = doneActions,
-                                total = totalActions,
-                                currentFile = action.fileName,
-                                uploaded = uploaded,
-                                downloaded = downloaded,
-                                deletedRemote = deletedRemote,
-                                deletedLocal = deletedLocal,
-                            )
+
+                            // Throttle active progress POSTs to PC: skip for single-file syncs, >=2s interval otherwise.
+                            val nowMs = System.currentTimeMillis()
+                            if (totalActions > 1 && (lastProgressPostMs == 0L || nowMs - lastProgressPostMs >= PROGRESS_REPORT_INTERVAL_MS)) {
+                                lastProgressPostMs = nowMs
+                                reportServerProgress(
+                                    connection,
+                                    active = true,
+                                    category = cat,
+                                    phase = phaseText,
+                                    done = doneActions,
+                                    total = totalActions,
+                                    currentFile = action.fileName,
+                                    uploaded = uploaded,
+                                    downloaded = downloaded,
+                                    deletedRemote = deletedRemote,
+                                    deletedLocal = deletedLocal,
+                                )
+                            }
 
                             when (action) {
                                 is SyncAction.Upload -> {
                                     val resp = uploadSyncFile(app, connection, cat, action.local, action.overwrite)
-                                    val rev = resp.revision
-                                    if (rev > currentRemoteRev) currentRemoteRev = rev
+                                    if (resp.revision > currentRemoteRev) {
+                                        currentRemoteRev = resp.revision
+                                        store.bumpLiveRemoteRevision(cat, resp.revision)
+                                    }
                                     updatedRemote[syncKeyOf(resp.fileName)] = RemoteSyncItem(resp.fileName, resp.propertySize, resp.lastModifiedMs)
                                     store.putBaselineEntry(
                                         deviceId,
@@ -359,8 +420,10 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                         throw IOException("删除电脑文件失败：${action.remote.fileName}（HTTP ${resp.code()}）")
                                     }
                                     val body = resp.body()!!
-                                    val rev = body.revision
-                                    if (rev > currentRemoteRev) currentRemoteRev = rev
+                                    if (body.revision > currentRemoteRev) {
+                                        currentRemoteRev = body.revision
+                                        store.bumpLiveRemoteRevision(cat, body.revision)
+                                    }
                                     if (body.deleted) {
                                         updatedRemote.remove(syncKeyOf(action.remote.fileName))
                                         store.removeBaselineEntry(deviceId, cat, action.remote.fileName)
@@ -412,12 +475,16 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                         throw IOException("保留冲突副本失败：${action.remote.fileName}（HTTP ${renamedResp.code()}）")
                                     }
                                     val renamed = renamedResp.body()!!
-                                    val renameRev = renamed.revision
-                                    if (renameRev > currentRemoteRev) currentRemoteRev = renameRev
+                                    if (renamed.revision > currentRemoteRev) {
+                                        currentRemoteRev = renamed.revision
+                                        store.bumpLiveRemoteRevision(cat, renamed.revision)
+                                    }
 
                                     val upResp = uploadSyncFile(app, connection, cat, action.local, overwrite = true)
-                                    val upRev = upResp.revision
-                                    if (upRev > currentRemoteRev) currentRemoteRev = upRev
+                                    if (upResp.revision > currentRemoteRev) {
+                                        currentRemoteRev = upResp.revision
+                                        store.bumpLiveRemoteRevision(cat, upResp.revision)
+                                    }
                                     updatedRemote[syncKeyOf(upResp.fileName)] = RemoteSyncItem(upResp.fileName, upResp.propertySize, upResp.lastModifiedMs)
                                     store.putBaselineEntry(
                                         deviceId,
@@ -491,20 +558,23 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         }
                     }
 
-                    reportServerProgress(
-                        connection,
-                        active = false,
-                        category = null,
-                        phase = "完成",
-                        done = totalActions,
-                        total = totalActions,
-                        currentFile = "",
-                        uploaded = uploaded,
-                        downloaded = downloaded,
-                        deletedRemote = deletedRemote,
-                        deletedLocal = deletedLocal,
-                        error = missingDirError,
-                    )
+                    // Send a single completion summary to PC only when real work occurred or an error needs reporting.
+                    if (uploaded > 0 || downloaded > 0 || deletedRemote > 0 || deletedLocal > 0 || missingDirError != null) {
+                        reportServerProgress(
+                            connection,
+                            active = false,
+                            category = null,
+                            phase = "完成",
+                            done = totalActions,
+                            total = totalActions,
+                            currentFile = "",
+                            uploaded = uploaded,
+                            downloaded = downloaded,
+                            deletedRemote = deletedRemote,
+                            deletedLocal = deletedLocal,
+                            error = missingDirError,
+                        )
+                    }
                     store.finishRun(
                         uploaded = uploaded,
                         downloaded = downloaded,
@@ -639,5 +709,6 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     companion object {
         private val runMutex = Mutex()
+        private const val PROGRESS_REPORT_INTERVAL_MS = 2_000L
     }
 }

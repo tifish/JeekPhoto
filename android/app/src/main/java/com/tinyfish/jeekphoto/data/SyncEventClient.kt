@@ -18,18 +18,26 @@ import org.json.JSONObject
 
 /**
  * Passive HTTP/2 Server-Sent Events listener for PC FileSystemWatcher changes (/api/v1/sync/events).
- * Triggers sync immediately whenever the PC sync folder changes, eliminating periodic polling.
+ * Stays idempotently attached across Wi-Fi RSSI updates, caches PC's current category revisions in
+ * memory so phone-side uploads don't even need GET /sync/config, and triggers sync only when PC
+ * actually reports a newer revision.
  */
 class SyncEventClient(
     private val scope: CoroutineScope,
+    private val onInit: (categories: List<LiveRemoteCategory>) -> Unit,
     private val onRemoteChange: (category: SyncCategory, revision: Long) -> Unit,
+    private val onDisconnect: () -> Unit,
 ) {
     private var job: Job? = null
+    private var activeConnection: ServerConnection? = null
     @Volatile
     private var activeCall: Call? = null
 
+    /** Idempotent: does not restart if already listening on the same connection. */
     fun start(connection: ServerConnection) {
+        if (activeConnection === connection && job?.isActive == true) return
         stop()
+        activeConnection = connection
         val sseClient = connection.client.newBuilder()
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .build()
@@ -62,9 +70,10 @@ class SyncEventClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Network dropped or server restarted; retry with gentle backoff.
+                    // Network dropped or server restarted; clear cached live state and retry with backoff.
                 } finally {
                     if (activeCall === call) activeCall = null
+                    onDisconnect()
                 }
                 delay(backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
@@ -73,10 +82,12 @@ class SyncEventClient(
     }
 
     fun stop() {
+        activeConnection = null
         activeCall?.cancel()
         activeCall = null
         job?.cancel()
         job = null
+        onDisconnect()
     }
 
     private fun handleEvent(eventType: String, data: String) {
@@ -91,14 +102,19 @@ class SyncEventClient(
                 }
                 "init" -> {
                     val categories = obj.optJSONArray("categories") ?: return
+                    val list = ArrayList<LiveRemoteCategory>(categories.length())
                     for (i in 0 until categories.length()) {
                         val item = categories.optJSONObject(i) ?: continue
                         val cat = parseCategory(item.optString("category")) ?: continue
-                        val rev = item.optLong("revision", 0L)
-                        if (item.optBoolean("configured") && item.optBoolean("directoryExists") && rev > 0L) {
-                            onRemoteChange(cat, rev)
-                        }
+                        list += LiveRemoteCategory(
+                            category = cat,
+                            configured = item.optBoolean("configured"),
+                            directoryExists = item.optBoolean("directoryExists"),
+                            directoryKey = item.optString("directoryKey", ""),
+                            revision = item.optLong("revision", 0L),
+                        )
                     }
+                    onInit(list)
                 }
             }
         }

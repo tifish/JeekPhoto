@@ -94,6 +94,35 @@ sealed interface SyncAction {
 internal fun syncKeyOf(fileName: String): String = fileName.lowercase(Locale.ROOT)
 
 /**
+ * Pure comparison of two local album snapshots by normalized filename, byte size, and mtime
+ * tolerance so unrelated MediaStore writes (e.g. WeChat / browser downloads) exit with zero network traffic.
+ */
+internal fun localSnapshotsEqual(a: List<LocalSyncItem>, b: List<LocalSyncItem>): Boolean {
+    if (a.size != b.size) return false
+    val mapA = HashMap<String, LocalSyncItem>(a.size)
+    for (item in a) mapA[syncKeyOf(item.fileName)] = item
+    if (mapA.size != b.size) return false
+    for (item in b) {
+        val other = mapA[syncKeyOf(item.fileName)] ?: return false
+        if (!sameSyncFileMeta(item.size, item.lastModifiedMs, other.size, other.lastModifiedMs)) return false
+    }
+    return true
+}
+
+/** Applies an incremental PC manifest delta (upserted + deleted files) onto the cached remote snapshot. */
+internal fun applyRemoteManifestDelta(
+    previous: List<RemoteSyncItem>,
+    upserted: List<RemoteSyncItem>,
+    deleted: List<String>,
+): List<RemoteSyncItem> {
+    val map = LinkedHashMap<String, RemoteSyncItem>(previous.size + upserted.size)
+    for (item in previous) map[syncKeyOf(item.fileName)] = item
+    for (name in deleted) map.remove(syncKeyOf(name))
+    for (item in upserted) map[syncKeyOf(item.fileName)] = item
+    return map.values.sortedBy { it.fileName.lowercase(Locale.ROOT) }
+}
+
+/**
  * Pure 3-way bidirectional sync planner comparing phone files ([localFiles]), PC files ([remoteFiles]),
  * and the previously synced baseline ([baseline]). Uses file size and modification time (within
  * [SYNC_MTIME_TOLERANCE_MS]) to determine equality, and uses [baseline] to distinguish deletions

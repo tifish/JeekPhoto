@@ -5,11 +5,9 @@ import android.provider.MediaStore
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.tinyfish.jeekphoto.api.models.SyncCategory
 import java.io.File
@@ -73,29 +71,38 @@ data class SyncUiStatus(
             showCompletionBanner
 }
 
+data class LiveRemoteCategory(
+    val category: SyncCategory,
+    val configured: Boolean,
+    val directoryExists: Boolean,
+    val directoryKey: String,
+    val revision: Long,
+)
+
 /**
  * Durable store for the bidirectional sync baseline (used to distinguish deletions from new files),
  * pending user-confirmed local deletes, live UI progress and WorkManager scheduling.
  */
 class PhotoSyncStore(
     private val storageFile: File,
-    private val scheduleOneTime: (wifiOnly: Boolean, allowMeteredOnce: Boolean, replace: Boolean) -> Unit,
-    private val schedulePeriodic: (enabled: Boolean, wifiOnly: Boolean) -> Unit,
+    private val scheduleOneTime: (wifiOnly: Boolean, allowMeteredOnce: Boolean, replace: Boolean, trigger: String) -> Unit,
+    private val scheduleWatch: (enabled: Boolean, wifiOnly: Boolean) -> Unit,
     private val cancelWork: () -> Unit,
 ) {
     constructor(context: Context) : this(
         storageFile = File(File(context.applicationContext.filesDir, "photo-sync"), "state.json"),
-        scheduleOneTime = { wifiOnly, allowMeteredOnce, replace ->
-            scheduleImmediateWork(context.applicationContext, wifiOnly, allowMeteredOnce, replace)
+        scheduleOneTime = { wifiOnly, allowMeteredOnce, replace, trigger ->
+            scheduleImmediateWork(context.applicationContext, wifiOnly, allowMeteredOnce, replace, trigger)
         },
-        schedulePeriodic = { enabled, wifiOnly ->
-            configurePeriodicWork(context.applicationContext, enabled, wifiOnly)
+        scheduleWatch = { enabled, wifiOnly ->
+            configureMediaWatch(context.applicationContext, enabled, wifiOnly)
         },
         cancelWork = { cancelAllWork(context.applicationContext) },
     )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
+    private val liveRemote = LinkedHashMap<SyncCategory, LiveRemoteCategory>()
 
     @Volatile
     var cancelRequested: Boolean = false
@@ -157,6 +164,39 @@ class PhotoSyncStore(
 
     fun lastRemoteRevision(deviceId: String, category: SyncCategory): Long = synchronized(lock) {
         snapshot.categories[baselineKey(deviceId, category)]?.lastRemoteRevision ?: 0L
+    }
+
+    fun setLiveRemoteCategories(categories: List<LiveRemoteCategory>) = synchronized(lock) {
+        liveRemote.clear()
+        for (cat in categories) liveRemote[cat.category] = cat
+    }
+
+    fun bumpLiveRemoteRevision(category: SyncCategory, revision: Long) = synchronized(lock) {
+        val current = liveRemote[category] ?: return@synchronized
+        if (revision > current.revision) {
+            liveRemote[category] = current.copy(revision = revision)
+        }
+    }
+
+    fun clearLiveRemoteCategories() = synchronized(lock) {
+        liveRemote.clear()
+    }
+
+    fun liveRemoteSnapshot(): Map<SyncCategory, LiveRemoteCategory> = synchronized(lock) {
+        LinkedHashMap(liveRemote)
+    }
+
+    fun updateLocalMediaTokenOnly(deviceId: String, category: SyncCategory, localMediaToken: String) {
+        if (localMediaToken.isEmpty()) return
+        synchronized(lock) {
+            val key = baselineKey(deviceId, category)
+            val current = snapshot.categories[key] ?: return
+            if (current.lastLocalMediaToken == localMediaToken) return
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = current.copy(lastLocalMediaToken = localMediaToken)
+            snapshot = snapshot.copy(categories = nextCategories)
+            persist(snapshot)
+        }
     }
 
     fun updateCategoryCheckpoints(
@@ -381,19 +421,25 @@ class PhotoSyncStore(
         )
     }
 
-    fun triggerSync(wifiOnly: Boolean, allowMeteredOnce: Boolean = false, replace: Boolean = false) {
+    fun triggerSync(
+        wifiOnly: Boolean,
+        allowMeteredOnce: Boolean = false,
+        replace: Boolean = false,
+        trigger: String = TRIGGER_MANUAL,
+    ) {
         cancelRequested = false
-        scheduleOneTime(wifiOnly, allowMeteredOnce, replace)
+        scheduleOneTime(wifiOnly, allowMeteredOnce, replace, trigger)
     }
 
     fun configurePeriodic(enabled: Boolean, wifiOnly: Boolean) {
-        schedulePeriodic(enabled, wifiOnly)
+        scheduleWatch(enabled, wifiOnly)
     }
 
     fun clearAll() {
         cancelRequested = true
         cancelWork()
         synchronized(lock) {
+            liveRemote.clear()
             snapshot = SyncBaselineSnapshot()
             persist(snapshot)
         }
@@ -434,10 +480,15 @@ class PhotoSyncStore(
     companion object {
         const val WORK_IMMEDIATE = "photo-sync-immediate"
         const val WORK_MEDIA_WATCH = "photo-sync-media-watch"
-        const val WORK_FALLBACK_PERIODIC = "photo-sync-fallback"
+        private const val LEGACY_WORK_FALLBACK = "photo-sync-fallback"
         private const val LEGACY_WORK_PERIODIC = "photo-sync-periodic"
         const val KEY_ALLOW_METERED_ONCE = "allow_metered_once"
         const val KEY_MANUAL = "manual"
+        const val KEY_TRIGGER = "trigger"
+        const val TRIGGER_LOCAL = "local"
+        const val TRIGGER_REMOTE = "remote"
+        const val TRIGGER_CONNECT = "connect"
+        const val TRIGGER_MANUAL = "manual"
 
         fun formatSummary(
             uploaded: Int,
@@ -456,12 +507,20 @@ class PhotoSyncStore(
             return if (parts.isEmpty()) "已是最新" else parts.joinToString("，")
         }
 
-        fun scheduleImmediateWork(context: Context, wifiOnly: Boolean, allowMeteredOnce: Boolean, replace: Boolean) {
+        fun scheduleImmediateWork(
+            context: Context,
+            wifiOnly: Boolean,
+            allowMeteredOnce: Boolean,
+            replace: Boolean,
+            trigger: String = TRIGGER_MANUAL,
+        ) {
             val manager = WorkManager.getInstance(context)
             val networkType = if (wifiOnly && !allowMeteredOnce) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val isManual = trigger == TRIGGER_MANUAL || allowMeteredOnce
             val input = Data.Builder()
                 .putBoolean(KEY_ALLOW_METERED_ONCE, allowMeteredOnce)
-                .putBoolean(KEY_MANUAL, replace || allowMeteredOnce)
+                .putBoolean(KEY_MANUAL, isManual)
+                .putString(KEY_TRIGGER, trigger)
                 .build()
             val request = OneTimeWorkRequestBuilder<PhotoSyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType).build())
@@ -476,34 +535,18 @@ class PhotoSyncStore(
         }
 
         /**
-         * Uses Android's OS-level MediaStore ContentUriTrigger (JobScheduler) to wake sync only
-         * when local photos/videos actually change, instead of polling every 15 minutes.
-         * Keeps a gentle 6-hour battery-friendly fallback check (which short-circuits in O(1) when
-         * neither PC watcher revision nor MediaStore generation changed).
+         * Pure event-driven monitoring: uses Android's OS-level MediaStore ContentUriTrigger
+         * (JobScheduler) for local changes and SSE for PC changes, with zero periodic polling.
          */
-        fun configurePeriodicWork(context: Context, enabled: Boolean, wifiOnly: Boolean) {
+        fun configureMediaWatch(context: Context, enabled: Boolean, wifiOnly: Boolean) {
             val manager = WorkManager.getInstance(context)
-            // Cancel legacy 15-minute polling job from earlier versions.
             manager.cancelUniqueWork(LEGACY_WORK_PERIODIC)
+            manager.cancelUniqueWork(LEGACY_WORK_FALLBACK)
             if (!enabled) {
                 manager.cancelUniqueWork(WORK_MEDIA_WATCH)
-                manager.cancelUniqueWork(WORK_FALLBACK_PERIODIC)
                 return
             }
-
             armMediaWatchWork(context, wifiOnly)
-
-            val fallbackNetwork = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
-            val fallbackRequest = PeriodicWorkRequestBuilder<PhotoSyncWorker>(6, TimeUnit.HOURS)
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(fallbackNetwork)
-                        .setRequiresBatteryNotLow(true)
-                        .build(),
-                )
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
-                .build()
-            manager.enqueueUniquePeriodicWork(WORK_FALLBACK_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, fallbackRequest)
         }
 
         fun armMediaWatchWork(context: Context, wifiOnly: Boolean) {
@@ -516,8 +559,12 @@ class PhotoSyncStore(
                 .setTriggerContentUpdateDelay(3, TimeUnit.SECONDS)
                 .setTriggerContentMaxDelay(15, TimeUnit.SECONDS)
                 .build()
+            val input = Data.Builder()
+                .putString(KEY_TRIGGER, TRIGGER_LOCAL)
+                .build()
             val request = OneTimeWorkRequestBuilder<PhotoSyncWorker>()
                 .setConstraints(constraints)
+                .setInputData(input)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
             manager.enqueueUniqueWork(WORK_MEDIA_WATCH, ExistingWorkPolicy.REPLACE, request)
@@ -527,7 +574,7 @@ class PhotoSyncStore(
             val manager = WorkManager.getInstance(context)
             manager.cancelUniqueWork(WORK_IMMEDIATE)
             manager.cancelUniqueWork(WORK_MEDIA_WATCH)
-            manager.cancelUniqueWork(WORK_FALLBACK_PERIODIC)
+            manager.cancelUniqueWork(LEGACY_WORK_FALLBACK)
             manager.cancelUniqueWork(LEGACY_WORK_PERIODIC)
         }
     }

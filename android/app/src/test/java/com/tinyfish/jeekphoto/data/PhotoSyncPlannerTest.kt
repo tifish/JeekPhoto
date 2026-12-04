@@ -111,8 +111,8 @@ class PhotoSyncPlannerTest {
         try {
             val store = PhotoSyncStore(
                 storageFile = file,
-                scheduleOneTime = { _, _, _ -> },
-                schedulePeriodic = { _, _ -> },
+                scheduleOneTime = { _, _, _, _ -> },
+                scheduleWatch = { _, _ -> },
                 cancelWork = {},
             )
             store.ensureDirectoryKey("dev1", SyncCategory.PHOTOS, "KEY_A")
@@ -138,8 +138,8 @@ class PhotoSyncPlannerTest {
         try {
             val store1 = PhotoSyncStore(
                 storageFile = file,
-                scheduleOneTime = { _, _, _ -> },
-                schedulePeriodic = { _, _ -> },
+                scheduleOneTime = { _, _, _, _ -> },
+                scheduleWatch = { _, _ -> },
                 cancelWork = {},
             )
             store1.updateCategoryCheckpoints(
@@ -154,8 +154,8 @@ class PhotoSyncPlannerTest {
 
             val store2 = PhotoSyncStore(
                 storageFile = file,
-                scheduleOneTime = { _, _, _ -> },
-                schedulePeriodic = { _, _ -> },
+                scheduleOneTime = { _, _, _, _ -> },
+                scheduleWatch = { _, _ -> },
                 cancelWork = {},
             )
             val base = store2.getBaseline("dev1", SyncCategory.PHOTOS)
@@ -172,5 +172,36 @@ class PhotoSyncPlannerTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun comparesLocalSnapshotsAndAppliesIncrementalRemoteDeltas() {
+        val a = listOf(
+            LocalSyncItem("uri://1", "IMG_1.jpg", 1000, 1_700_000_000_000L, false),
+            LocalSyncItem("uri://2", "IMG_2.jpg", 2000, 1_700_000_010_000L, false),
+        )
+        val aSame = listOf(
+            LocalSyncItem("uri://2b", "img_2.jpg", 2000, 1_700_000_010_500L, false),
+            LocalSyncItem("uri://1b", "IMG_1.jpg", 1000, 1_700_000_000_900L, false),
+        )
+        val aDifferent = listOf(
+            LocalSyncItem("uri://1", "IMG_1.jpg", 1000, 1_700_000_000_000L, false),
+            LocalSyncItem("uri://2", "IMG_2.jpg", 2000, 1_700_000_010_000L, false),
+            LocalSyncItem("uri://3", "IMG_3.jpg", 3000, 1_700_000_020_000L, false),
+        )
+        assertTrue(localSnapshotsEqual(a, aSame))
+        assertFalse(localSnapshotsEqual(a, aDifferent))
+
+        val prevRemote = listOf(
+            RemoteSyncItem("a.jpg", 100, 1000L),
+            RemoteSyncItem("b.jpg", 200, 2000L),
+        )
+        val applied = applyRemoteManifestDelta(
+            previous = prevRemote,
+            upserted = listOf(RemoteSyncItem("b.jpg", 250, 2500L), RemoteSyncItem("c.jpg", 300, 3000L)),
+            deleted = listOf("a.jpg"),
+        )
+        assertEquals(listOf("b.jpg", "c.jpg"), applied.map { it.fileName })
+        assertEquals(250L, applied.first { it.fileName == "b.jpg" }.size)
     }
 }
