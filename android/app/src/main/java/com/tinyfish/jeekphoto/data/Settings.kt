@@ -24,9 +24,19 @@ data class PairingConfig(
     val deviceId: String,
     /** An address entered by hand ("host:port"), e.g. the DDNS name and the router's public port. */
     val manualHost: String = "",
+    /** LAN addresses explicitly advertised by the server (tried before external addresses). */
+    val lanHosts: List<String> = emptyList(),
+    /** Public WAN address explicitly advertised by the server. */
+    val publicHost: String = "",
 ) {
-    /** Addresses to race: the paired ones (LAN first), then the hand-entered one. */
-    val allHosts: List<String> get() = (hosts + listOf(manualHost).filter { it.isNotBlank() }).distinct()
+    /** All known addresses with LAN hosts first and external/manual hosts after. */
+    val allHosts: List<String>
+        get() {
+            val combined = (lanHosts + hosts + listOf(publicHost, manualHost).filter { it.isNotBlank() })
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            return com.tinyfish.jeekphoto.net.orderPairingHosts(combined)
+        }
 }
 
 enum class HomeTab { FOLDERS, TIMELINE, PEOPLE, SEARCH, LOCAL_PHOTOS }
@@ -38,6 +48,8 @@ class Settings(private val context: Context) {
         val fingerprint = stringPreferencesKey("fingerprint")
         val token = stringPreferencesKey("token")
         val deviceId = stringPreferencesKey("device_id")
+        val lanHosts = stringPreferencesKey("lan_hosts")
+        val publicHost = stringPreferencesKey("public_host")
         val manualHost = stringPreferencesKey("manual_host")
         val lastHost = stringPreferencesKey("last_host")
         val lastTab = stringPreferencesKey("last_tab")
@@ -79,7 +91,19 @@ class Settings(private val context: Context) {
             it[Keys.fingerprint] = config.fingerprint
             it[Keys.token] = config.token
             it[Keys.deviceId] = config.deviceId
+            if (config.lanHosts.isEmpty()) it.remove(Keys.lanHosts) else it[Keys.lanHosts] = config.lanHosts.joinToString(",")
+            if (config.publicHost.isBlank()) it.remove(Keys.publicHost) else it[Keys.publicHost] = config.publicHost
             it.remove(Keys.lastHost)
+        }
+    }
+
+    /** Updates the server's currently advertised LAN and public addresses learned from /api/v1/status. */
+    suspend fun updateServerAddresses(lanHosts: List<String>, publicHost: String?) {
+        val cleanedLan = lanHosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanedPublic = publicHost?.trim().orEmpty()
+        context.dataStore.edit {
+            if (cleanedLan.isEmpty()) it.remove(Keys.lanHosts) else it[Keys.lanHosts] = cleanedLan.joinToString(",")
+            if (cleanedPublic.isEmpty()) it.remove(Keys.publicHost) else it[Keys.publicHost] = cleanedPublic
         }
     }
 
@@ -90,6 +114,8 @@ class Settings(private val context: Context) {
             it.remove(Keys.fingerprint)
             it.remove(Keys.token)
             it.remove(Keys.deviceId)
+            it.remove(Keys.lanHosts)
+            it.remove(Keys.publicHost)
             it.remove(Keys.manualHost)
             it.remove(Keys.lastHost)
         }
@@ -199,6 +225,8 @@ class Settings(private val context: Context) {
             token = token,
             deviceId = this[Keys.deviceId] ?: "",
             manualHost = this[Keys.manualHost] ?: "",
+            lanHosts = this[Keys.lanHosts]?.split(',')?.filter { it.isNotBlank() } ?: emptyList(),
+            publicHost = this[Keys.publicHost] ?: "",
         )
     }
 

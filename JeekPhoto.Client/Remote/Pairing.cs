@@ -14,8 +14,12 @@ public static class Pairing
             Timeout = TimeSpan.FromSeconds(15),
         };
         Exception? lastError = null;
-        // The code works once, so the addresses are tried one after another rather than raced.
-        foreach (var host in link.Hosts)
+        // Try LAN addresses first so pairing on the same LAN never touches the external network.
+        var orderedHosts = link.Hosts
+            .OrderByDescending(ServerConnection.IsLanHost)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        foreach (var host in orderedHosts)
         {
             try
             {
@@ -31,10 +35,15 @@ public static class Pairing
 
                 var paired = await response.Content.ReadFromJsonAsync<PairResponse>(ApiJson.Options, cancellationToken)
                              ?? throw new HttpRequestException("Empty answer");
+                var lanHosts = paired.LanHosts?.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                               ?? orderedHosts.Where(ServerConnection.IsLanHost).ToList();
+                var publicHost = paired.PublicHost?.Trim() ?? orderedHosts.FirstOrDefault(h => !ServerConnection.IsLanHost(h)) ?? "";
                 return new RemoteConfig
                 {
                     ServerName = paired.ServerName.Length > 0 ? paired.ServerName : link.ServerName,
-                    Hosts = [host, .. link.Hosts.Where(h => h != host)],
+                    Hosts = [host, .. orderedHosts.Where(h => !h.Equals(host, StringComparison.OrdinalIgnoreCase))],
+                    LanHosts = lanHosts,
+                    PublicHost = publicHost,
                     LastHost = host,
                     Fingerprint = link.Fingerprint,
                     DeviceId = paired.DeviceId,

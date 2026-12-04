@@ -54,4 +54,46 @@ public class SecurityTests
             File.Delete(path);
         }
     }
+
+    [Theory]
+    [InlineData("192.168.1.10:52443", true)]
+    [InlineData("10.0.2.2:52443", true)]
+    [InlineData("172.16.0.5:52443", true)]
+    [InlineData("172.31.255.1:52443", true)]
+    [InlineData("127.0.0.1:52443", true)]
+    [InlineData("localhost:52443", true)]
+    [InlineData("nas.local:52443", true)]
+    [InlineData("[::1]:52443", true)]
+    [InlineData("[fe80::1]:52443", true)]
+    [InlineData("[fd12:3456::1]:52443", true)]
+    [InlineData("172.32.0.1:52443", false)]
+    [InlineData("8.8.8.8:52443", false)]
+    [InlineData("photo.example.com:52443", false)]
+    public void Classifies_lan_and_public_hosts(string host, bool expectedLan)
+    {
+        Assert.Equal(expectedLan, PairingService.IsLanHost(host));
+        Assert.Equal(expectedLan, JeekPhoto.Client.Remote.ServerConnection.IsLanHost(host));
+    }
+
+    [Fact]
+    public void Pairing_offer_lists_lan_hosts_before_public_host()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"jeekphoto-devices-{Guid.NewGuid():N}.json");
+        try
+        {
+            var pairing = new PairingService(new DeviceStore(path));
+            var offer = pairing.CreateOffer("Server", ["photo.example.com:52443", "192.168.1.20:52443", "10.0.0.5:52443"], "ABCD");
+
+            Assert.Equal(["192.168.1.20:52443", "10.0.0.5:52443", "photo.example.com:52443"], offer.Hosts);
+            Assert.Equal(["192.168.1.20:52443", "10.0.0.5:52443"], offer.LanHosts);
+            Assert.Equal("photo.example.com:52443", offer.PublicHost);
+
+            var query = System.Web.HttpUtility.ParseQueryString(new Uri(offer.Uri).Query);
+            Assert.Equal("192.168.1.20:52443,10.0.0.5:52443,photo.example.com:52443", query["h"]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

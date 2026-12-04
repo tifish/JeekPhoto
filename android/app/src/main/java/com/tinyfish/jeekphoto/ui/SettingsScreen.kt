@@ -180,13 +180,28 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
             Text("名称：${connection.config.serverName}")
             Text(
                 when (val s = state) {
-                    is ConnectionState.Connected -> "已连接：${s.host}"
+                    is ConnectionState.Connected -> "已连接（${if (s.isLan) "内网" else "外网"}）：${s.host}"
                     is ConnectionState.Offline -> s.reason
                     ConnectionState.Connecting -> "正在连接…"
                 },
                 modifier = Modifier.testTag("connectionText"),
             )
-            Text("配对地址：${connection.config.hosts.joinToString("、")}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val advertisedLan = connection.config.lanHosts.ifEmpty {
+                connection.config.hosts.filter { com.tinyfish.jeekphoto.net.isLanHost(it) }
+            }
+            val advertisedPublic = connection.config.publicHost.ifBlank {
+                connection.config.hosts.firstOrNull { !com.tinyfish.jeekphoto.net.isLanHost(it) }.orEmpty()
+            }
+            Text(
+                "内网地址：${if (advertisedLan.isEmpty()) "无" else advertisedLan.joinToString("、")}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("lanHostsText"),
+            )
+            Text(
+                "外网地址：${advertisedPublic.ifBlank { "未配置" }}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("publicHostText"),
+            )
             Text(
                 "手动地址：${connection.config.manualHost.ifBlank { "未设置" }}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

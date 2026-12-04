@@ -52,7 +52,12 @@ public partial class PairingWindow : Window
         var png = new PngByteQRCode(data).GetGraphic(8);
         using var stream = new MemoryStream(png);
         QrImage.Source = new Bitmap(stream);
-        HostsText.Text = _offer.Hosts.Count > 0 ? string.Join(Environment.NewLine, _offer.Hosts) : "（没有可用的网络地址）";
+        var hostLines = new List<string>();
+        if (_offer.LanHosts is { Count: > 0 } lan)
+            hostLines.Add($"内网：{string.Join("，", lan)}");
+        if (_offer.PublicHost is { Length: > 0 } pub)
+            hostLines.Add($"外网：{pub}");
+        HostsText.Text = hostLines.Count > 0 ? string.Join(Environment.NewLine, hostLines) : "（没有可用的网络地址）";
         Tick();
     }
 

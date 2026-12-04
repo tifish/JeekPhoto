@@ -25,7 +25,13 @@ internal static class PairingApi
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
                 }
 
-                return TypedResults.Ok(new PairResponse(paired.Device.Id, paired.Token, server.Settings.ServerName));
+                var addresses = server.GetAddresses();
+                return TypedResults.Ok(new PairResponse(
+                    paired.Device.Id,
+                    paired.Token,
+                    server.Settings.ServerName,
+                    addresses.LanHosts,
+                    addresses.PublicHost));
             })
             .WithName("pair").WithTags("Pairing")
             .Produces(StatusCodes.Status403Forbidden)

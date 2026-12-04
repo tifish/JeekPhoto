@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        JeekPhotoApp.instance.connection.value?.preferLanIfAvailable()
         lifecycleScope.launch { AppUpdater.recover(this@MainActivity) }
     }
 

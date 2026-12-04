@@ -14,8 +14,14 @@ public sealed class RemoteConfig
 {
     public string ServerName { get; set; } = "";
 
-    /// <summary>Addresses from the pairing link, "host:port", the one that paired first.</summary>
+    /// <summary>Addresses from the pairing link, "host:port".</summary>
     public List<string> Hosts { get; set; } = [];
+
+    /// <summary>LAN addresses advertised by the server, preferred before external addresses.</summary>
+    public List<string> LanHosts { get; set; } = [];
+
+    /// <summary>Public WAN address advertised by the server.</summary>
+    public string PublicHost { get; set; } = "";
 
     /// <summary>"Domain or IP:port" typed in the settings, tried after the paired ones.</summary>
     public string ManualHost { get; set; } = "";
@@ -54,10 +60,22 @@ public sealed class RemoteConfig
 
     private static readonly byte[] Entropy = "JeekPhotoViewer.Token"u8.ToArray();
 
-    /// <summary>Paired addresses first, then the manual one.</summary>
+    /// <summary>All known addresses (LAN first, then external/manual).</summary>
     [JsonIgnore]
-    public IReadOnlyList<string> AllHosts =>
-        Hosts.Concat(ManualHost.Trim() is { Length: > 0 } manual ? [manual] : Array.Empty<string>()).Distinct().ToList();
+    public IReadOnlyList<string> AllHosts
+    {
+        get
+        {
+            var combined = new List<string>();
+            combined.AddRange(LanHosts);
+            combined.AddRange(Hosts);
+            if (!string.IsNullOrWhiteSpace(PublicHost))
+                combined.Add(PublicHost.Trim());
+            if (!string.IsNullOrWhiteSpace(ManualHost))
+                combined.Add(ManualHost.Trim());
+            return combined.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
 
     public static RemoteConfig? Load(string path)
     {

@@ -20,7 +20,12 @@ namespace JeekPhoto.Core.Api
 {
     public sealed record PairRequest(string Code, string DeviceName);
 
-    public sealed record PairResponse(string DeviceId, string Token, string ServerName);
+    public sealed record PairResponse(
+        string DeviceId,
+        string Token,
+        string ServerName,
+        IReadOnlyList<string>? LanHosts = null,
+        string? PublicHost = null);
 
     /// <summary>JSON as the API writes it: camelCase names, enums as their names.</summary>
     public static class ApiJson
@@ -69,5 +74,7 @@ namespace JeekPhoto.Core
         int FaceGroupCount,
         bool FacesGrouping,
         string FaceDevice,
-        string? OfferedAppVersion);
+        string? OfferedAppVersion,
+        IReadOnlyList<string>? LanHosts = null,
+        string? PublicHost = null);
 }

@@ -424,8 +424,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             _refreshing = false;
         }
 
+        var addressParts = new List<string>();
+        if (status.LanHosts is { Count: > 0 } lanHosts)
+            addressParts.Add($"内网：{string.Join("，", lanHosts)}");
+        if (status.PublicHost is { Length: > 0 } publicHost)
+            addressParts.Add($"外网：{publicHost}");
         EndpointText = status.Listening
-            ? $"HTTPS 端口 {status.Port}（运行中）"
+            ? $"HTTPS 端口 {status.Port}（运行中）" + (addressParts.Count > 0 ? $"{Environment.NewLine}{string.Join(" · ", addressParts)}" : "")
             : $"HTTPS 端口 {status.Port} 未运行：{status.ListenError}";
         FingerprintText = Server.CertificateFingerprint;
         LibraryText = $"照片 {status.PhotoCount:N0} 张，视频 {status.VideoCount:N0} 个，目录 {status.FolderCount:N0} 个";

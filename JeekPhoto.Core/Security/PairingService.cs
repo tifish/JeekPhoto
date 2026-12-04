@@ -6,7 +6,21 @@ using System.Text;
 
 namespace JeekPhoto.Core.Security;
 
-public sealed record PairingOffer(string Uri, DateTimeOffset ExpiresAt, IReadOnlyList<string> Hosts);
+public sealed record ServerAddresses(IReadOnlyList<string> LanHosts, string? PublicHost)
+{
+    /// <summary>LAN addresses first, followed by the public address when configured.</summary>
+    public IReadOnlyList<string> AllHosts =>
+        PublicHost is { Length: > 0 } pub
+            ? LanHosts.Concat([pub]).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : LanHosts;
+}
+
+public sealed record PairingOffer(
+    string Uri,
+    DateTimeOffset ExpiresAt,
+    IReadOnlyList<string> Hosts,
+    IReadOnlyList<string>? LanHosts = null,
+    string? PublicHost = null);
 
 /// <summary>
 /// One-time pairing codes shown as a QR code in the management window. A code is valid for ten
@@ -32,6 +46,9 @@ public sealed class PairingService(DeviceStore devices)
 
     public PairingOffer CreateOffer(string serverName, IReadOnlyList<string> hosts, string fingerprint)
     {
+        var lanHosts = hosts.Where(IsLanHost).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var externalHosts = hosts.Where(h => !IsLanHost(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var orderedHosts = lanHosts.Concat(externalHosts).ToList();
         var code = DeviceStore.Base64Url(RandomNumberGenerator.GetBytes(16));
         var expiresAt = DateTimeOffset.Now + Lifetime;
         lock (_gate)
@@ -42,11 +59,11 @@ public sealed class PairingService(DeviceStore devices)
 
         var uri = new StringBuilder("jeekphoto://pair?v=1")
             .Append("&n=").Append(Uri.EscapeDataString(serverName))
-            .Append("&h=").Append(Uri.EscapeDataString(string.Join(',', hosts)))
+            .Append("&h=").Append(Uri.EscapeDataString(string.Join(',', orderedHosts)))
             .Append("&fp=").Append(fingerprint)
             .Append("&c=").Append(code)
             .ToString();
-        return new PairingOffer(uri, expiresAt, hosts);
+        return new PairingOffer(uri, expiresAt, orderedHosts, lanHosts, externalHosts.FirstOrDefault());
     }
 
     public void Cancel()
@@ -73,15 +90,12 @@ public sealed class PairingService(DeviceStore devices)
     }
 
     /// <summary>
-    /// Addresses a phone can try, in order: the public host (DDNS) first, then this computer's
-    /// LAN IPv4 addresses, so a phone at home connects directly.
+    /// Current LAN IPv4 addresses (from active adapters with a default gateway) and the configured
+    /// public host (DDNS), returned separately so clients always prefer LAN before touching the WAN.
     /// </summary>
-    public static IReadOnlyList<string> CandidateHosts(ServerSettings settings, int port)
+    public static ServerAddresses GetAddresses(ServerSettings settings, int port)
     {
-        var hosts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(settings.PublicHost))
-            hosts.Add($"{settings.PublicHost.Trim()}:{(settings.PublicPort > 0 ? settings.PublicPort : port)}");
-
+        var lanHosts = new List<string>();
         // Only adapters with a default gateway: the real LAN, not Hyper-V, WSL or VPN adapters.
         var networks = NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up
@@ -96,11 +110,71 @@ public sealed class PairingService(DeviceStore devices)
                     && !IPAddress.IsLoopback(address.Address)
                     && !address.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
                 {
-                    hosts.Add($"{address.Address}:{port}");
+                    lanHosts.Add($"{address.Address}:{port}");
                 }
             }
         }
 
-        return hosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var publicHost = !string.IsNullOrWhiteSpace(settings.PublicHost)
+            ? $"{settings.PublicHost.Trim()}:{(settings.PublicPort > 0 ? settings.PublicPort : port)}"
+            : null;
+        return new ServerAddresses(
+            lanHosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            publicHost);
+    }
+
+    /// <summary>
+    /// Addresses a phone can try, in order: this computer's LAN IPv4 addresses first, then the
+    /// public host (DDNS), so a phone on the same LAN connects directly without hitting the WAN.
+    /// </summary>
+    public static IReadOnlyList<string> CandidateHosts(ServerSettings settings, int port) =>
+        GetAddresses(settings, port).AllHosts;
+
+    /// <summary>True when hostPort points to a local/LAN/loopback address rather than a public WAN host.</summary>
+    public static bool IsLanHost(string hostPort)
+    {
+        if (string.IsNullOrWhiteSpace(hostPort))
+            return false;
+        var host = ExtractHostPart(hostPort.Trim());
+        if (host.Length == 0)
+            return false;
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!IPAddress.TryParse(host, out var ip))
+            return false;
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip))
+            return true;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 10
+                   || (b[0] == 172 && b[1] is >= 16 and <= 31)
+                   || (b[0] == 192 && b[1] == 168)
+                   || (b[0] == 169 && b[1] == 254)
+                   || (b[0] == 100 && b[1] is >= 64 and <= 127);
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            var b = ip.GetAddressBytes();
+            return ip.IsIPv6LinkLocal || (b[0] & 0xFE) == 0xFC;
+        }
+
+        return false;
+    }
+
+    private static string ExtractHostPart(string hostPort)
+    {
+        if (hostPort.StartsWith('['))
+        {
+            var end = hostPort.IndexOf(']');
+            return end > 1 ? hostPort[1..end] : "";
+        }
+
+        var colon = hostPort.LastIndexOf(':');
+        return colon > 0 && hostPort.IndexOf(':') == colon ? hostPort[..colon] : hostPort;
     }
 }

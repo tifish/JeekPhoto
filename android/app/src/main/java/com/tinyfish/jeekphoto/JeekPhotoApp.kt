@@ -118,7 +118,7 @@ class JeekPhotoApp : Application() {
 
     private fun connect(config: PairingConfig) {
         _connection.value?.close()
-        val connection = ServerConnection(config, settings, scope, apiCache)
+        val connection = ServerConnection(config, settings, scope, apiCache, isLanPreferred = ::isLanPreferredNetwork)
         _connection.value = connection
         connection.connect()
         // Whenever the server is reachable (at most hourly), bring downloaded items up to date.
@@ -189,12 +189,28 @@ class JeekPhotoApp : Application() {
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (_connection.value != null && isLanPreferredNetwork()) {
+                    _connection.value?.preferLanIfAvailable()
+                }
                 if (_connection.value != null && isUnmetered()) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
                     scheduleSyncIfEnabled(manual = false)
                 }
             }
         })
+    }
+
+    /** True on Wi-Fi, Ethernet, or VPN (or when active network capabilities cannot be read): try LAN first. */
+    fun isLanPreferredNetwork(): Boolean {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return true
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        ) {
+            return true
+        }
+        return !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 
     private var mediaSyncDebounceJob: kotlinx.coroutines.Job? = null

@@ -42,21 +42,28 @@ import retrofit2.converter.scalars.ScalarsConverterFactory
 /** Connection state shown in the UI. */
 sealed interface ConnectionState {
     data object Connecting : ConnectionState
-    data class Connected(val host: String) : ConnectionState
+    data class Connected(val host: String, val isLan: Boolean = isLanHost(host)) : ConnectionState
     data class Offline(val reason: String) : ConnectionState
 }
 
 /**
  * Everything that talks to the paired server. Requests are built against a placeholder host
- * and rewritten to whichever advertised address answers first (LAN at home, DDNS outside), so
+ * and rewritten to the chosen address (LAN addresses first on Wi-Fi so same-LAN traffic never
+ * touches the external host, falling back to external addresses when away from home), so
  * image cache keys stay the same whichever way the phone reaches the server.
  */
 class ServerConnection(
-    val config: PairingConfig,
+    initialConfig: PairingConfig,
     private val settings: Settings,
     private val scope: CoroutineScope,
     val apiCache: OfflineApiCache,
+    private val isLanPreferred: () -> Boolean = { true },
 ) {
+    @Volatile
+    private var currentConfig: PairingConfig = initialConfig
+
+    val config: PairingConfig get() = currentConfig
+
     private val selectMutex = Mutex()
 
     @Volatile
@@ -65,14 +72,20 @@ class ServerConnection(
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     val state: StateFlow<ConnectionState> = _state
 
-    /** Probes addresses without rewriting or retrying. */
-    private val probeClient: OkHttpClient = pinnedClientBuilder(config.fingerprint)
+    /** Fast probe client for LAN candidates so off-home Wi-Fi falls back quickly. */
+    private val lanProbeClient: OkHttpClient = pinnedClientBuilder(initialConfig.fingerprint)
+        .connectTimeout(1200, TimeUnit.MILLISECONDS)
+        .readTimeout(1500, TimeUnit.MILLISECONDS)
+        .build()
+
+    /** Probes external addresses without rewriting or retrying. */
+    private val probeClient: OkHttpClient = pinnedClientBuilder(initialConfig.fingerprint)
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     /** Shared by Retrofit, Coil and ExoPlayer, so they reuse one HTTP/2 connection. */
-    val client: OkHttpClient = pinnedClientBuilder(config.fingerprint)
+    val client: OkHttpClient = pinnedClientBuilder(initialConfig.fingerprint)
         .addInterceptor(apiCache)
         .addInterceptor(HostRewriteInterceptor())
         .build()
@@ -164,58 +177,112 @@ class ServerConnection(
     }
 
     /**
-     * Races every advertised address (the last good one gets a head start) and keeps the first
-     * that answers /status with this phone's token.
+     * When currently connected through an external address on a LAN-capable network (e.g. Wi-Fi),
+     * quietly probes LAN addresses and switches over if one answers without dropping the connection.
+     */
+    fun preferLanIfAvailable() {
+        val current = _state.value as? ConnectionState.Connected ?: return
+        if (current.isLan || !isLanPreferred()) return
+        scope.launch(Dispatchers.IO) {
+            selectMutex.withLock {
+                val active = _state.value as? ConnectionState.Connected ?: return@withLock
+                if (active.isLan || !isLanPreferred()) return@withLock
+                val cfg = currentConfig
+                val candidates = partitionCandidateHosts(
+                    advertisedLanHosts = cfg.lanHosts,
+                    advertisedPublicHost = cfg.publicHost,
+                    pairedHosts = cfg.hosts,
+                    manualHost = cfg.manualHost,
+                    lastHost = settings.lastHost(),
+                )
+                val lanWinner = raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = 2_000L) { host ->
+                    probe(host, lanProbeClient, isLan = true)
+                }
+                if (lanWinner != null) {
+                    applyWinner(lanWinner)
+                }
+            }
+        }
+    }
+
+    /**
+     * Selects a reachable server address: on Wi-Fi / LAN-capable networks, probes ONLY LAN
+     * addresses first so same-LAN connections never touch the external address, falling back to
+     * external addresses only if no LAN address answers.
      */
     suspend fun selectHost(force: Boolean): String = selectMutex.withLock {
         currentHost?.takeIf { !force }?.let { return it }
         _state.value = ConnectionState.Connecting
+        val cfg = currentConfig
         val last = settings.lastHost()
-        val ordered = (listOfNotNull(last) + config.allHosts).distinct()
-        val winner = withContext(Dispatchers.IO) { race(ordered) }
+        val candidates = partitionCandidateHosts(
+            advertisedLanHosts = cfg.lanHosts,
+            advertisedPublicHost = cfg.publicHost,
+            pairedHosts = cfg.hosts,
+            manualHost = cfg.manualHost,
+            lastHost = last,
+        )
+        val preferLan = isLanPreferred()
+        val winner = withContext(Dispatchers.IO) {
+            selectHostTwoStage(
+                candidates = candidates,
+                preferLan = preferLan,
+                probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
+                probeExternal = { host -> probe(host, probeClient, isLan = false) },
+            )
+        }
         if (winner == null) {
-            _state.value = ConnectionState.Offline("无法连接服务器 ${config.serverName}")
-            throw IOException("No server address is reachable: ${ordered.joinToString()}")
+            _state.value = ConnectionState.Offline("无法连接服务器 ${cfg.serverName}")
+            val tried = (candidates.lanHosts + candidates.externalHosts).joinToString()
+            throw IOException("No server address is reachable: $tried")
         }
-        currentHost = winner
-        _state.value = ConnectionState.Connected(winner)
-        if (winner != last) settings.setLastHost(winner)
-        winner
+        applyWinner(winner)
+        winner.host
     }
 
-    private suspend fun race(hosts: List<String>): String? = coroutineScope {
-        if (hosts.isEmpty()) return@coroutineScope null
-        val attempts = hosts.mapIndexed { index, host ->
-            async {
-                // Give earlier addresses a small head start so a working LAN address wins ties.
-                kotlinx.coroutines.delay(index * 150L)
-                if (probe(host)) host else null
-            }
-        }
-        val result = withTimeoutOrNull(10_000) {
-            var found: String? = null
-            val pending = attempts.toMutableList()
-            while (found == null && pending.isNotEmpty()) {
-                val (done, value) = select {
-                    pending.forEach { deferred -> deferred.onAwait { deferred to it } }
-                }
-                pending.remove(done)
-                found = value
-            }
-            found
-        }
-        attempts.forEach { it.cancel() }
-        result
+    private suspend fun applyWinner(winner: ProbeResult) {
+        currentHost = winner.host
+        _state.value = ConnectionState.Connected(winner.host, winner.isLan)
+        if (settings.lastHost() != winner.host) settings.setLastHost(winner.host)
+        updateAdvertisedAddresses(winner.advertisedLanHosts, winner.advertisedPublicHost)
     }
 
-    private fun probe(host: String): Boolean = try {
+    private suspend fun updateAdvertisedAddresses(lanHosts: List<String>, publicHost: String?) {
+        val nextLan = lanHosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val nextPublic = publicHost?.trim().orEmpty()
+        if (nextLan.isEmpty() && nextPublic.isEmpty()) return
+        val cfg = currentConfig
+        val effectiveLan = if (nextLan.isNotEmpty()) nextLan else cfg.lanHosts
+        val effectivePublic = if (publicHost != null) nextPublic else cfg.publicHost
+        if (effectiveLan != cfg.lanHosts || effectivePublic != cfg.publicHost) {
+            currentConfig = cfg.copy(lanHosts = effectiveLan, publicHost = effectivePublic)
+            settings.updateServerAddresses(effectiveLan, effectivePublic)
+        }
+    }
+
+    private fun probe(host: String, probeOkHttp: OkHttpClient, isLan: Boolean): ProbeResult? = try {
         val request = Request.Builder()
             .url("https://$host/api/v1/status")
-            .header("Authorization", "Bearer ${config.token}")
+            .header("Authorization", "Bearer ${currentConfig.token}")
             .build()
-        probeClient.newCall(request).execute().use { it.isSuccessful }
+        probeOkHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val bodyText = response.body.string()
+            val status = runCatching {
+                Serializer.kotlinxSerializationJson.decodeFromString(
+                    com.tinyfish.jeekphoto.api.models.ServerStatus.serializer(),
+                    bodyText,
+                )
+            }.getOrNull()
+            ProbeResult(
+                host = host,
+                isLan = isLan,
+                advertisedLanHosts = status?.lanHosts?.filter { it.isNotBlank() } ?: emptyList(),
+                advertisedPublicHost = status?.publicHost,
+            )
+        }
     } catch (_: Exception) {
-        false
+        null
     }
 
     private inner class HostRewriteInterceptor : Interceptor {
@@ -266,8 +333,9 @@ object PairingClient {
             com.tinyfish.jeekphoto.api.models.PairRequest(code = uri.code, deviceName = deviceName),
         )
         var lastError: Exception? = null
-        // The code works once, so try addresses one after another rather than racing them.
-        for (host in uri.hosts) {
+        // Try LAN addresses first so pairing on the same LAN connects directly without hitting the WAN.
+        val orderedHosts = orderPairingHosts(uri.hosts)
+        for (host in orderedHosts) {
             try {
                 val request = Request.Builder()
                     .url("https://$host/api/v1/pair")
@@ -280,12 +348,19 @@ object PairingClient {
                                 com.tinyfish.jeekphoto.api.models.PairResponse.serializer(),
                                 response.body.string(),
                             )
+                            val lanHosts = paired.lanHosts?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
+                                ?: orderedHosts.filter(::isLanHost)
+                            val publicHost = paired.publicHost?.trim().orEmpty().ifEmpty {
+                                orderedHosts.firstOrNull { !isLanHost(it) }.orEmpty()
+                            }
                             return@withContext PairingConfig(
                                 serverName = paired.serverName.ifBlank { uri.serverName },
-                                hosts = listOf(host) + uri.hosts.filter { it != host },
+                                hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
                                 fingerprint = uri.fingerprint,
                                 token = paired.token,
                                 deviceId = paired.deviceId,
+                                lanHosts = lanHosts,
+                                publicHost = publicHost,
                             )
                         }
                         response.code == 403 -> throw PairingException("二维码已失效或已被使用，请在电脑上重新生成。")

@@ -1,7 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Security.Cryptography;
+using JeekPhoto.Core;
+using JeekPhoto.Core.Api;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -22,6 +26,7 @@ public sealed class ServerConnection : IDisposable
     private readonly Action _saveConfig;
     private readonly SemaphoreSlim _selectGate = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
+    private readonly HttpClient _lanProbeClient;
     private readonly HttpClient _probeClient;
     private volatile string? _host;
     private ConnectionStatus _status = ConnectionStatus.Connecting;
@@ -33,6 +38,12 @@ public sealed class ServerConnection : IDisposable
         Client = new HttpClient(CreateHandler(config.Fingerprint, TimeSpan.FromSeconds(8)))
         {
             Timeout = Timeout.InfiniteTimeSpan,
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
+        _lanProbeClient = new HttpClient(CreateHandler(config.Fingerprint, TimeSpan.FromMilliseconds(1200)))
+        {
+            Timeout = TimeSpan.FromMilliseconds(1600),
             DefaultRequestVersion = HttpVersion.Version20,
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
@@ -140,8 +151,27 @@ public sealed class ServerConnection : IDisposable
             if (!force && _host is { } current)
                 return current;
             SetStatus(ConnectionStatus.Connecting);
-            var hosts = new[] { _config.LastHost }.Where(h => h.Length > 0).Concat(_config.AllHosts).Distinct().ToList();
-            var winner = await RaceAsync(hosts, cancellationToken);
+            var (lanHosts, externalHosts) = PartitionHosts(_config);
+            // Stage 1: probe LAN addresses only so a PC on the same LAN never touches the external host.
+            var winner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, cancellationToken);
+            if (winner is null)
+            {
+                // Stage 2: fall back to external addresses only when no LAN address answered.
+                winner = await RaceAsync(externalHosts, _probeClient, staggerMs: 150, cancellationToken);
+                if (winner is not null)
+                {
+                    var newlyDiscoveredLan = (_config.LanHosts ?? [])
+                        .Where(h => !lanHosts.Contains(h, StringComparer.OrdinalIgnoreCase))
+                        .ToList();
+                    if (newlyDiscoveredLan.Count > 0)
+                    {
+                        var lanWinner = await RaceAsync(newlyDiscoveredLan, _lanProbeClient, staggerMs: 50, cancellationToken);
+                        if (lanWinner is not null)
+                            winner = lanWinner;
+                    }
+                }
+            }
+
             if (winner is null)
             {
                 _host = null;
@@ -150,7 +180,7 @@ public sealed class ServerConnection : IDisposable
             }
 
             _host = winner;
-            if (winner != _config.LastHost)
+            if (!string.Equals(winner, _config.LastHost, StringComparison.OrdinalIgnoreCase))
             {
                 _config.LastHost = winner;
                 _saveConfig();
@@ -165,14 +195,98 @@ public sealed class ServerConnection : IDisposable
         }
     }
 
-    private async Task<string?> RaceAsync(IReadOnlyList<string> hosts, CancellationToken cancellationToken)
+    public static bool IsLanHost(string hostPort)
+    {
+        if (string.IsNullOrWhiteSpace(hostPort))
+            return false;
+        var trimmed = hostPort.Trim();
+        string host;
+        if (trimmed.StartsWith('['))
+        {
+            var end = trimmed.IndexOf(']');
+            host = end > 1 ? trimmed[1..end] : "";
+        }
+        else
+        {
+            var colon = trimmed.LastIndexOf(':');
+            host = colon > 0 && trimmed.IndexOf(':') == colon ? trimmed[..colon] : trimmed;
+        }
+
+        if (host.Length == 0)
+            return false;
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!IPAddress.TryParse(host, out var ip))
+            return false;
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip))
+            return true;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 10
+                   || (b[0] == 172 && b[1] is >= 16 and <= 31)
+                   || (b[0] == 192 && b[1] == 168)
+                   || (b[0] == 169 && b[1] == 254)
+                   || (b[0] == 100 && b[1] is >= 64 and <= 127);
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            var b = ip.GetAddressBytes();
+            return ip.IsIPv6LinkLocal || (b[0] & 0xFE) == 0xFC;
+        }
+
+        return false;
+    }
+
+    private static (List<string> LanHosts, List<string> ExternalHosts) PartitionHosts(RemoteConfig config)
+    {
+        var explicitLan = new HashSet<string>(config.LanHosts ?? [], StringComparer.OrdinalIgnoreCase);
+        var lan = new List<string>();
+        var external = new List<string>();
+
+        void Add(string? candidate)
+        {
+            var trimmed = candidate?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+                return;
+            if (explicitLan.Contains(trimmed) || IsLanHost(trimmed))
+            {
+                if (!lan.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                    lan.Add(trimmed);
+            }
+            else if (!external.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+            {
+                external.Add(trimmed);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.LastHost) && (explicitLan.Contains(config.LastHost) || IsLanHost(config.LastHost)))
+            Add(config.LastHost);
+        foreach (var h in config.LanHosts ?? [])
+            Add(h);
+        foreach (var h in config.Hosts)
+            Add(h);
+        if (!string.IsNullOrWhiteSpace(config.LastHost) && !explicitLan.Contains(config.LastHost) && !IsLanHost(config.LastHost))
+        {
+            external.RemoveAll(h => h.Equals(config.LastHost.Trim(), StringComparison.OrdinalIgnoreCase));
+            external.Insert(0, config.LastHost.Trim());
+        }
+        Add(config.PublicHost);
+        Add(config.ManualHost);
+        return (lan, external);
+    }
+
+    private async Task<string?> RaceAsync(IReadOnlyList<string> hosts, HttpClient probeClient, int staggerMs, CancellationToken cancellationToken)
     {
         if (hosts.Count == 0)
             return null;
         using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         race.CancelAfter(TimeSpan.FromSeconds(10));
-        // Earlier addresses get a small head start, so a working LAN address wins ties.
-        var attempts = hosts.Select((host, index) => ProbeAsync(host, index * 150, race.Token)).ToList();
+        var attempts = hosts.Select((host, index) => ProbeAsync(host, index * staggerMs, probeClient, race.Token)).ToList();
         while (attempts.Count > 0)
         {
             var done = await Task.WhenAny(attempts);
@@ -187,22 +301,57 @@ public sealed class ServerConnection : IDisposable
         return null;
     }
 
-    private async Task<string?> ProbeAsync(string host, int delayMs, CancellationToken cancellationToken)
+    private async Task<string?> ProbeAsync(string host, int delayMs, HttpClient probeClient, CancellationToken cancellationToken)
     {
         try
         {
-            await Task.Delay(delayMs, cancellationToken);
+            if (delayMs > 0)
+                await Task.Delay(delayMs, cancellationToken);
             using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{host}/api/v1/status");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
-            using var response = await _probeClient.SendAsync(request, cancellationToken);
+            using var response = await probeClient.SendAsync(request, cancellationToken);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
                 Log.ZLogWarning($"{host} refused this computer's token");
-            return response.IsSuccessStatusCode ? host : null;
+            if (!response.IsSuccessStatusCode)
+                return null;
+            try
+            {
+                var status = await response.Content.ReadFromJsonAsync<ServerStatus>(ApiJson.Options, cancellationToken);
+                if (status is not null)
+                    UpdateAdvertisedAddresses(status.LanHosts, status.PublicHost);
+            }
+            catch
+            {
+                // Older servers may omit LanHosts/PublicHost; the connection still succeeded.
+            }
+
+            return host;
         }
         catch (Exception)
         {
             return null;
         }
+    }
+
+    private void UpdateAdvertisedAddresses(IReadOnlyList<string>? lanHosts, string? publicHost)
+    {
+        var nextLan = lanHosts?.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var nextPublic = publicHost?.Trim();
+        var changed = false;
+        if (nextLan is not null && !nextLan.SequenceEqual(_config.LanHosts ?? [], StringComparer.OrdinalIgnoreCase))
+        {
+            _config.LanHosts = nextLan;
+            changed = true;
+        }
+
+        if (nextPublic is not null && !string.Equals(nextPublic, _config.PublicHost, StringComparison.OrdinalIgnoreCase))
+        {
+            _config.PublicHost = nextPublic;
+            changed = true;
+        }
+
+        if (changed)
+            _saveConfig();
     }
 
     /// <summary>
@@ -247,6 +396,7 @@ public sealed class ServerConnection : IDisposable
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _stop.Cancel();
         Client.Dispose();
+        _lanProbeClient.Dispose();
         _probeClient.Dispose();
     }
 }

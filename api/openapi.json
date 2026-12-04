@@ -2786,6 +2786,17 @@
           },
           "serverName": {
             "type": "string"
+          },
+          "lanHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "publicHost": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -3135,6 +3146,17 @@
             "type": "string"
           },
           "offeredAppVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "lanHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "publicHost": {
             "type": "string",
             "nullable": true
           }

@@ -76,6 +76,9 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Temporary links to the app download page for phones outside the home network.</summary>
     public DownloadLinks DownloadLinks { get; }
 
+    /// <summary>Current LAN and public addresses advertised to paired phones.</summary>
+    public ServerAddresses GetAddresses() => PairingService.GetAddresses(Settings, Port);
+
     /// <summary>
     /// A new download page link and the URLs to show: through the public host when one is set
     /// (works anywhere), and through this computer's LAN addresses (always open at home).
@@ -83,10 +86,11 @@ public sealed class PhotoServer : IAsyncDisposable
     public (DownloadLink Link, string? PublicUrl, IReadOnlyList<string> LanUrls) CreateDownloadLink()
     {
         var link = DownloadLinks.Create();
-        var hosts = PairingService.CandidateHosts(Settings, Port);
-        var hasPublic = !string.IsNullOrWhiteSpace(Settings.PublicHost);
-        var publicUrl = hasPublic ? $"https://{hosts[0]}{DownloadPageApi.LinkPath}/{link.Token}" : null;
-        var lanUrls = hosts.Skip(hasPublic ? 1 : 0).Select(h => $"https://{h}{DownloadPageApi.LanPath}").ToList();
+        var addresses = GetAddresses();
+        var publicUrl = addresses.PublicHost is { Length: > 0 } pub
+            ? $"https://{pub}{DownloadPageApi.LinkPath}/{link.Token}"
+            : null;
+        var lanUrls = addresses.LanHosts.Select(h => $"https://{h}{DownloadPageApi.LanPath}").ToList();
         return (link, publicUrl, lanUrls);
     }
 
@@ -256,6 +260,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var allowRefresh = !GenerationPaused && Governor.AllowedParallelism(1) > 0;
         var counts = Library?.GetCounts(allowRefresh) ?? default;
         var scan = Library?.State;
+        var addresses = GetAddresses();
         return new ServerStatus(
             Settings.ServerName,
             AppVersion.Current,
@@ -288,7 +293,9 @@ public sealed class PhotoServer : IAsyncDisposable
             People?.Groups.Count ?? 0,
             People?.Grouping ?? false,
             People?.Device ?? "",
-            OfferedAppVersion(allowRefresh));
+            OfferedAppVersion(allowRefresh),
+            addresses.LanHosts,
+            addresses.PublicHost);
     }
 
     private string? _offeredAppVersion;
