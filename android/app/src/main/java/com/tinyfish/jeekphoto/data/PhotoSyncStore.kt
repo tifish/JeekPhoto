@@ -1,6 +1,7 @@
 package com.tinyfish.jeekphoto.data
 
 import android.content.Context
+import android.provider.MediaStore
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
@@ -22,6 +23,10 @@ import kotlinx.serialization.json.Json
 data class CategorySyncBaseline(
     val directoryKey: String = "",
     val entries: Map<String, SyncBaselineEntry> = emptyMap(),
+    val lastRemoteRevision: Long = 0L,
+    val lastLocalMediaToken: String = "",
+    val cachedLocalFiles: List<LocalSyncItem>? = null,
+    val cachedRemoteFiles: List<RemoteSyncItem>? = null,
 )
 
 @Serializable
@@ -147,6 +152,35 @@ class PhotoSyncStore(
             false
         } else {
             false
+        }
+    }
+
+    fun lastRemoteRevision(deviceId: String, category: SyncCategory): Long = synchronized(lock) {
+        snapshot.categories[baselineKey(deviceId, category)]?.lastRemoteRevision ?: 0L
+    }
+
+    fun updateCategoryCheckpoints(
+        deviceId: String,
+        category: SyncCategory,
+        directoryKey: String,
+        remoteRevision: Long,
+        localMediaToken: String,
+        localFiles: List<LocalSyncItem>,
+        remoteFiles: List<RemoteSyncItem>,
+    ) {
+        synchronized(lock) {
+            val key = baselineKey(deviceId, category)
+            val current = snapshot.categories[key] ?: CategorySyncBaseline(directoryKey = directoryKey)
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = current.copy(
+                directoryKey = directoryKey,
+                lastRemoteRevision = remoteRevision,
+                lastLocalMediaToken = localMediaToken,
+                cachedLocalFiles = localFiles,
+                cachedRemoteFiles = remoteFiles,
+            )
+            snapshot = snapshot.copy(categories = nextCategories)
+            persist(snapshot)
         }
     }
 
@@ -399,7 +433,9 @@ class PhotoSyncStore(
 
     companion object {
         const val WORK_IMMEDIATE = "photo-sync-immediate"
-        const val WORK_PERIODIC = "photo-sync-periodic"
+        const val WORK_MEDIA_WATCH = "photo-sync-media-watch"
+        const val WORK_FALLBACK_PERIODIC = "photo-sync-fallback"
+        private const val LEGACY_WORK_PERIODIC = "photo-sync-periodic"
         const val KEY_ALLOW_METERED_ONCE = "allow_metered_once"
         const val KEY_MANUAL = "manual"
 
@@ -439,24 +475,60 @@ class PhotoSyncStore(
             )
         }
 
+        /**
+         * Uses Android's OS-level MediaStore ContentUriTrigger (JobScheduler) to wake sync only
+         * when local photos/videos actually change, instead of polling every 15 minutes.
+         * Keeps a gentle 6-hour battery-friendly fallback check (which short-circuits in O(1) when
+         * neither PC watcher revision nor MediaStore generation changed).
+         */
         fun configurePeriodicWork(context: Context, enabled: Boolean, wifiOnly: Boolean) {
             val manager = WorkManager.getInstance(context)
+            // Cancel legacy 15-minute polling job from earlier versions.
+            manager.cancelUniqueWork(LEGACY_WORK_PERIODIC)
             if (!enabled) {
-                manager.cancelUniqueWork(WORK_PERIODIC)
+                manager.cancelUniqueWork(WORK_MEDIA_WATCH)
+                manager.cancelUniqueWork(WORK_FALLBACK_PERIODIC)
                 return
             }
-            val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
-            val request = PeriodicWorkRequestBuilder<PhotoSyncWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+
+            armMediaWatchWork(context, wifiOnly)
+
+            val fallbackNetwork = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val fallbackRequest = PeriodicWorkRequestBuilder<PhotoSyncWorker>(6, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(fallbackNetwork)
+                        .setRequiresBatteryNotLow(true)
+                        .build(),
+                )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
                 .build()
-            manager.enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
+            manager.enqueueUniquePeriodicWork(WORK_FALLBACK_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, fallbackRequest)
+        }
+
+        fun armMediaWatchWork(context: Context, wifiOnly: Boolean) {
+            val manager = WorkManager.getInstance(context)
+            val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(networkType)
+                .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+                .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+                .setTriggerContentUpdateDelay(3, TimeUnit.SECONDS)
+                .setTriggerContentMaxDelay(15, TimeUnit.SECONDS)
+                .build()
+            val request = OneTimeWorkRequestBuilder<PhotoSyncWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            manager.enqueueUniqueWork(WORK_MEDIA_WATCH, ExistingWorkPolicy.REPLACE, request)
         }
 
         fun cancelAllWork(context: Context) {
             val manager = WorkManager.getInstance(context)
             manager.cancelUniqueWork(WORK_IMMEDIATE)
-            manager.cancelUniqueWork(WORK_PERIODIC)
+            manager.cancelUniqueWork(WORK_MEDIA_WATCH)
+            manager.cancelUniqueWork(WORK_FALLBACK_PERIODIC)
+            manager.cancelUniqueWork(LEGACY_WORK_PERIODIC)
         }
     }
 }

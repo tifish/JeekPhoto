@@ -231,7 +231,8 @@ public sealed record SyncCategoryConfig(
     SyncCategory Category,
     bool Configured,
     string DirectoryKey,
-    bool DirectoryExists);
+    bool DirectoryExists,
+    long Revision = 0);
 
 public sealed record SyncConfigResponse(
     string DeviceId,
@@ -246,12 +247,15 @@ public sealed record SyncFileEntry(
 public sealed record SyncManifestResponse(
     SyncCategory Category,
     string DirectoryKey,
-    IReadOnlyList<SyncFileEntry> Files);
+    IReadOnlyList<SyncFileEntry> Files,
+    long Revision = 0,
+    bool Unchanged = false);
 
 public sealed record SyncUploadResponse(
     string FileName,
     long Size,
-    long LastModifiedMs);
+    long LastModifiedMs,
+    long Revision = 0);
 
 public sealed record SyncDeleteRequest(
     SyncCategory Category,
@@ -261,7 +265,8 @@ public sealed record SyncDeleteRequest(
 
 public sealed record SyncDeleteResponse(
     bool Deleted,
-    bool SkippedModified);
+    bool SkippedModified,
+    long Revision = 0);
 
 public sealed record SyncConflictRenameRequest(
     SyncCategory Category,
@@ -270,7 +275,8 @@ public sealed record SyncConflictRenameRequest(
 public sealed record SyncConflictRenameResponse(
     string NewFileName,
     long Size,
-    long LastModifiedMs);
+    long LastModifiedMs,
+    long Revision = 0);
 
 public sealed record SyncProgressReport(
     bool Active,

@@ -80,8 +80,34 @@ internal fun mimeTypeForFileName(fileName: String): String = when (fileName.subs
 }
 
 /**
+ * O(1) system MediaStore change token:
+ * - Android 11+ (API 30+): uses MediaStore.getVersion + MediaStore.getGeneration (single IPC, zero scan).
+ * - Android 8–10 (API 26–29): uses MediaStore.getVersion + lightweight newest-item fingerprint.
+ */
+internal fun readLocalMediaToken(context: Context): String = runCatching {
+    val version = MediaStore.getVersion(context)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val gen = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        "$version:$gen"
+    } else {
+        val resolver = context.contentResolver
+        fun collectionSig(uri: Uri): String = resolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_MODIFIED),
+            null,
+            null,
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, ${MediaStore.MediaColumns._ID} DESC",
+        )?.use { c ->
+            val count = c.count
+            if (c.moveToFirst()) "$count:${c.getLong(0)}:${c.getLong(1)}" else "0"
+        } ?: "0"
+        "$version:${collectionSig(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)}:${collectionSig(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)}"
+    }
+}.getOrDefault("")
+
+/**
  * Scans the phone's Photos (DCIM/Camera) or Screenshots (Screenshots / ScreenRecordings) media
- * returning exact size and last-modified timestamps for bidirectional sync.
+ * using SQL-filtered MediaStore queries (zero per-file filesystem stat() syscalls).
  */
 internal suspend fun scanLocalSyncFiles(context: Context, category: SyncCategory): List<LocalSyncItem> = withContext(Dispatchers.IO) {
     if (!LocalPhotos.hasAccess(context)) return@withContext emptyList()
@@ -147,7 +173,29 @@ private suspend fun querySyncCollection(
         projection.lastIndex
     } else -1
 
-    context.contentResolver.query(collection, projection.toTypedArray(), null, null, null)?.use { cursor ->
+    val (selection, selectionArgs) = if (relativePaths) {
+        if (!screenshots) {
+            "${MediaStore.MediaColumns.IS_PENDING}=0 AND ${MediaStore.MediaColumns.SIZE}>0 AND (" +
+                "${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?)" to
+                arrayOf("DCIM/Camera/", "DCIM/Camera")
+        } else {
+            "${MediaStore.MediaColumns.IS_PENDING}=0 AND ${MediaStore.MediaColumns.SIZE}>0 AND (" +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} IN (?,?,?,?,?,?,?))" to arrayOf(
+                "%Screenshot%", "%ScreenRecord%", "%截图%", "%截屏%", "%录屏%", "%screenshot%",
+                "Screenshots", "Screenshot", "截图", "截屏", "录屏", "ScreenRecordings", "ScreenRecorder",
+            )
+        }
+    } else {
+        "${MediaStore.MediaColumns.SIZE}>0" to null
+    }
+
+    context.contentResolver.query(collection, projection.toTypedArray(), selection, selectionArgs, null)?.use { cursor ->
         while (cursor.moveToNext()) {
             currentCoroutineContext().ensureActive()
             if (pendingIndex >= 0 && cursor.getInt(pendingIndex) != 0) continue
@@ -171,12 +219,10 @@ private suspend fun querySyncCollection(
             val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT)
             if (ext !in syncSupportedExtensions) continue
 
-            val fileOnDisk = dataPath.takeIf { it.isNotBlank() }?.let { File(it) }
-            val readableFile = fileOnDisk?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
-            val size = readableFile?.length() ?: cursor.getLong(2)
+            // Read size and modified time straight from MediaStore SQLite without per-file FUSE stat().
+            val size = cursor.getLong(2)
             if (size <= 0L) continue
-            val mtimeMs = readableFile?.lastModified()?.takeIf { it > 0L }
-                ?: ((cursor.getLong(3).takeIf { it > 0L } ?: cursor.getLong(4)) * 1000L)
+            val mtimeMs = (cursor.getLong(3).takeIf { it > 0L } ?: cursor.getLong(4)) * 1000L
             if (mtimeMs <= 0L) continue
 
             val volume = if (volumeIndex >= 0) cursor.getString(volumeIndex) else null
@@ -237,10 +283,15 @@ internal fun readLocalFileSyncMeta(context: Context, uri: Uri, fallbackName: Str
             if (!cursor.moveToFirst()) return@use null
             val displayName = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: fallbackName
             val dataPath = cursor.getString(4)?.takeIf { it.isNotBlank() }
-            val fileOnDisk = dataPath?.let { File(it) }?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
-            val size = fileOnDisk?.length() ?: cursor.getLong(1)
-            val mtimeMs = fileOnDisk?.lastModified()?.takeIf { it > 0L }
-                ?: ((cursor.getLong(2).takeIf { it > 0L } ?: cursor.getLong(3)) * 1000L)
+            var size = cursor.getLong(1)
+            var mtimeMs = (cursor.getLong(2).takeIf { it > 0L } ?: cursor.getLong(3)) * 1000L
+            if (size <= 0L || mtimeMs <= 0L) {
+                val fileOnDisk = dataPath?.let { File(it) }?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
+                if (fileOnDisk != null) {
+                    if (size <= 0L) size = fileOnDisk.length()
+                    if (mtimeMs <= 0L) mtimeMs = fileOnDisk.lastModified()
+                }
+            }
             if (size <= 0L || mtimeMs <= 0L) return@use null
             val mimeType = runCatching { resolver.getType(uri) }.getOrNull()
             val normalizedName = normalizeUploadFileName(displayName, mimeType)

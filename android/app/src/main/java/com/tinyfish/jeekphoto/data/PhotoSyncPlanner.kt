@@ -28,6 +28,7 @@ data class PendingLocalDelete(
     val localMtimeMs: Long,
 )
 
+@Serializable
 data class LocalSyncItem(
     val uri: String,
     val fileName: String,
@@ -37,6 +38,7 @@ data class LocalSyncItem(
     val filePath: String? = null,
 )
 
+@Serializable
 data class RemoteSyncItem(
     val fileName: String,
     val size: Long,

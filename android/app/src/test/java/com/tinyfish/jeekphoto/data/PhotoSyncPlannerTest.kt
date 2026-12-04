@@ -130,4 +130,47 @@ class PhotoSyncPlannerTest {
             file.delete()
         }
     }
+
+    @Test
+    fun storePersistsRevisionAndMediaTokenCheckpointsAndResetsOnDirectoryChange() {
+        val file = File.createTempFile("sync-store-checkpoints", ".json")
+        file.delete()
+        try {
+            val store1 = PhotoSyncStore(
+                storageFile = file,
+                scheduleOneTime = { _, _, _ -> },
+                schedulePeriodic = { _, _ -> },
+                cancelWork = {},
+            )
+            store1.updateCategoryCheckpoints(
+                deviceId = "dev1",
+                category = SyncCategory.PHOTOS,
+                directoryKey = "KEY_1",
+                remoteRevision = 42L,
+                localMediaToken = "vol1:1005",
+                localFiles = listOf(LocalSyncItem("uri://1", "a.jpg", 123, 1000L, false)),
+                remoteFiles = listOf(RemoteSyncItem("a.jpg", 123, 1000L)),
+            )
+
+            val store2 = PhotoSyncStore(
+                storageFile = file,
+                scheduleOneTime = { _, _, _ -> },
+                schedulePeriodic = { _, _ -> },
+                cancelWork = {},
+            )
+            val base = store2.getBaseline("dev1", SyncCategory.PHOTOS)
+            assertEquals(42L, base.lastRemoteRevision)
+            assertEquals("vol1:1005", base.lastLocalMediaToken)
+            assertEquals(1, base.cachedLocalFiles?.size)
+            assertEquals(1, base.cachedRemoteFiles?.size)
+
+            // Changing directoryKey resets cached snapshots and revision checkpoints cleanly.
+            assertTrue(store2.ensureDirectoryKey("dev1", SyncCategory.PHOTOS, "KEY_2"))
+            val reset = store2.getBaseline("dev1", SyncCategory.PHOTOS)
+            assertEquals(0L, reset.lastRemoteRevision)
+            assertEquals("", reset.lastLocalMediaToken)
+        } finally {
+            file.delete()
+        }
+    }
 }

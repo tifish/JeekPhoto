@@ -224,4 +224,60 @@ public class PhotoSyncTests
             temp.Delete(true);
         }
     }
+
+    [Fact]
+    public async Task FileSystemWatcher_updates_manifest_revision_and_supports_sinceRevision_short_circuit()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var photosDir = Path.Combine(temp.FullName, "Camera");
+            Directory.CreateDirectory(photosDir);
+
+            var settings = new ServerSettings
+            {
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "dev1", PhotosDirectory = photosDir }],
+            };
+            using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
+            var device = TestDevice();
+
+            var tcs = new TaskCompletionSource<SyncDirectoryChange>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.DirectoryChanged += change =>
+            {
+                if (change.OriginDeviceId is null)
+                    tcs.TrySetResult(change);
+            };
+
+            // Initial manifest establishes revision >= 1 and starts the FileSystemWatcher.
+            var initial = service.GetManifest(device, SyncCategory.Photos);
+            Assert.False(initial.Unchanged);
+            Assert.Empty(initial.Files);
+            Assert.True(initial.Revision >= 1);
+
+            // Passing matching sinceRevision short-circuits with Unchanged = true and empty list.
+            var unchanged = service.GetManifest(device, SyncCategory.Photos, sinceRevision: initial.Revision);
+            Assert.True(unchanged.Unchanged);
+            Assert.Equal(initial.Revision, unchanged.Revision);
+            Assert.Empty(unchanged.Files);
+
+            // External file creation on PC is picked up by FileSystemWatcher without forceRefresh.
+            var bytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4 };
+            await File.WriteAllBytesAsync(Path.Combine(photosDir, "PC_ADDED.jpg"), bytes);
+
+            var change = await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(change.Revision > initial.Revision);
+            Assert.Null(change.OriginDeviceId);
+
+            var updated = service.GetManifest(device, SyncCategory.Photos, sinceRevision: initial.Revision);
+            Assert.False(updated.Unchanged);
+            Assert.Equal(change.Revision, updated.Revision);
+            var item = Assert.Single(updated.Files);
+            Assert.Equal("PC_ADDED.jpg", item.FileName);
+            Assert.Equal(bytes.Length, item.Size);
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
 }

@@ -14,10 +14,12 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.tinyfish.jeekphoto.api.models.SyncCategory
 import com.tinyfish.jeekphoto.data.MoveQueueStore
 import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.PhotoSyncStore
 import com.tinyfish.jeekphoto.data.Settings
+import com.tinyfish.jeekphoto.data.SyncEventClient
 import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
@@ -64,6 +66,13 @@ class JeekPhotoApp : Application() {
     /** Bidirectional phone-to-PC photo and screenshot sync state and scheduler. */
     val photoSync: PhotoSyncStore by lazy { PhotoSyncStore(this) }
 
+    /** Passive SSE listener for real-time PC FileSystemWatcher sync notifications. */
+    private val syncEvents by lazy {
+        SyncEventClient(scope) { category, revision ->
+            onRemoteSyncEvent(category, revision)
+        }
+    }
+
     // Controlled only by the debug receiver in src/debug; Release always uses real network state.
     @Volatile
     internal var forceMeteredForTesting: Boolean = false
@@ -100,6 +109,7 @@ class JeekPhotoApp : Application() {
     }
 
     suspend fun unpair() {
+        syncEvents.stop()
         MoveQueueStore.cancelWork(this)
         PhotoSyncStore.cancelAllWork(this)
         settings.clearPairing()
@@ -125,11 +135,13 @@ class JeekPhotoApp : Application() {
         offlineRefresh?.cancel()
         offlineRefresh = scope.launch {
             connection.state.collect { state ->
+                val connected = state is com.tinyfish.jeekphoto.net.ConnectionState.Connected
                 val now = System.currentTimeMillis()
-                if (state is com.tinyfish.jeekphoto.net.ConnectionState.Connected && now - lastOfflineRefresh > 60 * 60 * 1000L) {
+                if (connected && now - lastOfflineRefresh > 60 * 60 * 1000L) {
                     lastOfflineRefresh = now
                     offline.refresh(connection)
                 }
+                updateSyncEventStream()
             }
         }
     }
@@ -196,6 +208,7 @@ class JeekPhotoApp : Application() {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
                     scheduleSyncIfEnabled(manual = false)
                 }
+                scope.launch { updateSyncEventStream() }
             }
         })
     }
@@ -234,11 +247,49 @@ class JeekPhotoApp : Application() {
         }
     }
 
+    private var remoteSyncDebounceJob: kotlinx.coroutines.Job? = null
+
+    private fun onRemoteSyncEvent(category: SyncCategory, revision: Long) {
+        scope.launch {
+            val conn = _connection.value ?: return@launch
+            val categoryEnabled = when (category) {
+                SyncCategory.PHOTOS -> settings.syncPhotosNow()
+                SyncCategory.SCREENSHOTS -> settings.syncScreenshotsNow()
+            }
+            if (!categoryEnabled) return@launch
+            val deviceId = conn.config.deviceId.ifBlank { "default" }
+            if (revision <= photoSync.lastRemoteRevision(deviceId, category)) return@launch
+            val wifiOnly = settings.syncWifiOnlyNow()
+            if (wifiOnly && !isUnmetered()) return@launch
+
+            remoteSyncDebounceJob?.cancel()
+            remoteSyncDebounceJob = scope.launch {
+                kotlinx.coroutines.delay(500)
+                if (!photoSync.status.value.isRunning) {
+                    scheduleSyncIfEnabled(manual = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun updateSyncEventStream() {
+        val conn = _connection.value
+        val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
+        val wifiOnly = settings.syncWifiOnlyNow()
+        val allowed = conn != null && conn.isConnected && enabled && (!wifiOnly || isUnmetered())
+        if (allowed && conn != null) {
+            syncEvents.start(conn)
+        } else {
+            syncEvents.stop()
+        }
+    }
+
     suspend fun refreshSyncSchedule(triggerImmediate: Boolean = false) {
         val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
         val wifiOnly = settings.syncWifiOnlyNow()
         val paired = _connection.value != null
         photoSync.configurePeriodic(enabled && paired, wifiOnly)
+        updateSyncEventStream()
         if (enabled && paired && triggerImmediate) {
             if (!wifiOnly || isUnmetered()) {
                 photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = false, replace = false)

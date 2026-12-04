@@ -227,6 +227,7 @@ public sealed class PhotoServer : IAsyncDisposable
     public async Task StartAsync()
     {
         StartLibrary();
+        Sync.ReloadWatchers(Devices.List());
         await StartWebAsync();
     }
 
@@ -238,6 +239,7 @@ public sealed class PhotoServer : IAsyncDisposable
                              || !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
         Settings = settings.Clone();
         Settings.Save(_paths);
+        Sync.ReloadWatchers(Devices.List());
         if (restartLibrary)
         {
             await StopLibraryAsync();
@@ -582,6 +584,7 @@ public sealed class PhotoServer : IAsyncDisposable
     {
         await StopWebAsync();
         await StopLibraryAsync();
+        Sync.Dispose();
         Certificate.Dispose();
     }
 }

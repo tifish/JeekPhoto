@@ -167,7 +167,28 @@ object LocalPhotos {
             projection.lastIndex
         } else -1
 
-        context.contentResolver.query(collection, projection.toTypedArray(), null, null, null)?.use { cursor ->
+        val (selection, selectionArgs) = if (relativePaths) {
+            if (!screenshots) {
+                "${MediaStore.MediaColumns.IS_PENDING}=0 AND (${MediaStore.MediaColumns.RELATIVE_PATH}=? OR ${MediaStore.MediaColumns.RELATIVE_PATH}=?)" to
+                    arrayOf("$CAMERA_DIRECTORY/", CAMERA_DIRECTORY)
+            } else {
+                "${MediaStore.MediaColumns.IS_PENDING}=0 AND (" +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} IN (?,?,?,?,?,?,?))" to arrayOf(
+                    "%Screenshot%", "%ScreenRecord%", "%截图%", "%截屏%", "%录屏%", "%screenshot%",
+                    "Screenshots", "Screenshot", "截图", "截屏", "录屏", "ScreenRecordings", "ScreenRecorder",
+                )
+            }
+        } else {
+            null to null
+        }
+
+        context.contentResolver.query(collection, projection.toTypedArray(), selection, selectionArgs, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
                 val path = cursor.getString(6).orEmpty().replace('\\', '/')

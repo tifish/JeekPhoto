@@ -35,7 +35,7 @@ public sealed class DeviceSyncStatus
 /// Manages PC-side bidirectional photo/screenshot sync directories, file operations,
 /// conflict preservation, deletion safety checks and live per-device progress tracking.
 /// </summary>
-public sealed class PhotoSyncService
+public sealed class PhotoSyncService : IDisposable
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(PhotoSyncService));
     private static readonly TimeSpan ActiveStaleTimeout = TimeSpan.FromMinutes(2);
@@ -47,12 +47,16 @@ public sealed class PhotoSyncService
     private readonly SemaphoreSlim _fileGate = new(1, 1);
     private readonly object _stateGate = new();
     private readonly ConcurrentDictionary<string, DeviceSyncStatus> _statuses = new(StringComparer.Ordinal);
+    private readonly SyncDirectoryCache _cache = new();
 
 #if DEBUG
     private string? _syncRootOverride;
 
-    public void SetSyncRootForTesting(string? directory) =>
+    public void SetSyncRootForTesting(string? directory)
+    {
         _syncRootOverride = string.IsNullOrWhiteSpace(directory) ? null : Path.GetFullPath(directory);
+        ReloadWatchers();
+    }
 
     public bool IsSyncRootOverridden => _syncRootOverride is not null;
 
@@ -66,10 +70,72 @@ public sealed class PhotoSyncService
         _getSettings = getSettings;
         _stateFile = stateFile;
         _getLibrary = getLibrary;
+        _cache.DirectoryChanged += change => DirectoryChanged?.Invoke(change);
         LoadPersistedSummaries();
     }
 
     public event Action? StatusChanged;
+
+    /// <summary>Fired whenever FileSystemWatcher or a sync operation changes a watched PC sync directory.</summary>
+    public event Action<SyncDirectoryChange>? DirectoryChanged;
+
+    public int WatchedDirectoryCount => _cache.WatchedCount;
+
+    /// <summary>Reconciles active FileSystemWatchers with current settings / test root.</summary>
+    public void ReloadWatchers(IEnumerable<PairedDevice>? pairedDevices = null)
+    {
+        var active = new List<string>();
+#if DEBUG
+        if (_syncRootOverride is { } testRoot)
+        {
+            foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
+            {
+                var dir = Path.Combine(testRoot, CategorySubfolder(category));
+                if (Directory.Exists(dir))
+                {
+                    active.Add(dir);
+                    _cache.GetOrWatch(dir);
+                }
+            }
+            _cache.PruneUnused(active);
+            return;
+        }
+#endif
+        var settings = _getSettings();
+        foreach (var cfg in settings.DeviceSyncFolders ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(cfg.PhotosDirectory) && Directory.Exists(cfg.PhotosDirectory))
+            {
+                active.Add(cfg.PhotosDirectory);
+                _cache.GetOrWatch(cfg.PhotosDirectory);
+            }
+            if (!string.IsNullOrWhiteSpace(cfg.ScreenshotsDirectory) && Directory.Exists(cfg.ScreenshotsDirectory))
+            {
+                active.Add(cfg.ScreenshotsDirectory);
+                _cache.GetOrWatch(cfg.ScreenshotsDirectory);
+            }
+        }
+
+        if (pairedDevices is not null)
+        {
+            foreach (var device in pairedDevices)
+            {
+                foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
+                {
+                    var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: false);
+                    if (dir is not null && Directory.Exists(dir))
+                    {
+                        active.Add(dir);
+                        _cache.GetOrWatch(dir);
+                    }
+                }
+            }
+        }
+
+        _cache.PruneUnused(active);
+    }
+
+    public void Dispose() => _cache.Dispose();
 
     public static string CategorySubfolder(SyncCategory category) => category switch
     {
@@ -133,41 +199,40 @@ public sealed class PhotoSyncService
             var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
             if (dir is null)
             {
-                categories.Add(new SyncCategoryConfig(category, Configured: false, DirectoryKey: "", DirectoryExists: false));
+                categories.Add(new SyncCategoryConfig(category, Configured: false, DirectoryKey: "", DirectoryExists: false, Revision: 0));
             }
             else
             {
+                var exists = Directory.Exists(dir);
+                var revision = exists ? _cache.GetOrWatch(dir).GetRevision() : 0;
                 categories.Add(new SyncCategoryConfig(
                     category,
                     Configured: true,
                     DirectoryKey: ComputeDirectoryKey(dir),
-                    DirectoryExists: Directory.Exists(dir)));
+                    DirectoryExists: exists,
+                    Revision: revision));
             }
         }
 
         return new SyncConfigResponse(device.Id, device.Name, categories);
     }
 
-    public SyncManifestResponse GetManifest(PairedDevice device, SyncCategory category)
+    public SyncManifestResponse GetManifest(PairedDevice device, SyncCategory category, long? sinceRevision = null, bool forceRefresh = false)
     {
         var dir = RequireExistingDirectory(device, category);
-        var entries = new List<SyncFileEntry>();
-        foreach (var file in new DirectoryInfo(dir).EnumerateFiles())
+        var watched = _cache.GetOrWatch(dir);
+        if (!forceRefresh && sinceRevision is > 0 && watched.GetRevision() == sinceRevision.Value)
         {
-            if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Attributes.HasFlag(FileAttributes.Hidden))
-                continue;
-            if (MediaTypes.IsIgnoredFile(file.Name))
-                continue;
-            if (!MediaTypes.TryGetFormat(file.Name, out _))
-                continue;
-            if (file.Length <= 0)
-                continue;
-            var mtimeMs = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
-            entries.Add(new SyncFileEntry(file.Name, file.Length, mtimeMs));
+            return new SyncManifestResponse(category, ComputeDirectoryKey(dir), [], sinceRevision.Value, Unchanged: true);
         }
 
-        entries.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.FileName, b.FileName));
-        return new SyncManifestResponse(category, ComputeDirectoryKey(dir), entries);
+        var (revision, files) = watched.GetSnapshot(forceRefresh: forceRefresh);
+        if (!forceRefresh && sinceRevision is > 0 && revision == sinceRevision.Value)
+        {
+            return new SyncManifestResponse(category, ComputeDirectoryKey(dir), [], revision, Unchanged: true);
+        }
+
+        return new SyncManifestResponse(category, ComputeDirectoryKey(dir), files, revision, Unchanged: false);
     }
 
     public async Task<SyncUploadResponse> SaveUploadAsync(
@@ -221,7 +286,10 @@ public sealed class PhotoSyncService
                     if (PhotoImporter.MatchesFileMeta(existing.Length, existingMtimeMs, size, uploadedMtimeMs))
                     {
                         File.Delete(tempPath);
-                        return new SyncUploadResponse(existing.Name, existing.Length, existingMtimeMs);
+                        var existingRev = _cache.GetOrWatch(dir).RecordUpsert(
+                            new SyncFileEntry(existing.Name, existing.Length, existingMtimeMs),
+                            device.Id);
+                        return new SyncUploadResponse(existing.Name, existing.Length, existingMtimeMs, existingRev);
                     }
 
                     throw new ConflictException($"电脑端已存在不同内容的同名文件：{validFile}");
@@ -232,8 +300,11 @@ public sealed class PhotoSyncService
                 ApplyLastModifiedUtc(targetPath, lastModifiedMs);
                 var committed = new FileInfo(targetPath);
                 var actualMtimeMs = new DateTimeOffset(committed.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+                var rev = _cache.GetOrWatch(dir).RecordUpsert(
+                    new SyncFileEntry(committed.Name, committed.Length, actualMtimeMs),
+                    device.Id);
                 Log.ZLogInformation($"Synced upload {category}/{committed.Name} from {device.Name} ({committed.Length} bytes)");
-                return new SyncUploadResponse(committed.Name, committed.Length, actualMtimeMs);
+                return new SyncUploadResponse(committed.Name, committed.Length, actualMtimeMs, rev);
             }
             finally
             {
@@ -300,14 +371,18 @@ public sealed class PhotoSyncService
         try
         {
             if (!File.Exists(targetPath))
-                return new SyncDeleteResponse(Deleted: true, SkippedModified: false);
+            {
+                var missingRev = _cache.GetOrWatch(dir).RecordRemove(validFile, device.Id);
+                return new SyncDeleteResponse(Deleted: true, SkippedModified: false, Revision: missingRev);
+            }
 
             var info = new FileInfo(targetPath);
             var actualMtimeMs = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
             if (!PhotoImporter.MatchesFileMeta(info.Length, actualMtimeMs, expectedSize, expectedLastModifiedMs))
             {
+                var curRev = _cache.GetOrWatch(dir).RecordUpsert(new SyncFileEntry(info.Name, info.Length, actualMtimeMs), originDeviceId: null);
                 Log.ZLogInformation($"Skipped sync delete of {category}/{validFile}: file changed on PC");
-                return new SyncDeleteResponse(Deleted: false, SkippedModified: true);
+                return new SyncDeleteResponse(Deleted: false, SkippedModified: true, Revision: curRev);
             }
 
             try
@@ -320,8 +395,9 @@ public sealed class PhotoSyncService
                 File.Delete(targetPath);
             }
 
+            var rev = _cache.GetOrWatch(dir).RecordRemove(validFile, device.Id);
             Log.ZLogInformation($"Sync deleted {category}/{validFile} on PC (requested by {device.Name})");
-            return new SyncDeleteResponse(Deleted: true, SkippedModified: false);
+            return new SyncDeleteResponse(Deleted: true, SkippedModified: false, Revision: rev);
         }
         finally
         {
@@ -368,8 +444,11 @@ public sealed class PhotoSyncService
 
                 var moved = new FileInfo(candidatePath);
                 var mtimeMs = new DateTimeOffset(moved.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+                var watched = _cache.GetOrWatch(dir);
+                watched.RecordRemove(validFile, device.Id);
+                var rev = watched.RecordUpsert(new SyncFileEntry(candidateName, moved.Length, mtimeMs), device.Id);
                 Log.ZLogInformation($"Renamed sync conflict {category}/{validFile} -> {candidateName}");
-                return new SyncConflictRenameResponse(candidateName, moved.Length, mtimeMs);
+                return new SyncConflictRenameResponse(candidateName, moved.Length, mtimeMs, rev);
             }
 
             throw new IOException("冲突副本过多，无法重命名。");

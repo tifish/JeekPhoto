@@ -1590,7 +1590,7 @@
         "tags": [
           "Sync"
         ],
-        "summary": "Lists files (name, size, modification time) in this phone's PC sync directory for one category.",
+        "summary": "Lists files (name, size, modification time) from the FileSystemWatcher-maintained cache; returns unchanged=true when sinceRevision matches.",
         "operationId": "getSyncManifest",
         "parameters": [
           {
@@ -1599,6 +1599,21 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "sinceRevision",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -3173,7 +3188,8 @@
           "category",
           "configured",
           "directoryKey",
-          "directoryExists"
+          "directoryExists",
+          "revision"
         ],
         "type": "object",
         "properties": {
@@ -3188,6 +3204,11 @@
           },
           "directoryExists": {
             "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
           }
         }
       },
@@ -3232,7 +3253,8 @@
         "required": [
           "newFileName",
           "size",
-          "lastModifiedMs"
+          "lastModifiedMs",
+          "revision"
         ],
         "type": "object",
         "properties": {
@@ -3246,6 +3268,11 @@
           "lastModifiedMs": {
             "type": "integer",
             "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
           }
         }
       },
@@ -3277,7 +3304,8 @@
       "SyncDeleteResponse": {
         "required": [
           "deleted",
-          "skippedModified"
+          "skippedModified",
+          "revision"
         ],
         "type": "object",
         "properties": {
@@ -3286,6 +3314,11 @@
           },
           "skippedModified": {
             "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
           }
         }
       },
@@ -3314,7 +3347,9 @@
         "required": [
           "category",
           "directoryKey",
-          "files"
+          "files",
+          "revision",
+          "unchanged"
         ],
         "type": "object",
         "properties": {
@@ -3329,6 +3364,15 @@
             "items": {
               "$ref": "#/components/schemas/SyncFileEntry"
             }
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          },
+          "unchanged": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -3403,7 +3447,8 @@
         "required": [
           "fileName",
           "size",
-          "lastModifiedMs"
+          "lastModifiedMs",
+          "revision"
         ],
         "type": "object",
         "properties": {
@@ -3417,6 +3462,11 @@
           "lastModifiedMs": {
             "type": "integer",
             "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
           }
         }
       },

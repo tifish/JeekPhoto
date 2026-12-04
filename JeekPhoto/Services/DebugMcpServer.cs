@@ -230,6 +230,7 @@ internal static partial class DebugMcpServer
             defaultSyncDirectory = Server.Settings.SyncDirectory,
             deviceConfigs = Server.Settings.DeviceSyncFolders,
             overridden = Server.Sync.IsSyncRootOverridden,
+            watchedDirectoryCount = Server.Sync.WatchedDirectoryCount,
             statuses = Server.Sync.GetStatuses(),
         }, PrettyOptions))));
         host.AddTool("android_sync_probe", args =>
