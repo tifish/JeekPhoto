@@ -10,6 +10,10 @@ namespace JeekPhoto.Core.Api;
 internal static class PairingApi
 {
     public const string PairPath = "/api/v1/pair";
+    private const string DeviceContextKey = "JeekPhoto.AuthenticatedDevice";
+
+    public static PairedDevice? GetAuthenticatedDevice(HttpContext context) =>
+        context.Items.TryGetValue(DeviceContextKey, out var value) ? value as PairedDevice : null;
 
     public static void Map(IEndpointRouteBuilder app, PhotoServer server)
     {
@@ -55,6 +59,7 @@ internal static class PairingApi
             if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
                 && server.Devices.Authenticate(header[7..].Trim(), address) is { } device)
             {
+                context.Items[DeviceContextKey] = device;
                 if (device.Id != "ephemeral")
                     server.MarkPhoneRequest();
                 await next(context);

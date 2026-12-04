@@ -53,6 +53,7 @@ class LocalPhotosDebugReceiver : BroadcastReceiver() {
                                     put("status", job.status.name)
                                     put("wifiOnly", job.wifiOnly)
                                     put("uploaded", job.uploadedCount)
+                                    put("fromSync", job.fromSyncCount)
                                     put("deleted", job.deletedCount)
                                     put("total", job.totalCount)
                                     if (!job.error.isNullOrBlank()) put("error", job.error)

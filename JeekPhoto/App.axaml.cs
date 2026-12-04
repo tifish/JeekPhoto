@@ -125,11 +125,13 @@ public partial class App : Application
         }
 
         var phoneActive = Host.Server.LastPhoneRequest is { } last && DateTimeOffset.Now - last < TimeSpan.FromMinutes(10);
+        var activeSync = Host.Server.Sync.GetStatuses().FirstOrDefault(s => s.Active);
         // The content model stays loaded only while there are items to recognize.
-        SleepGuard.Update(phoneActive || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
+        SleepGuard.Update(phoneActive || activeSync is not null || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
 
         var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
         TrayText = !status.Listening ? $"JeekPhoto · 未运行：{status.ListenError}"
+            : activeSync is not null ? $"JeekPhoto · 正在同步 {activeSync.DeviceName}（{(activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)}）"
             : status.LastScanError is { Length: > 0 } error ? $"JeekPhoto · 扫描出错：{error}"
             : activityPaused ? $"JeekPhoto · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
             : status.Scanning ? "JeekPhoto · 正在扫描照片"

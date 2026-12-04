@@ -45,11 +45,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
+import com.tinyfish.jeekphoto.api.models.SyncCategory
+import com.tinyfish.jeekphoto.api.models.SyncConfigResponse
 import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
 import com.tinyfish.jeekphoto.update.AppUpdater
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +71,12 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val state by connection.state.collectAsState()
     val cacheMb by app.settings.cacheSizeMb.collectAsState(initial = 0)
+    val syncPhotos by app.settings.syncPhotos.collectAsState(initial = false)
+    val syncScreenshots by app.settings.syncScreenshots.collectAsState(initial = false)
+    val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
+    val syncStatus by app.photoSync.status.collectAsState()
+    var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
+    var showSyncMeteredDialog by remember { mutableStateOf(false) }
     val hdrThumbs = LocalHdrThumbs.current
     val scope = rememberCoroutineScope()
     var usedBytes by remember { mutableLongStateOf(0L) }
@@ -87,6 +98,13 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
         withContext(Dispatchers.IO) {
             thumbBytes = thumbLoader.diskCache?.size ?: 0
             usedBytes = thumbBytes + (loader.diskCache?.size ?: 0)
+        }
+    }
+    LaunchedEffect(state is ConnectionState.Connected) {
+        if (state is ConnectionState.Connected) {
+            pcSyncConfig = withContext(Dispatchers.IO) {
+                runCatching { connection.sync.getSyncConfig().takeIf { it.isSuccessful }?.body() }.getOrNull()
+            }
         }
     }
 
@@ -115,6 +133,21 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
             onConfirm = { host ->
                 editingHost = false
                 scope.launch { app.setManualHost(host) }
+            },
+        )
+    }
+
+    if (showSyncMeteredDialog) {
+        SyncMeteredConfirmDialog(
+            onDismiss = { showSyncMeteredDialog = false },
+            onSyncOnce = {
+                showSyncMeteredDialog = false
+                app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = true)
+            },
+            onWaitWifi = {
+                showSyncMeteredDialog = false
+                app.photoSync.markWaitingWifi()
+                app.photoSync.triggerSync(wifiOnly = true, allowMeteredOnce = false, replace = false)
             },
         )
     }
@@ -167,6 +200,108 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                 onClick = onOpenOfflineManager,
                 modifier = Modifier.testTag("offlineManagerButton"),
             ) { Text("管理离线内容") }
+
+            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+            Text("照片同步", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "手机与电脑双向同步，按文件大小和修改时间比对，并在电脑端指定同步目录。已同步的照片在整理到电脑时免重复传输。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                Modifier.fillMaxWidth().toggleable(value = syncPhotos, onValueChange = { enabled ->
+                    scope.launch {
+                        app.settings.setSyncPhotos(enabled)
+                        app.refreshSyncSchedule(triggerImmediate = enabled)
+                    }
+                }).testTag("syncPhotosSwitch"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("同步“照片”目录（DCIM/Camera）", Modifier.weight(1f))
+                Switch(checked = syncPhotos, onCheckedChange = null)
+            }
+            Row(
+                Modifier.fillMaxWidth().toggleable(value = syncScreenshots, onValueChange = { enabled ->
+                    scope.launch {
+                        app.settings.setSyncScreenshots(enabled)
+                        app.refreshSyncSchedule(triggerImmediate = enabled)
+                    }
+                }).testTag("syncScreenshotsSwitch"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("同步“截图”目录", Modifier.weight(1f))
+                Switch(checked = syncScreenshots, onCheckedChange = null)
+            }
+            Row(
+                Modifier.fillMaxWidth().toggleable(value = syncWifiOnly, onValueChange = { wifiOnly ->
+                    scope.launch {
+                        app.settings.setSyncWifiOnly(wifiOnly)
+                        app.refreshSyncSchedule(triggerImmediate = false)
+                    }
+                }).testTag("syncWifiOnlySwitch"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("仅在 Wi-Fi 下同步", Modifier.weight(1f))
+                Switch(checked = syncWifiOnly, onCheckedChange = null)
+            }
+            pcSyncConfig?.let { cfg ->
+                val photosCat = cfg.categories.firstOrNull { it.category == SyncCategory.PHOTOS }
+                val screenshotsCat = cfg.categories.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
+                val pcConfigSummary = buildString {
+                    append("电脑端目录：照片 ")
+                    append(when {
+                        photosCat == null || !photosCat.configured -> "未配置"
+                        !photosCat.directoryExists -> "目录不存在"
+                        else -> "已配置"
+                    })
+                    append("，截图 ")
+                    append(when {
+                        screenshotsCat == null || !screenshotsCat.configured -> "未配置"
+                        !screenshotsCat.directoryExists -> "目录不存在"
+                        else -> "已配置"
+                    })
+                }
+                Text(
+                    pcConfigSummary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("syncPcConfigStatus"),
+                )
+            }
+            val syncSummaryText = remember(syncStatus) {
+                when {
+                    syncStatus.isRunning -> if (syncStatus.total > 0) {
+                        "同步中：${syncStatus.done}/${syncStatus.total} ${syncStatus.currentFile}".trim()
+                    } else {
+                        syncStatus.phase.ifBlank { "正在扫描…" }
+                    }
+                    !syncStatus.error.isNullOrBlank() -> "上次出错：${syncStatus.error}"
+                    syncStatus.lastSyncAt != null -> {
+                        val lastAt = syncStatus.lastSyncAt!!
+                        val time = Instant.ofEpochMilli(lastAt)
+                            .atZone(ZoneId.systemDefault())
+                            .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+                        "最近同步：$time（${syncStatus.lastSummary ?: "已是最新"}）"
+                    }
+                    else -> "尚未同步"
+                }
+            }
+            Text(
+                syncSummaryText,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("syncStatusText"),
+            )
+            OutlinedButton(
+                onClick = {
+                    if (syncStatus.isRunning) {
+                        app.photoSync.requestCancel()
+                    } else if (syncWifiOnly && !app.isUnmetered()) {
+                        showSyncMeteredDialog = true
+                    } else {
+                        app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = false)
+                    }
+                },
+                enabled = syncStatus.isRunning || syncPhotos || syncScreenshots,
+                modifier = Modifier.padding(top = 8.dp).testTag("syncNowButton"),
+            ) { Text(if (syncStatus.isRunning) "停止同步" else "立即同步") }
 
             if (supportsSilentMediaDelete()) {
                 HorizontalDivider(Modifier.padding(vertical = 16.dp))

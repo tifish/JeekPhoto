@@ -95,6 +95,7 @@ fun HomeScreen(
     val update by AppUpdater.available.collectAsState()
     val moveJobs by app.moveQueue.jobs.collectAsState()
     val remoteMoveUpdates by app.moveQueue.remoteUpdates.collectAsState()
+    val remoteSyncUpdates by app.photoSync.remoteUpdates.collectAsState()
     val activeMoveCount = moveJobs.count { it.isActive || it.status == com.tinyfish.jeekphoto.data.MoveJobStatus.FAILED }
     val scope = rememberCoroutineScope()
     val selected = tab ?: return
@@ -116,8 +117,8 @@ fun HomeScreen(
             if (people.error != null || people.stale) people.revalidate()
         }
     }
-    LaunchedEffect(remoteMoveUpdates) {
-        if (remoteMoveUpdates > 0L) {
+    LaunchedEffect(remoteMoveUpdates, remoteSyncUpdates) {
+        if (remoteMoveUpdates > 0L || remoteSyncUpdates > 0L) {
             folders.revalidate()
             timeline.revalidate()
             people.revalidate()
@@ -290,12 +291,16 @@ fun HomeScreen(
         ) { padding ->
             val modifier = Modifier.edgeToEdgeContentPadding(padding, consumeBottom = !compactLandscape)
             val bottomPadding = if (compactLandscape) padding.calculateBottomPadding() else 0.dp
-            when (selected) {
-                HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, modifier, bottomPadding)
-                HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, modifier, bottomPadding)
-                HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, modifier, bottomPadding)
-                HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, modifier, showSearchField = !compactLandscape, bottomPadding = bottomPadding)
-                HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
+            Column(modifier.fillMaxSize()) {
+                SyncProgressBanner(connection = connection)
+                val contentModifier = Modifier.weight(1f).fillMaxWidth()
+                when (selected) {
+                    HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, contentModifier, bottomPadding)
+                    HomeTab.TIMELINE -> TimelineContent(timeline, onOpenViewer, contentModifier, bottomPadding)
+                    HomeTab.PEOPLE -> PeopleContent(people, onOpenPerson, contentModifier, bottomPadding)
+                    HomeTab.SEARCH -> SearchContent(search, onOpenFolder, onOpenViewer, onOpenPerson, contentModifier, showSearchField = !compactLandscape, bottomPadding = bottomPadding)
+                    HomeTab.LOCAL_PHOTOS -> Unit // Rendered with its own app bar and full-screen viewer above.
+                }
             }
         }
     }

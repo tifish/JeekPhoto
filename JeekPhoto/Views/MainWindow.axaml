@@ -20,6 +20,14 @@
                     <TextBlock x:Name="ImagesText" Text="{Binding ImagesText}" TextWrapping="Wrap" />
                     <TextBlock x:Name="ContentText" Text="{Binding ContentText}" TextWrapping="Wrap" />
                     <TextBlock x:Name="PeopleText" Text="{Binding PeopleText}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SyncText" Text="{Binding SyncText}" TextWrapping="Wrap" />
+                    <ProgressBar x:Name="SyncStatusProgressBar"
+                                 IsVisible="{Binding SyncActive}"
+                                 IsIndeterminate="{Binding SyncIndeterminate}"
+                                 Minimum="0"
+                                 Maximum="{Binding SyncProgressMax}"
+                                 Value="{Binding SyncProgressValue}"
+                                 Height="6" />
                     <DockPanel IsVisible="{Binding ModelsVisible}">
                         <Button DockPanel.Dock="Left" x:Name="InstallModelsButton" Content="{Binding ModelsButtonText}"
                                 Command="{Binding InstallModelsCommand}" IsVisible="{Binding ModelsButtonVisible}"
@@ -65,7 +73,81 @@
             </DockPanel>
         </TabItem>
 
-        <TabItem Header="设置">
+        <TabItem x:Name="SyncTab" Header="同步">
+            <ScrollViewer>
+                <StackPanel Spacing="12" Margin="8">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="同步状态" FontWeight="SemiBold" />
+                        <TextBlock x:Name="SyncTabStatusText" Text="{Binding SyncText}" TextWrapping="Wrap" />
+                        <ProgressBar x:Name="SyncTabProgressBar"
+                                     IsVisible="{Binding SyncActive}"
+                                     IsIndeterminate="{Binding SyncIndeterminate}"
+                                     Minimum="0"
+                                     Maximum="{Binding SyncProgressMax}"
+                                     Value="{Binding SyncProgressValue}"
+                                     Height="6" />
+                    </StackPanel>
+
+                    <Border BorderBrush="Gray" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="默认同步根目录（可选）" FontWeight="SemiBold" />
+                            <TextBlock Text="未为单台手机单独指定目录时，默认同步到此目录下的 &lt;设备名&gt;\Camera 和 &lt;设备名&gt;\Screenshots。"
+                                       TextWrapping="Wrap" Opacity="0.7" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <TextBox Grid.Column="0" x:Name="SyncDirectoryBox" Text="{Binding SyncDirectory}"
+                                         PlaceholderText="留空表示仅对已单独指定目录的手机启用同步" />
+                                <Button Grid.Column="1" Content="浏览…" Click="OnBrowseDefaultSyncDirectory" />
+                                <Button Grid.Column="2" x:Name="SaveSyncDirectoryButton" Content="保存" Command="{Binding SaveDefaultSyncDirectoryCommand}" />
+                            </Grid>
+                            <TextBlock x:Name="SyncSettingsMessageText" Text="{Binding SyncSettingsMessage}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border BorderBrush="Gray" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="各手机本地同步目录" FontWeight="SemiBold" />
+                            <TextBlock Text="可为每台已配对手机分别指定“照片”和“截图”的本地目录，也可以点“选父目录…”自动填入 Camera 和 Screenshots。"
+                                       TextWrapping="Wrap" Opacity="0.7" />
+                            <TextBlock x:Name="NoSyncDevicesText" Text="还没有配对的手机。" Opacity="0.7"
+                                       IsVisible="{Binding !DeviceSyncRows.Count}" />
+                            <ItemsControl x:Name="DeviceSyncList" ItemsSource="{Binding DeviceSyncRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:DeviceSyncRow">
+                                        <Border BorderBrush="Gray" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                                            <StackPanel Spacing="8">
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding DeviceName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" Opacity="0.75"
+                                                               TextWrapping="Wrap" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                </DockPanel>
+                                                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="8">
+                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" VerticalAlignment="Center" />
+                                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PhotosDirectory}"
+                                                             PlaceholderText="留空时使用默认同步根目录" />
+                                                    <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
+
+                                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="截图目录" VerticalAlignment="Center" />
+                                                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ScreenshotsDirectory}"
+                                                             PlaceholderText="留空时使用默认同步根目录" />
+                                                    <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
+                                                </Grid>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <Button Content="选父目录…" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
+                                                    <Button Content="保存" Tag="{Binding}" Click="OnSaveDeviceSyncClicked" />
+                                                    <TextBlock Text="{Binding Message}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </TabItem>
+
+        <TabItem x:Name="SettingsTab" Header="设置">
             <ScrollViewer>
                 <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                       Margin="8" RowSpacing="10" ColumnSpacing="10">

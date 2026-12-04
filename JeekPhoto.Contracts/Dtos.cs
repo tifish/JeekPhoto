@@ -220,3 +220,80 @@ public sealed record RenameFolderRequest(string NewName);
 public sealed record MoveFolderRequest(long? TargetParentFolderId = null, string? TargetParentPath = null);
 
 public sealed record DeleteFolderResponse(long DeletedFolderId, int DeletedMediaCount);
+
+public enum SyncCategory
+{
+    Photos,
+    Screenshots,
+}
+
+public sealed record SyncCategoryConfig(
+    SyncCategory Category,
+    bool Configured,
+    string DirectoryKey,
+    bool DirectoryExists);
+
+public sealed record SyncConfigResponse(
+    string DeviceId,
+    string DeviceName,
+    IReadOnlyList<SyncCategoryConfig> Categories);
+
+public sealed record SyncFileEntry(
+    string FileName,
+    long Size,
+    long LastModifiedMs);
+
+public sealed record SyncManifestResponse(
+    SyncCategory Category,
+    string DirectoryKey,
+    IReadOnlyList<SyncFileEntry> Files);
+
+public sealed record SyncUploadResponse(
+    string FileName,
+    long Size,
+    long LastModifiedMs);
+
+public sealed record SyncDeleteRequest(
+    SyncCategory Category,
+    string FileName,
+    long ExpectedSize,
+    long ExpectedLastModifiedMs);
+
+public sealed record SyncDeleteResponse(
+    bool Deleted,
+    bool SkippedModified);
+
+public sealed record SyncConflictRenameRequest(
+    SyncCategory Category,
+    string FileName);
+
+public sealed record SyncConflictRenameResponse(
+    string NewFileName,
+    long Size,
+    long LastModifiedMs);
+
+public sealed record SyncProgressReport(
+    bool Active,
+    SyncCategory? Category,
+    string Phase,
+    int Done,
+    int Total,
+    string CurrentFile,
+    int Uploaded,
+    int Downloaded,
+    int DeletedRemote,
+    int DeletedLocal,
+    string? Error = null);
+
+public sealed record ImportFromSyncRequest(
+    SyncCategory Category,
+    string FileName,
+    long Size,
+    long LastModifiedMs,
+    string Year,
+    string FolderName,
+    long? PhotoLastModifiedMs = null);
+
+public sealed record ImportFromSyncResponse(
+    bool Matched,
+    ImportPhotoResponse? ImportResult = null);

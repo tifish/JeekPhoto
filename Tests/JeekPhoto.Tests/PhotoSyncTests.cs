@@ -1,0 +1,227 @@
+using JeekPhoto.Core;
+using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Security;
+using JeekPhoto.Core.Sync;
+
+namespace JeekPhoto.Tests;
+
+public class PhotoSyncTests
+{
+    private static PairedDevice TestDevice(string id = "dev1", string name = "Pixel 10") => new()
+    {
+        Id = id,
+        Name = name,
+        CreatedAt = DateTimeOffset.Now,
+    };
+
+    [Fact]
+    public async Task Upload_manifest_delete_safety_and_conflict_rename_work_end_to_end()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var photosDir = Path.Combine(temp.FullName, "Camera");
+            var screenshotsDir = Path.Combine(temp.FullName, "Screenshots");
+            Directory.CreateDirectory(photosDir);
+            Directory.CreateDirectory(screenshotsDir);
+
+            var settings = new ServerSettings
+            {
+                DeviceSyncFolders =
+                [
+                    new DeviceSyncConfig
+                    {
+                        DeviceId = "dev1",
+                        PhotosDirectory = photosDir,
+                        ScreenshotsDirectory = screenshotsDir,
+                    },
+                ],
+            };
+            var stateFile = Path.Combine(temp.FullName, "SyncState.json");
+            var service = new PhotoSyncService(() => settings, stateFile, () => null);
+            var device = TestDevice();
+
+            // Config reports both directories configured and existing.
+            var cfg = service.GetConfig(device);
+            Assert.Equal(2, cfg.Categories.Count);
+            Assert.All(cfg.Categories, c =>
+            {
+                Assert.True(c.Configured);
+                Assert.True(c.DirectoryExists);
+                Assert.NotEmpty(c.DirectoryKey);
+            });
+
+            // Upload preserves timestamp.
+            var bytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 10, 20, 30, 40 };
+            var mtimeMs = new DateTimeOffset(2026, 11, 20, 8, 15, 30, TimeSpan.Zero).ToUnixTimeMilliseconds();
+            var uploaded = await service.SaveUploadAsync(
+                device, SyncCategory.Photos, "IMG_001.jpg", new MemoryStream(bytes), mtimeMs, overwrite: false, CancellationToken.None);
+            Assert.Equal("IMG_001.jpg", uploaded.FileName);
+            Assert.Equal(bytes.Length, uploaded.Size);
+            Assert.True(Math.Abs(uploaded.LastModifiedMs - mtimeMs) <= 2000);
+
+            // Idempotent re-upload with same size + time succeeds without overwrite.
+            var idempotent = await service.SaveUploadAsync(
+                device, SyncCategory.Photos, "IMG_001.jpg", new MemoryStream(bytes), mtimeMs + 500, overwrite: false, CancellationToken.None);
+            Assert.Equal(bytes.Length, idempotent.Size);
+
+            // Different content without overwrite raises ConflictException.
+            var bytes2 = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 99, 88, 77, 66, 55 };
+            await Assert.ThrowsAsync<PhotoSyncService.ConflictException>(() =>
+                service.SaveUploadAsync(device, SyncCategory.Photos, "IMG_001.jpg", new MemoryStream(bytes2), mtimeMs + 10_000, overwrite: false, CancellationToken.None));
+
+            // Manifest lists only valid non-hidden media files.
+            await File.WriteAllTextAsync(Path.Combine(photosDir, "notes.txt"), "ignore me");
+            await File.WriteAllBytesAsync(Path.Combine(photosDir, ".hidden.jpg"), bytes);
+            var manifest = service.GetManifest(device, SyncCategory.Photos);
+            Assert.Single(manifest.Files);
+            Assert.Equal("IMG_001.jpg", manifest.Files[0].FileName);
+
+            // Conflict rename preserves original timestamp under _conflict_1.
+            var renamed = await service.RenameConflictAsync(device, SyncCategory.Photos, "IMG_001.jpg", CancellationToken.None);
+            Assert.Equal("IMG_001_conflict_1.jpg", renamed.NewFileName);
+            Assert.False(File.Exists(Path.Combine(photosDir, "IMG_001.jpg")));
+            Assert.True(File.Exists(Path.Combine(photosDir, "IMG_001_conflict_1.jpg")));
+            Assert.True(Math.Abs(renamed.LastModifiedMs - mtimeMs) <= 2000);
+
+            // Delete skips when size or timestamp does not match expected baseline.
+            var skipped = await service.DeleteFileAsync(
+                device, SyncCategory.Photos, "IMG_001_conflict_1.jpg", expectedSize: bytes.Length + 1, expectedLastModifiedMs: renamed.LastModifiedMs, CancellationToken.None);
+            Assert.False(skipped.Deleted);
+            Assert.True(skipped.SkippedModified);
+            Assert.True(File.Exists(Path.Combine(photosDir, "IMG_001_conflict_1.jpg")));
+
+            // Delete succeeds when size and timestamp match within tolerance.
+            var deleted = await service.DeleteFileAsync(
+                device, SyncCategory.Photos, "IMG_001_conflict_1.jpg", expectedSize: bytes.Length, expectedLastModifiedMs: renamed.LastModifiedMs - 900, CancellationToken.None);
+            Assert.True(deleted.Deleted);
+            Assert.False(deleted.SkippedModified);
+            Assert.False(File.Exists(Path.Combine(photosDir, "IMG_001_conflict_1.jpg")));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void Missing_configured_directory_throws_instead_of_returning_empty_manifest()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var missingDir = Path.Combine(temp.FullName, "UnpluggedDriveCamera");
+            var settings = new ServerSettings
+            {
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "dev1", PhotosDirectory = missingDir }],
+            };
+            var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
+            var device = TestDevice();
+
+            var cfg = service.GetConfig(device);
+            var photosCfg = Assert.Single(cfg.Categories, c => c.Category == SyncCategory.Photos);
+            Assert.True(photosCfg.Configured);
+            Assert.False(photosCfg.DirectoryExists);
+
+            Assert.Throws<DirectoryNotFoundException>(() => service.GetManifest(device, SyncCategory.Photos));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportFromSync_copies_locally_when_size_and_time_match_and_skips_when_mismatched()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var syncDir = Path.Combine(temp.FullName, "SyncCamera");
+            var libraryRoot = Path.Combine(temp.FullName, "PhotoLibrary");
+            Directory.CreateDirectory(syncDir);
+            Directory.CreateDirectory(libraryRoot);
+
+            var bytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 6 };
+            var syncedPath = Path.Combine(syncDir, "IMG_20261204_120000.jpg");
+            await File.WriteAllBytesAsync(syncedPath, bytes);
+            var mtimeUtc = new DateTime(2026, 12, 4, 4, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(syncedPath, mtimeUtc);
+            var mtimeMs = new DateTimeOffset(mtimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+            // Size mismatch -> not matched.
+            var wrongSize = await PhotoImporter.ImportFromSyncAsync(
+                syncDir, libraryRoot, "2026", "1204.杭州", "IMG_20261204_120000.jpg",
+                expectedSize: bytes.Length + 10, expectedLastModifiedMs: mtimeMs, photoLastModifiedMs: mtimeMs, CancellationToken.None);
+            Assert.False(wrongSize.Matched);
+            Assert.Null(wrongSize.ImportResult);
+
+            // Time mismatch beyond tolerance -> not matched.
+            var wrongTime = await PhotoImporter.ImportFromSyncAsync(
+                syncDir, libraryRoot, "2026", "1204.杭州", "IMG_20261204_120000.jpg",
+                expectedSize: bytes.Length, expectedLastModifiedMs: mtimeMs + 5000, photoLastModifiedMs: mtimeMs, CancellationToken.None);
+            Assert.False(wrongTime.Matched);
+
+            // Exact size and mtime within 2s tolerance -> matched and copied locally!
+            var matched = await PhotoImporter.ImportFromSyncAsync(
+                syncDir, libraryRoot, "2026", "1204.杭州", "IMG_20261204_120000.jpg",
+                expectedSize: bytes.Length, expectedLastModifiedMs: mtimeMs - 1000, photoLastModifiedMs: mtimeMs, CancellationToken.None);
+            Assert.True(matched.Matched);
+            Assert.NotNull(matched.ImportResult);
+            Assert.Equal(ImportPhotoStatus.Saved, matched.ImportResult!.Status);
+            Assert.Equal("2026/1204.杭州/IMG_20261204_120000.jpg", matched.ImportResult.RelativePath);
+
+            var destPath = Path.Combine(libraryRoot, "2026", "1204.杭州", "IMG_20261204_120000.jpg");
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(destPath));
+            // Sync copy stays untouched until phone deletes original and syncs.
+            Assert.True(File.Exists(syncedPath));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void ReportProgress_tracks_active_progress_and_persists_last_summary()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var settings = new ServerSettings();
+            var stateFile = Path.Combine(temp.FullName, "SyncState.json");
+            var service = new PhotoSyncService(() => settings, stateFile, () => null);
+            var device = TestDevice();
+
+            service.ReportProgress(device, new SyncProgressReport(
+                Active: true, Category: SyncCategory.Photos, Phase: "上传", Done: 2, Total: 5,
+                CurrentFile: "IMG_2.jpg", Uploaded: 2, Downloaded: 0, DeletedRemote: 0, DeletedLocal: 0));
+            var active = Assert.Single(service.GetStatuses());
+            Assert.True(active.Active);
+            Assert.Equal(2, active.Done);
+            Assert.Equal(5, active.Total);
+            Assert.Equal("IMG_2.jpg", active.CurrentFile);
+
+            service.ReportProgress(device, new SyncProgressReport(
+                Active: false, Category: SyncCategory.Photos, Phase: "完成", Done: 5, Total: 5,
+                CurrentFile: "", Uploaded: 3, Downloaded: 1, DeletedRemote: 1, DeletedLocal: 0));
+            var completed = Assert.Single(service.GetStatuses());
+            Assert.False(completed.Active);
+            Assert.NotNull(completed.LastCompletedAt);
+            Assert.Contains("上传 3", completed.LastSummary);
+            Assert.Contains("下载 1", completed.LastSummary);
+            Assert.Contains("电脑删除 1", completed.LastSummary);
+
+            // Reloading from disk preserves last summary.
+            var reloaded = new PhotoSyncService(() => settings, stateFile, () => null);
+            var persisted = Assert.Single(reloaded.GetStatuses());
+            Assert.False(persisted.Active);
+            Assert.Equal(completed.LastSummary, persisted.LastSummary);
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+}

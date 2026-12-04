@@ -30,6 +30,7 @@ data class MovePhotoEntry(
     val takenAt: Long,
     val state: MovePhotoState = MovePhotoState.PENDING,
     val serverStatus: String? = null,
+    val fromSync: Boolean = false,
     val isVideo: Boolean = false,
     val durationMs: Long = 0L,
 ) {
@@ -67,6 +68,7 @@ data class MoveJob(
     val deletedCount: Int get() = entries.count { it.state == MovePhotoState.DELETED }
     val duplicateCount: Int get() = entries.count { it.serverStatus == "DUPLICATE" }
     val renamedCount: Int get() = entries.count { it.serverStatus == "RENAMED" }
+    val fromSyncCount: Int get() = entries.count { it.fromSync }
 
     val isActive: Boolean
         get() = status == MoveJobStatus.WAITING_WIFI ||
@@ -217,11 +219,11 @@ class MoveQueueStore(
         job.copy(status = MoveJobStatus.WAITING_WIFI, currentFile = "", error = null)
     }
 
-    fun markPhotoUploaded(jobId: String, uri: String, serverStatus: String) = updateJob(jobId) { job ->
+    fun markPhotoUploaded(jobId: String, uri: String, serverStatus: String, fromSync: Boolean = false) = updateJob(jobId) { job ->
         job.copy(
             entries = job.entries.map { entry ->
                 if (entry.uri == uri && entry.state == MovePhotoState.PENDING) {
-                    entry.copy(state = MovePhotoState.UPLOADED, serverStatus = serverStatus)
+                    entry.copy(state = MovePhotoState.UPLOADED, serverStatus = serverStatus, fromSync = fromSync)
                 } else entry
             },
         )

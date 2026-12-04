@@ -95,6 +95,25 @@ public static class DebugMcpContract
                 ["directory"] = Prop("string", "Absolute temporary directory to store test imports in."),
                 ["reset"] = Prop("boolean", "Restore the library's real PhotoRoot."),
             }),
+        Tool("sync_test_root",
+            "Temporarily redirect phone photo sync (/api/v1/sync/* and /api/v1/imports/from-sync) to an isolated test directory (with Camera and Screenshots subfolders). " +
+            "Omit directory to inspect; reset=true restores the configured sync directories.",
+            new()
+            {
+                ["directory"] = Prop("string", "Absolute temporary directory to use as the sync root."),
+                ["reset"] = Prop("boolean", "Restore configured sync directories."),
+            }),
+        Tool("sync_status",
+            "Read server-side photo sync configuration, test root override, and per-device live progress / last sync summaries.",
+            new()),
+        Tool("android_sync_probe",
+            "Query or control Android photo sync through an explicit adb broadcast; no file content or credentials. " +
+            "mode: status (default), enable_all, enable_photos, enable_screenshots, disable_all, wifi_only_on, wifi_only_off, sync_now, sync_now_metered, clear_sync_state.",
+            new()
+            {
+                ["serial"] = Prop("string", "Explicit adb serial of the test emulator."),
+                ["mode"] = Prop("string", "Action mode (default status)."),
+            }, ["serial"]),
         Tool("android_local_photos_probe",
             "Read Android local photo permissions, media-management status, background move queue state, album counts and day groups through an explicit adb broadcast; no image content or URIs. " +
             "mode can also be force_cellular, normal_network, clear_move_queue or reset_permission_prompt for testing move rules.",

@@ -1,0 +1,462 @@
+package com.tinyfish.jeekphoto.data
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.tinyfish.jeekphoto.api.models.SyncCategory
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class CategorySyncBaseline(
+    val directoryKey: String = "",
+    val entries: Map<String, SyncBaselineEntry> = emptyMap(),
+)
+
+@Serializable
+data class SyncBaselineSnapshot(
+    val categories: Map<String, CategorySyncBaseline> = emptyMap(),
+    val pendingLocalDeletes: List<PendingLocalDelete> = emptyList(),
+    val lastSyncAt: Long? = null,
+    val lastSummary: String? = null,
+)
+
+enum class SyncRunState {
+    IDLE,
+    SCANNING,
+    SYNCING,
+    WAITING_WIFI,
+    AWAITING_DELETE,
+    ERROR,
+}
+
+data class SyncUiStatus(
+    val state: SyncRunState = SyncRunState.IDLE,
+    val activeCategory: SyncCategory? = null,
+    val phase: String = "",
+    val done: Int = 0,
+    val total: Int = 0,
+    val currentFile: String = "",
+    val uploaded: Int = 0,
+    val downloaded: Int = 0,
+    val deletedRemote: Int = 0,
+    val deletedLocal: Int = 0,
+    val pendingLocalDeletes: List<PendingLocalDelete> = emptyList(),
+    val lastSyncAt: Long? = null,
+    val lastSummary: String? = null,
+    val error: String? = null,
+    val showCompletionBanner: Boolean = false,
+) {
+    val isRunning: Boolean get() = state == SyncRunState.SCANNING || state == SyncRunState.SYNCING
+    val hasBanner: Boolean
+        get() = isRunning ||
+            state == SyncRunState.WAITING_WIFI ||
+            state == SyncRunState.AWAITING_DELETE ||
+            state == SyncRunState.ERROR ||
+            pendingLocalDeletes.isNotEmpty() ||
+            showCompletionBanner
+}
+
+/**
+ * Durable store for the bidirectional sync baseline (used to distinguish deletions from new files),
+ * pending user-confirmed local deletes, live UI progress and WorkManager scheduling.
+ */
+class PhotoSyncStore(
+    private val storageFile: File,
+    private val scheduleOneTime: (wifiOnly: Boolean, allowMeteredOnce: Boolean, replace: Boolean) -> Unit,
+    private val schedulePeriodic: (enabled: Boolean, wifiOnly: Boolean) -> Unit,
+    private val cancelWork: () -> Unit,
+) {
+    constructor(context: Context) : this(
+        storageFile = File(File(context.applicationContext.filesDir, "photo-sync"), "state.json"),
+        scheduleOneTime = { wifiOnly, allowMeteredOnce, replace ->
+            scheduleImmediateWork(context.applicationContext, wifiOnly, allowMeteredOnce, replace)
+        },
+        schedulePeriodic = { enabled, wifiOnly ->
+            configurePeriodicWork(context.applicationContext, enabled, wifiOnly)
+        },
+        cancelWork = { cancelAllWork(context.applicationContext) },
+    )
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val lock = Any()
+
+    @Volatile
+    var cancelRequested: Boolean = false
+        private set
+
+    private var snapshot: SyncBaselineSnapshot = load()
+
+    private val _status = MutableStateFlow(
+        SyncUiStatus(
+            state = if (snapshot.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
+            pendingLocalDeletes = snapshot.pendingLocalDeletes,
+            lastSyncAt = snapshot.lastSyncAt,
+            lastSummary = snapshot.lastSummary,
+        ),
+    )
+    val status: StateFlow<SyncUiStatus> = _status
+
+    private val _localUpdates = MutableStateFlow(0L)
+    val localUpdates: StateFlow<Long> = _localUpdates
+
+    private val _remoteUpdates = MutableStateFlow(0L)
+    val remoteUpdates: StateFlow<Long> = _remoteUpdates
+
+    fun baselineKey(deviceId: String, category: SyncCategory): String = "$deviceId:${category.name}"
+
+    fun getBaseline(deviceId: String, category: SyncCategory): CategorySyncBaseline = synchronized(lock) {
+        snapshot.categories[baselineKey(deviceId, category)] ?: CategorySyncBaseline()
+    }
+
+    fun baselineCount(deviceId: String, category: SyncCategory): Int = synchronized(lock) {
+        snapshot.categories[baselineKey(deviceId, category)]?.entries?.size ?: 0
+    }
+
+    /**
+     * Ensures the baseline matches the current PC [directoryKey]. If the user pointed PC to a
+     * different directory, resets the baseline for this category so no spurious deletions happen.
+     */
+    fun ensureDirectoryKey(deviceId: String, category: SyncCategory, directoryKey: String): Boolean = synchronized(lock) {
+        val key = baselineKey(deviceId, category)
+        val current = snapshot.categories[key]
+        if (current != null && current.directoryKey.isNotEmpty() && current.directoryKey != directoryKey) {
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = CategorySyncBaseline(directoryKey = directoryKey, entries = emptyMap())
+            val nextPending = snapshot.pendingLocalDeletes.filterNot { it.category == category }
+            snapshot = snapshot.copy(categories = nextCategories, pendingLocalDeletes = nextPending)
+            persist(snapshot)
+            updatePendingDeletesInStatus()
+            true
+        } else if (current == null || current.directoryKey.isEmpty()) {
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = CategorySyncBaseline(directoryKey = directoryKey, entries = current?.entries ?: emptyMap())
+            snapshot = snapshot.copy(categories = nextCategories)
+            persist(snapshot)
+            false
+        } else {
+            false
+        }
+    }
+
+    fun putBaselineEntry(deviceId: String, category: SyncCategory, directoryKey: String, entry: SyncBaselineEntry) {
+        synchronized(lock) {
+            val key = baselineKey(deviceId, category)
+            val current = snapshot.categories[key] ?: CategorySyncBaseline(directoryKey = directoryKey)
+            val nextEntries = current.entries.toMutableMap()
+            nextEntries[syncKeyOf(entry.fileName)] = entry
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = current.copy(directoryKey = directoryKey, entries = nextEntries)
+            snapshot = snapshot.copy(categories = nextCategories)
+            persist(snapshot)
+        }
+    }
+
+    fun removeBaselineEntry(deviceId: String, category: SyncCategory, fileName: String) {
+        synchronized(lock) {
+            val key = baselineKey(deviceId, category)
+            val current = snapshot.categories[key] ?: return
+            val entryKey = syncKeyOf(fileName)
+            if (entryKey !in current.entries) return
+            val nextEntries = current.entries.toMutableMap()
+            nextEntries.remove(entryKey)
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = current.copy(entries = nextEntries)
+            snapshot = snapshot.copy(categories = nextCategories)
+            persist(snapshot)
+        }
+    }
+
+    fun pendingDeletesFor(category: SyncCategory): List<PendingLocalDelete> = synchronized(lock) {
+        snapshot.pendingLocalDeletes.filter { it.category == category }
+    }
+
+    fun addPendingLocalDelete(item: PendingLocalDelete) {
+        synchronized(lock) {
+            val existing = snapshot.pendingLocalDeletes
+            if (existing.any { it.category == item.category && syncKeyOf(it.fileName) == syncKeyOf(item.fileName) }) {
+                return
+            }
+            snapshot = snapshot.copy(pendingLocalDeletes = existing + item)
+            persist(snapshot)
+            updatePendingDeletesInStatus()
+        }
+    }
+
+    fun markPendingLocalDeletesRemoved(deviceId: String, deletedUris: Set<String>) {
+        if (deletedUris.isEmpty()) return
+        synchronized(lock) {
+            val removed = snapshot.pendingLocalDeletes.filter { it.uri in deletedUris }
+            val remaining = snapshot.pendingLocalDeletes.filterNot { it.uri in deletedUris }
+            val nextCategories = snapshot.categories.toMutableMap()
+            for (item in removed) {
+                val key = baselineKey(deviceId, item.category)
+                val cat = nextCategories[key] ?: continue
+                val nextEntries = cat.entries.toMutableMap()
+                nextEntries.remove(syncKeyOf(item.fileName))
+                nextCategories[key] = cat.copy(entries = nextEntries)
+            }
+            snapshot = snapshot.copy(categories = nextCategories, pendingLocalDeletes = remaining)
+            persist(snapshot)
+            updatePendingDeletesInStatus()
+        }
+        _localUpdates.value++
+    }
+
+    fun dismissPendingLocalDelete(uri: String) {
+        synchronized(lock) {
+            val remaining = snapshot.pendingLocalDeletes.filterNot { it.uri == uri }
+            if (remaining.size == snapshot.pendingLocalDeletes.size) return
+            snapshot = snapshot.copy(pendingLocalDeletes = remaining)
+            persist(snapshot)
+            updatePendingDeletesInStatus()
+        }
+    }
+
+    fun beginRun(category: SyncCategory?, phase: String) {
+        cancelRequested = false
+        _status.value = _status.value.copy(
+            state = SyncRunState.SCANNING,
+            activeCategory = category,
+            phase = phase,
+            done = 0,
+            total = 0,
+            currentFile = "",
+            uploaded = 0,
+            downloaded = 0,
+            deletedRemote = 0,
+            deletedLocal = 0,
+            error = null,
+            showCompletionBanner = false,
+            pendingLocalDeletes = currentPendingDeletes(),
+        )
+    }
+
+    fun updateProgress(
+        state: SyncRunState,
+        category: SyncCategory?,
+        phase: String,
+        done: Int,
+        total: Int,
+        currentFile: String,
+        uploaded: Int,
+        downloaded: Int,
+        deletedRemote: Int,
+        deletedLocal: Int,
+    ) {
+        _status.value = _status.value.copy(
+            state = state,
+            activeCategory = category,
+            phase = phase,
+            done = done,
+            total = total,
+            currentFile = currentFile,
+            uploaded = uploaded,
+            downloaded = downloaded,
+            deletedRemote = deletedRemote,
+            deletedLocal = deletedLocal,
+            error = null,
+            pendingLocalDeletes = currentPendingDeletes(),
+        )
+    }
+
+    fun markWaitingWifi() {
+        _status.value = _status.value.copy(
+            state = SyncRunState.WAITING_WIFI,
+            phase = "等待 Wi-Fi",
+            currentFile = "",
+            error = null,
+            showCompletionBanner = false,
+            pendingLocalDeletes = currentPendingDeletes(),
+        )
+    }
+
+    fun finishRun(
+        uploaded: Int,
+        downloaded: Int,
+        deletedRemote: Int,
+        deletedLocal: Int,
+        error: String?,
+        showBannerIfIdle: Boolean,
+    ) {
+        val now = System.currentTimeMillis()
+        val summary = formatSummary(uploaded, downloaded, deletedRemote, deletedLocal, error)
+        synchronized(lock) {
+            if (error == null) {
+                snapshot = snapshot.copy(lastSyncAt = now, lastSummary = summary)
+                persist(snapshot)
+            }
+        }
+        val pending = currentPendingDeletes()
+        val hadChanges = uploaded > 0 || downloaded > 0 || deletedRemote > 0 || deletedLocal > 0
+        val nextState = when {
+            error != null -> SyncRunState.ERROR
+            pending.isNotEmpty() -> SyncRunState.AWAITING_DELETE
+            else -> SyncRunState.IDLE
+        }
+        _status.value = _status.value.copy(
+            state = nextState,
+            activeCategory = null,
+            phase = if (error != null) "同步出错" else "同步完成",
+            currentFile = "",
+            uploaded = uploaded,
+            downloaded = downloaded,
+            deletedRemote = deletedRemote,
+            deletedLocal = deletedLocal,
+            pendingLocalDeletes = pending,
+            lastSyncAt = snapshot.lastSyncAt,
+            lastSummary = snapshot.lastSummary ?: summary,
+            error = error,
+            showCompletionBanner = error == null && pending.isEmpty() && (hadChanges || showBannerIfIdle),
+        )
+        if (downloaded > 0 || deletedLocal > 0) _localUpdates.value++
+        if (uploaded > 0 || deletedRemote > 0) _remoteUpdates.value++
+    }
+
+    fun dismissBanner() {
+        val current = _status.value
+        if (current.isRunning) return
+        _status.value = current.copy(
+            state = if (current.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
+            error = null,
+            showCompletionBanner = false,
+        )
+    }
+
+    fun requestCancel() {
+        cancelRequested = true
+        cancelWork()
+        val current = _status.value
+        _status.value = current.copy(
+            state = if (current.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
+            phase = "",
+            currentFile = "",
+            error = null,
+            showCompletionBanner = false,
+        )
+    }
+
+    fun triggerSync(wifiOnly: Boolean, allowMeteredOnce: Boolean = false, replace: Boolean = false) {
+        cancelRequested = false
+        scheduleOneTime(wifiOnly, allowMeteredOnce, replace)
+    }
+
+    fun configurePeriodic(enabled: Boolean, wifiOnly: Boolean) {
+        schedulePeriodic(enabled, wifiOnly)
+    }
+
+    fun clearAll() {
+        cancelRequested = true
+        cancelWork()
+        synchronized(lock) {
+            snapshot = SyncBaselineSnapshot()
+            persist(snapshot)
+        }
+        _status.value = SyncUiStatus()
+    }
+
+    private fun currentPendingDeletes(): List<PendingLocalDelete> = synchronized(lock) { snapshot.pendingLocalDeletes }
+
+    private fun updatePendingDeletesInStatus() {
+        val pending = snapshot.pendingLocalDeletes
+        val current = _status.value
+        val nextState = when {
+            current.isRunning -> current.state
+            pending.isNotEmpty() -> SyncRunState.AWAITING_DELETE
+            current.state == SyncRunState.AWAITING_DELETE -> SyncRunState.IDLE
+            else -> current.state
+        }
+        _status.value = current.copy(state = nextState, pendingLocalDeletes = pending)
+    }
+
+    private fun load(): SyncBaselineSnapshot {
+        if (!storageFile.exists()) return SyncBaselineSnapshot()
+        return runCatching {
+            json.decodeFromString(SyncBaselineSnapshot.serializer(), storageFile.readText())
+        }.getOrDefault(SyncBaselineSnapshot())
+    }
+
+    private fun persist(value: SyncBaselineSnapshot) {
+        storageFile.parentFile?.mkdirs()
+        val temp = File(storageFile.parentFile, "${storageFile.name}.tmp")
+        temp.writeText(json.encodeToString(SyncBaselineSnapshot.serializer(), value))
+        if (!temp.renameTo(storageFile)) {
+            storageFile.writeText(temp.readText())
+            temp.delete()
+        }
+    }
+
+    companion object {
+        const val WORK_IMMEDIATE = "photo-sync-immediate"
+        const val WORK_PERIODIC = "photo-sync-periodic"
+        const val KEY_ALLOW_METERED_ONCE = "allow_metered_once"
+        const val KEY_MANUAL = "manual"
+
+        fun formatSummary(
+            uploaded: Int,
+            downloaded: Int,
+            deletedRemote: Int,
+            deletedLocal: Int,
+            error: String?,
+        ): String {
+            if (!error.isNullOrBlank()) return "同步出错：$error"
+            val parts = buildList {
+                if (uploaded > 0) add("上传 $uploaded")
+                if (downloaded > 0) add("下载 $downloaded")
+                if (deletedRemote > 0) add("电脑删除 $deletedRemote")
+                if (deletedLocal > 0) add("手机删除 $deletedLocal")
+            }
+            return if (parts.isEmpty()) "已是最新" else parts.joinToString("，")
+        }
+
+        fun scheduleImmediateWork(context: Context, wifiOnly: Boolean, allowMeteredOnce: Boolean, replace: Boolean) {
+            val manager = WorkManager.getInstance(context)
+            val networkType = if (wifiOnly && !allowMeteredOnce) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val input = Data.Builder()
+                .putBoolean(KEY_ALLOW_METERED_ONCE, allowMeteredOnce)
+                .putBoolean(KEY_MANUAL, replace || allowMeteredOnce)
+                .build()
+            val request = OneTimeWorkRequestBuilder<PhotoSyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType).build())
+                .setInputData(input)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            manager.enqueueUniqueWork(
+                WORK_IMMEDIATE,
+                if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                request,
+            )
+        }
+
+        fun configurePeriodicWork(context: Context, enabled: Boolean, wifiOnly: Boolean) {
+            val manager = WorkManager.getInstance(context)
+            if (!enabled) {
+                manager.cancelUniqueWork(WORK_PERIODIC)
+                return
+            }
+            val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val request = PeriodicWorkRequestBuilder<PhotoSyncWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .build()
+            manager.enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
+        }
+
+        fun cancelAllWork(context: Context) {
+            val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork(WORK_IMMEDIATE)
+            manager.cancelUniqueWork(WORK_PERIODIC)
+        }
+    }
+}

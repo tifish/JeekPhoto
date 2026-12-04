@@ -14,7 +14,9 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
-    public void ShowSettings() => Tabs.SelectedIndex = 2;
+    public void ShowSettings() => Tabs.SelectedItem = SettingsTab;
+
+    public void ShowSync() => Tabs.SelectedItem = SyncTab;
 
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
 
@@ -72,6 +74,39 @@ public partial class MainWindow : Window
     {
         if (Vm is { } vm && await PickFolderAsync("选择缓存目录", vm.CacheDirectory) is { } path)
             vm.CacheDirectory = path;
+    }
+
+    private async void OnBrowseDefaultSyncDirectory(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm && await PickFolderAsync("选择默认同步根目录", vm.SyncDirectory) is { } path)
+            vm.SyncDirectory = path;
+    }
+
+    private async void OnBrowseDevicePhotosDirectory(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的照片同步目录", row.PhotosDirectory) is { } path)
+            row.PhotosDirectory = path;
+    }
+
+    private async void OnBrowseDeviceScreenshotsDirectory(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的截图同步目录", row.ScreenshotsDirectory) is { } path)
+            row.ScreenshotsDirectory = path;
+    }
+
+    private async void OnBrowseDeviceParentSyncDirectory(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的同步根目录", row.PhotosDirectory) is { } path)
+        {
+            row.PhotosDirectory = Path.Combine(path, "Camera");
+            row.ScreenshotsDirectory = Path.Combine(path, "Screenshots");
+        }
+    }
+
+    private async void OnSaveDeviceSyncClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
+            await vm.SaveDeviceSyncAsync(row);
     }
 
     private async Task<string?> PickFolderAsync(string title, string current)

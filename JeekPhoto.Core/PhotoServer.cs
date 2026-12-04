@@ -13,6 +13,7 @@ using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Media;
 using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
+using JeekPhoto.Core.Sync;
 using JeekTools;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -57,8 +58,12 @@ public sealed class PhotoServer : IAsyncDisposable
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
+        Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library);
         Api = new PhotoService(this);
     }
+
+    /// <summary>Bidirectional phone-to-PC photo and screenshot sync.</summary>
+    public PhotoSyncService Sync { get; }
 
     /// <summary>What the API answers, for the endpoints and for the PC browser in this process.</summary>
     public PhotoService Api { get; }
@@ -513,6 +518,7 @@ public sealed class PhotoServer : IAsyncDisposable
         MediaFileApi.Map(web, this);
         PeopleApi.Map(web, this);
         ImportApi.Map(web, this);
+        SyncApi.Map(web, this);
         AppUpdateApi.Map(web, this);
         DownloadPageApi.Map(web, this);
         if (exposeOpenApi)

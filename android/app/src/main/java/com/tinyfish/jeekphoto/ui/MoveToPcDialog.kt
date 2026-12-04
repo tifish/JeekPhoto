@@ -531,13 +531,17 @@ internal fun MoveQueueBanner(
         }
         completed.isNotEmpty() -> {
             val totalPhotos = completed.sumOf { it.totalCount }
+            val totalFromSync = completed.sumOf { it.fromSyncCount }
             val titleText = if (completed.size == 1) {
                 val item = completed.first()
                 "后台已移动到电脑：${item.targetPath}（${item.totalCount} 张）"
             } else {
                 "后台已完成 ${completed.size} 个目录移动（共 $totalPhotos 张）"
             }
-            val note = completed.firstOrNull { !it.error.isNullOrBlank() }?.error
+            val syncNote = if (totalFromSync > 0) "已免传输直接整理 $totalFromSync 张已同步照片" else null
+            val note = listOfNotNull(syncNote, completed.firstOrNull { !it.error.isNullOrBlank() }?.error)
+                .joinToString(" · ")
+                .ifBlank { null }
             BannerModel(
                 icon = Icons.Default.TaskAlt,
                 title = titleText,

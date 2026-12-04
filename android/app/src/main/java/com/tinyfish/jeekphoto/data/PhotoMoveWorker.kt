@@ -6,6 +6,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.ImportFinishRequest
+import com.tinyfish.jeekphoto.api.models.ImportFromSyncRequest
+import com.tinyfish.jeekphoto.api.models.SyncCategory
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,17 +91,32 @@ class PhotoMoveWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val useOriginal = !needsMediaLocationPermission(app, listOf(photo))
 
             try {
-                val response = uploadSinglePhoto(
-                    resolver = resolver,
-                    connection = connection,
-                    photo = photo,
-                    year = job.year,
-                    folderName = job.folderName,
-                    useOriginal = useOriginal,
-                )
-                if (!store.isJobPresent(jobId)) return JobOutcome.DONE
-                store.markPhotoUploaded(jobId, nextPending.uri, response.status.name)
-                uploadedAny = true
+                val syncCategory = when (job.albumId) {
+                    "photos" -> SyncCategory.PHOTOS
+                    "screenshots" -> SyncCategory.SCREENSHOTS
+                    else -> null
+                }
+                val fromSyncResult = if (syncCategory != null) {
+                    tryImportFromSync(app, connection, syncCategory, photo, job.year, job.folderName)
+                } else null
+
+                if (fromSyncResult != null) {
+                    if (!store.isJobPresent(jobId)) return JobOutcome.DONE
+                    store.markPhotoUploaded(jobId, nextPending.uri, fromSyncResult.status.name, fromSync = true)
+                    uploadedAny = true
+                } else {
+                    val response = uploadSinglePhoto(
+                        resolver = resolver,
+                        connection = connection,
+                        photo = photo,
+                        year = job.year,
+                        folderName = job.folderName,
+                        useOriginal = useOriginal,
+                    )
+                    if (!store.isJobPresent(jobId)) return JobOutcome.DONE
+                    store.markPhotoUploaded(jobId, nextPending.uri, response.status.name, fromSync = false)
+                    uploadedAny = true
+                }
             } catch (e: CancellationException) {
                 store.markQueuedForRetry(jobId)
                 throw e
@@ -173,6 +190,8 @@ class PhotoMoveWorker(context: Context, params: WorkerParameters) : CoroutineWor
         }
         if (deletedUris.isNotEmpty()) {
             store.markPhotosDeleted(jobId, deletedUris)
+            // If this album is synced, schedule sync so the PC sync directory cleans up the moved originals.
+            app.scheduleSyncIfEnabled(manual = false)
         }
         val after = store.findJob(jobId) ?: return JobOutcome.DONE
         if (after.status != MoveJobStatus.COMPLETED) {
@@ -183,6 +202,33 @@ class PhotoMoveWorker(context: Context, params: WorkerParameters) : CoroutineWor
             }
         }
         return JobOutcome.DONE
+    }
+
+    private suspend fun tryImportFromSync(
+        app: JeekPhotoApp,
+        connection: com.tinyfish.jeekphoto.net.ServerConnection,
+        category: SyncCategory,
+        photo: LocalPhoto,
+        year: String,
+        folderName: String,
+    ): com.tinyfish.jeekphoto.api.models.ImportPhotoResponse? {
+        val meta = readLocalFileSyncMeta(app, photo.uri, photo.name) ?: return null
+        val response = runCatching {
+            connection.imports.importPhotoFromSync(
+                ImportFromSyncRequest(
+                    category = category,
+                    fileName = meta.fileName,
+                    propertySize = meta.size,
+                    lastModifiedMs = meta.lastModifiedMs,
+                    year = year,
+                    folderName = folderName,
+                    photoLastModifiedMs = photo.takenAt.takeIf { it > 0L },
+                ),
+            )
+        }.getOrNull() ?: return null
+        if (!response.isSuccessful) return null
+        val body = response.body() ?: return null
+        return if (body.matched) body.importResult else null
     }
 
     private fun isPermanentError(message: String): Boolean =

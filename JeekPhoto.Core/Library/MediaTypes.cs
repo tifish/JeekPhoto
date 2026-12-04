@@ -80,4 +80,23 @@ public static class MediaTypes
     public static bool IsIgnoredFile(string name) =>
         name.StartsWith('.')
         || name.StartsWith("~syncthing~", StringComparison.OrdinalIgnoreCase);
+
+    public static string ContentTypeOf(string path) => TryGetFormat(path, out var format) ? format switch
+    {
+        MediaFormat.Jpeg => "image/jpeg",
+        MediaFormat.Png => "image/png",
+        MediaFormat.Gif => "image/gif",
+        MediaFormat.Bmp => "image/bmp",
+        MediaFormat.Webp => "image/webp",
+        MediaFormat.Heic => "image/heic",
+        MediaFormat.Mp4 => "video/mp4",
+        MediaFormat.Mov => "video/quicktime",
+        MediaFormat.Avi => "video/x-msvideo",
+        MediaFormat.Mts => "video/mp2t",
+        MediaFormat.Mpg => "video/mpeg",
+        MediaFormat.Mkv => "video/x-matroska",
+        MediaFormat.Webm => "video/webm",
+        MediaFormat.ThreeGp => "video/3gpp",
+        _ => "application/octet-stream",
+    } : "application/octet-stream";
 }

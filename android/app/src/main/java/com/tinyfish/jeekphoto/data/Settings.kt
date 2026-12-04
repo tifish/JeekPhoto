@@ -48,6 +48,9 @@ class Settings(private val context: Context) {
         val hdrThumbnails = booleanPreferencesKey("hdr_thumbnails")
         val localAlbums = stringPreferencesKey("local_albums")
         val silentDeletePromptDismissed = booleanPreferencesKey("silent_delete_prompt_dismissed")
+        val syncPhotos = booleanPreferencesKey("sync_photos")
+        val syncScreenshots = booleanPreferencesKey("sync_screenshots")
+        val syncWifiOnly = booleanPreferencesKey("sync_wifi_only")
     }
 
     private val data: Flow<Preferences> get() = context.dataStore.data
@@ -141,6 +144,33 @@ class Settings(private val context: Context) {
 
     suspend fun setSilentDeletePromptDismissed(dismissed: Boolean) {
         context.dataStore.edit { it[Keys.silentDeletePromptDismissed] = dismissed }
+    }
+
+    /** Bidirectional sync for phone Camera photos (DCIM/Camera). */
+    val syncPhotos: Flow<Boolean> = data.map { it[Keys.syncPhotos] ?: false }
+
+    suspend fun syncPhotosNow(): Boolean = syncPhotos.first()
+
+    suspend fun setSyncPhotos(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.syncPhotos] = enabled }
+    }
+
+    /** Bidirectional sync for phone Screenshots / ScreenRecordings. */
+    val syncScreenshots: Flow<Boolean> = data.map { it[Keys.syncScreenshots] ?: false }
+
+    suspend fun syncScreenshotsNow(): Boolean = syncScreenshots.first()
+
+    suspend fun setSyncScreenshots(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.syncScreenshots] = enabled }
+    }
+
+    /** Default: only sync on Wi-Fi / unmetered networks. */
+    val syncWifiOnly: Flow<Boolean> = data.map { it[Keys.syncWifiOnly] ?: true }
+
+    suspend fun syncWifiOnlyNow(): Boolean = syncWifiOnly.first()
+
+    suspend fun setSyncWifiOnly(wifiOnly: Boolean) {
+        context.dataStore.edit { it[Keys.syncWifiOnly] = wifiOnly }
     }
 
     val recentSearches: Flow<List<String>> = data.map { prefs ->

@@ -150,4 +150,39 @@ class MoveQueueStoreTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun tracksFromSyncCountAcrossPersistence() {
+        val dir = Files.createTempDirectory("move-queue-from-sync-test").toFile()
+        val file = File(dir, "jobs.json")
+        try {
+            val job = MoveJob(
+                id = "job-s1",
+                year = "2026",
+                folderName = "1204.杭州",
+                albumId = "photos",
+                mediaStore = true,
+                wifiOnly = false,
+                createdAt = 1000L,
+                status = MoveJobStatus.QUEUED,
+                entries = listOf(entry("synced.jpg"), entry("fresh.jpg")),
+            )
+            file.writeText(
+                kotlinx.serialization.json.Json.encodeToString(
+                    MoveQueueSnapshot.serializer(),
+                    MoveQueueSnapshot(listOf(job)),
+                ),
+            )
+            val (store1, _) = newStore(file)
+            store1.markPhotoUploaded("job-s1", "content://test/synced.jpg", "SAVED", fromSync = true)
+            store1.markPhotoUploaded("job-s1", "content://test/fresh.jpg", "SAVED", fromSync = false)
+            assertEquals(2, store1.findJob("job-s1")?.uploadedCount)
+            assertEquals(1, store1.findJob("job-s1")?.fromSyncCount)
+
+            val (store2, _) = newStore(file)
+            assertEquals(1, store2.findJob("job-s1")?.fromSyncCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

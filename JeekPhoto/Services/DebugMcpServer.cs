@@ -202,6 +202,46 @@ internal static partial class DebugMcpServer
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
         }));
+        host.AddTool("sync_test_root", async args => await OnUiAsync(() =>
+        {
+#if DEBUG
+            if (args["reset"]?.GetValue<bool>() == true)
+                Server.Sync.SetSyncRootForTesting(null);
+            else if (args["directory"]?.GetValue<string>() is { } directory)
+            {
+                if (!Path.IsPathFullyQualified(directory))
+                    throw new ArgumentException("An absolute test directory is required.");
+                Directory.CreateDirectory(directory);
+                Directory.CreateDirectory(Path.Combine(directory, "Camera"));
+                Directory.CreateDirectory(Path.Combine(directory, "Screenshots"));
+                Server.Sync.SetSyncRootForTesting(directory);
+            }
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                syncRoot = Server.Sync.SyncRootOverride,
+                overridden = Server.Sync.IsSyncRootOverridden,
+            }, PrettyOptions));
+#else
+            return ToolText("Only available in Debug builds.", isError: true);
+#endif
+        }));
+        host.AddTool("sync_status", _ => Task.FromResult(ToolText(JsonSerializer.Serialize(new
+        {
+            defaultSyncDirectory = Server.Settings.SyncDirectory,
+            deviceConfigs = Server.Settings.DeviceSyncFolders,
+            overridden = Server.Sync.IsSyncRootOverridden,
+            statuses = Server.Sync.GetStatuses(),
+        }, PrettyOptions))));
+        host.AddTool("android_sync_probe", args =>
+        {
+            var mode = args["mode"]?.GetValue<string>() ?? "status";
+            if (mode is not ("status" or "enable_all" or "enable_photos" or "enable_screenshots" or "disable_all"
+                or "wifi_only_on" or "wifi_only_off" or "sync_now" or "sync_now_metered" or "clear_sync_state"))
+            {
+                throw new ArgumentException("Invalid mode for android_sync_probe.");
+            }
+            return AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.SyncDebugReceiver", mode);
+        });
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
             JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));

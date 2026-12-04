@@ -132,6 +132,7 @@ fun LocalPhotosScreen(
     val moveJobs by moveQueue.jobs.collectAsState()
     val movePaused by moveQueue.paused.collectAsState()
     val localMoveUpdates by moveQueue.localUpdates.collectAsState()
+    val localSyncUpdates by app.photoSync.localUpdates.collectAsState()
     val hiddenUris = remember(moveJobs) { hiddenUrisOf(moveJobs) }
     val savedAlbums by settings.localAlbums.collectAsState(initial = null)
     val custom = savedAlbums ?: return
@@ -499,8 +500,8 @@ fun LocalPhotosScreen(
             showSilentDeletePrompt = true
         }
     }
-    LaunchedEffect(localMoveUpdates) {
-        if (localMoveUpdates > 0L) revision++
+    LaunchedEffect(localMoveUpdates, localSyncUpdates) {
+        if (localMoveUpdates > 0L || localSyncUpdates > 0L) revision++
     }
     DisposableEffect(context) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -753,6 +754,7 @@ fun LocalPhotosScreen(
                         }
                     }
                     if (connection != null) {
+                        SyncProgressBanner(connection = connection)
                         MoveQueueBanner(
                             jobs = moveJobs,
                             paused = movePaused,

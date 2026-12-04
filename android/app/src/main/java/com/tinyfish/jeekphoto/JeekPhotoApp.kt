@@ -2,9 +2,13 @@ package com.tinyfish.jeekphoto
 
 import android.app.Application
 import android.content.Context
+import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
@@ -12,6 +16,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.tinyfish.jeekphoto.data.MoveQueueStore
 import com.tinyfish.jeekphoto.data.PairingConfig
+import com.tinyfish.jeekphoto.data.PhotoSyncStore
 import com.tinyfish.jeekphoto.data.Settings
 import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.net.OfflineApiCache
@@ -56,6 +61,9 @@ class JeekPhotoApp : Application() {
     /** Persisted FIFO queue for moving local photos to the PC in the background. */
     val moveQueue: MoveQueueStore by lazy { MoveQueueStore(this) }
 
+    /** Bidirectional phone-to-PC photo and screenshot sync state and scheduler. */
+    val photoSync: PhotoSyncStore by lazy { PhotoSyncStore(this) }
+
     // Controlled only by the debug receiver in src/debug; Release always uses real network state.
     @Volatile
     internal var forceMeteredForTesting: Boolean = false
@@ -71,15 +79,18 @@ class JeekPhotoApp : Application() {
         rebuildImageLoader(runBlocking { settings.cacheSizeMbNow() })
         GridColumns.count = runBlocking { settings.gridColumnsNow() }
         watchNetwork()
+        watchLocalMediaForSync()
         if (_connection.value != null) {
             if (offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
             moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+            scope.launch { refreshSyncSchedule(triggerImmediate = true) }
         }
     }
 
     suspend fun pairWith(config: PairingConfig) {
         settings.savePairing(config)
         connect(settings.currentPairing() ?: config)
+        refreshSyncSchedule(triggerImmediate = true)
     }
 
     /** Saves a hand-entered address ("host:port", "" removes it) and reconnects with it. */
@@ -90,6 +101,7 @@ class JeekPhotoApp : Application() {
 
     suspend fun unpair() {
         MoveQueueStore.cancelWork(this)
+        PhotoSyncStore.cancelAllWork(this)
         settings.clearPairing()
         apiCache.clear()
         _connection.value?.close()
@@ -172,15 +184,66 @@ class JeekPhotoApp : Application() {
                 last = network
                 if (_connection.value != null && isUnmetered()) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+                    scheduleSyncIfEnabled(manual = false)
                 }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 if (_connection.value != null && isUnmetered()) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
+                    scheduleSyncIfEnabled(manual = false)
                 }
             }
         })
+    }
+
+    private var mediaSyncDebounceJob: kotlinx.coroutines.Job? = null
+
+    private fun watchLocalMediaForSync() {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                if (_connection.value == null || photoSync.status.value.isRunning) return
+                mediaSyncDebounceJob?.cancel()
+                mediaSyncDebounceJob = scope.launch {
+                    kotlinx.coroutines.delay(5_000)
+                    if (!photoSync.status.value.isRunning) {
+                        scheduleSyncIfEnabled(manual = false)
+                    }
+                }
+            }
+        }
+        runCatching {
+            contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+            contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        }
+    }
+
+    suspend fun refreshSyncSchedule(triggerImmediate: Boolean = false) {
+        val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
+        val wifiOnly = settings.syncWifiOnlyNow()
+        val paired = _connection.value != null
+        photoSync.configurePeriodic(enabled && paired, wifiOnly)
+        if (enabled && paired && triggerImmediate) {
+            if (!wifiOnly || isUnmetered()) {
+                photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = false, replace = false)
+            }
+        } else if (!enabled) {
+            photoSync.requestCancel()
+        }
+    }
+
+    fun scheduleSyncIfEnabled(manual: Boolean = false, allowMeteredOnce: Boolean = false) {
+        scope.launch {
+            if (_connection.value == null) return@launch
+            val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
+            if (!enabled) return@launch
+            val wifiOnly = settings.syncWifiOnlyNow()
+            if (wifiOnly && !allowMeteredOnce && !isUnmetered()) {
+                if (manual) photoSync.markWaitingWifi()
+                return@launch
+            }
+            photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = allowMeteredOnce, replace = manual)
+        }
     }
 
     /** Wi-Fi or other unmetered network: originals load automatically and queued moves start on their own. */

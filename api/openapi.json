@@ -1462,6 +1462,67 @@
         }
       }
     },
+    "/api/v1/imports/from-sync": {
+      "post": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Imports a phone photo locally from its PC sync directory without network transfer when size and time already match.",
+        "operationId": "importPhotoFromSync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFromSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportFromSyncResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/imports/finish": {
       "post": {
         "tags": [
@@ -1499,6 +1560,370 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/config": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Returns whether PC sync directories are configured for this paired phone.",
+        "operationId": "getSyncConfig",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncConfigResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/manifest": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Lists files (name, size, modification time) in this phone's PC sync directory for one category.",
+        "operationId": "getSyncManifest",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncManifestResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/upload": {
+      "post": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Streams a file from the phone into its PC sync directory, preserving modification time.",
+        "operationId": "uploadSyncFile",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "fileName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lastModifiedMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "overwrite",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/download": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Downloads a file from this phone's PC sync directory with Range support.",
+        "operationId": "downloadSyncFile",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "fileName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/delete": {
+      "post": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Moves a synced PC file to the Recycle Bin when its size and time still match the phone's baseline.",
+        "operationId": "deleteSyncFile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/conflict-rename": {
+      "post": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Preserves a conflicting PC file under a _conflict_N name so neither side loses data.",
+        "operationId": "renameSyncConflict",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncConflictRenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncConflictRenameResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/progress": {
+      "post": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Reports active sync progress or completion summary to display on the PC management window.",
+        "operationId": "reportSyncProgress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncProgressReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
           }
         }
       }
@@ -1898,6 +2323,68 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "ImportFromSyncRequest": {
+        "required": [
+          "category",
+          "fileName",
+          "size",
+          "lastModifiedMs",
+          "year",
+          "folderName"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "year": {
+            "type": "string"
+          },
+          "folderName": {
+            "type": "string"
+          },
+          "photoLastModifiedMs": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        }
+      },
+      "ImportFromSyncResponse": {
+        "required": [
+          "matched"
+        ],
+        "type": "object",
+        "properties": {
+          "matched": {
+            "type": "boolean"
+          },
+          "importResult": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/ImportPhotoResponse"
+              }
+            ]
           }
         }
       },
@@ -2653,6 +3140,264 @@
           }
         }
       },
+      "SyncCategory": {
+        "enum": [
+          "Photos",
+          "Screenshots"
+        ]
+      },
+      "SyncCategoryConfig": {
+        "required": [
+          "category",
+          "configured",
+          "directoryKey",
+          "directoryExists"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "directoryKey": {
+            "type": "string"
+          },
+          "directoryExists": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SyncConfigResponse": {
+        "required": [
+          "deviceId",
+          "deviceName",
+          "categories"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncCategoryConfig"
+            }
+          }
+        }
+      },
+      "SyncConflictRenameRequest": {
+        "required": [
+          "category",
+          "fileName"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "fileName": {
+            "type": "string"
+          }
+        }
+      },
+      "SyncConflictRenameResponse": {
+        "required": [
+          "newFileName",
+          "size",
+          "lastModifiedMs"
+        ],
+        "type": "object",
+        "properties": {
+          "newFileName": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SyncDeleteRequest": {
+        "required": [
+          "category",
+          "fileName",
+          "expectedSize",
+          "expectedLastModifiedMs"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "expectedSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expectedLastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SyncDeleteResponse": {
+        "required": [
+          "deleted",
+          "skippedModified"
+        ],
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "skippedModified": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SyncFileEntry": {
+        "required": [
+          "fileName",
+          "size",
+          "lastModifiedMs"
+        ],
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SyncManifestResponse": {
+        "required": [
+          "category",
+          "directoryKey",
+          "files"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "directoryKey": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncFileEntry"
+            }
+          }
+        }
+      },
+      "SyncProgressReport": {
+        "required": [
+          "active",
+          "category",
+          "phase",
+          "done",
+          "total",
+          "currentFile",
+          "uploaded",
+          "downloaded",
+          "deletedRemote",
+          "deletedLocal"
+        ],
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "category": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/SyncCategory"
+              }
+            ]
+          },
+          "phase": {
+            "type": "string"
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currentFile": {
+            "type": "string"
+          },
+          "uploaded": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "downloaded": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "deletedRemote": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "deletedLocal": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "SyncUploadResponse": {
+        "required": [
+          "fileName",
+          "size",
+          "lastModifiedMs"
+        ],
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "VideoState": {
         "required": [
           "status",
@@ -2695,6 +3440,9 @@
     },
     {
       "name": "Imports"
+    },
+    {
+      "name": "Sync"
     },
     {
       "name": "App"

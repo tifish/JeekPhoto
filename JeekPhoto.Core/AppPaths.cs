@@ -28,6 +28,9 @@ public sealed class AppPaths(string appDirectory)
     /// <summary>Named people and their faces by path; outlives the index in the cache.</summary>
     public string PeopleFile => Path.Combine(DataDirectory, "People.json");
 
+    /// <summary>Persisted last-sync summaries per paired device.</summary>
+    public string SyncStateFile => Path.Combine(DataDirectory, "SyncState.json");
+
     /// <summary>Face models downloaded by Scripts\Faces.py; not version-controlled (non-commercial license).</summary>
     public string FaceModelDirectory => Path.Combine(AppDirectory, "Models", "Faces");
 

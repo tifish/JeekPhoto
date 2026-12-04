@@ -116,6 +116,60 @@ public static class PhotoImporter
         return folderName.StartsWith(filter, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Tolerance for matching file modification timestamps across Windows NTFS and Android MediaStore/FAT.</summary>
+    public const long SyncTimestampToleranceMs = 2_000L;
+
+    public static bool MatchesFileMeta(long sizeA, long mtimeMsA, long sizeB, long mtimeMsB) =>
+        sizeA == sizeB && Math.Abs(mtimeMsA - mtimeMsB) <= SyncTimestampToleranceMs;
+
+    /// <summary>
+    /// Imports a photo directly from this device's PC sync directory when the exact file
+    /// (matching name, size and modification time) is already present on PC, avoiding re-uploading it.
+    /// </summary>
+    public static async Task<ImportFromSyncResponse> ImportFromSyncAsync(
+        string? syncDirectory,
+        string importRoot,
+        string year,
+        string folderName,
+        string fileName,
+        long expectedSize,
+        long expectedLastModifiedMs,
+        long? photoLastModifiedMs,
+        CancellationToken cancellationToken)
+    {
+        var validYear = ValidateYear(year);
+        var validFolder = ValidateFolderName(folderName);
+        var validFile = ValidateFileName(fileName);
+        if (expectedSize <= 0 || string.IsNullOrWhiteSpace(syncDirectory) || !Directory.Exists(syncDirectory))
+            return new ImportFromSyncResponse(Matched: false);
+
+        var sourcePath = ResolvePathInsideRoot(syncDirectory, validFile);
+        if (!File.Exists(sourcePath))
+            return new ImportFromSyncResponse(Matched: false);
+
+        var info = new FileInfo(sourcePath);
+        if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            return new ImportFromSyncResponse(Matched: false);
+
+        var sourceMtimeMs = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        if (!MatchesFileMeta(info.Length, sourceMtimeMs, expectedSize, expectedLastModifiedMs))
+            return new ImportFromSyncResponse(Matched: false);
+
+        await using var sourceStream = new FileStream(
+            sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.Asynchronous);
+        var result = await SavePhotoAsync(
+            importRoot,
+            validYear,
+            validFolder,
+            validFile,
+            sourceStream,
+            expectedSha256: null,
+            lastModifiedMs: photoLastModifiedMs ?? sourceMtimeMs,
+            cancellationToken);
+        Log.ZLogInformation($"Imported phone photo locally from PC sync directory without transfer: {result.RelativePath} ({result.Status}, {result.Size} bytes)");
+        return new ImportFromSyncResponse(Matched: true, ImportResult: result);
+    }
+
     public static async Task<ImportPhotoResponse> SavePhotoAsync(
         string root,
         string year,

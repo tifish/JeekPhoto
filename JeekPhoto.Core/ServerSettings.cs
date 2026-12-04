@@ -25,9 +25,16 @@ public sealed class ServerSettings
     /// <summary>Image generation workers while the user is away from the computer.</summary>
     public int MaxParallelism { get; set; } = 16;
 
+    /// <summary>Default local root directory for phone photo sync (optional fallback per device).</summary>
+    public string SyncDirectory { get; set; } = "";
+
+    /// <summary>Per-device local sync directories configured on this PC.</summary>
+    public List<DeviceSyncConfig> DeviceSyncFolders { get; set; } = [];
+
     public static ServerSettings Load(AppPaths paths)
     {
         JsonSettingsFile.TryLoad(paths.SettingsFile, out ServerSettings settings);
+        settings.DeviceSyncFolders ??= [];
         return settings;
     }
 
@@ -38,4 +45,15 @@ public sealed class ServerSettings
     }
 
     public ServerSettings Clone() => JsonSettingsFile.Clone(this);
+}
+
+public sealed class DeviceSyncConfig
+{
+    public string DeviceId { get; set; } = "";
+
+    /// <summary>PC local directory synced with the phone's Photos (DCIM/Camera) folder.</summary>
+    public string PhotosDirectory { get; set; } = "";
+
+    /// <summary>PC local directory synced with the phone's Screenshots folder.</summary>
+    public string ScreenshotsDirectory { get; set; } = "";
 }

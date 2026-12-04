@@ -7,6 +7,7 @@ import com.tinyfish.jeekphoto.api.apis.MediaApi
 import com.tinyfish.jeekphoto.api.apis.PeopleApi
 import com.tinyfish.jeekphoto.api.apis.SearchApi
 import com.tinyfish.jeekphoto.api.apis.ServerApi
+import com.tinyfish.jeekphoto.api.apis.SyncApi
 import com.tinyfish.jeekphoto.api.apis.TimelineApi
 import com.tinyfish.jeekphoto.api.infrastructure.Serializer
 import com.tinyfish.jeekphoto.data.PairingConfig
@@ -97,6 +98,7 @@ class ServerConnection(
     val server: ServerApi = retrofit.create(ServerApi::class.java)
     val app: AppApi = retrofit.create(AppApi::class.java)
     val imports: ImportsApi = retrofit.create(ImportsApi::class.java)
+    val sync: SyncApi = retrofit.create(SyncApi::class.java)
 
     /** The list APIs answered from the offline copies only, never the network. */
     val cached = CachedApis(
