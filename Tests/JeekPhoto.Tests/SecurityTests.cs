@@ -96,4 +96,22 @@ public class SecurityTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void Configured_lan_host_overrides_auto_detected_lan_addresses()
+    {
+        var settings = new JeekPhoto.Core.ServerSettings
+        {
+            LanHost = "192.168.1.88, 10.0.0.9:52999",
+            PublicHost = "photo.example.com",
+            PublicPort = 54443,
+        };
+        var addresses = PairingService.GetAddresses(settings, 52443);
+
+        Assert.Equal(["192.168.1.88:52443", "10.0.0.9:52999"], addresses.LanHosts);
+        Assert.Equal("photo.example.com:54443", addresses.PublicHost);
+        Assert.Equal(["192.168.1.88:52443", "10.0.0.9:52999", "photo.example.com:54443"], addresses.AllHosts);
+        Assert.True(PairingService.TryValidateConfiguredLanHosts(settings.LanHost, out _));
+        Assert.False(PairingService.TryValidateConfiguredLanHosts("192.168.1.88:99999", out _));
+    }
 }

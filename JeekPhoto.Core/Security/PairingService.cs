@@ -44,10 +44,16 @@ public sealed class PairingService(DeviceStore devices)
         }
     }
 
-    public PairingOffer CreateOffer(string serverName, IReadOnlyList<string> hosts, string fingerprint)
+    public PairingOffer CreateOffer(
+        string serverName,
+        IReadOnlyList<string> hosts,
+        string fingerprint,
+        IReadOnlyList<string>? explicitLanHosts = null)
     {
-        var lanHosts = hosts.Where(IsLanHost).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var externalHosts = hosts.Where(h => !IsLanHost(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var explicitLanSet = new HashSet<string>(explicitLanHosts ?? [], StringComparer.OrdinalIgnoreCase);
+        bool IsLan(string h) => explicitLanSet.Contains(h) || IsLanHost(h);
+        var lanHosts = hosts.Where(IsLan).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var externalHosts = hosts.Where(h => !IsLan(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var orderedHosts = lanHosts.Concat(externalHosts).ToList();
         var code = DeviceStore.Base64Url(RandomNumberGenerator.GetBytes(16));
         var expiresAt = DateTimeOffset.Now + Lifetime;
@@ -90,12 +96,27 @@ public sealed class PairingService(DeviceStore devices)
     }
 
     /// <summary>
-    /// Current LAN IPv4 addresses (from active adapters with a default gateway) and the configured
-    /// public host (DDNS), returned separately so clients always prefer LAN before touching the WAN.
+    /// Current LAN addresses (manually configured in settings, or auto-detected IPv4 addresses from
+    /// active adapters with a default gateway) and the configured public host (DDNS), returned
+    /// separately so clients always prefer LAN before touching the WAN.
     /// </summary>
     public static ServerAddresses GetAddresses(ServerSettings settings, int port)
     {
-        var lanHosts = new List<string>();
+        var lanHosts = !string.IsNullOrWhiteSpace(settings.LanHost)
+            ? ParseConfiguredLanHosts(settings.LanHost, port)
+            : DetectLanHosts(port);
+
+        var publicHost = !string.IsNullOrWhiteSpace(settings.PublicHost)
+            ? FormatHostPort(settings.PublicHost, settings.PublicPort > 0 ? settings.PublicPort : port)
+            : null;
+        return new ServerAddresses(
+            lanHosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            publicHost);
+    }
+
+    public static List<string> DetectLanIps()
+    {
+        var ips = new List<string>();
         // Only adapters with a default gateway: the real LAN, not Hyper-V, WSL or VPN adapters.
         var networks = NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up
@@ -110,17 +131,109 @@ public sealed class PairingService(DeviceStore devices)
                     && !IPAddress.IsLoopback(address.Address)
                     && !address.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
                 {
-                    lanHosts.Add($"{address.Address}:{port}");
+                    ips.Add(address.Address.ToString());
                 }
             }
         }
 
-        var publicHost = !string.IsNullOrWhiteSpace(settings.PublicHost)
-            ? $"{settings.PublicHost.Trim()}:{(settings.PublicPort > 0 ? settings.PublicPort : port)}"
-            : null;
-        return new ServerAddresses(
-            lanHosts.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            publicHost);
+        return ips.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static List<string> DetectLanHosts(int port) =>
+        DetectLanIps().Select(ip => $"{ip}:{port}").ToList();
+
+    public static List<string> ParseConfiguredLanHosts(string raw, int defaultPort)
+    {
+        var result = new List<string>();
+        foreach (var part in raw.Split([',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var formatted = FormatHostPort(part, defaultPort);
+            if (!string.IsNullOrEmpty(formatted))
+                result.Add(formatted);
+        }
+
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static bool TryValidateConfiguredLanHosts(string raw, out string error)
+    {
+        error = "";
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        foreach (var part in raw.Split([',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var cleaned = StripSchemeAndSlash(part);
+            if (cleaned.Length == 0 || cleaned.Any(char.IsWhiteSpace) || cleaned.Contains('/'))
+            {
+                error = $"内网地址格式无效：{part}";
+                return false;
+            }
+
+            if (cleaned.StartsWith('['))
+            {
+                var close = cleaned.IndexOf(']');
+                if (close <= 1)
+                {
+                    error = $"内网地址格式无效：{part}";
+                    return false;
+                }
+
+                if (close < cleaned.Length - 1)
+                {
+                    if (cleaned[close + 1] != ':' || !int.TryParse(cleaned[(close + 2)..], out var p) || p is <= 0 or >= 65536)
+                    {
+                        error = $"内网地址端口无效：{part}";
+                        return false;
+                    }
+                }
+            }
+            else
+            {
+                var colon = cleaned.LastIndexOf(':');
+                if (colon >= 0 && cleaned.IndexOf(':') == colon)
+                {
+                    if (!int.TryParse(cleaned[(colon + 1)..], out var p) || p is <= 0 or >= 65536)
+                    {
+                        error = $"内网地址端口无效：{part}";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static string FormatHostPort(string raw, int defaultPort)
+    {
+        var cleaned = StripSchemeAndSlash(raw);
+        if (cleaned.Length == 0)
+            return "";
+        if (cleaned.StartsWith('['))
+        {
+            var close = cleaned.IndexOf(']');
+            return close > 0 && close < cleaned.Length - 1 && cleaned[close + 1] == ':'
+                ? cleaned
+                : $"{cleaned}:{defaultPort}";
+        }
+
+        var colon = cleaned.LastIndexOf(':');
+        if (colon > 0 && cleaned.IndexOf(':') == colon)
+            return cleaned;
+        if (IPAddress.TryParse(cleaned, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6)
+            return $"[{cleaned}]:{defaultPort}";
+        return $"{cleaned}:{defaultPort}";
+    }
+
+    private static string StripSchemeAndSlash(string raw)
+    {
+        var text = raw.Trim();
+        if (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            text = text[8..];
+        else if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            text = text[7..];
+        return text.TrimEnd('/');
     }
 
     /// <summary>

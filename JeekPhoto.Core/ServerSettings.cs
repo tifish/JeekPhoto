@@ -13,6 +13,9 @@ public sealed class ServerSettings
     /// <summary>HTTPS port to listen on; 0 uses the build's default port.</summary>
     public int Port { get; set; }
 
+    /// <summary>Optional manual LAN host/IP (comma-separated, optional :port); empty auto-detects LAN IPv4 addresses.</summary>
+    public string LanHost { get; set; } = "";
+
     /// <summary>Public host name (DDNS) written into the pairing QR code.</summary>
     public string PublicHost { get; set; } = "";
 

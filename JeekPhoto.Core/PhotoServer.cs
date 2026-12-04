@@ -138,8 +138,13 @@ public sealed class PhotoServer : IAsyncDisposable
     /// A pairing QR code payload. <paramref name="hosts"/> overrides the advertised addresses
     /// (the Android emulator reaches the host as 10.0.2.2).
     /// </summary>
-    public PairingOffer CreatePairingOffer(IReadOnlyList<string>? hosts = null) =>
-        Pairing.CreateOffer(Settings.ServerName, hosts ?? PairingService.CandidateHosts(Settings, Port), CertificateFingerprint);
+    public PairingOffer CreatePairingOffer(IReadOnlyList<string>? hosts = null)
+    {
+        if (hosts is not null)
+            return Pairing.CreateOffer(Settings.ServerName, hosts, CertificateFingerprint);
+        var addresses = GetAddresses();
+        return Pairing.CreateOffer(Settings.ServerName, addresses.AllHosts, CertificateFingerprint, addresses.LanHosts);
+    }
 
     public FfmpegTools Ffmpeg { get; }
 

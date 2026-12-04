@@ -149,7 +149,7 @@
 
         <TabItem x:Name="SettingsTab" Header="设置">
             <ScrollViewer>
-                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                       Margin="8" RowSpacing="10" ColumnSpacing="10">
                     <TextBlock Grid.Row="0" Text="照片目录" VerticalAlignment="Center" />
                     <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}" />
@@ -163,21 +163,24 @@
                     <TextBlock Grid.Row="2" Text="监听端口" VerticalAlignment="Center" />
                     <TextBox Grid.Row="2" Grid.Column="1" x:Name="PortBox" Text="{Binding Port}" PlaceholderText="留空使用默认端口" />
 
-                    <TextBlock Grid.Row="3" Text="对外域名" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="3" Grid.Column="1" x:Name="PublicHostBox" Text="{Binding PublicHost}" PlaceholderText="动态域名，例如 photo.example.com" />
+                    <TextBlock Grid.Row="3" Text="内网地址" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="3" Grid.Column="1" x:Name="LanHostBox" Text="{Binding LanHost}" PlaceholderText="{Binding DefaultLanHostHint}" />
 
-                    <TextBlock Grid.Row="4" Text="对外端口" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="4" Grid.Column="1" x:Name="PublicPortBox" Text="{Binding PublicPort}" PlaceholderText="路由器映射的端口，留空表示与监听端口相同" />
+                    <TextBlock Grid.Row="4" Text="对外域名" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="4" Grid.Column="1" x:Name="PublicHostBox" Text="{Binding PublicHost}" PlaceholderText="动态域名，例如 photo.example.com" />
 
-                    <TextBlock Grid.Row="5" Text="服务器名称" VerticalAlignment="Center" />
-                    <TextBox Grid.Row="5" Grid.Column="1" x:Name="ServerNameBox" Text="{Binding ServerName}" />
+                    <TextBlock Grid.Row="5" Text="对外端口" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="5" Grid.Column="1" x:Name="PublicPortBox" Text="{Binding PublicPort}" PlaceholderText="路由器映射的端口，留空表示与监听端口相同" />
 
-                    <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                    <TextBlock Grid.Row="6" Text="服务器名称" VerticalAlignment="Center" />
+                    <TextBox Grid.Row="6" Grid.Column="1" x:Name="ServerNameBox" Text="{Binding ServerName}" />
+
+                    <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" Spacing="12">
                         <Button x:Name="SaveSettingsButton" Content="保存" Command="{Binding SaveSettingsCommand}" />
                         <TextBlock x:Name="SettingsMessageText" Text="{Binding SettingsMessage}" VerticalAlignment="Center" />
                     </StackPanel>
 
-                    <StackPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="3" Spacing="10" Margin="0,16,0,0">
+                    <StackPanel Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" Spacing="10" Margin="0,16,0,0">
                         <TextBlock Text="系统" FontWeight="SemiBold" />
                         <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
                                   Content="登录 Windows 时自动启动（意外退出后每分钟自动重启）" />

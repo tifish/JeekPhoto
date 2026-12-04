@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekPhoto.Services;
 
@@ -83,6 +84,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _port = "";
+
+    [ObservableProperty]
+    private string _lanHost = "";
+
+    [ObservableProperty]
+    private string _defaultLanHostHint = "留空自动检测本机局域网 IP（可填多个，用逗号分隔）";
 
     [ObservableProperty]
     private string _publicHost = "";
@@ -232,10 +239,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         PhotoRoot = settings.PhotoRoot;
         CacheDirectory = settings.CacheDirectory;
         Port = settings.Port > 0 ? settings.Port.ToString() : "";
+        LanHost = settings.LanHost;
         PublicHost = settings.PublicHost;
         PublicPort = settings.PublicPort > 0 ? settings.PublicPort.ToString() : "";
         ServerName = settings.ServerName;
         SyncDirectory = settings.SyncDirectory;
+        var detected = PairingService.DetectLanIps();
+        DefaultLanHostHint = detected.Count > 0
+            ? $"留空自动检测（当前：{string.Join("，", detected)}），可手动指定 IP 或内网域名"
+            : "留空自动检测本机局域网 IP（可填多个，用逗号分隔）";
     }
 
     public void RefreshSyncStatus()
@@ -492,12 +504,19 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var settings = Server.Settings.Clone();
         settings.PhotoRoot = PhotoRoot.Trim();
         settings.CacheDirectory = CacheDirectory.Trim();
+        settings.LanHost = LanHost.Trim();
         settings.PublicHost = PublicHost.Trim();
         settings.ServerName = ServerName.Trim();
 
         if (!TryParsePort(Port, out var port) || !TryParsePort(PublicPort, out var publicPort))
         {
             SettingsMessage = "端口必须是 1～65535 之间的数字，留空表示默认值。";
+            return;
+        }
+
+        if (!PairingService.TryValidateConfiguredLanHosts(settings.LanHost, out var lanError))
+        {
+            SettingsMessage = lanError;
             return;
         }
 
