@@ -196,8 +196,12 @@
         "type": "Project",
         "dependencies": {
           "DotNetRunCmd": "[2.2.2, )",
+          "JeekTools.Sync": "[1.0.0, )",
           "ZLogger": "[2.6.2, )"
         }
+      },
+      "jeektools.sync": {
+        "type": "Project"
       }
     },
     "net10.0-windows7.0/win-x64": {}
