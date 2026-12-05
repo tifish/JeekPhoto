@@ -6,6 +6,7 @@ import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -20,7 +21,11 @@ import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.PhotoSyncStore
 import com.tinyfish.jeekphoto.data.Settings
 import com.tinyfish.jeekphoto.data.SyncEventClient
+import com.tinyfish.jeekphoto.data.SyncNetworkBlock
+import com.tinyfish.jeekphoto.data.WifiSyncHelper
 import com.tinyfish.jeekphoto.data.canManageMedia
+import com.tinyfish.jeekphoto.data.evaluateSyncNetworkPolicy
+import com.tinyfish.jeekphoto.data.normalizeWifiSsid
 import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.offline.OfflineInterceptor
@@ -79,6 +84,12 @@ class JeekPhotoApp : Application() {
     // Controlled only by the debug receiver in src/debug; Release always uses real network state.
     @Volatile
     internal var forceMeteredForTesting: Boolean = false
+
+    @Volatile
+    internal var mockWifiSsidForTesting: String? = null
+
+    @Volatile
+    private var latestCallbackWifiSsid: String? = null
 
     /** Last answers of list requests, for browsing what was seen before without a network. */
     val apiCache: OfflineApiCache by lazy { OfflineApiCache(java.io.File(filesDir, "api-cache")) }
@@ -192,39 +203,96 @@ class JeekPhotoApp : Application() {
     /** Re-race the server addresses whenever the phone switches networks. */
     private fun watchNetwork() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+        val callback = createNetworkCallback()
+        manager.registerDefaultNetworkCallback(callback)
+    }
+
+    private fun createNetworkCallback(): ConnectivityManager.NetworkCallback {
+        val onNetworkEvent = object {
             private var last: Network? = null
             private var wasUnmetered: Boolean = isUnmetered()
+            private var lastWifiSsid: String? = currentWifiSsid()
+            private var wasSyncAllowed: Boolean = runBlocking { syncNetworkBlock() == SyncNetworkBlock.None }
 
-            override fun onAvailable(network: Network) {
+            fun handleAvailable(network: Network) {
                 val switched = last != null && last != network
                 if (switched) _connection.value?.reconnect()
                 last = network
+                if (!isOnWifi()) latestCallbackWifiSsid = null
                 val nowUnmetered = isUnmetered()
+                val nowSsid = currentWifiSsid()
                 if (_connection.value != null && nowUnmetered && (!wasUnmetered || switched)) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
-                    scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
                 }
                 wasUnmetered = nowUnmetered
-                scope.launch { updateSyncEventStream() }
+                lastWifiSsid = nowSsid
+                scope.launch {
+                    val nowAllowed = syncNetworkBlock() == SyncNetworkBlock.None
+                    if (_connection.value != null && nowAllowed && (!wasSyncAllowed || switched)) {
+                        scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
+                    }
+                    wasSyncAllowed = nowAllowed
+                    updateSyncEventStream()
+                }
             }
 
-            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            fun handleCapabilitiesChanged(networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    WifiSyncHelper.extractSsidFromCapabilities(networkCapabilities)?.let { ssid ->
+                        latestCallbackWifiSsid = ssid
+                        scope.launch { settings.recordKnownWifiSsid(ssid) }
+                    }
+                } else {
+                    latestCallbackWifiSsid = null
+                }
                 val nowUnmetered = isUnmetered()
+                val nowSsid = currentWifiSsid()
+                val ssidChanged = !nowSsid.equals(lastWifiSsid, ignoreCase = true)
                 if (_connection.value != null && isLanPreferredNetwork()) {
                     _connection.value?.preferLanIfAvailable()
                 }
-                // Edge-trigger only when transitioning onto Wi-Fi; ignore routine Wi-Fi RSSI changes!
+                // Edge-trigger only when transitioning onto Wi-Fi or switching Wi-Fi SSIDs; ignore routine RSSI changes!
                 if (_connection.value != null && nowUnmetered && !wasUnmetered) {
                     moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
-                    scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
                 }
-                if (nowUnmetered != wasUnmetered) {
+                if (nowUnmetered != wasUnmetered || ssidChanged) {
                     wasUnmetered = nowUnmetered
-                    scope.launch { updateSyncEventStream() }
+                    lastWifiSsid = nowSsid
+                    scope.launch {
+                        val nowAllowed = syncNetworkBlock() == SyncNetworkBlock.None
+                        if (_connection.value != null && nowAllowed && !wasSyncAllowed) {
+                            scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
+                        }
+                        wasSyncAllowed = nowAllowed
+                        updateSyncEventStream()
+                    }
                 }
             }
-        })
+
+            fun handleLost() {
+                latestCallbackWifiSsid = null
+                lastWifiSsid = null
+                wasUnmetered = false
+                wasSyncAllowed = false
+                scope.launch { updateSyncEventStream() }
+            }
+        }
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) = onNetworkEvent.handleAvailable(network)
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                    onNetworkEvent.handleCapabilitiesChanged(networkCapabilities)
+                override fun onLost(network: Network) = onNetworkEvent.handleLost()
+            }
+        } else {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = onNetworkEvent.handleAvailable(network)
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+                    onNetworkEvent.handleCapabilitiesChanged(networkCapabilities)
+                override fun onLost(network: Network) = onNetworkEvent.handleLost()
+            }
+        }
     }
 
     /** True on Wi-Fi, Ethernet, or VPN (or when active network capabilities cannot be read): try LAN first. */
@@ -280,8 +348,7 @@ class JeekPhotoApp : Application() {
                     cat.revision != photoSync.lastRemoteRevision(deviceId, cat.category)
             }
             if (!needsSync) return@launch
-            val wifiOnly = settings.syncWifiOnlyNow()
-            if (wifiOnly && !isUnmetered()) return@launch
+            if (syncNetworkBlock() != SyncNetworkBlock.None) return@launch
             if (!photoSync.status.value.isRunning) {
                 scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_REMOTE)
             }
@@ -301,8 +368,7 @@ class JeekPhotoApp : Application() {
             }
             if (!categoryEnabled) return@launch
             if (event.revision <= photoSync.lastRemoteRevision(deviceId, event.category)) return@launch
-            val wifiOnly = settings.syncWifiOnlyNow()
-            if (wifiOnly && !isUnmetered()) return@launch
+            if (syncNetworkBlock() != SyncNetworkBlock.None) return@launch
 
             remoteSyncDebounceJob?.cancel()
             remoteSyncDebounceJob = scope.launch {
@@ -317,8 +383,7 @@ class JeekPhotoApp : Application() {
     private suspend fun updateSyncEventStream() {
         val conn = _connection.value
         val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
-        val wifiOnly = settings.syncWifiOnlyNow()
-        if (conn != null && conn.isConnected && enabled && (!wifiOnly || isUnmetered())) {
+        if (conn != null && conn.isConnected && enabled && syncNetworkBlock() == SyncNetworkBlock.None) {
             syncEvents.start(conn)
         } else {
             syncEvents.stop()
@@ -335,7 +400,7 @@ class JeekPhotoApp : Application() {
         photoSync.configurePeriodic(enabled && paired, wifiOnly)
         updateSyncEventStream()
         if (enabled && paired && triggerImmediate) {
-            if (!wifiOnly || isUnmetered()) {
+            if (syncNetworkBlock() == SyncNetworkBlock.None) {
                 photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = false, replace = false, trigger = trigger)
             }
         } else if (!enabled) {
@@ -353,21 +418,72 @@ class JeekPhotoApp : Application() {
             val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
             if (!enabled) return@launch
             val wifiOnly = settings.syncWifiOnlyNow()
-            if (wifiOnly && !allowMeteredOnce && !isUnmetered()) {
-                if (manual) photoSync.markWaitingWifi()
-                return@launch
+            when (val block = syncNetworkBlock(allowMeteredOnce)) {
+                SyncNetworkBlock.None -> {
+                    photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = allowMeteredOnce, replace = manual, trigger = trigger)
+                }
+                SyncNetworkBlock.WaitingWifi -> {
+                    if (manual) photoSync.markWaitingWifi()
+                }
+                is SyncNetworkBlock.ExcludedWifi -> {
+                    if (manual) photoSync.markWaitingWifi(blockedWifiSsid = block.ssid)
+                }
             }
-            photoSync.triggerSync(wifiOnly = wifiOnly, allowMeteredOnce = allowMeteredOnce, replace = manual, trigger = trigger)
         }
     }
 
     /** Wi-Fi or other unmetered network: originals load automatically and queued moves start on their own. */
     fun isUnmetered(): Boolean {
+        if (BuildConfig.DEBUG && !mockWifiSsidForTesting.isNullOrBlank()) return true
         if (BuildConfig.DEBUG && forceMeteredForTesting) return false
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
+
+    /** True when the active network uses Wi-Fi transport. */
+    fun isOnWifi(): Boolean {
+        if (BuildConfig.DEBUG && !mockWifiSsidForTesting.isNullOrBlank()) return true
+        if (BuildConfig.DEBUG && forceMeteredForTesting) return false
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    /** Normalized SSID of the currently connected Wi-Fi network, or null if not on Wi-Fi or permission missing. */
+    fun currentWifiSsid(): String? {
+        if (BuildConfig.DEBUG) {
+            normalizeWifiSsid(mockWifiSsidForTesting)?.let { return it }
+            if (forceMeteredForTesting) return null
+        }
+        if (!isOnWifi()) return null
+        val ssid = WifiSyncHelper.readCurrentWifiSsid(this, latestCallbackWifiSsid)
+        if (ssid != null) {
+            latestCallbackWifiSsid = ssid
+            scope.launch { settings.recordKnownWifiSsid(ssid) }
+        }
+        return ssid
+    }
+
+    suspend fun syncNetworkBlock(allowMeteredOnce: Boolean = false): SyncNetworkBlock =
+        syncNetworkBlock(
+            wifiOnly = settings.syncWifiOnlyNow(),
+            allowMeteredOnce = allowMeteredOnce,
+            excludedWifiSsids = settings.syncExcludedWifisNow(),
+        )
+
+    fun syncNetworkBlock(
+        wifiOnly: Boolean,
+        allowMeteredOnce: Boolean,
+        excludedWifiSsids: Collection<String>,
+    ): SyncNetworkBlock = evaluateSyncNetworkPolicy(
+        wifiOnly = wifiOnly,
+        allowMeteredOnce = allowMeteredOnce,
+        isUnmetered = isUnmetered(),
+        isOnWifi = isOnWifi(),
+        currentWifiSsid = currentWifiSsid(),
+        excludedWifiSsids = excludedWifiSsids,
+    )
 
     /** Whether the phone is currently on a metered mobile network (as opposed to offline). */
     fun isCellularNetwork(): Boolean {

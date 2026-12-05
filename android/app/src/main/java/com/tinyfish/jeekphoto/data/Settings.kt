@@ -65,6 +65,8 @@ class Settings(private val context: Context) {
         val syncPhotosDirection = stringPreferencesKey("sync_photos_direction")
         val syncScreenshotsDirection = stringPreferencesKey("sync_screenshots_direction")
         val syncWifiOnly = booleanPreferencesKey("sync_wifi_only")
+        val syncExcludedWifis = stringPreferencesKey("sync_excluded_wifis")
+        val knownWifiSsids = stringPreferencesKey("known_wifi_ssids")
     }
 
     private val data: Flow<Preferences> get() = context.dataStore.data
@@ -228,6 +230,75 @@ class Settings(private val context: Context) {
         context.dataStore.edit { it[Keys.syncWifiOnly] = wifiOnly }
     }
 
+    /** Wi-Fi SSIDs explicitly excluded from automatic photo sync (case-insensitive matching). */
+    val syncExcludedWifis: Flow<List<String>> = data.map { prefs ->
+        decodeStringList(prefs[Keys.syncExcludedWifis])
+    }
+
+    suspend fun syncExcludedWifisNow(): List<String> = syncExcludedWifis.first()
+
+    suspend fun setSyncExcludedWifis(ssids: List<String>) {
+        val cleaned = normalizeWifiSsidList(ssids)
+        context.dataStore.edit { prefs ->
+            if (cleaned.isEmpty()) prefs.remove(Keys.syncExcludedWifis)
+            else prefs[Keys.syncExcludedWifis] = encodeStringList(cleaned)
+        }
+    }
+
+    suspend fun addExcludedWifi(ssid: String): Boolean {
+        val cleaned = normalizeWifiSsid(ssid) ?: return false
+        var added = false
+        context.dataStore.edit { prefs ->
+            val current = decodeStringList(prefs[Keys.syncExcludedWifis])
+            if (current.none { it.equals(cleaned, ignoreCase = true) }) {
+                prefs[Keys.syncExcludedWifis] = encodeStringList(current + cleaned)
+                added = true
+            }
+        }
+        return added
+    }
+
+    suspend fun removeExcludedWifi(ssid: String) {
+        val cleaned = normalizeWifiSsid(ssid) ?: return
+        context.dataStore.edit { prefs ->
+            val next = decodeStringList(prefs[Keys.syncExcludedWifis])
+                .filterNot { it.equals(cleaned, ignoreCase = true) }
+            if (next.isEmpty()) prefs.remove(Keys.syncExcludedWifis)
+            else prefs[Keys.syncExcludedWifis] = encodeStringList(next)
+        }
+    }
+
+    suspend fun toggleExcludedWifi(ssid: String) {
+        val cleaned = normalizeWifiSsid(ssid) ?: return
+        context.dataStore.edit { prefs ->
+            val current = decodeStringList(prefs[Keys.syncExcludedWifis])
+            val next = if (current.any { it.equals(cleaned, ignoreCase = true) }) {
+                current.filterNot { it.equals(cleaned, ignoreCase = true) }
+            } else {
+                current + cleaned
+            }
+            if (next.isEmpty()) prefs.remove(Keys.syncExcludedWifis)
+            else prefs[Keys.syncExcludedWifis] = encodeStringList(next)
+        }
+    }
+
+    /** Recently connected Wi-Fi SSIDs observed by this app so users can pick them even when away. */
+    val knownWifiSsids: Flow<List<String>> = data.map { prefs ->
+        decodeStringList(prefs[Keys.knownWifiSsids])
+    }
+
+    suspend fun knownWifiSsidsNow(): List<String> = knownWifiSsids.first()
+
+    suspend fun recordKnownWifiSsid(ssid: String) {
+        val cleaned = normalizeWifiSsid(ssid) ?: return
+        context.dataStore.edit { prefs ->
+            val existing = decodeStringList(prefs[Keys.knownWifiSsids])
+            if (existing.firstOrNull()?.equals(cleaned, ignoreCase = true) == true) return@edit
+            val updated = (listOf(cleaned) + existing.filterNot { it.equals(cleaned, ignoreCase = true) }).take(MAX_KNOWN_WIFIS)
+            prefs[Keys.knownWifiSsids] = encodeStringList(updated)
+        }
+    }
+
     val recentSearches: Flow<List<String>> = data.map { prefs ->
         prefs[Keys.recentSearches]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
     }
@@ -262,7 +333,19 @@ class Settings(private val context: Context) {
     private fun parseSyncDirection(name: String?): SyncDirection =
         SyncDirection.entries.firstOrNull { it.name == name } ?: SyncDirection.SEND_RECEIVE
 
+    private fun decodeStringList(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            normalizeWifiSsidList(List(array.length()) { index -> array.optString(index) })
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeStringList(items: List<String>): String =
+        JSONArray().apply { items.forEach { put(it) } }.toString()
+
     companion object {
         const val DEFAULT_CACHE_MB = 2048
+        const val MAX_KNOWN_WIFIS = 50
     }
 }

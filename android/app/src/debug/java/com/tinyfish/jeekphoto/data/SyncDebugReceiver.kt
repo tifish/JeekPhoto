@@ -8,6 +8,7 @@ import com.tinyfish.jeekphoto.api.models.SyncCategory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Debug-only sync probe and test controller. Absent from Release builds. */
@@ -57,18 +58,38 @@ class SyncDebugReceiver : BroadcastReceiver() {
                     "clear_sync_state" -> {
                         app.photoSync.clearAll()
                     }
+                    "set_excluded_wifis" -> {
+                        val raw = intent.getStringExtra("value").orEmpty()
+                        val list = raw.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                        settings.setSyncExcludedWifis(list)
+                        app.refreshSyncSchedule(triggerImmediate = false)
+                    }
+                    "set_mock_wifi" -> {
+                        val raw = intent.getStringExtra("value")?.trim().orEmpty()
+                        app.mockWifiSsidForTesting = raw.ifEmpty { null }
+                        if (raw.isNotEmpty()) settings.recordKnownWifiSsid(raw)
+                        app.refreshSyncSchedule(triggerImmediate = false)
+                    }
                 }
 
                 val deviceId = app.connection.value?.config?.deviceId?.ifBlank { "default" } ?: "default"
                 val st = app.photoSync.status.value
+                val currentSsid = app.currentWifiSsid()
+                val excludedWifis = settings.syncExcludedWifisNow()
+                val knownWifis = settings.knownWifiSsidsNow()
                 pending.resultData = JSONObject().apply {
                     put("syncPhotos", settings.syncPhotosNow())
                     put("syncScreenshots", settings.syncScreenshotsNow())
                     put("syncWifiOnly", settings.syncWifiOnlyNow())
                     put("isUnmetered", app.isUnmetered())
+                    put("isOnWifi", app.isOnWifi())
+                    if (currentSsid != null) put("currentWifiSsid", currentSsid)
+                    put("excludedWifiSsids", JSONArray(excludedWifis))
+                    put("knownWifiSsids", JSONArray(knownWifis))
                     put("state", st.state.name)
                     put("hasBanner", st.hasBanner)
                     put("showCompletionBanner", st.showCompletionBanner)
+                    if (!st.blockedWifiSsid.isNullOrBlank()) put("blockedWifiSsid", st.blockedWifiSsid)
                     put("phase", st.phase)
                     put("done", st.done)
                     put("total", st.total)

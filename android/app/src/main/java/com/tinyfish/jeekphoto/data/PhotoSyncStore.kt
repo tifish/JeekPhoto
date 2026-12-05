@@ -61,6 +61,7 @@ data class SyncUiStatus(
     val lastSummary: String? = null,
     val error: String? = null,
     val showCompletionBanner: Boolean = false,
+    val blockedWifiSsid: String? = null,
 ) {
     val isRunning: Boolean get() = state == SyncRunState.SCANNING || state == SyncRunState.SYNCING
     val hasBanner: Boolean
@@ -368,6 +369,7 @@ class PhotoSyncStore(
             deletedLocal = 0,
             error = null,
             showCompletionBanner = false,
+            blockedWifiSsid = null,
             pendingLocalDeletes = currentPendingDeletes(),
         )
     }
@@ -400,14 +402,16 @@ class PhotoSyncStore(
         )
     }
 
-    fun markWaitingWifi() {
+    fun markWaitingWifi(blockedWifiSsid: String? = null) {
         synchronized(lock) { cancelCompletionBannerTimerLocked() }
+        val normalized = normalizeWifiSsid(blockedWifiSsid)
         _status.value = _status.value.copy(
             state = SyncRunState.WAITING_WIFI,
-            phase = "等待 Wi-Fi",
+            phase = if (normalized != null) "当前 Wi-Fi 已设为不同步" else "等待 Wi-Fi",
             currentFile = "",
             error = null,
             showCompletionBanner = false,
+            blockedWifiSsid = normalized,
             pendingLocalDeletes = currentPendingDeletes(),
         )
     }
@@ -454,6 +458,7 @@ class PhotoSyncStore(
             lastSummary = snapshot.lastSummary ?: summary,
             error = error,
             showCompletionBanner = shouldShowCompletionBanner,
+            blockedWifiSsid = null,
         )
         if (shouldShowCompletionBanner && completionBannerTimeoutMs > 0L) {
             synchronized(lock) {
@@ -476,6 +481,7 @@ class PhotoSyncStore(
             state = if (current.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
             error = null,
             showCompletionBanner = false,
+            blockedWifiSsid = null,
         )
     }
 
@@ -490,6 +496,7 @@ class PhotoSyncStore(
             currentFile = "",
             error = null,
             showCompletionBanner = false,
+            blockedWifiSsid = null,
         )
     }
 

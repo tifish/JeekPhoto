@@ -115,11 +115,12 @@ public static class DebugMcpContract
             }),
         Tool("android_sync_probe",
             "Query or control Android photo sync through an explicit adb broadcast; no file content or credentials. " +
-            "mode: status (default), enable_all, enable_photos, enable_screenshots, disable_all, wifi_only_on, wifi_only_off, sync_now, sync_now_metered, clear_sync_state.",
+            "mode: status (default), enable_all, enable_photos, enable_screenshots, disable_all, wifi_only_on, wifi_only_off, sync_now, sync_now_metered, clear_sync_state, set_excluded_wifis (value: comma-separated SSIDs), set_mock_wifi (value: SSID or empty to clear).",
             new()
             {
                 ["serial"] = Prop("string", "Explicit adb serial of the test emulator."),
                 ["mode"] = Prop("string", "Action mode (default status)."),
+                ["value"] = Prop("string", "Optional string payload for set_excluded_wifis or set_mock_wifi."),
             }, ["serial"]),
         Tool("android_local_photos_probe",
             "Read Android local photo permissions, media-management status, background move queue state, album counts and day groups through an explicit adb broadcast; no image content or URIs. " +

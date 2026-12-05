@@ -54,14 +54,25 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             }
 
             val wifiOnly = app.settings.syncWifiOnlyNow()
+            val excludedWifis = app.settings.syncExcludedWifisNow()
             val allowMeteredOnce = inputData.getBoolean(PhotoSyncStore.KEY_ALLOW_METERED_ONCE, false)
             val trigger = inputData.getString(PhotoSyncStore.KEY_TRIGGER) ?: PhotoSyncStore.TRIGGER_MANUAL
             val isManual = inputData.getBoolean(PhotoSyncStore.KEY_MANUAL, false) || trigger == PhotoSyncStore.TRIGGER_MANUAL
 
+            fun currentNetworkBlock(): SyncNetworkBlock =
+                app.syncNetworkBlock(wifiOnly = wifiOnly, allowMeteredOnce = allowMeteredOnce, excludedWifiSsids = excludedWifis)
+
             try {
-                if (wifiOnly && !allowMeteredOnce && !app.isUnmetered()) {
-                    if (isManual) store.markWaitingWifi()
-                    return@withContext Result.success()
+                when (val block = currentNetworkBlock()) {
+                    SyncNetworkBlock.None -> Unit
+                    SyncNetworkBlock.WaitingWifi -> {
+                        if (isManual) store.markWaitingWifi()
+                        return@withContext Result.success()
+                    }
+                    is SyncNetworkBlock.ExcludedWifi -> {
+                        if (isManual) store.markWaitingWifi(blockedWifiSsid = block.ssid)
+                        return@withContext Result.success()
+                    }
                 }
 
                 if (!LocalPhotos.hasAccess(app)) {
@@ -346,7 +357,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     val smallFileParallelism = computeAdaptiveConcurrency(app, connection)
 
                     fun shouldPauseOrCancel(): Boolean =
-                        isStopped || store.cancelRequested || (wifiOnly && !allowMeteredOnce && !app.isUnmetered())
+                        isStopped || store.cancelRequested || currentNetworkBlock() != SyncNetworkBlock.None
 
                     suspend fun recordProgressLocked(cat: SyncCategory, phaseText: String, fileName: String) {
                         ensureBannerStarted(cat, phaseText)
@@ -703,9 +714,18 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             if (okList.any { !it }) {
                                 if (isStopped || store.cancelRequested) {
                                     reportServerProgress(connection, active = false, category = cat, phase = "已取消", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
-                                } else if (wifiOnly && !allowMeteredOnce && !app.isUnmetered()) {
-                                    reportServerProgress(connection, active = false, category = cat, phase = "等待 Wi-Fi", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
-                                    store.markWaitingWifi()
+                                } else {
+                                    when (val block = currentNetworkBlock()) {
+                                        SyncNetworkBlock.WaitingWifi -> {
+                                            reportServerProgress(connection, active = false, category = cat, phase = "等待 Wi-Fi", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
+                                            store.markWaitingWifi()
+                                        }
+                                        is SyncNetworkBlock.ExcludedWifi -> {
+                                            reportServerProgress(connection, active = false, category = cat, phase = "当前 Wi-Fi 已设为不同步", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
+                                            store.markWaitingWifi(blockedWifiSsid = block.ssid)
+                                        }
+                                        SyncNetworkBlock.None -> Unit
+                                    }
                                 }
                                 return@withContext Result.success()
                             }
@@ -715,9 +735,18 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             if (!executeSingleAction(action)) {
                                 if (isStopped || store.cancelRequested) {
                                     reportServerProgress(connection, active = false, category = cat, phase = "已取消", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
-                                } else if (wifiOnly && !allowMeteredOnce && !app.isUnmetered()) {
-                                    reportServerProgress(connection, active = false, category = cat, phase = "等待 Wi-Fi", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
-                                    store.markWaitingWifi()
+                                } else {
+                                    when (val block = currentNetworkBlock()) {
+                                        SyncNetworkBlock.WaitingWifi -> {
+                                            reportServerProgress(connection, active = false, category = cat, phase = "等待 Wi-Fi", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
+                                            store.markWaitingWifi()
+                                        }
+                                        is SyncNetworkBlock.ExcludedWifi -> {
+                                            reportServerProgress(connection, active = false, category = cat, phase = "当前 Wi-Fi 已设为不同步", done = doneActions, total = totalActions, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
+                                            store.markWaitingWifi(blockedWifiSsid = block.ssid)
+                                        }
+                                        SyncNetworkBlock.None -> Unit
+                                    }
                                 }
                                 return@withContext Result.success()
                             }
@@ -772,9 +801,16 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     if (store.cancelRequested) {
                         return@withContext Result.success()
                     }
-                    if (wifiOnly && !allowMeteredOnce && !app.isUnmetered()) {
-                        store.markWaitingWifi()
-                        return@withContext Result.success()
+                    when (val block = currentNetworkBlock()) {
+                        SyncNetworkBlock.WaitingWifi -> {
+                            store.markWaitingWifi()
+                            return@withContext Result.success()
+                        }
+                        is SyncNetworkBlock.ExcludedWifi -> {
+                            store.markWaitingWifi(blockedWifiSsid = block.ssid)
+                            return@withContext Result.success()
+                        }
+                        SyncNetworkBlock.None -> Unit
                     }
                     val msg = e.message?.takeIf { it.isNotBlank() } ?: "同步失败，请检查网络连接"
                     reportServerProgress(connection, active = false, category = null, phase = "出错", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = msg)

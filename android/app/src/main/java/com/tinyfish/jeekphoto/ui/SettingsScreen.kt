@@ -48,7 +48,9 @@ import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.SyncCategory
 import com.tinyfish.jeekphoto.api.models.SyncConfigResponse
 import com.tinyfish.jeekphoto.data.SyncDirection
+import com.tinyfish.jeekphoto.data.SyncNetworkBlock
 import com.tinyfish.jeekphoto.data.canManageMedia
+import com.tinyfish.jeekphoto.data.isWifiSsidExcluded
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
@@ -77,9 +79,13 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     val syncPhotosDirection by app.settings.syncPhotosDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncScreenshotsDirection by app.settings.syncScreenshotsDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
+    val excludedWifis by app.settings.syncExcludedWifis.collectAsState(initial = emptyList())
+    val knownWifis by app.settings.knownWifiSsids.collectAsState(initial = emptyList())
     val syncStatus by app.photoSync.status.collectAsState()
     var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
     var showSyncMeteredDialog by remember { mutableStateOf(false) }
+    var meteredBlockedSsid by remember { mutableStateOf<String?>(null) }
+    var showExcludedWifis by remember { mutableStateOf(false) }
     val hdrThumbs = LocalHdrThumbs.current
     val scope = rememberCoroutineScope()
     var usedBytes by remember { mutableLongStateOf(0L) }
@@ -142,16 +148,49 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
 
     if (showSyncMeteredDialog) {
         SyncMeteredConfirmDialog(
+            blockedWifiSsid = meteredBlockedSsid,
             onDismiss = { showSyncMeteredDialog = false },
             onSyncOnce = {
                 showSyncMeteredDialog = false
                 app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = true)
             },
             onWaitWifi = {
+                val blocked = meteredBlockedSsid
                 showSyncMeteredDialog = false
-                app.photoSync.markWaitingWifi()
-                app.photoSync.triggerSync(wifiOnly = true, allowMeteredOnce = false, replace = false)
+                app.photoSync.markWaitingWifi(blockedWifiSsid = blocked)
+                if (blocked == null) {
+                    app.photoSync.triggerSync(wifiOnly = true, allowMeteredOnce = false, replace = false)
+                }
             },
+        )
+    }
+
+    if (showExcludedWifis) {
+        ExcludedWifiDialog(
+            excludedWifis = excludedWifis,
+            knownWifis = knownWifis,
+            onAddWifi = { ssid ->
+                scope.launch {
+                    app.settings.addExcludedWifi(ssid)
+                    app.refreshSyncSchedule(triggerImmediate = false)
+                }
+            },
+            onRemoveWifi = { ssid ->
+                scope.launch {
+                    val wasCurrent = ssid.equals(app.currentWifiSsid(), ignoreCase = true)
+                    app.settings.removeExcludedWifi(ssid)
+                    app.refreshSyncSchedule(triggerImmediate = wasCurrent)
+                }
+            },
+            onToggleWifi = { ssid ->
+                scope.launch {
+                    val removing = isWifiSsidExcluded(ssid, excludedWifis)
+                    val wasCurrent = ssid.equals(app.currentWifiSsid(), ignoreCase = true)
+                    app.settings.toggleExcludedWifi(ssid)
+                    app.refreshSyncSchedule(triggerImmediate = removing && wasCurrent)
+                }
+            },
+            onDismiss = { showExcludedWifis = false },
         )
     }
 
@@ -285,6 +324,11 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                 Text("仅在 Wi-Fi 下同步", Modifier.weight(1f))
                 Switch(checked = syncWifiOnly, onCheckedChange = null)
             }
+            ExcludedWifiRow(
+                excludedWifis = excludedWifis,
+                onManage = { showExcludedWifis = true },
+                testTag = "settingsExcludedWifiRow",
+            )
             pcSyncConfig?.let { cfg ->
                 val photosCat = cfg.categories.firstOrNull { it.category == SyncCategory.PHOTOS }
                 val screenshotsCat = cfg.categories.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
@@ -337,10 +381,18 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                 onClick = {
                     if (syncStatus.isRunning) {
                         app.photoSync.requestCancel()
-                    } else if (syncWifiOnly && !app.isUnmetered()) {
-                        showSyncMeteredDialog = true
                     } else {
-                        app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = false)
+                        when (val block = app.syncNetworkBlock(wifiOnly = syncWifiOnly, allowMeteredOnce = false, excludedWifiSsids = excludedWifis)) {
+                            SyncNetworkBlock.None -> app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = false)
+                            SyncNetworkBlock.WaitingWifi -> {
+                                meteredBlockedSsid = null
+                                showSyncMeteredDialog = true
+                            }
+                            is SyncNetworkBlock.ExcludedWifi -> {
+                                meteredBlockedSsid = block.ssid
+                                showSyncMeteredDialog = true
+                            }
+                        }
                     }
                 },
                 enabled = syncStatus.isRunning || syncPhotos || syncScreenshots,

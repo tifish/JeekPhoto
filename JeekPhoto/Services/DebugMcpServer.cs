@@ -258,11 +258,13 @@ internal static partial class DebugMcpServer
         {
             var mode = args["mode"]?.GetValue<string>() ?? "status";
             if (mode is not ("status" or "enable_all" or "enable_photos" or "enable_screenshots" or "disable_all"
-                or "wifi_only_on" or "wifi_only_off" or "sync_now" or "sync_now_metered" or "clear_sync_state"))
+                or "wifi_only_on" or "wifi_only_off" or "sync_now" or "sync_now_metered" or "clear_sync_state"
+                or "set_excluded_wifis" or "set_mock_wifi"))
             {
                 throw new ArgumentException("Invalid mode for android_sync_probe.");
             }
-            return AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.SyncDebugReceiver", mode);
+            var extraValue = args["value"]?.GetValue<string>();
+            return AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.SyncDebugReceiver", mode, extraValue);
         });
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
@@ -762,7 +764,7 @@ internal static partial class DebugMcpServer
         return await AndroidProbeAsync(args, "com.tinyfish.jeekphoto.update.UpdateDebugReceiver", mode);
     }
 
-    private static async Task<JsonObject> AndroidProbeAsync(JsonObject args, string receiver, string mode)
+    private static async Task<JsonObject> AndroidProbeAsync(JsonObject args, string receiver, string mode, string? value = null)
     {
         var start = new ProcessStartInfo("adb")
         {
@@ -774,6 +776,12 @@ internal static partial class DebugMcpServer
                      "--receiver-foreground", "-n", $"com.tinyfish.jeekphoto.debug/{receiver}",
                      "-a", "com.tinyfish.jeekphoto.debug.UPDATE_PROBE", "--es", "mode", mode })
             start.ArgumentList.Add(argument);
+        if (value is not null)
+        {
+            start.ArgumentList.Add("--es");
+            start.ArgumentList.Add("value");
+            start.ArgumentList.Add(value);
+        }
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
