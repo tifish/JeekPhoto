@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.tinyfish.jeekphoto.api.models.SyncCategory
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,6 +90,8 @@ class PhotoSyncStore(
     private val scheduleOneTime: (wifiOnly: Boolean, allowMeteredOnce: Boolean, replace: Boolean, trigger: String) -> Unit,
     private val scheduleWatch: (enabled: Boolean, wifiOnly: Boolean) -> Unit,
     private val cancelWork: () -> Unit,
+    private val completionBannerTimeoutMs: Long = DEFAULT_COMPLETION_BANNER_TIMEOUT_MS,
+    private val scheduleAutoDismiss: (delayMs: Long, action: () -> Unit) -> (() -> Unit) = ::defaultAutoDismissScheduler,
 ) {
     constructor(context: Context) : this(
         storageFile = File(File(context.applicationContext.filesDir, "photo-sync"), "state.json"),
@@ -105,6 +108,8 @@ class PhotoSyncStore(
     private val lock = Any()
     private val liveRemote = LinkedHashMap<SyncCategory, LiveRemoteCategory>()
     private val stagedRemote = LinkedHashMap<SyncCategory, StagedRemoteSnapshot>()
+    private var completionBannerToken = 0L
+    private var cancelCompletionBannerTimer: (() -> Unit)? = null
 
     private data class StagedRemoteSnapshot(
         val directoryKey: String,
@@ -349,6 +354,7 @@ class PhotoSyncStore(
 
     fun beginRun(category: SyncCategory?, phase: String) {
         cancelRequested = false
+        synchronized(lock) { cancelCompletionBannerTimerLocked() }
         _status.value = _status.value.copy(
             state = SyncRunState.SCANNING,
             activeCategory = category,
@@ -395,6 +401,7 @@ class PhotoSyncStore(
     }
 
     fun markWaitingWifi() {
+        synchronized(lock) { cancelCompletionBannerTimerLocked() }
         _status.value = _status.value.copy(
             state = SyncRunState.WAITING_WIFI,
             phase = "等待 Wi-Fi",
@@ -423,10 +430,15 @@ class PhotoSyncStore(
         }
         val pending = currentPendingDeletes()
         val hadChanges = uploaded > 0 || downloaded > 0 || deletedRemote > 0 || deletedLocal > 0
+        val shouldShowCompletionBanner = error == null && pending.isEmpty() && (hadChanges || showBannerIfIdle)
         val nextState = when {
             error != null -> SyncRunState.ERROR
             pending.isNotEmpty() -> SyncRunState.AWAITING_DELETE
             else -> SyncRunState.IDLE
+        }
+        val bannerToken = synchronized(lock) {
+            cancelCompletionBannerTimerLocked()
+            completionBannerToken
         }
         _status.value = _status.value.copy(
             state = nextState,
@@ -441,8 +453,17 @@ class PhotoSyncStore(
             lastSyncAt = snapshot.lastSyncAt,
             lastSummary = snapshot.lastSummary ?: summary,
             error = error,
-            showCompletionBanner = error == null && pending.isEmpty() && (hadChanges || showBannerIfIdle),
+            showCompletionBanner = shouldShowCompletionBanner,
         )
+        if (shouldShowCompletionBanner && completionBannerTimeoutMs > 0L) {
+            synchronized(lock) {
+                if (completionBannerToken == bannerToken) {
+                    cancelCompletionBannerTimer = scheduleAutoDismiss(completionBannerTimeoutMs) {
+                        dismissCompletionBannerIfCurrent(bannerToken)
+                    }
+                }
+            }
+        }
         if (downloaded > 0 || deletedLocal > 0) _localUpdates.value++
         if (uploaded > 0 || deletedRemote > 0) _remoteUpdates.value++
     }
@@ -450,6 +471,7 @@ class PhotoSyncStore(
     fun dismissBanner() {
         val current = _status.value
         if (current.isRunning) return
+        synchronized(lock) { cancelCompletionBannerTimerLocked() }
         _status.value = current.copy(
             state = if (current.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
             error = null,
@@ -460,6 +482,7 @@ class PhotoSyncStore(
     fun requestCancel() {
         cancelRequested = true
         cancelWork()
+        synchronized(lock) { cancelCompletionBannerTimerLocked() }
         val current = _status.value
         _status.value = current.copy(
             state = if (current.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
@@ -488,11 +511,36 @@ class PhotoSyncStore(
         cancelRequested = true
         cancelWork()
         synchronized(lock) {
+            cancelCompletionBannerTimerLocked()
             liveRemote.clear()
             snapshot = SyncBaselineSnapshot()
             persist(snapshot)
         }
         _status.value = SyncUiStatus()
+    }
+
+    private fun cancelCompletionBannerTimerLocked() {
+        completionBannerToken++
+        val cancel = cancelCompletionBannerTimer
+        cancelCompletionBannerTimer = null
+        cancel?.invoke()
+    }
+
+    private fun dismissCompletionBannerIfCurrent(token: Long) {
+        synchronized(lock) {
+            if (token != completionBannerToken) return
+            cancelCompletionBannerTimer = null
+        }
+        val current = _status.value
+        if (current.isRunning ||
+            !current.showCompletionBanner ||
+            current.state != SyncRunState.IDLE ||
+            current.error != null ||
+            current.pendingLocalDeletes.isNotEmpty()
+        ) {
+            return
+        }
+        _status.value = current.copy(showCompletionBanner = false)
     }
 
     private fun currentPendingDeletes(): List<PendingLocalDelete> = synchronized(lock) { snapshot.pendingLocalDeletes }
@@ -527,7 +575,19 @@ class PhotoSyncStore(
     }
 
     companion object {
+        const val DEFAULT_COMPLETION_BANNER_TIMEOUT_MS = 4_000L
         const val WORK_IMMEDIATE = "photo-sync-immediate"
+
+        private val autoDismissExecutor by lazy {
+            Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "photo-sync-banner-timer").apply { isDaemon = true }
+            }
+        }
+
+        private fun defaultAutoDismissScheduler(delayMs: Long, action: () -> Unit): () -> Unit {
+            val future = autoDismissExecutor.schedule({ runCatching { action() } }, delayMs, TimeUnit.MILLISECONDS)
+            return { future.cancel(false) }
+        }
         const val WORK_MEDIA_WATCH = "photo-sync-media-watch"
         private const val LEGACY_WORK_FALLBACK = "photo-sync-fallback"
         private const val LEGACY_WORK_PERIODIC = "photo-sync-periodic"

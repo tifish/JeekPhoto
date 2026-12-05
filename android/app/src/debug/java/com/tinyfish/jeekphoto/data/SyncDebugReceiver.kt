@@ -67,6 +67,8 @@ class SyncDebugReceiver : BroadcastReceiver() {
                     put("syncWifiOnly", settings.syncWifiOnlyNow())
                     put("isUnmetered", app.isUnmetered())
                     put("state", st.state.name)
+                    put("hasBanner", st.hasBanner)
+                    put("showCompletionBanner", st.showCompletionBanner)
                     put("phase", st.phase)
                     put("done", st.done)
                     put("total", st.total)

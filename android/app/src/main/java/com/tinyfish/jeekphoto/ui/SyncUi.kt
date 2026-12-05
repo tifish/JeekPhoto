@@ -7,6 +7,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -201,110 +206,118 @@ fun SyncProgressBanner(
         }
     }
 
-    if (!status.hasBanner) return
+    val liveModel = if (status.hasBanner) buildBannerModel(status) else null
+    var lastModel by remember { mutableStateOf<SyncBannerModel?>(null) }
+    var lastStatus by remember { mutableStateOf(status) }
+    if (liveModel != null) {
+        lastModel = liveModel
+        lastStatus = status
+    }
 
-    val model = buildBannerModel(status) ?: return
+    val visible = status.hasBanner && liveModel != null
     val canOfferSilentDelete = supportsSilentMediaDelete() && !canManageMedia()
 
-    Surface(
-        color = model.container,
-        shape = MaterialTheme.shapes.small,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clickable { showDetailSheet = true }
-            .testTag("syncProgressBanner"),
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(model.icon, contentDescription = null, tint = model.content, modifier = Modifier.size(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        model.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = model.content,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("syncBannerTitle"),
-                    )
-                    model.subtitle?.let { sub ->
+        val model = liveModel ?: lastModel ?: return@AnimatedVisibility
+        val shownStatus = if (visible) status else lastStatus
+        Surface(
+            color = model.container,
+            shape = MaterialTheme.shapes.small,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .clickable { showDetailSheet = true }
+                .testTag("syncProgressBanner"),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(model.icon, contentDescription = null, tint = model.content, modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            sub,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = model.content.copy(alpha = 0.85f),
+                            model.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = model.content,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("syncBannerSubtitle"),
+                            modifier = Modifier.testTag("syncBannerTitle"),
+                        )
+                        model.subtitle?.let { sub ->
+                            Text(
+                                sub,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = model.content.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("syncBannerSubtitle"),
+                            )
+                        }
+                    }
+                    when {
+                        shownStatus.isRunning -> {
+                            IconButton(
+                                onClick = { app.photoSync.requestCancel() },
+                                modifier = Modifier.size(32.dp).testTag("cancelSyncButton"),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "停止同步", tint = model.content, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        shownStatus.pendingLocalDeletes.isNotEmpty() -> {
+                            if (canOfferSilentDelete) {
+                                TextButton(
+                                    onClick = { openManageAllFilesSettings(context) },
+                                    modifier = Modifier.testTag("syncBannerGrantSilentDelete"),
+                                ) { Text("去开启") }
+                            }
+                            TextButton(
+                                onClick = { confirmPendingLocalDeletes() },
+                                modifier = Modifier.testTag("syncBannerConfirmDelete"),
+                            ) { Text("确认删除") }
+                        }
+                        shownStatus.state == SyncRunState.WAITING_WIFI -> {
+                            TextButton(
+                                onClick = { showMeteredConfirm = true },
+                                modifier = Modifier.testTag("syncBannerStartNow"),
+                            ) { Text("立即同步") }
+                            IconButton(
+                                onClick = { app.photoSync.dismissBanner() },
+                                modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        shownStatus.state == SyncRunState.ERROR -> {
+                            TextButton(
+                                onClick = { startSyncRequested() },
+                                modifier = Modifier.testTag("syncBannerRetry"),
+                            ) { Text("重试") }
+                            IconButton(
+                                onClick = { app.photoSync.dismissBanner() },
+                                modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        // Completion notice auto-dismisses after a short delay; no manual close button needed.
+                        else -> Unit
+                    }
+                }
+                if (model.progress != null) {
+                    if (model.progress < 0f) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            color = model.content,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { model.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            color = model.content,
                         )
                     }
-                }
-                when {
-                    status.isRunning -> {
-                        IconButton(
-                            onClick = { app.photoSync.requestCancel() },
-                            modifier = Modifier.size(32.dp).testTag("cancelSyncButton"),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "停止同步", tint = model.content, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    status.pendingLocalDeletes.isNotEmpty() -> {
-                        if (canOfferSilentDelete) {
-                            TextButton(
-                                onClick = { openManageAllFilesSettings(context) },
-                                modifier = Modifier.testTag("syncBannerGrantSilentDelete"),
-                            ) { Text("去开启") }
-                        }
-                        TextButton(
-                            onClick = { confirmPendingLocalDeletes() },
-                            modifier = Modifier.testTag("syncBannerConfirmDelete"),
-                        ) { Text("确认删除") }
-                    }
-                    status.state == SyncRunState.WAITING_WIFI -> {
-                        TextButton(
-                            onClick = { showMeteredConfirm = true },
-                            modifier = Modifier.testTag("syncBannerStartNow"),
-                        ) { Text("立即同步") }
-                        IconButton(
-                            onClick = { app.photoSync.dismissBanner() },
-                            modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    status.state == SyncRunState.ERROR -> {
-                        TextButton(
-                            onClick = { startSyncRequested() },
-                            modifier = Modifier.testTag("syncBannerRetry"),
-                        ) { Text("重试") }
-                        IconButton(
-                            onClick = { app.photoSync.dismissBanner() },
-                            modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    else -> {
-                        IconButton(
-                            onClick = { app.photoSync.dismissBanner() },
-                            modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-            if (model.progress != null) {
-                if (model.progress < 0f) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        color = model.content,
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        progress = { model.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        color = model.content,
-                    )
                 }
             }
         }
