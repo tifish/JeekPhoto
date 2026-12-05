@@ -9,10 +9,10 @@ using Microsoft.AspNetCore.Http;
 namespace JeekPhoto.Core.Security;
 
 /// <summary>
-/// Kestrel connection middleware that parses an optional HAProxy PROXY protocol v2 header
-/// when the raw TCP peer is on a trusted local/private network (e.g., an FRP client on the LAN).
-/// Direct TLS connections begin with 0x16 (not 0x0D) and pass through immediately with zero bytes consumed.
-/// Connections from public IPs never parse PROXY headers, preventing IP spoofing.
+/// Single-port Kestrel connection middleware that auto-detects an optional HAProxy PROXY protocol v2
+/// header regardless of source IP.
+/// Connections beginning with a PROXY v2 header have their RemoteEndPoint updated and are marked proxied;
+/// direct TLS connections begin with 0x16 (not 0x0D) and pass through immediately with zero bytes consumed.
 /// </summary>
 public static class ProxyProtocolV2
 {
@@ -26,14 +26,11 @@ public static class ProxyProtocolV2
 
     public static async Task HandleConnectionAsync(ConnectionContext context, ConnectionDelegate next)
     {
-        if (context.RemoteEndPoint is IPEndPoint rawEndpoint && DownloadLinks.IsLocal(rawEndpoint.Address))
+        var status = await TryConsumeHeaderAsync(context);
+        if (status == ParseStatus.Invalid)
         {
-            var status = await TryConsumeHeaderAsync(context);
-            if (status == ParseStatus.Invalid)
-            {
-                context.Abort(new ConnectionAbortedException("Invalid PROXY protocol v2 header."));
-                return;
-            }
+            context.Abort(new ConnectionAbortedException("Invalid PROXY protocol v2 header."));
+            return;
         }
 
         await next(context);

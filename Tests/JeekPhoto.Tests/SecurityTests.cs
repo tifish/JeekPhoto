@@ -162,4 +162,77 @@ public class SecurityTests
         Assert.Equal(ProxyProtocolV2.ParseStatus.Invalid,
             ProxyProtocolV2.TryParse(new System.Buffers.ReadOnlySequence<byte>(badHeader), out _, out _, out _));
     }
+
+    [Fact]
+    public async Task Proxy_protocol_v2_middleware_auto_detects_from_any_source_ip()
+    {
+        var tlsClientHello = new byte[] { 0x16, 0x03, 0x01, 0x00, 0x04, 0xDE, 0xAD };
+        var header = ProxyProtocolV2.BuildHeader(
+            System.Net.IPAddress.Parse("203.0.113.77"), 45678,
+            System.Net.IPAddress.Parse("192.168.1.7"), 52187);
+
+        // Public source IP with PROXY v2 header is parsed and marked proxied.
+        var proxiedCtx = new FakeConnectionContext(
+            new System.Net.IPEndPoint(System.Net.IPAddress.Parse("198.51.100.9"), 12345),
+            header.Concat(tlsClientHello).ToArray());
+        var proxiedPayload = Array.Empty<byte>();
+        await ProxyProtocolV2.HandleConnectionAsync(proxiedCtx, async ctx =>
+        {
+            var res = await ctx.Transport.Input.ReadAsync();
+            proxiedPayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
+            ctx.Transport.Input.AdvanceTo(res.Buffer.End);
+        });
+        Assert.Equal("203.0.113.77", ((System.Net.IPEndPoint)proxiedCtx.RemoteEndPoint!).Address.ToString());
+        Assert.Equal(45678, ((System.Net.IPEndPoint)proxiedCtx.RemoteEndPoint!).Port);
+        Assert.Equal(true, proxiedCtx.Items[ProxyProtocolV2.ProxiedItemKey]);
+        Assert.Equal(tlsClientHello, proxiedPayload);
+
+        // Public source IP with plain TLS (no PROXY v2 header) passes through untouched.
+        var directCtx = new FakeConnectionContext(
+            new System.Net.IPEndPoint(System.Net.IPAddress.Parse("198.51.100.9"), 12345),
+            tlsClientHello);
+        var directPayload = Array.Empty<byte>();
+        await ProxyProtocolV2.HandleConnectionAsync(directCtx, async ctx =>
+        {
+            var res = await ctx.Transport.Input.ReadAsync();
+            directPayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
+            ctx.Transport.Input.AdvanceTo(res.Buffer.End);
+        });
+        Assert.Equal("198.51.100.9", ((System.Net.IPEndPoint)directCtx.RemoteEndPoint!).Address.ToString());
+        Assert.False(directCtx.Items.ContainsKey(ProxyProtocolV2.ProxiedItemKey));
+        Assert.Equal(tlsClientHello, directPayload);
+    }
+
+    private sealed class FakeConnectionContext : Microsoft.AspNetCore.Connections.ConnectionContext
+    {
+        private readonly System.IO.Pipelines.Pipe _inPipe = new();
+        private readonly System.IO.Pipelines.Pipe _outPipe = new();
+        private readonly System.IO.Pipelines.IDuplexPipe _transport;
+
+        public FakeConnectionContext(System.Net.EndPoint remoteEndPoint, byte[] incomingBytes)
+        {
+            RemoteEndPoint = remoteEndPoint;
+            _inPipe.Writer.WriteAsync(incomingBytes).AsTask().GetAwaiter().GetResult();
+            _inPipe.Writer.Complete();
+            _transport = new DuplexPipe(_inPipe.Reader, _outPipe.Writer);
+        }
+
+        public override string ConnectionId { get; set; } = Guid.NewGuid().ToString("N");
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } =
+            new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        public override IDictionary<object, object?> Items { get; set; } = new Dictionary<object, object?>();
+        public override System.IO.Pipelines.IDuplexPipe Transport
+        {
+            get => _transport;
+            set => throw new NotSupportedException();
+        }
+        public override System.Net.EndPoint? RemoteEndPoint { get; set; }
+
+        private sealed class DuplexPipe(System.IO.Pipelines.PipeReader input, System.IO.Pipelines.PipeWriter output)
+            : System.IO.Pipelines.IDuplexPipe
+        {
+            public System.IO.Pipelines.PipeReader Input => input;
+            public System.IO.Pipelines.PipeWriter Output => output;
+        }
+    }
 }
