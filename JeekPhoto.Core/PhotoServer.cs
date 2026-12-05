@@ -15,6 +15,7 @@ using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekTools;
+using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -36,6 +37,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     private readonly AppPaths _paths;
     private readonly int _defaultPort;
+    private readonly LanDiscoveryBeacon _lanDiscovery;
     private WebApplication? _web;
     private CancellationTokenSource? _libraryCancellation;
     private Task _scanTask = Task.CompletedTask;
@@ -58,12 +60,22 @@ public sealed class PhotoServer : IAsyncDisposable
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
-        Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library);
+        Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory);
+        _lanDiscovery = new LanDiscoveryBeacon(
+            service: "jeekphoto",
+            certificateFingerprint: CertificateFingerprint,
+            getAdvertisement: () => (Settings.ServerName, Port, GetAddresses().LanHosts));
         Api = new PhotoService(this);
     }
 
     /// <summary>Bidirectional phone-to-PC photo and screenshot sync.</summary>
     public PhotoSyncService Sync { get; }
+
+    /// <summary>Whether the zero-idle-traffic UDP LAN auto-discovery responder is listening.</summary>
+    public bool IsLanDiscoveryListening => _lanDiscovery.IsListening;
+
+    /// <summary>UDP port used for LAN auto-discovery probes.</summary>
+    public int LanDiscoveryPort => _lanDiscovery.DiscoveryPort;
 
     /// <summary>What the API answers, for the endpoints and for the PC browser in this process.</summary>
     public PhotoService Api { get; }
@@ -228,6 +240,7 @@ public sealed class PhotoServer : IAsyncDisposable
     {
         StartLibrary();
         Sync.ReloadWatchers(Devices.List());
+        _lanDiscovery.Start();
         await StartWebAsync();
     }
 
@@ -582,6 +595,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _lanDiscovery.Dispose();
         await StopWebAsync();
         await StopLibraryAsync();
         Sync.Dispose();

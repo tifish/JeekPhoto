@@ -16,6 +16,7 @@ using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekTools;
+using JeekTools.Sync;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -231,8 +232,28 @@ internal static partial class DebugMcpServer
             deviceConfigs = Server.Settings.DeviceSyncFolders,
             overridden = Server.Sync.IsSyncRootOverridden,
             watchedDirectoryCount = Server.Sync.WatchedDirectoryCount,
+            lanDiscoveryListening = Server.IsLanDiscoveryListening,
+            lanDiscoveryPort = Server.LanDiscoveryPort,
             statuses = Server.Sync.GetStatuses(),
         }, PrettyOptions))));
+        host.AddTool("lan_discovery_probe", async args =>
+        {
+            var timeoutMs = Math.Clamp(args["timeoutMs"]?.GetValue<int>() ?? 1500, 100, 5000);
+            var fpPrefix = args["fpPrefix"]?.GetValue<string>() ?? Server.CertificateFingerprint[..16];
+            var reply = await LanDiscoveryBeacon.ProbeAsync(
+                service: "jeekphoto",
+                fingerprintPrefix: fpPrefix,
+                timeout: TimeSpan.FromMilliseconds(timeoutMs),
+                discoveryPort: Server.LanDiscoveryPort,
+                targetAddress: System.Net.IPAddress.Loopback);
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                listening = Server.IsLanDiscoveryListening,
+                discoveryPort = Server.LanDiscoveryPort,
+                found = reply is not null,
+                reply,
+            }, PrettyOptions));
+        });
         host.AddTool("android_sync_probe", args =>
         {
             var mode = args["mode"]?.GetValue<string>() ?? "status";

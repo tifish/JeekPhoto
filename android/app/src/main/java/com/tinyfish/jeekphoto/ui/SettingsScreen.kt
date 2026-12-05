@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.SyncCategory
 import com.tinyfish.jeekphoto.api.models.SyncConfigResponse
+import com.tinyfish.jeekphoto.data.SyncDirection
 import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
@@ -73,6 +74,8 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     val cacheMb by app.settings.cacheSizeMb.collectAsState(initial = 0)
     val syncPhotos by app.settings.syncPhotos.collectAsState(initial = false)
     val syncScreenshots by app.settings.syncScreenshots.collectAsState(initial = false)
+    val syncPhotosDirection by app.settings.syncPhotosDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
+    val syncScreenshotsDirection by app.settings.syncScreenshotsDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
     val syncStatus by app.photoSync.status.collectAsState()
     var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
@@ -234,6 +237,18 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                 Text("同步“照片”目录（DCIM/Camera）", Modifier.weight(1f))
                 Switch(checked = syncPhotos, onCheckedChange = null)
             }
+            if (syncPhotos) {
+                SyncDirectionChips(
+                    direction = syncPhotosDirection,
+                    onSelect = { dir ->
+                        scope.launch {
+                            app.settings.setSyncPhotosDirection(dir)
+                            app.refreshSyncSchedule(triggerImmediate = true)
+                        }
+                    },
+                    testTagPrefix = "settingsPhotosDir",
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().toggleable(value = syncScreenshots, onValueChange = { enabled ->
                     scope.launch {
@@ -245,6 +260,18 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
             ) {
                 Text("同步“截图”目录", Modifier.weight(1f))
                 Switch(checked = syncScreenshots, onCheckedChange = null)
+            }
+            if (syncScreenshots) {
+                SyncDirectionChips(
+                    direction = syncScreenshotsDirection,
+                    onSelect = { dir ->
+                        scope.launch {
+                            app.settings.setSyncScreenshotsDirection(dir)
+                            app.refreshSyncSchedule(triggerImmediate = true)
+                        }
+                    },
+                    testTagPrefix = "settingsScreenshotsDir",
+                )
             }
             Row(
                 Modifier.fillMaxWidth().toggleable(value = syncWifiOnly, onValueChange = { wifiOnly ->
@@ -266,12 +293,14 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                     append(when {
                         photosCat == null || !photosCat.configured -> "未配置"
                         !photosCat.directoryExists -> "目录不存在"
+                        !photosCat.markerValid -> "缺少 .stfolder"
                         else -> "已配置"
                     })
                     append("，截图 ")
                     append(when {
                         screenshotsCat == null || !screenshotsCat.configured -> "未配置"
                         !screenshotsCat.directoryExists -> "目录不存在"
+                        !screenshotsCat.markerValid -> "缺少 .stfolder"
                         else -> "已配置"
                     })
                 }

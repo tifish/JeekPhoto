@@ -104,8 +104,15 @@ public static class DebugMcpContract
                 ["reset"] = Prop("boolean", "Restore configured sync directories."),
             }),
         Tool("sync_status",
-            "Read server-side photo sync configuration, test root override, and per-device live progress / last sync summaries.",
+            "Read server-side photo sync configuration, test root override, LAN discovery beacon status, and per-device live progress / last sync summaries.",
             new()),
+        Tool("lan_discovery_probe",
+            "Send a loopback UDP LAN discovery probe to verify the server's LanDiscoveryBeacon responds with its current LAN hosts and port.",
+            new()
+            {
+                ["timeoutMs"] = Prop("integer", "Probe timeout in milliseconds (default 1500)."),
+                ["fpPrefix"] = Prop("string", "Certificate fingerprint prefix to probe (default: this server's prefix)."),
+            }),
         Tool("android_sync_probe",
             "Query or control Android photo sync through an explicit adb broadcast; no file content or credentials. " +
             "mode: status (default), enable_all, enable_photos, enable_screenshots, disable_all, wifi_only_on, wifi_only_off, sync_now, sync_now_metered, clear_sync_state.",

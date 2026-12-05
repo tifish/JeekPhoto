@@ -3,6 +3,7 @@ using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
+using JeekTools.Sync;
 
 namespace JeekPhoto.Tests;
 
@@ -68,7 +69,7 @@ public class PhotoSyncTests
 
             // Different content without overwrite raises ConflictException.
             var bytes2 = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 99, 88, 77, 66, 55 };
-            await Assert.ThrowsAsync<PhotoSyncService.ConflictException>(() =>
+            await Assert.ThrowsAsync<SyncConflictException>(() =>
                 service.SaveUploadAsync(device, SyncCategory.Photos, "IMG_001.jpg", new MemoryStream(bytes2), mtimeMs + 10_000, overwrite: false, CancellationToken.None));
 
             // Manifest lists only valid non-hidden media files.

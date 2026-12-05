@@ -62,6 +62,8 @@ class Settings(private val context: Context) {
         val silentDeletePromptDismissed = booleanPreferencesKey("silent_delete_prompt_dismissed")
         val syncPhotos = booleanPreferencesKey("sync_photos")
         val syncScreenshots = booleanPreferencesKey("sync_screenshots")
+        val syncPhotosDirection = stringPreferencesKey("sync_photos_direction")
+        val syncScreenshotsDirection = stringPreferencesKey("sync_screenshots_direction")
         val syncWifiOnly = booleanPreferencesKey("sync_wifi_only")
     }
 
@@ -190,6 +192,33 @@ class Settings(private val context: Context) {
         context.dataStore.edit { it[Keys.syncScreenshots] = enabled }
     }
 
+    /** Sync direction for Photos (default bidirectional SendReceive). */
+    val syncPhotosDirection: Flow<SyncDirection> = data.map { prefs ->
+        parseSyncDirection(prefs[Keys.syncPhotosDirection])
+    }
+
+    suspend fun syncPhotosDirectionNow(): SyncDirection = syncPhotosDirection.first()
+
+    suspend fun setSyncPhotosDirection(direction: SyncDirection) {
+        context.dataStore.edit { it[Keys.syncPhotosDirection] = direction.name }
+    }
+
+    /** Sync direction for Screenshots (default bidirectional SendReceive). */
+    val syncScreenshotsDirection: Flow<SyncDirection> = data.map { prefs ->
+        parseSyncDirection(prefs[Keys.syncScreenshotsDirection])
+    }
+
+    suspend fun syncScreenshotsDirectionNow(): SyncDirection = syncScreenshotsDirection.first()
+
+    suspend fun setSyncScreenshotsDirection(direction: SyncDirection) {
+        context.dataStore.edit { it[Keys.syncScreenshotsDirection] = direction.name }
+    }
+
+    suspend fun syncDirectionFor(category: com.tinyfish.jeekphoto.api.models.SyncCategory): SyncDirection = when (category) {
+        com.tinyfish.jeekphoto.api.models.SyncCategory.PHOTOS -> syncPhotosDirectionNow()
+        com.tinyfish.jeekphoto.api.models.SyncCategory.SCREENSHOTS -> syncScreenshotsDirectionNow()
+    }
+
     /** Default: only sync on Wi-Fi / unmetered networks. */
     val syncWifiOnly: Flow<Boolean> = data.map { it[Keys.syncWifiOnly] ?: true }
 
@@ -229,6 +258,9 @@ class Settings(private val context: Context) {
             publicHost = this[Keys.publicHost] ?: "",
         )
     }
+
+    private fun parseSyncDirection(name: String?): SyncDirection =
+        SyncDirection.entries.firstOrNull { it.name == name } ?: SyncDirection.SEND_RECEIVE
 
     companion object {
         const val DEFAULT_CACHE_MB = 2048

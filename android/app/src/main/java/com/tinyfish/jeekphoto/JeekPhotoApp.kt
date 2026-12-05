@@ -71,7 +71,7 @@ class JeekPhotoApp : Application() {
         SyncEventClient(
             scope = scope,
             onInit = { categories -> onRemoteSyncInit(categories) },
-            onRemoteChange = { category, revision -> onRemoteSyncEvent(category, revision) },
+            onRemoteChange = { event -> onRemoteSyncEvent(event) },
             onDisconnect = { photoSync.clearLiveRemoteCategories() },
         )
     }
@@ -275,7 +275,7 @@ class JeekPhotoApp : Application() {
                     SyncCategory.PHOTOS -> syncPhotos
                     SyncCategory.SCREENSHOTS -> syncScreenshots
                 }
-                enabled && cat.configured && cat.directoryExists &&
+                enabled && cat.configured && cat.directoryExists && cat.markerValid &&
                     cat.revision > 0L &&
                     cat.revision != photoSync.lastRemoteRevision(deviceId, cat.category)
             }
@@ -288,17 +288,19 @@ class JeekPhotoApp : Application() {
         }
     }
 
-    private fun onRemoteSyncEvent(category: SyncCategory, revision: Long) {
-        photoSync.bumpLiveRemoteRevision(category, revision)
+    private fun onRemoteSyncEvent(event: com.tinyfish.jeekphoto.data.RemoteSyncChangeEvent) {
+        val conn = _connection.value ?: return
+        val deviceId = conn.config.deviceId.ifBlank { "default" }
+        if (!photoSync.stageInlineRemoteDelta(deviceId, event)) {
+            photoSync.bumpLiveRemoteRevision(event.category, event.revision)
+        }
         scope.launch {
-            val conn = _connection.value ?: return@launch
-            val categoryEnabled = when (category) {
+            val categoryEnabled = when (event.category) {
                 SyncCategory.PHOTOS -> settings.syncPhotosNow()
                 SyncCategory.SCREENSHOTS -> settings.syncScreenshotsNow()
             }
             if (!categoryEnabled) return@launch
-            val deviceId = conn.config.deviceId.ifBlank { "default" }
-            if (revision <= photoSync.lastRemoteRevision(deviceId, category)) return@launch
+            if (event.revision <= photoSync.lastRemoteRevision(deviceId, event.category)) return@launch
             val wifiOnly = settings.syncWifiOnlyNow()
             if (wifiOnly && !isUnmetered()) return@launch
 

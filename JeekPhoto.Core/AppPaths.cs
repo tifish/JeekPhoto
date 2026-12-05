@@ -31,6 +31,9 @@ public sealed class AppPaths(string appDirectory)
     /// <summary>Persisted last-sync summaries per paired device.</summary>
     public string SyncStateFile => Path.Combine(DataDirectory, "SyncState.json");
 
+    /// <summary>Persisted per-folder sync revision and delta caches so PC restarts keep incremental sync state.</summary>
+    public string SyncIndexDirectory => Path.Combine(DataDirectory, "SyncIndex");
+
     /// <summary>Face models downloaded by Scripts\Faces.py; not version-controlled (non-commercial license).</summary>
     public string FaceModelDirectory => Path.Combine(AppDirectory, "Models", "Faces");
 

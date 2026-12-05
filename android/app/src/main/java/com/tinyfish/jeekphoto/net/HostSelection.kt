@@ -157,15 +157,28 @@ suspend fun selectHostTwoStage(
     externalTimeoutMs: Long = 10_000L,
     probeLan: suspend (String) -> ProbeResult?,
     probeExternal: suspend (String) -> ProbeResult?,
+    discoverLanHosts: (suspend () -> List<String>)? = null,
 ): ProbeResult? {
     if (preferLan) {
         val lanWinner = raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
         if (lanWinner != null) return lanWinner
 
+        val triedLanKeys = candidates.lanHosts.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+        if (discoverLanHosts != null) {
+            val udpLan = runCatching { discoverLanHosts() }.getOrDefault(emptyList())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in triedLanKeys }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+            if (udpLan.isNotEmpty()) {
+                triedLanKeys.addAll(udpLan.map { it.lowercase(Locale.ROOT) })
+                val discoveredWinner = raceHosts(udpLan, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
+                if (discoveredWinner != null) return discoveredWinner
+            }
+        }
+
         val externalWinner = raceHosts(candidates.externalHosts, staggerMs = 150L, timeoutMs = externalTimeoutMs, probe = probeExternal)
             ?: return null
 
-        val triedLanKeys = candidates.lanHosts.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
         val discoveredLan = externalWinner.advertisedLanHosts
             .map { it.trim() }
             .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in triedLanKeys }

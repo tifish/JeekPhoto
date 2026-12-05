@@ -77,6 +77,7 @@ data class LiveRemoteCategory(
     val directoryExists: Boolean,
     val directoryKey: String,
     val revision: Long,
+    val markerValid: Boolean = true,
 )
 
 /**
@@ -103,6 +104,13 @@ class PhotoSyncStore(
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
     private val liveRemote = LinkedHashMap<SyncCategory, LiveRemoteCategory>()
+    private val stagedRemote = LinkedHashMap<SyncCategory, StagedRemoteSnapshot>()
+
+    private data class StagedRemoteSnapshot(
+        val directoryKey: String,
+        val revision: Long,
+        val files: List<RemoteSyncItem>,
+    )
 
     @Volatile
     var cancelRequested: Boolean = false
@@ -178,8 +186,49 @@ class PhotoSyncStore(
         }
     }
 
+    /**
+     * Stages an inline SSE delta in memory without advancing persisted `lastRemoteRevision` until
+     * `PhotoSyncWorker` finishes applying the resulting actions (crash-safe, saves a manifest RTT).
+     */
+    fun stageInlineRemoteDelta(deviceId: String, event: RemoteSyncChangeEvent): Boolean {
+        if (!event.hasInlineDelta || event.baseRevision <= 0L) return false
+        return synchronized(lock) {
+            val key = baselineKey(deviceId, event.category)
+            val current = snapshot.categories[key] ?: return@synchronized false
+            val existingStaged = stagedRemote[event.category]
+            val (baseFiles, baseRev) = when {
+                existingStaged != null && existingStaged.directoryKey == current.directoryKey && existingStaged.revision == event.baseRevision ->
+                    existingStaged.files to existingStaged.revision
+                current.cachedRemoteFiles != null && current.lastRemoteRevision == event.baseRevision ->
+                    current.cachedRemoteFiles to current.lastRemoteRevision
+                else -> return@synchronized false
+            }
+            if (baseRev != event.baseRevision) return@synchronized false
+            val merged = applyRemoteManifestDelta(baseFiles, event.upserted, event.deleted)
+            stagedRemote[event.category] = StagedRemoteSnapshot(current.directoryKey, event.revision, merged)
+            bumpLiveRemoteRevision(event.category, event.revision)
+            true
+        }
+    }
+
+    /** Returns a staged SSE inline remote snapshot if it matches [directoryKey] and [expectedRevision]. */
+    fun consumeStagedRemoteSnapshot(
+        category: SyncCategory,
+        directoryKey: String,
+        expectedRevision: Long,
+    ): List<RemoteSyncItem>? = synchronized(lock) {
+        val staged = stagedRemote[category] ?: return@synchronized null
+        if (staged.directoryKey == directoryKey && staged.revision == expectedRevision) {
+            stagedRemote.remove(category)
+            staged.files
+        } else {
+            null
+        }
+    }
+
     fun clearLiveRemoteCategories() = synchronized(lock) {
         liveRemote.clear()
+        stagedRemote.clear()
     }
 
     fun liveRemoteSnapshot(): Map<SyncCategory, LiveRemoteCategory> = synchronized(lock) {

@@ -1569,7 +1569,7 @@
         "tags": [
           "Sync"
         ],
-        "summary": "Returns whether PC sync directories are configured for this paired phone.",
+        "summary": "Returns whether PC sync directories are configured, accessible, and have a valid .stfolder marker.",
         "operationId": "getSyncConfig",
         "responses": {
           "200": {
@@ -1590,7 +1590,7 @@
         "tags": [
           "Sync"
         ],
-        "summary": "Lists files (name, size, modification time) from the FileSystemWatcher-maintained cache; returns unchanged=true when sinceRevision matches.",
+        "summary": "Lists files (name, size, modification time) from the persistent FileSystemWatcher cache; supports unchanged short-circuit and incremental deltas.",
         "operationId": "getSyncManifest",
         "parameters": [
           {
@@ -1630,6 +1630,146 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/fingerprint": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Returns a lightweight head+tail content fingerprint for fast rename detection.",
+        "operationId": "getSyncFingerprint",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "fileName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncFingerprintResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/rename": {
+      "post": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Renames a synced PC file in-place after verifying size, modification time, and optional fingerprint.",
+        "operationId": "renameSyncFile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncRenameResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1688,6 +1828,204 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SyncUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/upload/status": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Queries how many contiguous bytes have already been received for a resumable large-file upload.",
+        "operationId": "getSyncUploadStatus",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "fileName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "totalSize",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "lastModifiedMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncUploadOffsetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sync/upload/chunk": {
+      "put": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Appends one chunk to a resumable large-file upload and atomically commits when complete.",
+        "operationId": "uploadSyncChunk",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "fileName",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "totalSize",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "lastModifiedMs",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "overwrite",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncUploadChunkResponse"
                 }
               }
             }
@@ -1802,7 +2140,7 @@
         "tags": [
           "Sync"
         ],
-        "summary": "Moves a synced PC file to the Recycle Bin when its size and time still match the phone's baseline.",
+        "summary": "Moves a synced PC file to the Recycle Bin (or .stversions fallback) when its size and time still match the phone's baseline.",
         "operationId": "deleteSyncFile",
         "requestBody": {
           "content": {
@@ -3189,7 +3527,8 @@
           "configured",
           "directoryKey",
           "directoryExists",
-          "revision"
+          "revision",
+          "markerValid"
         ],
         "type": "object",
         "properties": {
@@ -3209,6 +3548,10 @@
             "type": "integer",
             "format": "int64",
             "default": 0
+          },
+          "markerValid": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -3343,6 +3686,31 @@
           }
         }
       },
+      "SyncFingerprintResponse": {
+        "required": [
+          "fileName",
+          "fingerprint",
+          "size",
+          "lastModifiedMs"
+        ],
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SyncManifestResponse": {
         "required": [
           "category",
@@ -3452,6 +3820,137 @@
           "error": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "SyncRenameRequest": {
+        "required": [
+          "category",
+          "fromFileName",
+          "toFileName",
+          "expectedSize",
+          "expectedLastModifiedMs"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "fromFileName": {
+            "type": "string"
+          },
+          "toFileName": {
+            "type": "string"
+          },
+          "expectedSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expectedLastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expectedFingerprint": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "SyncRenameResponse": {
+        "required": [
+          "renamed",
+          "skippedMismatch",
+          "fileName",
+          "size",
+          "lastModifiedMs",
+          "revision"
+        ],
+        "type": "object",
+        "properties": {
+          "renamed": {
+            "type": "boolean"
+          },
+          "skippedMismatch": {
+            "type": "boolean"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastModifiedMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          }
+        }
+      },
+      "SyncUploadChunkResponse": {
+        "required": [
+          "uploadId",
+          "receivedBytes",
+          "totalSize",
+          "completed"
+        ],
+        "type": "object",
+        "properties": {
+          "uploadId": {
+            "type": "string"
+          },
+          "receivedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "completed": {
+            "type": "boolean"
+          },
+          "committed": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/SyncUploadResponse"
+              }
+            ]
+          }
+        }
+      },
+      "SyncUploadOffsetResponse": {
+        "required": [
+          "uploadId",
+          "receivedBytes",
+          "totalSize",
+          "exists"
+        ],
+        "type": "object",
+        "properties": {
+          "uploadId": {
+            "type": "string"
+          },
+          "receivedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalSize": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exists": {
+            "type": "boolean"
           }
         }
       },

@@ -195,8 +195,17 @@ class ServerConnection(
                     manualHost = cfg.manualHost,
                     lastHost = settings.lastHost(),
                 )
-                val lanWinner = raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = 2_000L) { host ->
+                var lanWinner = raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = 2_000L) { host ->
                     probe(host, lanProbeClient, isLan = true)
+                }
+                if (lanWinner == null) {
+                    val discovered = LanDiscovery.discoverLanHosts(cfg.fingerprint, timeoutMs = 800)
+                        .filterNot { h -> candidates.lanHosts.any { it.equals(h, ignoreCase = true) } }
+                    if (discovered.isNotEmpty()) {
+                        lanWinner = raceHosts(discovered, staggerMs = 50L, timeoutMs = 2_000L) { host ->
+                            probe(host, lanProbeClient, isLan = true)
+                        }
+                    }
                 }
                 if (lanWinner != null) {
                     applyWinner(lanWinner)
@@ -229,6 +238,7 @@ class ServerConnection(
                 preferLan = preferLan,
                 probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
                 probeExternal = { host -> probe(host, probeClient, isLan = false) },
+                discoverLanHosts = { LanDiscovery.discoverLanHosts(cfg.fingerprint, timeoutMs = 800) },
             )
         }
         if (winner == null) {

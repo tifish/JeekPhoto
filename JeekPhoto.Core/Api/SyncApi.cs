@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
+using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -26,7 +27,7 @@ internal static class SyncApi
                 return TypedResults.Ok(server.Sync.GetConfig(device));
             })
             .WithName("getSyncConfig")
-            .WithSummary("Returns whether PC sync directories are configured for this paired phone.");
+            .WithSummary("Returns whether PC sync directories are configured, accessible, and have a valid .stfolder marker.");
 
         group.MapGet("/manifest", Results<Ok<SyncManifestResponse>, ProblemHttpResult, StatusCodeHttpResult> (
                 SyncCategory category,
@@ -40,22 +41,91 @@ internal static class SyncApi
                 {
                     return TypedResults.Ok(server.Sync.GetManifest(device, category, sinceRevision, refresh ?? false));
                 }
-                catch (DirectoryNotFoundException ex)
-                {
-                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
             })
             .WithName("getSyncManifest")
             .ProducesProblem(StatusCodes.Status409Conflict)
-            .WithSummary("Lists files (name, size, modification time) from the FileSystemWatcher-maintained cache; returns unchanged=true when sinceRevision matches.");
+            .WithSummary("Lists files (name, size, modification time) from the persistent FileSystemWatcher cache; supports unchanged short-circuit and incremental deltas.");
 
         group.MapGet("/events", (HttpContext context, CancellationToken cancellationToken) =>
                 StreamEventsAsync(server, context, cancellationToken))
             .ExcludeFromDescription();
+
+        group.MapGet("/fingerprint", Results<Ok<SyncFingerprintResponse>, ProblemHttpResult, StatusCodeHttpResult> (
+                SyncCategory category,
+                string fileName,
+                HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                try
+                {
+                    var fp = server.Sync.GetFingerprint(device, category, fileName);
+                    if (fp is null)
+                        return TypedResults.Problem("文件不存在。", statusCode: StatusCodes.Status404NotFound);
+                    return TypedResults.Ok(fp);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            })
+            .WithName("getSyncFingerprint")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithSummary("Returns a lightweight head+tail content fingerprint for fast rename detection.");
+
+        group.MapPost("/rename", async Task<Results<Ok<SyncRenameResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                SyncRenameRequest request,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                try
+                {
+                    var result = await server.Sync.RenameFileAsync(
+                        device,
+                        request.Category,
+                        request.FromFileName,
+                        request.ToFileName,
+                        request.ExpectedSize,
+                        request.ExpectedLastModifiedMs,
+                        request.ExpectedFingerprint,
+                        cancellationToken);
+                    return TypedResults.Ok(result);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            })
+            .WithName("renameSyncFile")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithSummary("Renames a synced PC file in-place after verifying size, modification time, and optional fingerprint.");
 
         group.MapPost("/upload", (
                 SyncCategory category,
@@ -71,6 +141,55 @@ internal static class SyncApi
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .WithSummary("Streams a file from the phone into its PC sync directory, preserving modification time.");
+
+        group.MapGet("/upload/status", Results<Ok<SyncUploadOffsetResponse>, ProblemHttpResult, StatusCodeHttpResult> (
+                SyncCategory category,
+                string fileName,
+                long totalSize,
+                long? lastModifiedMs,
+                HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                try
+                {
+                    return TypedResults.Ok(server.Sync.GetUploadOffset(device, category, fileName, totalSize, lastModifiedMs));
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            })
+            .WithName("getSyncUploadStatus")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithSummary("Queries how many contiguous bytes have already been received for a resumable large-file upload.");
+
+        group.MapPut("/upload/chunk", (
+                SyncCategory category,
+                string fileName,
+                long offset,
+                long totalSize,
+                long? lastModifiedMs,
+                bool? overwrite,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+                UploadChunkAsync(server, category, fileName, offset, totalSize, lastModifiedMs, overwrite ?? false, context, cancellationToken))
+            .WithName("uploadSyncChunk")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .WithSummary("Appends one chunk to a resumable large-file upload and atomically commits when complete.");
 
         group.MapGet("/download", (
                 SyncCategory category,
@@ -105,7 +224,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -114,7 +233,7 @@ internal static class SyncApi
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
-            .WithSummary("Moves a synced PC file to the Recycle Bin when its size and time still match the phone's baseline.");
+            .WithSummary("Moves a synced PC file to the Recycle Bin (or .stversions fallback) when its size and time still match the phone's baseline.");
 
         group.MapPost("/conflict-rename", async Task<Results<Ok<SyncConflictRenameResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
                 SyncConflictRenameRequest request,
@@ -140,7 +259,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -186,7 +305,7 @@ internal static class SyncApi
                 device, category, fileName, context.Request.Body, lastModifiedMs, overwrite, cancellationToken);
             return TypedResults.Ok(result);
         }
-        catch (PhotoImporter.PayloadTooLargeException ex)
+        catch (Exception ex) when (ex is PhotoImporter.PayloadTooLargeException or SyncPayloadTooLargeException)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status413PayloadTooLarge);
         }
@@ -198,7 +317,49 @@ internal static class SyncApi
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
-        catch (Exception ex) when (ex is PhotoSyncService.ConflictException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+    }
+
+    private static async Task<Results<Ok<SyncUploadChunkResponse>, ProblemHttpResult, StatusCodeHttpResult>> UploadChunkAsync(
+        PhotoServer server,
+        SyncCategory category,
+        string fileName,
+        long offset,
+        long totalSize,
+        long? lastModifiedMs,
+        bool overwrite,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+            return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+
+        var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (sizeFeature is { IsReadOnly: false })
+            sizeFeature.MaxRequestBodySize = PhotoImporter.MaxUploadBytes;
+
+        try
+        {
+            var result = await server.Sync.AppendUploadChunkAsync(
+                device, category, fileName, offset, totalSize, lastModifiedMs, overwrite, context.Request.Body, cancellationToken);
+            return TypedResults.Ok(result);
+        }
+        catch (Exception ex) when (ex is PhotoImporter.PayloadTooLargeException or SyncPayloadTooLargeException)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status413PayloadTooLarge);
+        }
+        catch (ArgumentException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
+        catch (NotSupportedException ex)
+        {
+            return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+        catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
@@ -225,15 +386,15 @@ internal static class SyncApi
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
-        catch (Exception ex) when (ex is DirectoryNotFoundException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
     }
 
     /// <summary>
-    /// Server-Sent Events stream pushing PC FileSystemWatcher revisions for this paired phone's
-    /// sync directories so the phone syncs immediately on PC changes without periodic polling.
+    /// Server-Sent Events stream pushing PC FileSystemWatcher revisions (and inline deltas for small
+    /// changes) for this paired phone's sync directories so the phone syncs immediately with minimal RTT.
     /// </summary>
     private static async Task StreamEventsAsync(PhotoServer server, HttpContext context, CancellationToken cancellationToken)
     {
@@ -247,7 +408,7 @@ internal static class SyncApi
         context.Response.Headers.CacheControl = "no-cache";
         context.Response.Headers["X-Accel-Buffering"] = "no";
 
-        var channel = Channel.CreateBounded<(SyncCategory Category, long Revision)>(new BoundedChannelOptions(16)
+        var channel = Channel.CreateBounded<(SyncCategory Category, SyncDirectoryChange Change)>(new BoundedChannelOptions(32)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
@@ -256,16 +417,16 @@ internal static class SyncApi
 
         void OnDirectoryChanged(SyncDirectoryChange change)
         {
-            // Skip echoing this device's own upload/delete back to itself.
+            // Skip echoing this device's own upload/delete/rename back to itself.
             if (string.Equals(change.OriginDeviceId, device.Id, StringComparison.Ordinal))
                 return;
 
             foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
             {
                 var dir = server.Sync.ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: false);
-                if (dir is not null && string.Equals(SyncDirectoryCache.NormalizePath(dir), change.NormalizedDirectory, StringComparison.OrdinalIgnoreCase))
+                if (dir is not null && string.Equals(SyncPathGuard.NormalizeDirectory(dir), change.NormalizedDirectory, StringComparison.OrdinalIgnoreCase))
                 {
-                    channel.Writer.TryWrite((category, change.Revision));
+                    channel.Writer.TryWrite((category, change));
                 }
             }
         }
@@ -273,7 +434,6 @@ internal static class SyncApi
         server.Sync.DirectoryChanged += OnDirectoryChanged;
         try
         {
-            // Ensure watchers are active and emit current revisions right away.
             var initial = server.Sync.GetConfig(device);
             var initialPayload = JsonSerializer.Serialize(new
             {
@@ -284,6 +444,7 @@ internal static class SyncApi
                     revision = c.Revision,
                     configured = c.Configured,
                     directoryExists = c.DirectoryExists,
+                    markerValid = c.MarkerValid,
                 }),
             });
             await context.Response.WriteAsync($"event: init\ndata: {initialPayload}\n\n", cancellationToken);
@@ -295,8 +456,23 @@ internal static class SyncApi
                 heartbeat.CancelAfter(TimeSpan.FromSeconds(60));
                 try
                 {
-                    var (category, revision) = await channel.Reader.ReadAsync(heartbeat.Token);
-                    var payload = JsonSerializer.Serialize(new { category = category.ToString(), revision });
+                    var (category, change) = await channel.Reader.ReadAsync(heartbeat.Token);
+                    var payload = JsonSerializer.Serialize(new
+                    {
+                        category = category.ToString(),
+                        revision = change.Revision,
+                        baseRevision = change.BaseRevision,
+                        hasInlineDelta = change.HasInlineDelta,
+                        upserted = change.HasInlineDelta
+                            ? change.UpsertedFiles.Select(f => new
+                            {
+                                fileName = f.RelativePath,
+                                size = f.Size,
+                                lastModifiedMs = f.LastModifiedMs,
+                            })
+                            : null,
+                        deleted = change.HasInlineDelta ? change.DeletedPaths : null,
+                    });
                     await context.Response.WriteAsync($"event: change\ndata: {payload}\n\n", cancellationToken);
                     await context.Response.Body.FlushAsync(cancellationToken);
                 }
@@ -309,12 +485,11 @@ internal static class SyncApi
         }
         catch (OperationCanceledException)
         {
-            // Client closed the SSE stream.
+            // Normal client disconnect.
         }
         finally
         {
             server.Sync.DirectoryChanged -= OnDirectoryChanged;
-            channel.Writer.TryComplete();
         }
     }
 }

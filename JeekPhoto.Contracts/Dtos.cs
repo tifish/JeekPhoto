@@ -232,7 +232,8 @@ public sealed record SyncCategoryConfig(
     bool Configured,
     string DirectoryKey,
     bool DirectoryExists,
-    long Revision = 0);
+    long Revision = 0,
+    bool MarkerValid = true);
 
 public sealed record SyncConfigResponse(
     string DeviceId,
@@ -254,6 +255,41 @@ public sealed record SyncManifestResponse(
     IReadOnlyList<string>? DeletedFiles = null);
 
 public sealed record SyncUploadResponse(
+    string FileName,
+    long Size,
+    long LastModifiedMs,
+    long Revision = 0);
+
+public sealed record SyncUploadOffsetResponse(
+    string UploadId,
+    long ReceivedBytes,
+    long TotalSize,
+    bool Exists);
+
+public sealed record SyncUploadChunkResponse(
+    string UploadId,
+    long ReceivedBytes,
+    long TotalSize,
+    bool Completed,
+    SyncUploadResponse? Committed = null);
+
+public sealed record SyncFingerprintResponse(
+    string FileName,
+    string Fingerprint,
+    long Size,
+    long LastModifiedMs);
+
+public sealed record SyncRenameRequest(
+    SyncCategory Category,
+    string FromFileName,
+    string ToFileName,
+    long ExpectedSize,
+    long ExpectedLastModifiedMs,
+    string? ExpectedFingerprint = null);
+
+public sealed record SyncRenameResponse(
+    bool Renamed,
+    bool SkippedMismatch,
     string FileName,
     long Size,
     long LastModifiedMs,

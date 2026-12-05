@@ -13,12 +13,16 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.tinyfish.jeekphoto.api.infrastructure.Serializer
 import com.tinyfish.jeekphoto.api.models.SyncCategory
+import com.tinyfish.jeekphoto.api.models.SyncUploadChunkResponse
 import com.tinyfish.jeekphoto.api.models.SyncUploadResponse
 import com.tinyfish.jeekphoto.net.ServerConnection
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -34,6 +38,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
+
+internal const val SYNC_RESUMABLE_THRESHOLD_BYTES = 8L * 1024 * 1024
+internal const val SYNC_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024
+private const val SYNC_PART_RETENTION_MS = 24L * 60 * 60 * 1000
 
 internal data class LocalFileSyncMeta(
     val fileName: String,
@@ -105,9 +113,23 @@ internal fun readLocalMediaToken(context: Context): String = runCatching {
     }
 }.getOrDefault("")
 
+@Suppress("DEPRECATION")
+private fun loadLocalStIgnore(category: SyncCategory): StIgnoreMatcher {
+    val root = runCatching { Environment.getExternalStorageDirectory() }.getOrNull() ?: return StIgnoreMatcher.EMPTY
+    val candidate = when (category) {
+        SyncCategory.PHOTOS -> File(root, "DCIM/Camera")
+        SyncCategory.SCREENSHOTS -> listOf(
+            File(root, "Pictures/Screenshots"),
+            File(root, "DCIM/Screenshots"),
+        ).firstOrNull { File(it, StIgnoreMatcher.IGNORE_FILE_NAME).isFile }
+    }
+    return StIgnoreMatcher.loadFromDirectory(candidate, defaultCaseInsensitive = true)
+}
+
 /**
  * Scans the phone's Photos (DCIM/Camera) or Screenshots (Screenshots / ScreenRecordings) media
- * using SQL-filtered MediaStore queries (zero per-file filesystem stat() syscalls).
+ * using SQL-filtered MediaStore queries (zero per-file filesystem stat() syscalls), honoring
+ * Syncthing-compatible `.stignore` and built-in ignore rules.
  */
 internal suspend fun scanLocalSyncFiles(context: Context, category: SyncCategory): List<LocalSyncItem> = withContext(Dispatchers.IO) {
     if (!LocalPhotos.hasAccess(context)) return@withContext emptyList()
@@ -115,6 +137,7 @@ internal suspend fun scanLocalSyncFiles(context: Context, category: SyncCategory
     val result = ArrayList<LocalSyncItem>()
     val relativePaths = Build.VERSION.SDK_INT >= 29
     val legacyCameraDirs = if (!relativePaths && !screenshots) legacyCameraDirectories(context) else emptyList()
+    val ignoreMatcher = loadLocalStIgnore(category)
 
     if (LocalPhotos.hasImageAccess(context)) {
         querySyncCollection(
@@ -124,6 +147,7 @@ internal suspend fun scanLocalSyncFiles(context: Context, category: SyncCategory
             screenshots = screenshots,
             relativePaths = relativePaths,
             legacyCameraDirs = legacyCameraDirs,
+            ignoreMatcher = ignoreMatcher,
             out = result,
         )
     }
@@ -135,6 +159,7 @@ internal suspend fun scanLocalSyncFiles(context: Context, category: SyncCategory
             screenshots = screenshots,
             relativePaths = relativePaths,
             legacyCameraDirs = legacyCameraDirs,
+            ignoreMatcher = ignoreMatcher,
             out = result,
         )
     }
@@ -148,6 +173,7 @@ private suspend fun querySyncCollection(
     screenshots: Boolean,
     relativePaths: Boolean,
     legacyCameraDirs: List<String>,
+    ignoreMatcher: StIgnoreMatcher,
     out: MutableList<LocalSyncItem>,
 ) {
     @Suppress("DEPRECATION")
@@ -215,7 +241,7 @@ private suspend fun querySyncCollection(
             if (!matchesAlbum) continue
 
             val rawName = cursor.getString(1).orEmpty().trim()
-            if (rawName.isEmpty() || rawName.startsWith('.') || rawName.startsWith("~syncthing~", ignoreCase = true)) continue
+            if (rawName.isEmpty() || ignoreMatcher.isIgnored(rawName, isDirectory = false)) continue
             val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT)
             if (ext !in syncSupportedExtensions) continue
 
@@ -326,7 +352,26 @@ private fun openSyncInputStream(context: Context, item: LocalSyncItem): InputStr
     return resolver.openInputStream(uri) ?: throw IOException("无法读取本地文件：${item.fileName}")
 }
 
-internal fun uploadSyncFile(
+/**
+ * Uploads a local file to PC. Uses single-shot POST for small/medium files (< 8 MiB) and
+ * resumable 4 MiB chunked upload (GET /upload/status + PUT /upload/chunk) for large files/videos.
+ */
+internal suspend fun uploadSyncFile(
+    context: Context,
+    connection: ServerConnection,
+    category: SyncCategory,
+    item: LocalSyncItem,
+    overwrite: Boolean,
+    shouldPauseOrCancel: () -> Boolean = { false },
+): SyncUploadResponse = withContext(Dispatchers.IO) {
+    if (item.size >= SYNC_RESUMABLE_THRESHOLD_BYTES) {
+        uploadSyncFileResumable(context, connection, category, item, overwrite, shouldPauseOrCancel)
+    } else {
+        uploadSyncFileSingleShot(context, connection, category, item, overwrite)
+    }
+}
+
+private fun uploadSyncFileSingleShot(
     context: Context,
     connection: ServerConnection,
     category: SyncCategory,
@@ -367,6 +412,107 @@ internal fun uploadSyncFile(
     }
 }
 
+private suspend fun uploadSyncFileResumable(
+    context: Context,
+    connection: ServerConnection,
+    category: SyncCategory,
+    item: LocalSyncItem,
+    overwrite: Boolean,
+    shouldPauseOrCancel: () -> Boolean,
+): SyncUploadResponse {
+    val statusResp = connection.sync.getSyncUploadStatus(
+        category = category,
+        fileName = item.fileName,
+        totalSize = item.size,
+        lastModifiedMs = item.lastModifiedMs,
+    )
+    var offset = if (statusResp.isSuccessful) {
+        statusResp.body()?.receivedBytes?.coerceIn(0L, item.size) ?: 0L
+    } else {
+        0L
+    }
+
+    val mediaType = "application/octet-stream".toMediaType()
+    val chunkBuffer = ByteArray(SYNC_UPLOAD_CHUNK_BYTES)
+
+    openSyncInputStream(context, item).use { input ->
+        if (offset > 0L) {
+            var remainingToSkip = offset
+            while (remainingToSkip > 0L) {
+                currentCoroutineContext().ensureActive()
+                val skipped = input.skip(remainingToSkip)
+                if (skipped > 0L) {
+                    remainingToSkip -= skipped
+                } else {
+                    val discard = input.read(chunkBuffer, 0, remainingToSkip.coerceAtMost(chunkBuffer.size.toLong()).toInt())
+                    if (discard < 0) {
+                        offset = 0L
+                        break
+                    }
+                    remainingToSkip -= discard
+                }
+            }
+        }
+
+        while (offset < item.size) {
+            currentCoroutineContext().ensureActive()
+            if (shouldPauseOrCancel()) {
+                throw IOException("同步已暂停，下次将从断点继续上传：${item.fileName}")
+            }
+
+            val want = (item.size - offset).coerceAtMost(chunkBuffer.size.toLong()).toInt()
+            var chunkRead = 0
+            while (chunkRead < want) {
+                val n = input.read(chunkBuffer, chunkRead, want - chunkRead)
+                if (n < 0) break
+                chunkRead += n
+            }
+            if (chunkRead <= 0) {
+                throw IOException("读取本地文件提前结束：${item.fileName}")
+            }
+
+            val chunkUrl = "${ServerConnection.BASE_URL}api/v1/sync/upload/chunk".toHttpUrl().newBuilder()
+                .addQueryParameter("category", category.value)
+                .addQueryParameter("fileName", item.fileName)
+                .addQueryParameter("offset", offset.toString())
+                .addQueryParameter("totalSize", item.size.toString())
+                .addQueryParameter("lastModifiedMs", item.lastModifiedMs.toString())
+                .addQueryParameter("overwrite", overwrite.toString())
+                .build()
+
+            val chunkLen = chunkRead
+            val body = object : RequestBody() {
+                override fun contentType(): MediaType = mediaType
+                override fun contentLength(): Long = chunkLen.toLong()
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write(chunkBuffer, 0, chunkLen)
+                }
+            }
+
+            val request = Request.Builder().url(chunkUrl).put(body).build()
+            val chunkResult = connection.uploadClient.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) {
+                    val detail = extractSyncProblemDetail(text)
+                    throw IOException(detail ?: "分片上传失败（HTTP ${response.code}）")
+                }
+                Serializer.kotlinxSerializationJson.decodeFromString(SyncUploadChunkResponse.serializer(), text)
+            }
+
+            offset = chunkResult.receivedBytes
+            if (chunkResult.completed && chunkResult.committed != null) {
+                return chunkResult.committed
+            }
+        }
+    }
+
+    throw IOException("分片上传未完成提交：${item.fileName}")
+}
+
+/**
+ * Downloads a file from PC. For files >= 8 MiB, stages into a deterministic `.part` file in cache
+ * and uses HTTP `Range` to resume cleanly after Wi-Fi drops or background interruptions.
+ */
 internal suspend fun downloadSyncFile(
     context: Context,
     connection: ServerConnection,
@@ -374,6 +520,20 @@ internal suspend fun downloadSyncFile(
     remote: RemoteSyncItem,
     replaceExisting: LocalSyncItem?,
 ): DownloadedLocalFile = withContext(Dispatchers.IO) {
+    if (remote.size >= SYNC_RESUMABLE_THRESHOLD_BYTES) {
+        downloadSyncFileResumable(context, connection, category, remote, replaceExisting)
+    } else {
+        downloadSyncFileDirect(context, connection, category, remote, replaceExisting)
+    }
+}
+
+private suspend fun downloadSyncFileDirect(
+    context: Context,
+    connection: ServerConnection,
+    category: SyncCategory,
+    remote: RemoteSyncItem,
+    replaceExisting: LocalSyncItem?,
+): DownloadedLocalFile {
     val url = "${ServerConnection.BASE_URL}api/v1/sync/download".toHttpUrl().newBuilder()
         .addQueryParameter("category", category.value)
         .addQueryParameter("fileName", remote.fileName)
@@ -387,20 +547,192 @@ internal suspend fun downloadSyncFile(
         }
         val remoteMtimeMs = response.header("X-JeekPhoto-LastModifiedMs")?.toLongOrNull() ?: remote.lastModifiedMs
         val expectedBytes = response.body.contentLength().takeIf { it > 0L } ?: remote.size
-        val stream = response.body.byteStream()
+        return commitDownloadedStream(context, category, remote.fileName, response.body.byteStream(), expectedBytes, remoteMtimeMs, replaceExisting)
+    }
+}
 
-        val canDirectWrite = canManageMedia() || (
-            Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            ) == PackageManager.PERMISSION_GRANTED
-        )
+private suspend fun downloadSyncFileResumable(
+    context: Context,
+    connection: ServerConnection,
+    category: SyncCategory,
+    remote: RemoteSyncItem,
+    replaceExisting: LocalSyncItem?,
+): DownloadedLocalFile {
+    val stagingDir = File(context.cacheDir, "sync-downloads").apply { mkdirs() }
+    pruneStaleDownloadParts(stagingDir)
 
-        if (canDirectWrite) {
-            writeDirectlyToStorage(context, category, remote.fileName, stream, expectedBytes, remoteMtimeMs, replaceExisting)
+    val key = sha256Hex("${category.value}|${remote.fileName.lowercase(Locale.ROOT)}").take(24)
+    val partFile = File(stagingDir, "$key.part")
+    val metaFile = File(stagingDir, "$key.meta")
+    val expectedMeta = "${remote.size}|${remote.lastModifiedMs}"
+
+    var existingBytes = 0L
+    if (partFile.isFile && metaFile.isFile && runCatching { metaFile.readText() }.getOrNull() == expectedMeta) {
+        val len = partFile.length()
+        if (len in 1 until remote.size) {
+            existingBytes = len
+        } else if (len != remote.size) {
+            partFile.delete()
         } else {
-            writeViaMediaStore(context, category, remote.fileName, stream, expectedBytes, remoteMtimeMs, replaceExisting)
+            existingBytes = len
         }
+    } else {
+        partFile.delete()
+        metaFile.delete()
+    }
+
+    var remoteMtimeMs = remote.lastModifiedMs
+    if (existingBytes < remote.size) {
+        val url = "${ServerConnection.BASE_URL}api/v1/sync/download".toHttpUrl().newBuilder()
+            .addQueryParameter("category", category.value)
+            .addQueryParameter("fileName", remote.fileName)
+            .build()
+
+        val reqBuilder = Request.Builder().url(url).get()
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
+
+        connection.uploadClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                if (response.code == 416) {
+                    partFile.delete()
+                    metaFile.delete()
+                }
+                val detail = extractSyncProblemDetail(response.body.string())
+                throw IOException(detail ?: "下载失败：HTTP ${response.code}")
+            }
+
+            remoteMtimeMs = response.header("X-JeekPhoto-LastModifiedMs")?.toLongOrNull() ?: remote.lastModifiedMs
+            val append = response.code == 206 && existingBytes > 0L
+            if (!append) {
+                existingBytes = 0L
+                partFile.delete()
+            }
+            metaFile.writeText("${remote.size}|$remoteMtimeMs")
+
+            RandomAccessFile(partFile, "rw").use { raf ->
+                if (append) {
+                    raf.seek(existingBytes)
+                } else {
+                    raf.setLength(0L)
+                }
+                val buffer = ByteArray(64 * 1024)
+                val input = response.body.byteStream()
+                var total = existingBytes
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    raf.write(buffer, 0, read)
+                    total += read
+                }
+                raf.fd.sync()
+                if (total != remote.size) {
+                    throw IOException("下载中断（已缓存 $total/${remote.size} 字节），下次将断点续传：${remote.fileName}")
+                }
+            }
+        }
+    }
+
+    val committed = FileInputStream(partFile).use { input ->
+        commitDownloadedStream(context, category, remote.fileName, input, remote.size, remoteMtimeMs, replaceExisting)
+    }
+    partFile.delete()
+    metaFile.delete()
+    return committed
+}
+
+private fun pruneStaleDownloadParts(stagingDir: File) {
+    val cutoff = System.currentTimeMillis() - SYNC_PART_RETENTION_MS
+    stagingDir.listFiles()?.forEach { file ->
+        if (file.lastModified() < cutoff) {
+            runCatching { file.delete() }
+        }
+    }
+}
+
+/**
+ * Renames a local phone file in-place when PC renamed a synced file (matched by fingerprint).
+ * Returns the updated [LocalSyncItem] on success, or null if OS permissions prevent in-place rename
+ * (caller cleanly falls back to download + delete).
+ */
+internal suspend fun renameLocalSyncFile(
+    context: Context,
+    fromLocal: LocalSyncItem,
+    newFileName: String,
+    remoteMtimeMs: Long,
+): LocalSyncItem? = withContext(Dispatchers.IO) {
+    val canDirectWrite = canManageMedia() || (
+        Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) == PackageManager.PERMISSION_GRANTED
+    )
+
+    if (canDirectWrite && !fromLocal.filePath.isNullOrBlank()) {
+        val src = File(fromLocal.filePath)
+        val parent = src.parentFile
+        if (src.isFile && parent != null) {
+            val dst = File(parent, newFileName)
+            if (!dst.exists() && src.renameTo(dst)) {
+                dst.setLastModified(remoteMtimeMs)
+                val newUri = scanFileIntoMediaStore(context, dst)
+                // Remove stale old MediaStore row if needed.
+                runCatching { context.contentResolver.delete(Uri.parse(fromLocal.uri), null, null) }
+                val actualMtime = dst.lastModified().takeIf { it > 0L } ?: remoteMtimeMs
+                return@withContext LocalSyncItem(
+                    uri = newUri?.toString() ?: fromLocal.uri,
+                    fileName = newFileName,
+                    size = dst.length(),
+                    lastModifiedMs = actualMtime,
+                    isVideo = isVideoFileName(newFileName),
+                    filePath = dst.absolutePath,
+                )
+            }
+        }
+    }
+
+    // Fallback: try MediaStore DISPLAY_NAME update for app-owned items on Android 10+.
+    if (Build.VERSION.SDK_INT >= 29) {
+        val uri = Uri.parse(fromLocal.uri)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
+        }
+        val updated = runCatching { context.contentResolver.update(uri, values, null, null) }.getOrDefault(0)
+        if (updated > 0) {
+            val meta = readLocalFileSyncMeta(context, uri, newFileName)
+            return@withContext fromLocal.copy(
+                fileName = newFileName,
+                size = meta?.size ?: fromLocal.size,
+                lastModifiedMs = meta?.lastModifiedMs ?: fromLocal.lastModifiedMs,
+                isVideo = isVideoFileName(newFileName),
+            )
+        }
+    }
+
+    null
+}
+
+private suspend fun commitDownloadedStream(
+    context: Context,
+    category: SyncCategory,
+    fileName: String,
+    stream: InputStream,
+    expectedBytes: Long,
+    remoteMtimeMs: Long,
+    replaceExisting: LocalSyncItem?,
+): DownloadedLocalFile {
+    val canDirectWrite = canManageMedia() || (
+        Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) == PackageManager.PERMISSION_GRANTED
+    )
+    return if (canDirectWrite) {
+        writeDirectlyToStorage(context, category, fileName, stream, expectedBytes, remoteMtimeMs, replaceExisting)
+    } else {
+        writeViaMediaStore(context, category, fileName, stream, expectedBytes, remoteMtimeMs, replaceExisting)
     }
 }
 
@@ -489,7 +821,6 @@ private suspend fun writeViaMediaStore(
         else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
 
-    // If replacing an existing file and we can delete it first, remove the stale entry.
     if (replaceExisting != null && canDeleteSilently(context, mediaStore = true, albumId = "")) {
         deleteLocalPhotoSilent(context, Uri.parse(replaceExisting.uri), mediaStore = true)
     }
@@ -557,6 +888,11 @@ private suspend fun scanFileIntoMediaStore(context: Context, file: File): Uri? =
             if (cont.isActive) cont.resume(uri)
         }
     }
+}
+
+private fun sha256Hex(value: String): String {
+    val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return bytes.joinToString("") { "%02x".format(it) }
 }
 
 private fun extractSyncProblemDetail(body: String): String? {

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.SyncCategory
+import com.tinyfish.jeekphoto.data.SyncDirection
 import com.tinyfish.jeekphoto.data.SyncRunState
 import com.tinyfish.jeekphoto.data.SyncUiStatus
 import com.tinyfish.jeekphoto.data.canManageMedia
@@ -92,6 +94,8 @@ fun SyncProgressBanner(
     val status by app.photoSync.status.collectAsState()
     val syncPhotos by app.settings.syncPhotos.collectAsState(initial = false)
     val syncScreenshots by app.settings.syncScreenshots.collectAsState(initial = false)
+    val syncPhotosDirection by app.settings.syncPhotosDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
+    val syncScreenshotsDirection by app.settings.syncScreenshotsDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
     var showDetailSheet by remember { mutableStateOf(false) }
     var showMeteredConfirm by remember { mutableStateOf(false) }
@@ -157,6 +161,8 @@ fun SyncProgressBanner(
                 status = status,
                 syncPhotos = syncPhotos,
                 syncScreenshots = syncScreenshots,
+                syncPhotosDirection = syncPhotosDirection,
+                syncScreenshotsDirection = syncScreenshotsDirection,
                 syncWifiOnly = syncWifiOnly,
                 onTogglePhotos = { enabled ->
                     scope.launch {
@@ -168,6 +174,18 @@ fun SyncProgressBanner(
                     scope.launch {
                         app.settings.setSyncScreenshots(enabled)
                         app.refreshSyncSchedule(triggerImmediate = enabled)
+                    }
+                },
+                onChangePhotosDirection = { dir ->
+                    scope.launch {
+                        app.settings.setSyncPhotosDirection(dir)
+                        app.refreshSyncSchedule(triggerImmediate = syncPhotos)
+                    }
+                },
+                onChangeScreenshotsDirection = { dir ->
+                    scope.launch {
+                        app.settings.setSyncScreenshotsDirection(dir)
+                        app.refreshSyncSchedule(triggerImmediate = syncScreenshots)
                     }
                 },
                 onToggleWifiOnly = { wifiOnly ->
@@ -366,13 +384,43 @@ private fun buildBannerModel(status: SyncUiStatus): SyncBannerModel? {
 }
 
 @Composable
+internal fun SyncDirectionChips(
+    direction: SyncDirection,
+    onSelect: (SyncDirection) -> Unit,
+    testTagPrefix: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val options = listOf(
+            SyncDirection.SEND_RECEIVE to "双向同步",
+            SyncDirection.SEND_ONLY to "仅上传备份",
+            SyncDirection.RECEIVE_ONLY to "仅下载到手机",
+        )
+        for ((mode, label) in options) {
+            FilterChip(
+                selected = direction == mode,
+                onClick = { onSelect(mode) },
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.testTag("${testTagPrefix}_${mode.name}"),
+            )
+        }
+    }
+}
+
+@Composable
 private fun SyncDetailSheetContent(
     status: SyncUiStatus,
     syncPhotos: Boolean,
     syncScreenshots: Boolean,
+    syncPhotosDirection: SyncDirection,
+    syncScreenshotsDirection: SyncDirection,
     syncWifiOnly: Boolean,
     onTogglePhotos: (Boolean) -> Unit,
     onToggleScreenshots: (Boolean) -> Unit,
+    onChangePhotosDirection: (SyncDirection) -> Unit,
+    onChangeScreenshotsDirection: (SyncDirection) -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
@@ -392,7 +440,7 @@ private fun SyncDetailSheetContent(
                     val time = Instant.ofEpochMilli(status.lastSyncAt).atZone(ZoneId.systemDefault()).format(syncTimeFormatter)
                     append("上次同步：$time（${status.lastSummary ?: "已是最新"}）")
                 } else {
-                    append("双向同步，按文件大小和修改时间比对，并在电脑端指定同步目录。")
+                    append("支持双向同步、仅上传备份与仅下载模式，兼容 .stfolder / .stignore。")
                 }
             },
             style = MaterialTheme.typography.bodySmall,
@@ -405,12 +453,18 @@ private fun SyncDetailSheetContent(
             Text("同步“照片”目录（DCIM/Camera）", Modifier.weight(1f))
             Switch(checked = syncPhotos, onCheckedChange = null)
         }
+        if (syncPhotos) {
+            SyncDirectionChips(syncPhotosDirection, onChangePhotosDirection, "sheetPhotosDir")
+        }
         Row(
             Modifier.fillMaxWidth().toggleable(value = syncScreenshots, onValueChange = onToggleScreenshots),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("同步“截图”目录", Modifier.weight(1f))
             Switch(checked = syncScreenshots, onCheckedChange = null)
+        }
+        if (syncScreenshots) {
+            SyncDirectionChips(syncScreenshotsDirection, onChangeScreenshotsDirection, "sheetScreenshotsDir")
         }
         Row(
             Modifier.fillMaxWidth().toggleable(value = syncWifiOnly, onValueChange = onToggleWifiOnly),

@@ -16,16 +16,26 @@ import okhttp3.Call
 import okhttp3.Request
 import org.json.JSONObject
 
+/** Live remote change event pushed over SSE, optionally carrying an inline delta for small changes. */
+data class RemoteSyncChangeEvent(
+    val category: SyncCategory,
+    val revision: Long,
+    val baseRevision: Long = 0L,
+    val hasInlineDelta: Boolean = false,
+    val upserted: List<RemoteSyncItem> = emptyList(),
+    val deleted: List<String> = emptyList(),
+)
+
 /**
  * Passive HTTP/2 Server-Sent Events listener for PC FileSystemWatcher changes (/api/v1/sync/events).
  * Stays idempotently attached across Wi-Fi RSSI updates, caches PC's current category revisions in
- * memory so phone-side uploads don't even need GET /sync/config, and triggers sync only when PC
- * actually reports a newer revision.
+ * memory so phone-side uploads don't even need GET /sync/config, and receives inline deltas for
+ * small PC edits so the phone doesn't even need GET /sync/manifest.
  */
 class SyncEventClient(
     private val scope: CoroutineScope,
     private val onInit: (categories: List<LiveRemoteCategory>) -> Unit,
-    private val onRemoteChange: (category: SyncCategory, revision: Long) -> Unit,
+    private val onRemoteChange: (event: RemoteSyncChangeEvent) -> Unit,
     private val onDisconnect: () -> Unit,
 ) {
     private var job: Job? = null
@@ -98,7 +108,41 @@ class SyncEventClient(
                 "change" -> {
                     val cat = parseCategory(obj.optString("category")) ?: return
                     val rev = obj.optLong("revision", 0L)
-                    if (rev > 0L) onRemoteChange(cat, rev)
+                    if (rev <= 0L) return
+                    val baseRev = obj.optLong("baseRevision", 0L)
+                    val hasInline = obj.optBoolean("hasInlineDelta", false)
+                    val upserted = ArrayList<RemoteSyncItem>()
+                    val deleted = ArrayList<String>()
+                    if (hasInline) {
+                        obj.optJSONArray("upserted")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                val item = arr.optJSONObject(i) ?: continue
+                                val name = item.optString("fileName", "").trim()
+                                if (name.isEmpty()) continue
+                                upserted += RemoteSyncItem(
+                                    fileName = name,
+                                    size = item.optLong("size", 0L),
+                                    lastModifiedMs = item.optLong("lastModifiedMs", 0L),
+                                )
+                            }
+                        }
+                        obj.optJSONArray("deleted")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                val name = arr.optString(i, "").trim()
+                                if (name.isNotEmpty()) deleted += name
+                            }
+                        }
+                    }
+                    onRemoteChange(
+                        RemoteSyncChangeEvent(
+                            category = cat,
+                            revision = rev,
+                            baseRevision = baseRev,
+                            hasInlineDelta = hasInline,
+                            upserted = upserted,
+                            deleted = deleted,
+                        ),
+                    )
                 }
                 "init" -> {
                     val categories = obj.optJSONArray("categories") ?: return
@@ -112,6 +156,7 @@ class SyncEventClient(
                             directoryExists = item.optBoolean("directoryExists"),
                             directoryKey = item.optString("directoryKey", ""),
                             revision = item.optLong("revision", 0L),
+                            markerValid = item.optBoolean("markerValid", true),
                         )
                     }
                     onInit(list)

@@ -118,4 +118,32 @@ class HostSelectionTest {
         assertFalse(winner.isLan)
         assertEquals(0, lanProbes.get())
     }
+
+    @Test
+    fun recoversNewLanIpViaUdpDiscoveryBeforeFallingBackToExternal() = runBlocking {
+        val candidates = partitionCandidateHosts(
+            advertisedLanHosts = listOf("192.168.10.2:52187"), // Old DHCP IP
+            advertisedPublicHost = "h.198059.xyz:52187",
+            pairedHosts = emptyList(),
+            manualHost = "",
+            lastHost = null,
+        )
+        val externalProbes = AtomicInteger(0)
+        val winner = selectHostTwoStage(
+            candidates = candidates,
+            preferLan = true,
+            probeLan = { host ->
+                if (host == "192.168.10.77:52187") ProbeResult(host, isLan = true) else null
+            },
+            probeExternal = { host ->
+                externalProbes.incrementAndGet()
+                ProbeResult(host, isLan = false)
+            },
+            discoverLanHosts = { listOf("192.168.10.77:52187") },
+        )
+        assertNotNull(winner)
+        assertEquals("192.168.10.77:52187", winner!!.host)
+        assertTrue(winner.isLan)
+        assertEquals("External host must not be contacted when UDP discovery finds PC on LAN", 0, externalProbes.get())
+    }
 }

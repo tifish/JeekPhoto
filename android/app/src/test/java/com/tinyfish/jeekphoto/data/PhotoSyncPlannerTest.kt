@@ -2,8 +2,10 @@ package com.tinyfish.jeekphoto.data
 
 import com.tinyfish.jeekphoto.api.models.SyncCategory
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -203,5 +205,115 @@ class PhotoSyncPlannerTest {
         )
         assertEquals(listOf("b.jpg", "c.jpg"), applied.map { it.fileName })
         assertEquals(250L, applied.first { it.fileName == "b.jpg" }.size)
+    }
+
+    @Test
+    fun respectsSendOnlyAndReceiveOnlyDirectionsAndFoldsRenames() = runBlocking {
+        val t = 1_733_300_000_000L
+        val baseline = mapOf(
+            "a.jpg" to SyncBaselineEntry("a.jpg", 100, t, t, t),
+            "b.jpg" to SyncBaselineEntry("b.jpg", 200, t, t, t),
+        )
+
+        // SEND_ONLY: never downloads PC-only files, never deletes PC when phone deletes a.jpg.
+        val sendOnly = planCategorySync(
+            localFiles = listOf(
+                LocalSyncItem("uri://b", "b.jpg", 200, t, false),
+                LocalSyncItem("uri://c", "c.jpg", 300, t, false),
+            ),
+            remoteFiles = listOf(
+                RemoteSyncItem("a.jpg", 100, t),
+                RemoteSyncItem("b.jpg", 200, t),
+                RemoteSyncItem("pc_only.jpg", 400, t),
+            ),
+            baseline = baseline,
+            direction = SyncDirection.SEND_ONLY,
+        )
+        assertTrue(sendOnly.none { it is SyncAction.DeleteRemote || it is SyncAction.Download })
+        assertTrue(sendOnly.any { it is SyncAction.Upload && it.fileName == "c.jpg" })
+        assertTrue(sendOnly.any { it is SyncAction.PruneBaseline && it.fileName == "a.jpg" })
+
+        // RECEIVE_ONLY: downloads PC-only files and mirrors PC deletes, never uploads phone-only files.
+        val recvOnly = planCategorySync(
+            localFiles = listOf(
+                LocalSyncItem("uri://a", "a.jpg", 100, t, false),
+                LocalSyncItem("uri://b", "b.jpg", 200, t, false),
+                LocalSyncItem("uri://phone_only", "phone_only.jpg", 300, t, false),
+            ),
+            remoteFiles = listOf(
+                RemoteSyncItem("a.jpg", 100, t),
+                RemoteSyncItem("pc_new.jpg", 400, t),
+            ),
+            baseline = baseline,
+            direction = SyncDirection.RECEIVE_ONLY,
+        )
+        assertTrue(recvOnly.none { it is SyncAction.Upload || it is SyncAction.DeleteRemote })
+        assertTrue(recvOnly.any { it is SyncAction.DeleteLocal && it.fileName == "b.jpg" })
+        assertTrue(recvOnly.any { it is SyncAction.Download && it.fileName == "pc_new.jpg" })
+
+        // Rename folding: same-size DeleteRemote + Upload with matching fingerprint -> RenameRemote!
+        val rawRename = planCategorySync(
+            localFiles = listOf(
+                LocalSyncItem("uri://a2", "renamed.jpg", 100, t, false),
+                LocalSyncItem("uri://b", "b.jpg", 200, t, false),
+            ),
+            remoteFiles = listOf(
+                RemoteSyncItem("a.jpg", 100, t),
+                RemoteSyncItem("b.jpg", 200, t),
+            ),
+            baseline = baseline,
+            direction = SyncDirection.SEND_RECEIVE,
+        )
+        val folded = foldSyncRenames(
+            actions = rawRename,
+            localFingerprintOf = { if (it.fileName == "renamed.jpg") "100:deadbeef" else null },
+            remoteFingerprintOf = { if (it.fileName == "a.jpg") "100:deadbeef" else null },
+        )
+        assertEquals(1, folded.size)
+        val rr = folded[0] as SyncAction.RenameRemote
+        assertEquals("a.jpg", rr.fromRemote.fileName)
+        assertEquals("renamed.jpg", rr.toLocal.fileName)
+
+        // Fingerprint determinism on large byte arrays (> 128 KiB).
+        val large = ByteArray(200_000) { (it % 251).toByte() }
+        val fp1 = SyncFingerprint.compute(large)
+        assertTrue(fp1.startsWith("200000:"))
+        assertEquals("200000:".length + 32, fp1.length)
+        assertEquals(fp1, SyncFingerprint.compute(large))
+
+        // Inline SSE delta staging: stages without advancing persisted revision until consumed.
+        val file = File.createTempFile("sync-store-inline", ".json")
+        file.delete()
+        try {
+            val store = PhotoSyncStore(file, { _, _, _, _ -> }, { _, _ -> }, {})
+            store.updateCategoryCheckpoints(
+                deviceId = "dev1",
+                category = SyncCategory.PHOTOS,
+                directoryKey = "KEY_1",
+                remoteRevision = 5L,
+                localMediaToken = "tok:1",
+                localFiles = emptyList(),
+                remoteFiles = listOf(RemoteSyncItem("old.jpg", 100, t)),
+            )
+            val staged = store.stageInlineRemoteDelta(
+                "dev1",
+                RemoteSyncChangeEvent(
+                    category = SyncCategory.PHOTOS,
+                    revision = 6L,
+                    baseRevision = 5L,
+                    hasInlineDelta = true,
+                    upserted = listOf(RemoteSyncItem("new.jpg", 200, t)),
+                    deleted = listOf("old.jpg"),
+                ),
+            )
+            assertTrue(staged)
+            // Persisted revision stays 5 until worker finishes!
+            assertEquals(5L, store.lastRemoteRevision("dev1", SyncCategory.PHOTOS))
+            val consumed = store.consumeStagedRemoteSnapshot(SyncCategory.PHOTOS, "KEY_1", 6L)
+            assertNotNull(consumed)
+            assertEquals(listOf("new.jpg"), consumed!!.map { it.fileName })
+        } finally {
+            file.delete()
+        }
     }
 }
