@@ -181,8 +181,8 @@
       },
       "ZLogger": {
         "type": "Transitive",
-        "resolved": "2.5.10",
-        "contentHash": "KjQaJ1M3b7cuouXwxhX1CEyCqQ1mOlFslGe5lSELmDYIo5kemzi2Y23jeESqtXrNw+iLLN2+89qpm9Il/cG0bg==",
+        "resolved": "2.6.2",
+        "contentHash": "+uXd24Z3h3z6yRoPyz+m9Ww48xUE7vlKL/f0MTia/Wfkvqh/4BwayIIWYMEsYZFFoOkr9hlE8MB6o9R04gDviQ==",
         "dependencies": {
           "Microsoft.Extensions.Logging": "8.0.0",
           "System.IO.Hashing": "8.0.0",
@@ -196,7 +196,7 @@
         "type": "Project",
         "dependencies": {
           "DotNetRunCmd": "[2.2.2, )",
-          "ZLogger": "[2.5.10, )"
+          "ZLogger": "[2.6.2, )"
         }
       }
     },

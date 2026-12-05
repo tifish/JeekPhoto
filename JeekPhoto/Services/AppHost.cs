@@ -2,6 +2,7 @@ using JeekPhoto.Core;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using ZLogger;
+using AppPaths = JeekPhoto.Core.AppPaths;
 
 namespace JeekPhoto.Services;
 
