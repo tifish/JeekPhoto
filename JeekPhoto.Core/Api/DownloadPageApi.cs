@@ -45,7 +45,8 @@ internal static class DownloadPageApi
             .ExcludeFromDescription();
     }
 
-    private static bool Local(PhotoServer server, HttpContext context) => DownloadLinks.IsLocal(context.Connection.RemoteIpAddress);
+    private static bool Local(PhotoServer server, HttpContext context) =>
+        !ProxyProtocolV2.IsProxied(context) && DownloadLinks.IsLocal(context.Connection.RemoteIpAddress);
 
     private static IResult Denied(PhotoServer server, HttpContext context)
     {

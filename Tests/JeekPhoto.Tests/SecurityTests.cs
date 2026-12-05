@@ -114,4 +114,52 @@ public class SecurityTests
         Assert.True(PairingService.TryValidateConfiguredLanHosts(settings.LanHost, out _));
         Assert.False(PairingService.TryValidateConfiguredLanHosts("192.168.1.88:99999", out _));
     }
+
+    [Fact]
+    public void Proxy_protocol_v2_parses_ipv4_and_ipv6_and_passes_through_tls()
+    {
+        var tlsClientHello = new byte[] { 0x16, 0x03, 0x01, 0x00, 0x04, 0xDE, 0xAD };
+
+        // Direct TLS ClientHello is immediately recognized as non-PROXY with 0 bytes consumed.
+        var tlsSeq = new System.Buffers.ReadOnlySequence<byte>(tlsClientHello);
+        Assert.Equal(ProxyProtocolV2.ParseStatus.NotProxy,
+            ProxyProtocolV2.TryParse(tlsSeq, out var tlsConsumed, out var tlsIp, out _));
+        Assert.Equal(tlsSeq.Start, tlsConsumed);
+        Assert.Null(tlsIp);
+
+        // IPv4 PROXY v2 header restores client IP & port and advances right to TLS ClientHello.
+        var v4Header = ProxyProtocolV2.BuildHeader(
+            System.Net.IPAddress.Parse("203.0.113.55"), 41234,
+            System.Net.IPAddress.Parse("192.168.1.7"), 52187);
+        var v4Full = v4Header.Concat(tlsClientHello).ToArray();
+        var v4Seq = new System.Buffers.ReadOnlySequence<byte>(v4Full);
+        Assert.Equal(ProxyProtocolV2.ParseStatus.Parsed,
+            ProxyProtocolV2.TryParse(v4Seq, out var v4Consumed, out var v4Ip, out var v4Port));
+        Assert.Equal("203.0.113.55", v4Ip?.ToString());
+        Assert.Equal(41234, v4Port);
+        Assert.Equal(tlsClientHello, System.Buffers.BuffersExtensions.ToArray(v4Seq.Slice(v4Consumed)));
+
+        // IPv6 PROXY v2 header restores client IPv6 address.
+        var v6Header = ProxyProtocolV2.BuildHeader(
+            System.Net.IPAddress.Parse("2001:db8::42"), 51234,
+            System.Net.IPAddress.Parse("::1"), 52187);
+        var v6Seq = new System.Buffers.ReadOnlySequence<byte>(v6Header.Concat(tlsClientHello).ToArray());
+        Assert.Equal(ProxyProtocolV2.ParseStatus.Parsed,
+            ProxyProtocolV2.TryParse(v6Seq, out var v6Consumed, out var v6Ip, out var v6Port));
+        Assert.Equal("2001:db8::42", v6Ip?.ToString());
+        Assert.Equal(51234, v6Port);
+        Assert.Equal(tlsClientHello, System.Buffers.BuffersExtensions.ToArray(v6Seq.Slice(v6Consumed)));
+
+        // Partial signature requests more data instead of failing prematurely.
+        var partialSeq = new System.Buffers.ReadOnlySequence<byte>(v4Header[..8]);
+        Assert.Equal(ProxyProtocolV2.ParseStatus.NeedMoreData,
+            ProxyProtocolV2.TryParse(partialSeq, out _, out _, out _));
+
+        // Oversized payload length is rejected as invalid.
+        var badHeader = (byte[])v4Header.Clone();
+        badHeader[14] = 0xFF;
+        badHeader[15] = 0xFF;
+        Assert.Equal(ProxyProtocolV2.ParseStatus.Invalid,
+            ProxyProtocolV2.TryParse(new System.Buffers.ReadOnlySequence<byte>(badHeader), out _, out _, out _));
+    }
 }

@@ -46,28 +46,39 @@ internal static class PairingApi
     {
         web.Use(async (context, next) =>
         {
+            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            context.Response.Headers["X-Frame-Options"] = "DENY";
+            context.Response.Headers["Referrer-Policy"] = "no-referrer";
+
             var address = Address(context);
+            var path = context.Request.Path;
+            var isPublicOrPage = path.StartsWithSegments(PairPath) || path.StartsWithSegments("/openapi") || DownloadPageApi.IsPagePath(path);
+
+            // Already-paired devices presenting a valid 256-bit Bearer token are never locked out
+            // by unauthenticated scanner noise sharing a NAT/proxy IP.
+            if (!isPublicOrPage)
+            {
+                var header = context.Request.Headers.Authorization.ToString();
+                if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                    && server.Devices.Authenticate(header[7..].Trim(), address) is { } device)
+                {
+                    context.Items[DeviceContextKey] = device;
+                    if (device.Id != "ephemeral")
+                        server.MarkPhoneRequest();
+                    await next(context);
+                    return;
+                }
+            }
+
             if (server.Guard.IsBanned(address))
             {
                 context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
                 return;
             }
 
-            var path = context.Request.Path;
-            // The download page checks its own access (home network or a temporary link).
-            if (path.StartsWithSegments(PairPath) || path.StartsWithSegments("/openapi") || DownloadPageApi.IsPagePath(path))
+            // The download page checks its own access (direct home network or a temporary link).
+            if (isPublicOrPage)
             {
-                await next(context);
-                return;
-            }
-
-            var header = context.Request.Headers.Authorization.ToString();
-            if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                && server.Devices.Authenticate(header[7..].Trim(), address) is { } device)
-            {
-                context.Items[DeviceContextKey] = device;
-                if (device.Id != "ephemeral")
-                    server.MarkPhoneRequest();
                 await next(context);
                 return;
             }

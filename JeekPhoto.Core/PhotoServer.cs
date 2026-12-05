@@ -446,6 +446,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var web = BuildWebApplication(kestrel => kestrel.ListenAnyIP(Port, listen =>
         {
             listen.Protocols = HttpProtocols.Http1AndHttp2;
+            listen.Use(next => context => ProxyProtocolV2.HandleConnectionAsync(context, next));
             listen.UseHttps(https =>
             {
                 https.ServerCertificate = Certificate;
