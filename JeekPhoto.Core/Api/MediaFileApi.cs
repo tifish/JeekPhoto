@@ -76,7 +76,7 @@ internal static class MediaFileApi
         if (video.File is not { } file)
         {
             context.Response.Headers.CacheControl = "no-store";
-            return TypedResults.Json(video.Pending, statusCode: StatusCodes.Status202Accepted);
+            return TypedResults.Json(video.Pending!, ApiJsonContext.Default.VideoState, statusCode: StatusCodes.Status202Accepted);
         }
 
         SetCaching(context, file.Media, version);

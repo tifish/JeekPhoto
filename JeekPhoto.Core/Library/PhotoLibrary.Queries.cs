@@ -109,15 +109,16 @@ public sealed partial class PhotoLibrary
             return null;
         if (!recursive)
         {
-            return connection.Query<MediaItem>(
-                $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0{filter} ORDER BY taken_at, file_name", new { id }).ToList();
+            return connection.Query<MediaItemRow>(
+                $"SELECT {ItemColumns} FROM media WHERE folder_id = @id AND width > 0{filter} ORDER BY taken_at, file_name", new { id })
+                .Select(r => r.ToMediaItem()).ToList();
         }
 
         // Below "2026\0809.x": the escaped path, an escaped backslash separator, then anything.
         var prefix = relPath.Length == 0 ? "%" : EscapeLike(relPath) + @"\\%";
-        return connection.Query<MediaItem>(
+        return connection.Query<MediaItemRow>(
             $"SELECT {ItemColumns} FROM media WHERE (folder_id = @id OR rel_path LIKE @prefix ESCAPE '\\') AND width > 0{filter} ORDER BY taken_at, file_name",
-            new { id, prefix }).ToList();
+            new { id, prefix }).Select(r => r.ToMediaItem()).ToList();
     }
 
     /// <summary>Number of items per month, newest month first.</summary>
@@ -140,9 +141,9 @@ public sealed partial class PhotoLibrary
     public IReadOnlyList<MediaItem> GetMonthMedia(string month, bool favoritesOnly = false)
     {
         using var connection = Database.Open();
-        return connection.Query<MediaItem>(
+        return connection.Query<MediaItemRow>(
             $"SELECT {ItemColumns} FROM media WHERE taken_at >= @from AND taken_at < @to AND width > 0{(favoritesOnly ? FavoriteFilter : "")} ORDER BY taken_at DESC, id DESC",
-            new { from = month + "-01", to = month + "-32" }).ToList();
+            new { from = month + "-01", to = month + "-32" }).Select(r => r.ToMediaItem()).ToList();
     }
 
     /// <summary>The current state of the given items; ids that no longer exist are left out.</summary>
@@ -152,7 +153,7 @@ public sealed partial class PhotoLibrary
         var items = new List<MediaItem>(ids.Count);
         // SQLite limits the number of parameters, so look them up in chunks.
         foreach (var chunk in ids.Distinct().Chunk(500))
-            items.AddRange(connection.Query<MediaItem>($"SELECT {ItemColumns} FROM media WHERE id IN @chunk AND width > 0", new { chunk }));
+            items.AddRange(connection.Query<MediaItemRow>($"SELECT {ItemColumns} FROM media WHERE id IN ({string.Join(',', chunk)}) AND width > 0").Select(r => r.ToMediaItem()));
         return items;
     }
 
@@ -232,9 +233,41 @@ public sealed partial class PhotoLibrary
         var folders = connection.Query<FolderSummary>(
             $"SELECT {FolderColumns} FROM folders WHERE {folderWhere} ORDER BY {FolderOrder} LIMIT {folderLimit}", parameters).ToList();
         var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM media WHERE {mediaWhere}", parameters);
-        var media = connection.Query<MediaItem>(
-            $"SELECT {ItemColumns} FROM media WHERE {mediaWhere} ORDER BY taken_at DESC, id DESC LIMIT {mediaLimit}", parameters).ToList();
+        var media = connection.Query<MediaItemRow>(
+            $"SELECT {ItemColumns} FROM media WHERE {mediaWhere} ORDER BY taken_at DESC, id DESC LIMIT {mediaLimit}", parameters)
+            .Select(r => r.ToMediaItem()).ToList();
         return new SearchResult(folders, media, total);
+    }
+
+    /// <summary>SQLite-friendly row for Dapper.AOT (reads integer <c>kind</c> before casting to <see cref="MediaKind"/>).</summary>
+    private sealed class MediaItemRow
+    {
+        public long Id { get; init; }
+        public int Kind { get; init; }
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public string TakenAt { get; init; } = "";
+        public long DurationMs { get; init; }
+        public long Version { get; init; }
+        public bool Hdr { get; init; }
+        public long Size { get; init; }
+        public int ImageRev { get; init; }
+        public bool Favorite { get; init; }
+
+        public MediaItem ToMediaItem() => new()
+        {
+            Id = Id,
+            Kind = (MediaKind)Kind,
+            Width = Width,
+            Height = Height,
+            TakenAt = TakenAt,
+            DurationMs = DurationMs,
+            Version = Version,
+            Hdr = Hdr,
+            Size = Size,
+            ImageRev = ImageRev,
+            Favorite = Favorite,
+        };
     }
 
     private static string EscapeLike(string term) =>

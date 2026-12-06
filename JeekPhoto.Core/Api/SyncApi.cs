@@ -435,18 +435,23 @@ internal static class SyncApi
         try
         {
             var initial = server.Sync.GetConfig(device);
-            var initialPayload = JsonSerializer.Serialize(new
+            var initialCategories = new System.Text.Json.Nodes.JsonArray();
+            foreach (var c in initial.Categories)
             {
-                categories = initial.Categories.Select(c => new
+                initialCategories.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
                 {
-                    category = c.Category.ToString(),
-                    directoryKey = c.DirectoryKey,
-                    revision = c.Revision,
-                    configured = c.Configured,
-                    directoryExists = c.DirectoryExists,
-                    markerValid = c.MarkerValid,
-                }),
-            });
+                    ["category"] = c.Category.ToString(),
+                    ["directoryKey"] = c.DirectoryKey,
+                    ["revision"] = c.Revision,
+                    ["configured"] = c.Configured,
+                    ["directoryExists"] = c.DirectoryExists,
+                    ["markerValid"] = c.MarkerValid,
+                });
+            }
+            var initialPayload = new System.Text.Json.Nodes.JsonObject
+            {
+                ["categories"] = initialCategories,
+            }.ToJsonString();
             await context.Response.WriteAsync($"event: init\ndata: {initialPayload}\n\n", cancellationToken);
             await context.Response.Body.FlushAsync(cancellationToken);
 
@@ -457,22 +462,33 @@ internal static class SyncApi
                 try
                 {
                     var (category, change) = await channel.Reader.ReadAsync(heartbeat.Token);
-                    var payload = JsonSerializer.Serialize(new
+                    System.Text.Json.Nodes.JsonArray? upserted = null;
+                    System.Text.Json.Nodes.JsonArray? deleted = null;
+                    if (change.HasInlineDelta)
                     {
-                        category = category.ToString(),
-                        revision = change.Revision,
-                        baseRevision = change.BaseRevision,
-                        hasInlineDelta = change.HasInlineDelta,
-                        upserted = change.HasInlineDelta
-                            ? change.UpsertedFiles.Select(f => new
+                        upserted = new System.Text.Json.Nodes.JsonArray();
+                        foreach (var f in change.UpsertedFiles)
+                        {
+                            upserted.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
                             {
-                                fileName = f.RelativePath,
-                                size = f.Size,
-                                lastModifiedMs = f.LastModifiedMs,
-                            })
-                            : null,
-                        deleted = change.HasInlineDelta ? change.DeletedPaths : null,
-                    });
+                                ["fileName"] = f.RelativePath,
+                                ["size"] = f.Size,
+                                ["lastModifiedMs"] = f.LastModifiedMs,
+                            });
+                        }
+                        deleted = new System.Text.Json.Nodes.JsonArray();
+                        foreach (var d in change.DeletedPaths)
+                            deleted.Add((System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create(d)!);
+                    }
+                    var payload = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["category"] = category.ToString(),
+                        ["revision"] = change.Revision,
+                        ["baseRevision"] = change.BaseRevision,
+                        ["hasInlineDelta"] = change.HasInlineDelta,
+                        ["upserted"] = upserted,
+                        ["deleted"] = deleted,
+                    }.ToJsonString();
                     await context.Response.WriteAsync($"event: change\ndata: {payload}\n\n", cancellationToken);
                     await context.Response.Body.FlushAsync(cancellationToken);
                 }

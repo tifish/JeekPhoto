@@ -23,7 +23,10 @@ public static class Pairing
         {
             try
             {
-                using var response = await client.PostAsJsonAsync($"https://{host}/api/v1/pair", new PairRequest(link.Code, deviceName), ApiJson.Options,
+                using var response = await client.PostAsJsonAsync(
+                    $"https://{host}/api/v1/pair",
+                    new PairRequest(link.Code, deviceName),
+                    ApiJsonContext.Default.PairRequest,
                     cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Forbidden)
                     throw new PhotoSourceException("配对码已失效或已被使用，请在电脑上重新生成。");
@@ -33,7 +36,7 @@ public static class Pairing
                     continue;
                 }
 
-                var paired = await response.Content.ReadFromJsonAsync<PairResponse>(ApiJson.Options, cancellationToken)
+                var paired = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.PairResponse, cancellationToken)
                              ?? throw new HttpRequestException("Empty answer");
                 var lanHosts = paired.LanHosts?.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
                                ?? orderedHosts.Where(ServerConnection.IsLanHost).ToList();

@@ -34,7 +34,7 @@ public sealed partial class PhotoLibrary
         connection.Execute(favorite
             ? "INSERT OR IGNORE INTO favorites(rel_path) VALUES (@relPath)"
             : "DELETE FROM favorites WHERE rel_path = @relPath", new { relPath });
-        return connection.QuerySingle<MediaItem>($"SELECT {ItemColumns} FROM media WHERE id = @id", new { id });
+        return connection.QuerySingle<MediaItemRow>($"SELECT {ItemColumns} FROM media WHERE id = @id", new { id }).ToMediaItem();
     }
 
     public int CountFavorites()

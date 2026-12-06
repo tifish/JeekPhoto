@@ -9,10 +9,13 @@
     <RootNamespace>JeekPhotoMcp</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>false</SelfContained>
     <PlatformTarget>x64</PlatformTarget>
-    <!-- Published as one file beside the app; app startup installs it at the stable per-user path. -->
-    <PublishSingleFile>true</PublishSingleFile>
+    <PublishAot Condition="'$(PublishAot)' == '' and '$(Configuration)' == 'Release'">true</PublishAot>
+    <SelfContained Condition="'$(PublishAot)' == 'true'">true</SelfContained>
+    <SelfContained Condition="'$(PublishAot)' != 'true'">false</SelfContained>
+    <PublishSingleFile Condition="'$(PublishAot)' != 'true'">true</PublishSingleFile>
+    <OptimizationPreference Condition="'$(PublishAot)' == 'true'">Size</OptimizationPreference>
+    <StripSymbols Condition="'$(PublishAot)' == 'true'">true</StripSymbols>
     <OutDir>..\..\artifacts\JeekPhotoMcp</OutDir>
     <PublishDir>..\..\bin</PublishDir>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

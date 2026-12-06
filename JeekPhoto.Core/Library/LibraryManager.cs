@@ -140,7 +140,7 @@ public sealed class LibraryManager(
 
             var records = new List<MediaRecord>(distinctIds.Count);
             foreach (var chunk in distinctIds.Chunk(500))
-                records.AddRange(connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE id IN @chunk AND width > 0", new { chunk }));
+                records.AddRange(connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE id IN ({string.Join(',', chunk)}) AND width > 0"));
             if (records.Count == 0)
                 return null;
 
@@ -238,7 +238,7 @@ public sealed class LibraryManager(
             using var connection = library.Database.Open();
             var records = new List<MediaRecord>(distinctIds.Count);
             foreach (var chunk in distinctIds.Chunk(500))
-                records.AddRange(connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE id IN @chunk", new { chunk }));
+                records.AddRange(connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE id IN ({string.Join(',', chunk)})"));
             if (records.Count == 0)
                 return new DeleteMediaResponse([]);
 
@@ -272,9 +272,9 @@ public sealed class LibraryManager(
             using (var tx = connection.BeginTransaction())
             {
                 foreach (var chunk in deletedIds.Chunk(500))
-                    connection.Execute("DELETE FROM media WHERE id IN @chunk", new { chunk }, tx);
-                foreach (var chunk in deletedPaths.Chunk(500))
-                    connection.Execute("DELETE FROM favorites WHERE rel_path IN @chunk", new { chunk }, tx);
+                    connection.Execute($"DELETE FROM media WHERE id IN ({string.Join(',', chunk)})", transaction: tx);
+                foreach (var path in deletedPaths)
+                    connection.Execute("DELETE FROM favorites WHERE rel_path = @path", new { path }, tx);
                 tx.Commit();
             }
 
@@ -402,9 +402,10 @@ public sealed class LibraryManager(
             var folderIds = connection.Query<long>(
                 "SELECT id FROM folders WHERE id = @id OR rel_path LIKE @prefix ESCAPE '\\'",
                 new { id, prefix }).ToList();
-            var mediaRows = connection.Query<(long Id, string RelPath)>(
-                "SELECT id, rel_path FROM media WHERE folder_id IN @folderIds",
-                new { folderIds }).ToList();
+            var mediaRows = folderIds.Count == 0
+                ? new List<(long Id, string RelPath)>()
+                : connection.Query<(long Id, string RelPath)>(
+                    $"SELECT id, rel_path FROM media WHERE folder_id IN ({string.Join(',', folderIds)})").ToList();
 
             var full = EnsureInsideRoot(library.ToFullPath(folder.RelPath));
             if (Directory.Exists(full))
@@ -416,11 +417,11 @@ public sealed class LibraryManager(
             using (var tx = connection.BeginTransaction())
             {
                 foreach (var chunk in deletedMediaIds.Chunk(500))
-                    connection.Execute("DELETE FROM media WHERE id IN @chunk", new { chunk }, tx);
-                foreach (var chunk in deletedPaths.Chunk(500))
-                    connection.Execute("DELETE FROM favorites WHERE rel_path IN @chunk", new { chunk }, tx);
+                    connection.Execute($"DELETE FROM media WHERE id IN ({string.Join(',', chunk)})", transaction: tx);
+                foreach (var path in deletedPaths)
+                    connection.Execute("DELETE FROM favorites WHERE rel_path = @path", new { path }, tx);
                 foreach (var chunk in folderIds.Chunk(500))
-                    connection.Execute("DELETE FROM folders WHERE id IN @chunk", new { chunk }, tx);
+                    connection.Execute($"DELETE FROM folders WHERE id IN ({string.Join(',', chunk)})", transaction: tx);
                 tx.Commit();
             }
 

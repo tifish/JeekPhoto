@@ -12,12 +12,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>..\JeekPhoto\App.manifest</ApplicationManifest>
     <ApplicationIcon>..\JeekPhoto\Assets\Icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>JeekPhotoViewer</RootNamespace>
     <AssemblyName>JeekPhotoViewer</AssemblyName>
+    <PublishAot Condition="'$(PublishAot)' == '' and '$(Configuration)' == 'Release'">true</PublishAot>
+    <OptimizationPreference Condition="'$(PublishAot)' == 'true'">Size</OptimizationPreference>
+    <StripSymbols Condition="'$(PublishAot)' == 'true'">true</StripSymbols>
     <OutDir Condition="'$(Configuration)' != 'Release'">..\bin\Viewer</OutDir>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

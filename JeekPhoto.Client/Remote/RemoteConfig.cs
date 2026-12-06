@@ -79,7 +79,7 @@ public sealed class RemoteConfig
 
     public static RemoteConfig? Load(string path)
     {
-        if (!JsonSettingsFile.TryLoad(path, out RemoteConfig config) || config.Fingerprint.Length == 0 || config.Token.Length == 0)
+        if (!JsonSettingsFile.TryLoad(path, ClientJsonContext.Default.RemoteConfig, out RemoteConfig config) || config.Fingerprint.Length == 0 || config.Token.Length == 0)
             return null;
         return config;
     }
@@ -87,6 +87,6 @@ public sealed class RemoteConfig
     public void Save(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        SharedDataFile.WriteAllTextAtomic(path, JsonSerializer.Serialize(this, JsonSettingsFile.JsonOptions));
+        SharedDataFile.WriteAllTextAtomic(path, JsonSerializer.Serialize(this, ClientJsonContext.Default.RemoteConfig));
     }
 }

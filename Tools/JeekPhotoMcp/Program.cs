@@ -176,7 +176,7 @@ JsonNode OfflineResponse(string? method, JsonNode? id, string reason) => method 
     {
         ["protocolVersion"] = "2025-06-18",
         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = true } },
-        ["serverInfo"] = new JsonObject { ["name"] = "jeekphoto-debug", ["title"] = "JeekPhoto Debug Server", ["version"] = "0" },
+        ["serverInfo"] = new JsonObject { ["name"] = "jeekphoto", ["title"] = "JeekPhoto MCP Server", ["version"] = "0" },
     }),
     "ping" => AdapterText.RpcResult(id, new JsonObject()),
     "tools/list" => AdapterText.RpcResult(id, new JsonObject { ["tools"] = DebugMcpContract.BuildToolList() }),
@@ -185,7 +185,7 @@ JsonNode OfflineResponse(string? method, JsonNode? id, string reason) => method 
         ["content"] = new JsonArray(new JsonObject
         {
             ["type"] = "text",
-            ["text"] = $"JeekPhoto is not reachable on \\\\.\\pipe\\{options.PipeName}. Build and launch the Debug app (Run.cmd), then retry. Details: {reason}",
+            ["text"] = $"JeekPhoto is not reachable on \\\\.\\pipe\\{options.PipeName}. Start JeekPhoto and retry. Details: {reason}",
         }),
         ["isError"] = true,
     }),
@@ -238,11 +238,13 @@ internal sealed record AdapterOptions(string PipeName)
         if (pipe is { Length: > 0 })
             return new AdapterOptions(pipe);
 
-        // The instance id is derived from the app directory, exactly as the app derives it.
-        var directory = appPath is { Length: > 0 }
-            ? Path.GetDirectoryName(Path.GetFullPath(appPath))!
-            : AppContext.BaseDirectory;
-        return new AdapterOptions(McpPipeNames.Debug(McpPipeNames.InstanceId(directory)));
+        if (appPath is { Length: > 0 })
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(appPath))!;
+            return new AdapterOptions(McpPipeNames.Debug(McpPipeNames.InstanceId(directory)));
+        }
+
+        return new AdapterOptions(McpPipeNames.PipeBase);
     }
 }
 

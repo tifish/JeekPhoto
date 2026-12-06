@@ -72,7 +72,10 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     /// A list answer: from the server, keeping a copy; from the copy when the server cannot be
     /// reached. Null for 404.
     /// </summary>
-    private async Task<T?> GetAsync<T>(string path, CancellationToken cancellationToken) where T : class
+    private async Task<T?> GetAsync<T>(
+        string path,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
+        CancellationToken cancellationToken) where T : class
     {
         var key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(path)));
         try
@@ -82,7 +85,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
                 return null;
             response.EnsureSuccessStatusCode();
             var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-            var value = JsonSerializer.Deserialize<T>(bytes, ApiJson.Options);
+            var value = JsonSerializer.Deserialize(bytes, typeInfo);
             (await _lists.StoreAsync(key, new MemoryStream(bytes), CancellationToken.None))?.Dispose();
             return value;
         }
@@ -91,24 +94,28 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
             await using var copy = _lists.Open(key);
             if (copy is null)
                 throw ex as PhotoSourceException ?? new PhotoSourceException($"无法连接服务器 {Name}", ex);
-            return await JsonSerializer.DeserializeAsync<T>(copy, ApiJson.Options, cancellationToken);
+            return await JsonSerializer.DeserializeAsync(copy, typeInfo, cancellationToken);
         }
     }
 
     private static bool IsUnreachable(Exception ex, CancellationToken cancellationToken) =>
         ex is HttpRequestException or PhotoSourceException || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested;
 
-    private async Task<TResult?> PostAsync<TBody, TResult>(string path, TBody body) where TResult : class
+    private async Task<TResult?> PostAsync<TBody, TResult>(
+        string path,
+        TBody body,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TBody> bodyTypeInfo,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultTypeInfo) where TResult : class
     {
         using var response = await Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Post, host + path)
         {
-            Content = JsonContent.Create(body, options: ApiJson.Options),
+            Content = JsonContent.Create(body, bodyTypeInfo),
         });
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (!response.IsSuccessStatusCode)
             throw new PhotoSourceException(await ReadErrorMessageAsync(response));
-        return await response.Content.ReadFromJsonAsync<TResult>(ApiJson.Options);
+        return await response.Content.ReadFromJsonAsync(resultTypeInfo);
     }
 
     private static async Task<string> ReadErrorMessageAsync(HttpResponseMessage response)
@@ -138,49 +145,49 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     private static string Favorites(bool favorites, char separator = '?') => favorites ? $"{separator}favorites=true" : "";
 
     public Task<FolderDetail?> GetFolderAsync(long id, bool favorites, CancellationToken cancellationToken = default) =>
-        GetAsync<FolderDetail>($"/api/v1/folders/{id}{Favorites(favorites)}", cancellationToken);
+        GetAsync($"/api/v1/folders/{id}{Favorites(favorites)}", ApiJsonContext.Default.FolderDetail, cancellationToken);
 
     public async Task<IReadOnlyList<FolderOption>> GetAllFoldersAsync(CancellationToken cancellationToken = default) =>
-        (await GetAsync<FolderListResponse>("/api/v1/folders/all", cancellationToken))?.Folders ?? [];
+        (await GetAsync("/api/v1/folders/all", ApiJsonContext.Default.FolderListResponse, cancellationToken))?.Folders ?? [];
 
     public async Task<IReadOnlyList<MediaItem>?> GetFolderMediaAsync(long id, bool recursive, bool favorites, CancellationToken cancellationToken = default)
     {
         var query = string.Join("&", new[] { recursive ? "recursive=true" : null, favorites ? "favorites=true" : null }.Where(q => q is not null));
-        return (await GetAsync<MediaListResponse>($"/api/v1/folders/{id}/media" + (query.Length > 0 ? "?" + query : ""), cancellationToken))?.Items;
+        return (await GetAsync($"/api/v1/folders/{id}/media" + (query.Length > 0 ? "?" + query : ""), ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items;
     }
 
     public async Task<IReadOnlyList<DayBucket>> GetDaysAsync(bool favorites, CancellationToken cancellationToken = default) =>
-        (await GetAsync<DayListResponse>($"/api/v1/timeline/days{Favorites(favorites)}", cancellationToken))?.Days ?? [];
+        (await GetAsync($"/api/v1/timeline/days{Favorites(favorites)}", ApiJsonContext.Default.DayListResponse, cancellationToken))?.Days ?? [];
 
     public async Task<IReadOnlyList<MediaItem>> GetMonthMediaAsync(string month, bool favorites, CancellationToken cancellationToken = default) =>
-        (await GetAsync<MediaListResponse>($"/api/v1/timeline/months/{month}{Favorites(favorites)}", cancellationToken))?.Items ?? [];
+        (await GetAsync($"/api/v1/timeline/months/{month}{Favorites(favorites)}", ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items ?? [];
 
     public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
-        GetAsync<MediaDetail>($"/api/v1/media/{id}", cancellationToken);
+        GetAsync($"/api/v1/media/{id}", ApiJsonContext.Default.MediaDetail, cancellationToken);
 
     public async Task<IReadOnlyList<MediaItem>> LookupMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
-        (await PostAsync<MediaLookupRequest, MediaListResponse>("/api/v1/media/lookup", new MediaLookupRequest(ids)))?.Items ?? [];
+        (await PostAsync("/api/v1/media/lookup", new MediaLookupRequest(ids), ApiJsonContext.Default.MediaLookupRequest, ApiJsonContext.Default.MediaListResponse))?.Items ?? [];
 
     public async Task<SearchResult> SearchAsync(string query, CancellationToken cancellationToken = default) =>
-        await GetAsync<SearchResult>($"/api/v1/search?q={Uri.EscapeDataString(query)}", cancellationToken) ?? new SearchResult([], [], 0);
+        await GetAsync($"/api/v1/search?q={Uri.EscapeDataString(query)}", ApiJsonContext.Default.SearchResult, cancellationToken) ?? new SearchResult([], [], 0);
 
     public async Task<PeopleOverview> GetPeopleAsync(CancellationToken cancellationToken = default) =>
-        await GetAsync<PeopleOverview>("/api/v1/people", cancellationToken) ?? new PeopleOverview(false, 0, false, [], []);
+        await GetAsync("/api/v1/people", ApiJsonContext.Default.PeopleOverview, cancellationToken) ?? new PeopleOverview(false, 0, false, [], []);
 
     public async Task<IReadOnlyList<MediaItem>?> GetPersonMediaAsync(string id, CancellationToken cancellationToken = default) =>
-        (await GetAsync<MediaListResponse>($"/api/v1/people/{Uri.EscapeDataString(id)}/media", cancellationToken))?.Items;
+        (await GetAsync($"/api/v1/people/{Uri.EscapeDataString(id)}/media", ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items;
 
     public async Task<IReadOnlyList<MediaItem>?> GetGroupMediaAsync(long id, CancellationToken cancellationToken = default) =>
-        (await GetAsync<MediaListResponse>($"/api/v1/people/groups/{id}/media", cancellationToken))?.Items;
+        (await GetAsync($"/api/v1/people/groups/{id}/media", ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items;
 
     public Task<PersonSummary?> NameGroupAsync(long id, string name) =>
-        PostAsync<NameRequest, PersonSummary>($"/api/v1/people/groups/{id}/name", new NameRequest(name));
+        PostAsync($"/api/v1/people/groups/{id}/name", new NameRequest(name), ApiJsonContext.Default.NameRequest, ApiJsonContext.Default.PersonSummary);
 
     public Task<PersonSummary?> RenamePersonAsync(string id, string name) =>
-        PostAsync<NameRequest, PersonSummary>($"/api/v1/people/{Uri.EscapeDataString(id)}/rename", new NameRequest(name));
+        PostAsync($"/api/v1/people/{Uri.EscapeDataString(id)}/rename", new NameRequest(name), ApiJsonContext.Default.NameRequest, ApiJsonContext.Default.PersonSummary);
 
     public Task<PersonSummary?> RemoveFromPersonAsync(string id, IReadOnlyList<long> mediaIds) =>
-        PostAsync<RemoveFacesRequest, PersonSummary>($"/api/v1/people/{Uri.EscapeDataString(id)}/remove", new RemoveFacesRequest(mediaIds));
+        PostAsync($"/api/v1/people/{Uri.EscapeDataString(id)}/remove", new RemoveFacesRequest(mediaIds), ApiJsonContext.Default.RemoveFacesRequest, ApiJsonContext.Default.PersonSummary);
 
     public async Task<bool> ForgetPersonAsync(string id)
     {
@@ -189,26 +196,26 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     }
 
     public Task<MediaItem?> RotateAsync(long id, int clockwiseDegrees) =>
-        PostAsync<RotateRequest, MediaItem>($"/api/v1/media/{id}/rotate", new RotateRequest(clockwiseDegrees));
+        PostAsync($"/api/v1/media/{id}/rotate", new RotateRequest(clockwiseDegrees), ApiJsonContext.Default.RotateRequest, ApiJsonContext.Default.MediaItem);
 
     public Task<MediaItem?> SetFavoriteAsync(long id, bool favorite) =>
-        PostAsync<FavoriteRequest, MediaItem>($"/api/v1/media/{id}/favorite", new FavoriteRequest(favorite));
+        PostAsync($"/api/v1/media/{id}/favorite", new FavoriteRequest(favorite), ApiJsonContext.Default.FavoriteRequest, ApiJsonContext.Default.MediaItem);
 
     public Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName) =>
-        PostAsync<RenameMediaRequest, RenameMediaResponse>($"/api/v1/media/{id}/rename", new RenameMediaRequest(newName));
+        PostAsync($"/api/v1/media/{id}/rename", new RenameMediaRequest(newName), ApiJsonContext.Default.RenameMediaRequest, ApiJsonContext.Default.RenameMediaResponse);
 
     public Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath) =>
-        PostAsync<MoveMediaRequest, MoveMediaResponse>("/api/v1/media/move", new MoveMediaRequest(ids, targetFolderId, targetRelativePath));
+        PostAsync("/api/v1/media/move", new MoveMediaRequest(ids, targetFolderId, targetRelativePath), ApiJsonContext.Default.MoveMediaRequest, ApiJsonContext.Default.MoveMediaResponse);
 
     public async Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids) =>
-        await PostAsync<DeleteMediaRequest, DeleteMediaResponse>("/api/v1/media/delete", new DeleteMediaRequest(ids))
+        await PostAsync("/api/v1/media/delete", new DeleteMediaRequest(ids), ApiJsonContext.Default.DeleteMediaRequest, ApiJsonContext.Default.DeleteMediaResponse)
         ?? new DeleteMediaResponse([]);
 
     public Task<FolderSummary?> RenameFolderAsync(long id, string newName) =>
-        PostAsync<RenameFolderRequest, FolderSummary>($"/api/v1/folders/{id}/rename", new RenameFolderRequest(newName));
+        PostAsync($"/api/v1/folders/{id}/rename", new RenameFolderRequest(newName), ApiJsonContext.Default.RenameFolderRequest, ApiJsonContext.Default.FolderSummary);
 
     public Task<FolderSummary?> MoveFolderAsync(long id, long? targetParentFolderId, string? targetParentPath) =>
-        PostAsync<MoveFolderRequest, FolderSummary>($"/api/v1/folders/{id}/move", new MoveFolderRequest(targetParentFolderId, targetParentPath));
+        PostAsync($"/api/v1/folders/{id}/move", new MoveFolderRequest(targetParentFolderId, targetParentPath), ApiJsonContext.Default.MoveFolderRequest, ApiJsonContext.Default.FolderSummary);
 
     public async Task<DeleteFolderResponse?> DeleteFolderAsync(long id)
     {
@@ -217,7 +224,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
             return null;
         if (!response.IsSuccessStatusCode)
             throw new PhotoSourceException(await ReadErrorMessageAsync(response));
-        return await response.Content.ReadFromJsonAsync<DeleteFolderResponse>(ApiJson.Options);
+        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.DeleteFolderResponse);
     }
 
     /// <summary>The image's path on the server; the version (and render count) make it cacheable forever.</summary>
@@ -267,7 +274,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (response.StatusCode == HttpStatusCode.Accepted)
-            return new PendingVideo(await response.Content.ReadFromJsonAsync<VideoState>(ApiJson.Options, cancellationToken) ?? new VideoState("converting", 0));
+            return new PendingVideo(await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.VideoState, cancellationToken) ?? new VideoState("converting", 0));
         response.EnsureSuccessStatusCode();
         var length = response.Content.Headers.ContentRange?.Length ?? response.Content.Headers.ContentLength ?? 0;
         if (length <= 0)

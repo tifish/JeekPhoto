@@ -70,7 +70,7 @@ public sealed class DownloadLinks(string file)
         try
         {
             _links = File.Exists(file)
-                ? JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(File.ReadAllText(file)) ?? []
+                ? JsonSerializer.Deserialize(File.ReadAllText(file), CoreJsonContext.Default.DictionaryStringDateTimeOffset) ?? []
                 : [];
         }
         catch (Exception ex) when (ex is IOException or JsonException)
@@ -87,7 +87,7 @@ public sealed class DownloadLinks(string file)
             links.Remove(expired);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(links));
+        File.WriteAllText(temp, JsonSerializer.Serialize(links, CoreJsonContext.Default.DictionaryStringDateTimeOffset));
         File.Move(temp, file, overwrite: true);
     }
 }

@@ -77,7 +77,7 @@ public sealed class FavoriteStore(string file)
         try
         {
             _paths = File.Exists(file)
-                ? new HashSet<string>(JsonSerializer.Deserialize<List<string>>(File.ReadAllText(file)) ?? [], StringComparer.OrdinalIgnoreCase)
+                ? new HashSet<string>(JsonSerializer.Deserialize(File.ReadAllText(file), CoreJsonContext.Default.ListString) ?? [], StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is IOException or JsonException)
@@ -95,11 +95,13 @@ public sealed class FavoriteStore(string file)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(paths.Order(StringComparer.OrdinalIgnoreCase), new JsonSerializerOptions
+        var relaxedContext = new CoreJsonContext(new JsonSerializerOptions(CoreJsonContext.Default.Options)
         {
-            WriteIndented = true,
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        }));
+        });
+        File.WriteAllText(temp, JsonSerializer.Serialize(
+            paths.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            relaxedContext.ListString));
         File.Move(temp, file, overwrite: true);
     }
 }

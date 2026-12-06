@@ -70,19 +70,19 @@ jobs:
           echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
 
       - name: Test
-        run: dotnet test Tests/JeekPhoto.Tests/JeekPhoto.Tests.csproj -c Release
+        run: dotnet test Tests/JeekPhoto.Tests/JeekPhoto.Tests.csproj -c Release -p:PublishAot=false
 
       - name: Publish JeekPhoto & JeekPhotoViewer
         run: |
-          dotnet publish JeekPhoto/JeekPhoto.csproj -c Release -r win-x64 --self-contained \
+          dotnet publish JeekPhoto/JeekPhoto.csproj -c Release -r win-x64 -p:PublishAot=true \
             -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhoto
           mkdir -p publish/JeekPhoto/Scripts
           cp -r bin/Scripts/* publish/JeekPhoto/Scripts/
-          find publish/JeekPhoto -name "*.pdb" -delete
+          find publish/JeekPhoto \( -name "*.pdb" -o -name "*.lib" \) -delete
 
-          dotnet publish JeekPhotoViewer/JeekPhotoViewer.csproj -c Release -r win-x64 --self-contained \
+          dotnet publish JeekPhotoViewer/JeekPhotoViewer.csproj -c Release -r win-x64 -p:PublishAot=true \
             -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhotoViewer
-          find publish/JeekPhotoViewer -name "*.pdb" -delete
+          find publish/JeekPhotoViewer \( -name "*.pdb" -o -name "*.lib" \) -delete
 
       - name: Package
         run: |

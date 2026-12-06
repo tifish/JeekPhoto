@@ -49,7 +49,6 @@ public sealed class OfflineSet
 public sealed class OfflineStore
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(OfflineStore));
-    private static readonly JsonSerializerOptions JsonOptions = new(ApiJson.Options) { WriteIndented = false };
 
     private readonly ServerConnection _connection;
     private readonly Func<ImageRequest, string?> _cachedFile;
@@ -73,7 +72,7 @@ public sealed class OfflineStore
         {
             try
             {
-                if (JsonSerializer.Deserialize<OfflineSet>(File.ReadAllText(file), JsonOptions) is { } set)
+                if (JsonSerializer.Deserialize(File.ReadAllText(file), OfflineStoreJsonContext.Default.OfflineSet) is { } set)
                 {
                     // Older sets kept only thumbnails/previews for videos; backfill any missing files.
                     var missing = set.Items.Where(i => set.Done.Contains(i.Id) && !IsCompleteOnDisk(i)).Select(i => i.Id).ToList();
@@ -225,7 +224,7 @@ public sealed class OfflineStore
     {
         string json;
         lock (_gate)
-            json = JsonSerializer.Serialize(set, JsonOptions);
+            json = JsonSerializer.Serialize(set, OfflineStoreJsonContext.Default.OfflineSet);
         SharedDataFile.WriteAllTextAtomic(Path.Combine(_sets, $"{set.Id}.json"), json);
     }
 
@@ -346,7 +345,7 @@ public sealed class OfflineStore
                 return;
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
-                var state = await response.Content.ReadFromJsonAsync<VideoState>(ApiJson.Options);
+                var state = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.VideoState);
                 if (state?.Status.StartsWith("failed", StringComparison.Ordinal) == true)
                     return;
                 Activity = $"正在转码并下载“{set.Title}”：{set.Done.Count + 1:N0} / {set.Items.Count:N0}（{(state?.Progress ?? 0):P0}）";
@@ -381,10 +380,10 @@ public sealed class OfflineStore
         {
             using var response = await _connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Post, host + "/api/v1/media/lookup")
             {
-                Content = JsonContent.Create(new MediaLookupRequest(chunk), options: ApiJson.Options),
+                Content = JsonContent.Create(new MediaLookupRequest(chunk), ApiJsonContext.Default.MediaLookupRequest),
             });
             response.EnsureSuccessStatusCode();
-            var items = await response.Content.ReadFromJsonAsync<MediaListResponse>(ApiJson.Options);
+            var items = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.MediaListResponse);
             foreach (var item in items?.Items ?? [])
                 current[item.Id] = item;
         }

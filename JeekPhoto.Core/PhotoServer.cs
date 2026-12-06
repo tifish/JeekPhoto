@@ -520,7 +520,7 @@ public sealed class PhotoServer : IAsyncDisposable
         });
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
-            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default);
             // Numbers are numbers: the web default also accepts strings, which turns every
             // number in the OpenAPI document into "integer or string".
             options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;

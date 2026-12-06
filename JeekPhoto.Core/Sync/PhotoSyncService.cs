@@ -533,7 +533,7 @@ public sealed class PhotoSyncService : IDisposable
         {
             if (!File.Exists(_stateFile))
                 return;
-            var list = JsonSerializer.Deserialize<List<DeviceSyncStatus>>(File.ReadAllText(_stateFile), JsonSettingsFile.JsonOptions);
+            var list = JsonSerializer.Deserialize(File.ReadAllText(_stateFile), CoreJsonContext.Default.ListDeviceSyncStatus);
             if (list is null)
                 return;
             foreach (var item in list)
@@ -572,7 +572,7 @@ public sealed class PhotoSyncService : IDisposable
                     })
                     .ToList();
                 Directory.CreateDirectory(Path.GetDirectoryName(_stateFile)!);
-                SharedDataFile.WriteAllTextAtomic(_stateFile, JsonSerializer.Serialize(snapshot, JsonSettingsFile.JsonOptions));
+                SharedDataFile.WriteAllTextAtomic(_stateFile, JsonSerializer.Serialize(snapshot, CoreJsonContext.Default.ListDeviceSyncStatus));
             }
             catch (Exception ex)
             {

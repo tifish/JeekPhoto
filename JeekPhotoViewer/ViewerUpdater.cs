@@ -90,7 +90,7 @@ internal sealed class ViewerUpdater
                 using var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows"));
                 if (response.IsSuccessStatusCode)
                 {
-                    var candidate = await response.Content.ReadFromJsonAsync<AppRelease>(ApiJson.Options, cancellationToken);
+                    var candidate = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.AppRelease, cancellationToken);
                     if (candidate is not null && candidate.VersionCode > CurrentVersion)
                         serverRelease = candidate;
                 }

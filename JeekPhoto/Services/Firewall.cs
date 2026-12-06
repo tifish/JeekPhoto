@@ -16,7 +16,6 @@ public sealed record FirewallStatus(string State, int Port, bool Ready = false, 
 public sealed class Firewall
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(Firewall));
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     private FirewallStatus _status = new("not_checked", 0);
     private readonly object _gate = new();
     private bool _running;
@@ -139,7 +138,7 @@ public sealed class Firewall
         catch { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
         var output = (await stdout).Trim();
         if (output.Length == 0) throw new IOException($"无法读取防火墙检查结果：{await stderr}");
-        return JsonSerializer.Deserialize<FirewallStatus>(output, JsonOptions)
+        return JsonSerializer.Deserialize(output, JeekPhotoJsonContext.Default.FirewallStatus)
             ?? throw new IOException($"无法读取防火墙检查结果：{await stderr}");
     }
 }

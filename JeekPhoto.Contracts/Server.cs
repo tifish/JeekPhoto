@@ -30,10 +30,7 @@ namespace JeekPhoto.Core.Api
     /// <summary>JSON as the API writes it: camelCase names, enums as their names.</summary>
     public static class ApiJson
     {
-        public static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web)
-        {
-            Converters = { new JsonStringEnumConverter() },
-        };
+        public static JsonSerializerOptions Options { get; } = ApiJsonContext.Default.Options;
     }
 }
 

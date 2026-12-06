@@ -7,16 +7,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>App.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>JeekPhoto</RootNamespace>
     <AssemblyName>JeekPhoto</AssemblyName>
-    <OutDir>..\bin</OutDir>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <PublishDir>$(OutDir)</PublishDir>
+    <PublishAot Condition="'$(PublishAot)' == '' and '$(Configuration)' == 'Release'">true</PublishAot>
+    <OptimizationPreference Condition="'$(PublishAot)' == 'true'">Size</OptimizationPreference>
+    <StripSymbols Condition="'$(PublishAot)' == 'true'">true</StripSymbols>
+    <OutDir Condition="'$(PublishAot)' != 'true'">..\bin</OutDir>
+    <PublishDir Condition="'$(PublishDir)' == '' and '$(PublishAot)' != 'true'">$(OutDir)</PublishDir>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
@@ -68,24 +70,34 @@
   </Target>
 
   <!--
-    JeekPhotoMcp is the Debug MCP stdio adapter. Agents launch the fixed per-user copy under
-    LocalAppData through the repo-root JeekPhotoDebugMcp.cmd; the file next to the app is only
-    build output that the app installs to the fixed path on startup, not during the build.
-    Rename an existing exe before overwriting (Windows allows renaming a running image) so a
-    leftover adapter process cannot fail the build.
+    JeekPhotoMcp is the unified stdio MCP adapter, shipped in both Debug and Release builds.
+    Rename an existing exe before overwriting so a leftover adapter process cannot fail the build.
   -->
-  <Target Name="PublishJeekPhotoMcpAfterBuild" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+  <Target Name="_PublishJeekPhotoMcp">
     <PropertyGroup>
-      <JeekPhotoMcpBuildDir>$([System.IO.Path]::GetFullPath('$(OutDir)', '$(MSBuildProjectDirectory)'))</JeekPhotoMcpBuildDir>
+      <JeekPhotoMcpBuildDir>$([System.IO.Path]::GetFullPath('$(_McpPublishTargetDir)', '$(MSBuildProjectDirectory)'))</JeekPhotoMcpBuildDir>
       <_McpUnlockExe>$([System.IO.Path]::Combine('$(JeekPhotoMcpBuildDir)', 'JeekPhotoMcp.exe'))</_McpUnlockExe>
       <_McpUnlockStamp>$([System.DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff'))</_McpUnlockStamp>
+      <_McpAot>false</_McpAot>
+      <_McpAot Condition="'$(PublishAot)' == 'true'">true</_McpAot>
     </PropertyGroup>
     <Exec Condition="Exists('$(_McpUnlockExe)')" Command="move /Y &quot;$(_McpUnlockExe)&quot; &quot;$(_McpUnlockExe).$(_McpUnlockStamp).old&quot;" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" />
     <ItemGroup>
       <_McpUnlockOld Include="$(JeekPhotoMcpBuildDir)\JeekPhotoMcp.exe.*.old" />
     </ItemGroup>
     <Delete Files="@(_McpUnlockOld)" TreatErrorsAsWarnings="true" ContinueOnError="true" />
-    <MSBuild Projects="..\Tools\JeekPhotoMcp\JeekPhotoMcp.csproj" Targets="Restore;Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=false;PublishSingleFile=true;PublishDir=$(JeekPhotoMcpBuildDir)" />
+    <Exec Command="dotnet publish &quot;..\Tools\JeekPhotoMcp\JeekPhotoMcp.csproj&quot; -c $(Configuration) -r $(RuntimeIdentifier) -p:PublishAot=$(_McpAot) -o &quot;$(JeekPhotoMcpBuildDir)&quot;" />
+  </Target>
+
+  <Target Name="PublishJeekPhotoMcpAfterBuild" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(_IsPublishing)' != 'true' and '$(PublishAot)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_PublishJeekPhotoMcp"
+             Properties="_McpPublishTargetDir=$(OutDir);Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);PublishAot=false" />
+  </Target>
+
+  <Target Name="PublishJeekPhotoMcpAfterPublish" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_PublishJeekPhotoMcp"
+             Properties="_McpPublishTargetDir=$(PublishDir);Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);PublishAot=$(PublishAot)" />
   </Target>
 
 </Project>

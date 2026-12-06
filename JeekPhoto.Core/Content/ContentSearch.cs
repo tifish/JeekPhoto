@@ -308,7 +308,7 @@ public sealed partial class ContentSearch : IDisposable
 
         using var connection = _library.Database.Open();
         foreach (var chunk in ids.Chunk(500))
-            connection.Execute("DELETE FROM content_vectors WHERE media_id IN @chunk", new { chunk });
+            connection.Execute($"DELETE FROM content_vectors WHERE media_id IN ({string.Join(',', chunk)})");
     }
 
     private void UnloadIdleText()

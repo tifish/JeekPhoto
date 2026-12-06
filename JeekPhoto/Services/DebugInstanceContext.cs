@@ -14,7 +14,9 @@ public static class DebugInstanceContext
 
     public static string WorkspaceRoot { get; } = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
 
-    public static string DebugMcpPipeName { get; } = McpPipeNames.Debug(InstanceId);
+    public static string DebugMcpPipeName { get; } = IsDebugBuild
+        ? McpPipeNames.Debug(InstanceId)
+        : McpPipeNames.PipeBase;
 
     public static string SingleInstanceMutexName => IsDebugBuild
         ? $"JeekPhoto.App.SingleInstance.{InstanceId}"

@@ -252,7 +252,7 @@ public sealed class PeopleService : IDisposable
     {
         foreach (var chunk in mediaIds.Chunk(500))
         {
-            foreach (var (id, path) in connection.Query<(long, string)>("SELECT id, rel_path FROM media WHERE id IN @chunk", new { chunk }))
+            foreach (var (id, path) in connection.Query<(long, string)>($"SELECT id, rel_path FROM media WHERE id IN ({string.Join(',', chunk)})"))
             {
                 _paths[id] = path;
                 _mediaByPath[path] = id;
@@ -358,7 +358,8 @@ public sealed class PeopleService : IDisposable
         {
             using var transaction = connection.BeginTransaction();
             var ids = batch.Select(b => b.Id).ToArray();
-            connection.Execute("DELETE FROM faces WHERE media_id IN @ids", new { ids }, transaction);
+            if (ids.Length > 0)
+                connection.Execute($"DELETE FROM faces WHERE media_id IN ({string.Join(',', ids)})", transaction: transaction);
             foreach (var (item, face) in found)
             {
                 var vector = new Half[FaceModel.Dimensions];
@@ -754,7 +755,7 @@ public sealed class PeopleService : IDisposable
         using (var connection = _library.Database.Open())
         {
             foreach (var chunk in mediaIds.Chunk(500))
-                connection.Execute("DELETE FROM faces WHERE media_id IN @chunk; DELETE FROM face_scans WHERE media_id IN @chunk;", new { chunk });
+                connection.Execute($"DELETE FROM faces WHERE media_id IN ({string.Join(',', chunk)}); DELETE FROM face_scans WHERE media_id IN ({string.Join(',', chunk)});");
         }
 
         Reassign();

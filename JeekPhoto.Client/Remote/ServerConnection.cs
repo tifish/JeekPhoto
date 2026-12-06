@@ -316,7 +316,7 @@ public sealed class ServerConnection : IDisposable
                 return null;
             try
             {
-                var status = await response.Content.ReadFromJsonAsync<ServerStatus>(ApiJson.Options, cancellationToken);
+                var status = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.ServerStatus, cancellationToken);
                 if (status is not null)
                     UpdateAdvertisedAddresses(status.LanHosts, status.PublicHost);
             }

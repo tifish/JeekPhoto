@@ -358,9 +358,9 @@ public sealed partial class PhotoLibrary : IDisposable
 
         using var transaction = connection.BeginTransaction();
         foreach (var chunk in plan.RemovedMedia.Chunk(500))
-            connection.Execute("DELETE FROM media WHERE id IN @ids", new { ids = chunk }, transaction);
+            connection.Execute($"DELETE FROM media WHERE id IN ({string.Join(',', chunk)})", transaction: transaction);
         foreach (var chunk in plan.RemovedFolders.Chunk(500))
-            connection.Execute("DELETE FROM folders WHERE id IN @ids", new { ids = chunk }, transaction);
+            connection.Execute($"DELETE FROM folders WHERE id IN ({string.Join(',', chunk)})", transaction: transaction);
         foreach (var (id, companion) in plan.CompanionUpdates)
             connection.Execute("UPDATE media SET companion = @companion WHERE id = @id", new { id, companion }, transaction);
         transaction.Commit();

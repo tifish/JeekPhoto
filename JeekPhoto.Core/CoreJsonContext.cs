@@ -1,0 +1,20 @@
+using System.Text.Json.Serialization;
+using JeekPhoto.Core.People;
+using JeekPhoto.Core.Security;
+using JeekPhoto.Core.Sync;
+
+[module: Dapper.DapperAot]
+[module: Dapper.BindTupleByName(false)]
+
+namespace JeekPhoto.Core;
+
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    UseStringEnumConverter = true)]
+[JsonSerializable(typeof(ServerSettings))]
+[JsonSerializable(typeof(List<string>))]
+[JsonSerializable(typeof(List<PersonRecord>))]
+[JsonSerializable(typeof(List<PairedDevice>))]
+[JsonSerializable(typeof(Dictionary<string, DateTimeOffset>))]
+[JsonSerializable(typeof(List<DeviceSyncStatus>))]
+internal partial class CoreJsonContext : JsonSerializerContext;

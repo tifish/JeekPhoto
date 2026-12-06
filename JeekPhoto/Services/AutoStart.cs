@@ -48,8 +48,10 @@ public static class AutoStart
                 var error = enabled ? IsEnabled() ? null : Enable() : IsEnabled() ? Disable() : null;
                 if (error is not null)
                     return error;
-                SharedDataFile.WriteAllTextAtomic(Path.Combine(dataDirectory, "AutoStart.json"),
-                    JsonSettingsFile.Serialize(new { Enabled = enabled }));
+                SharedDataFile.WriteAllTextAtomic(
+                    Path.Combine(dataDirectory, "AutoStart.json"),
+                    new System.Text.Json.Nodes.JsonObject { ["Enabled"] = enabled }
+                        .ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
                 return null;
             }
             catch (Exception ex)

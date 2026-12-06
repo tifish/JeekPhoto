@@ -153,6 +153,11 @@
         "resolved": "2.1.100",
         "contentHash": "zKwgGfxkDIVLGU2WIsl57DwTgj17+fa5v0u2eiVMxU92GXN2fRIn2M8QMGtyGFrPSbVOYKgGFxAxEFL6CB9tTw=="
       },
+      "Dapper.AOT": {
+        "type": "Transitive",
+        "resolved": "1.0.48",
+        "contentHash": "rsLM3yKr4g+YKKox9lhc8D+kz67P7Q9+xdyn1LmCsoYr1kYpJSm+Nt6slo5UrfUrcTiGJ57zUlyO8XUdV7G7iA=="
+      },
       "DotNetRunCmd": {
         "type": "Transitive",
         "resolved": "2.2.2",
@@ -525,6 +530,7 @@
         "type": "Project",
         "dependencies": {
           "Dapper": "[2.1.100, )",
+          "Dapper.AOT": "[1.0.48, )",
           "JeekPhoto.Contracts": "[1.0.0, )",
           "JeekTools": "[1.0.0, )",
           "JeekTools.Update": "[1.0.0, )",

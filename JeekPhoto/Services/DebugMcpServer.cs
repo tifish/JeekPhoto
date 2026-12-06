@@ -39,22 +39,13 @@ internal static partial class DebugMcpServer
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static readonly ObjectGraph Graph = new(new ObjectGraphOptions
-    {
-        ResolveRoot = ResolveRoot,
-        RootNamesHelp = "App, Desktop, MainWindow, MainVm, Browser, BrowserVm, RemoteBrowser, RemoteBrowserVm, Host, Server",
-        FindNamedChild = (target, name) => target is Visual visual
-            ? FindDescendantByName(visual, name)
-            : throw new InvalidOperationException($"'#{name}' requires a Visual; {target.GetType().Name} is not one."),
-    });
-
     private static readonly McpHost Host = CreateHost();
 
     public static void Start()
     {
         Host.Start();
         if (Host.PipeName.Length > 0)
-            Log.ZLogInformation($"Debug MCP listening on \\\\.\\pipe\\{Host.PipeName}");
+            Log.ZLogInformation($"MCP listening on \\\\.\\pipe\\{Host.PipeName}");
     }
 
     public static void Stop() => Host.Stop();
@@ -63,11 +54,10 @@ internal static partial class DebugMcpServer
     {
         var host = new McpHost(new McpHostOptions
         {
-            ServerName = "jeekphoto-debug",
-            ServerTitle = "JeekPhoto Debug Server",
-            Graph = Graph,
+            ServerName = "jeekphoto",
+            ServerTitle = "JeekPhoto MCP Server",
             GetVersion = () => AppVersion.Current,
-            Enabled = DebugInstanceContext.IsDebugBuild,
+            Enabled = true,
             PipeName = DebugInstanceContext.DebugMcpPipeName,
             DefaultPort = 0,
             UiInvoker = func => Dispatcher.UIThread.InvokeAsync(func).GetTask().WaitAsync(TimeSpan.FromSeconds(15)),
@@ -100,17 +90,17 @@ internal static partial class DebugMcpServer
             var info = await OnUiAsync(() =>
             {
                 var win = CurrentApp.ShowMobileDownload();
-                return new
+                return new JsonObject
                 {
-                    title = win.Title,
-                    phase = win.Phase,
-                    headline = win.Headline,
-                    qrVisible = win.QrVisible,
-                    activeSource = win.ActiveSourceName,
-                    activeUrl = win.ActiveUrl,
+                    ["title"] = win.Title,
+                    ["phase"] = win.Phase,
+                    ["headline"] = win.Headline,
+                    ["qrVisible"] = win.QrVisible,
+                    ["activeSource"] = win.ActiveSourceName,
+                    ["activeUrl"] = win.ActiveUrl,
                 };
             });
-            return ToolText(JsonSerializer.Serialize(info, PrettyOptions));
+            return ToolText(info.ToJsonString(PrettyOptions));
         });
         host.AddTool("get_mobile_download", async args =>
         {
@@ -131,64 +121,69 @@ internal static partial class DebugMcpServer
             var qrBase64 = recommendedUrl is { Length: > 0 }
                 ? Convert.ToBase64String(CompanionDownloadResolver.EncodeQrPng(recommendedUrl))
                 : null;
-            return ToolText(JsonSerializer.Serialize(new
+            var lanUrlsArray = new JsonArray();
+            foreach (var u in lanUrls)
+                lanUrlsArray.Add((JsonNode)JsonValue.Create(u)!);
+            var payload = new JsonObject
             {
-                mode = "pc_server",
-                serverEnabled = Server.Settings.ServerEnabled,
-                listening = Server.IsRunning,
-                port = Server.Port,
-                recommendedSource = "PC",
-                recommendedUrl,
-                lanUrls,
-                publicUrl,
-                publicExpiresAt = publicUrl is not null ? link.ExpiresAt : (DateTimeOffset?)null,
-                localPackage = new
+                ["mode"] = "pc_server",
+                ["serverEnabled"] = Server.Settings.ServerEnabled,
+                ["listening"] = Server.IsRunning,
+                ["port"] = Server.Port,
+                ["recommendedSource"] = "PC",
+                ["recommendedUrl"] = recommendedUrl,
+                ["lanUrls"] = lanUrlsArray,
+                ["publicUrl"] = publicUrl,
+                ["publicExpiresAt"] = publicUrl is not null ? link.ExpiresAt : null,
+                ["localPackage"] = new JsonObject
                 {
-                    available = current is not null,
-                    downloaded = synced?.Downloaded ?? false,
-                    sourceName = synced?.SourceName,
-                    syncing = CurrentApp.Host.Updater.CompanionApk.IsSyncing,
-                    applicationId = current?.ApplicationId,
-                    versionCode = current?.VersionCode,
-                    versionName = current?.VersionName,
-                    size = current?.Size,
-                    sha256 = current?.Sha256,
-                    error = syncError ?? CurrentApp.Host.Updater.CompanionApk.LastError,
+                    ["available"] = current is not null,
+                    ["downloaded"] = synced?.Downloaded ?? false,
+                    ["sourceName"] = synced?.SourceName,
+                    ["syncing"] = CurrentApp.Host.Updater.CompanionApk.IsSyncing,
+                    ["applicationId"] = current?.ApplicationId,
+                    ["versionCode"] = current?.VersionCode,
+                    ["versionName"] = current?.VersionName,
+                    ["size"] = current?.Size,
+                    ["sha256"] = current?.Sha256,
+                    ["error"] = syncError ?? CurrentApp.Host.Updater.CompanionApk.LastError,
                 },
-                qrPngBase64 = qrBase64,
-            }, PrettyOptions));
+                ["qrPngBase64"] = qrBase64,
+            };
+            return ToolText(payload.ToJsonString(PrettyOptions));
         });
         host.AddTool("set_server_enabled", async args =>
         {
             var enabled = args["enabled"]?.GetValue<bool>()
                 ?? throw new ArgumentException("enabled (boolean) is required.");
             await Task.Run(() => CurrentApp.Host.SetServerEnabledAsync(enabled));
-            return ToolText(JsonSerializer.Serialize(new
+            var payload = new JsonObject
             {
-                serverEnabled = Server.Settings.ServerEnabled,
-                listening = Server.IsRunning,
-                port = Server.Port,
-                listenError = Server.ListenError,
-            }, PrettyOptions));
+                ["serverEnabled"] = Server.Settings.ServerEnabled,
+                ["listening"] = Server.IsRunning,
+                ["port"] = Server.Port,
+                ["listenError"] = Server.ListenError,
+            };
+            return ToolText(payload.ToJsonString(PrettyOptions));
         });
         host.AddTool("show_about_window", async _ =>
         {
             var info = await OnUiAsync(() =>
             {
                 var win = CurrentApp.ShowAbout();
-                return new
+                return new JsonObject
                 {
-                    title = win.Title,
-                    version = AppVersion.Major,
-                    isDev = AppVersion.IsDev,
-                    buildTime = AppVersion.BuildTimeText,
-                    displayVersion = AppVersion.DisplayText,
-                    versionText = win.VersionText,
-                    buildTimeText = win.BuildTimeText,
-                    trayText = CurrentApp.TrayText,
+                    ["title"] = win.Title,
+                    ["version"] = AppVersion.Major,
+                    ["isDev"] = AppVersion.IsDev,
+                    ["buildTime"] = AppVersion.BuildTimeText,
+                    ["displayVersion"] = AppVersion.DisplayText,
+                    ["versionText"] = win.VersionText,
+                    ["buildTimeText"] = win.BuildTimeText,
+                    ["trayText"] = CurrentApp.TrayText,
                 };
             });
-            return ToolText(JsonSerializer.Serialize(info, PrettyOptions));
+            return ToolText(info.ToJsonString(PrettyOptions));
         });
         host.AddTool("check_update", async args =>
         {
@@ -199,71 +194,47 @@ internal static partial class DebugMcpServer
             try { companionSync = await CurrentApp.Host.Updater.SyncCompanionApkAsync(); }
             catch (Exception ex) { companionError = ex.Message; }
             var currentApk = Server.AppUpdates.Current()?.Release;
-            return ToolText(JsonSerializer.Serialize(new
+            var payload = new JsonObject
             {
-                currentVersion = AppVersion.Major,
-                isDev = AppVersion.IsDev,
-                buildTime = AppVersion.BuildTimeText,
-                displayVersion = AppVersion.DisplayText,
-                updateAvailable = check is not null,
-                latestVersion = check?.Manifest.Version,
-                latestDisplayVersion = check?.Manifest.DisplayVersion,
-                source = check?.ManifestSource.Name,
-                packageUrl = check?.ManifestSource.PackageUrl,
-                size = check?.Manifest.Size,
-                companionPackage = new
+                ["currentVersion"] = AppVersion.Major,
+                ["isDev"] = AppVersion.IsDev,
+                ["buildTime"] = AppVersion.BuildTimeText,
+                ["displayVersion"] = AppVersion.DisplayText,
+                ["updateAvailable"] = check is not null,
+                ["latestVersion"] = check?.Manifest.Version,
+                ["latestDisplayVersion"] = check?.Manifest.DisplayVersion,
+                ["source"] = check?.ManifestSource.Name,
+                ["packageUrl"] = check?.ManifestSource.PackageUrl,
+                ["size"] = check?.Manifest.Size,
+                ["companionPackage"] = new JsonObject
                 {
-                    available = currentApk is not null,
-                    downloaded = companionSync?.Downloaded ?? false,
-                    sourceName = companionSync?.SourceName,
-                    versionCode = currentApk?.VersionCode,
-                    versionName = currentApk?.VersionName,
-                    size = currentApk?.Size,
-                    sha256 = currentApk?.Sha256,
-                    error = companionError,
+                    ["available"] = currentApk is not null,
+                    ["downloaded"] = companionSync?.Downloaded ?? false,
+                    ["sourceName"] = companionSync?.SourceName,
+                    ["versionCode"] = currentApk?.VersionCode,
+                    ["versionName"] = currentApk?.VersionName,
+                    ["size"] = currentApk?.Size,
+                    ["sha256"] = currentApk?.Sha256,
+                    ["error"] = companionError,
                 },
-            }, PrettyOptions));
+            };
+            return ToolText(payload.ToJsonString(PrettyOptions));
         });
         host.AddTool("show_browser", async args =>
         {
             if (args["remote"]?.GetValue<bool>() == true)
             {
                 await OnUiAsync(ShowRemoteBrowser);
-                return ToolText("Remote browser window shown (HTTPS over loopback, pinned, debug token); roots RemoteBrowser and RemoteBrowserVm.");
+                return ToolText("Remote browser window shown (HTTPS over loopback, pinned, debug token).");
             }
 
             await OnUiAsync(() => CurrentApp.ShowBrowser());
-            return ToolText("Browser window shown; roots Browser (the window) and BrowserVm (its BrowserViewModel).");
+            return ToolText("Browser window shown.");
         });
         host.AddTool("click_tray_icon", async _ =>
         {
-            var result = await OnUiAsync(() =>
-            {
-                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-                var icon = TrayIcon.GetIcons(CurrentApp)?.FirstOrDefault()
-                    ?? throw new InvalidOperationException("No tray icon registered.");
-                var impl = typeof(TrayIcon).GetField("_impl", flags)?.GetValue(icon);
-                var onClicked = impl?.GetType().GetProperty("OnClicked", flags)?.GetValue(impl) as Action;
-                if (onClicked is not null)
-                {
-                    onClicked();
-                }
-                else
-                {
-                    var clicked = typeof(TrayIcon).GetField("Clicked", flags)?.GetValue(icon) as EventHandler
-                        ?? throw new InvalidOperationException("Tray icon has no Clicked handler.");
-                    clicked(icon, EventArgs.Empty);
-                }
-
-                return new
-                {
-                    browserOpen = CurrentApp.Browser is { IsVisible: true },
-                    browserTitle = CurrentApp.Browser?.Title,
-                    mainWindowOpen = Desktop?.MainWindow is { IsVisible: true },
-                    mainWindowTitle = Desktop?.MainWindow?.Title,
-                };
-            });
-            return ToolText(JsonSerializer.Serialize(result, PrettyOptions));
+            var result = await OnUiAsync(ClickTrayIconOnUi);
+            return ToolText(result.ToJsonString(PrettyOptions));
         });
         host.AddTool("pair_viewer", args => Task.FromResult(PairViewer(args["picture"]?.GetValue<bool>() == true)));
         host.AddTool("send_keys", async args =>
@@ -272,7 +243,7 @@ internal static partial class DebugMcpServer
             var path = args["path"]?.GetValue<string>() ?? "Browser";
             var log = await Dispatcher.UIThread.InvokeAsync(async () =>
             {
-                if (Graph.Resolve(path) is not TopLevel top)
+                if (ResolveVisualRoot(path) is not TopLevel top)
                     throw new InvalidOperationException($"'{path}' is not a window.");
                 return await DebugKeys.PressAsync(top, keys);
             });
@@ -291,21 +262,23 @@ internal static partial class DebugMcpServer
             var cancelWithEsc = args["cancelWithEsc"]?.GetValue<bool>() == true;
             var result = await OnUiAsync(() =>
             {
-                if (Graph.Resolve(path) is not Visual root)
-                    throw new InvalidOperationException($"'{path}' is not a Visual.");
+                var root = ResolveVisualRoot(path);
                 var grid = root.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.MediaGrid>()
                     .FirstOrDefault(g => g.IsEffectivelyVisible)
                     ?? throw new InvalidOperationException($"No visible MediaGrid under '{path}'.");
                 grid.SimulateDragSelect(fromSection, fromIndex, toSection, toIndex, through, cancelWithEsc: cancelWithEsc);
                 var selection = grid.Selection?.Order().ToList() ?? [];
-                return new
+                var ids = new JsonArray();
+                foreach (var id in selection.Take(50))
+                    ids.Add((JsonNode)JsonValue.Create(id)!);
+                return new JsonObject
                 {
-                    canSelect = grid.CanSelect,
-                    selectedCount = selection.Count,
-                    selectedIds = selection.Take(50).ToList(),
+                    ["canSelect"] = grid.CanSelect,
+                    ["selectedCount"] = selection.Count,
+                    ["selectedIds"] = ids,
                 };
             });
-            return ToolText(JsonSerializer.Serialize(result, PrettyOptions));
+            return ToolText(result.ToJsonString(PrettyOptions));
         });
         host.AddTool("show_pairing_window", async _ =>
         {
@@ -340,13 +313,13 @@ internal static partial class DebugMcpServer
                 Server.SetAppUpdateSourceForTesting(directory);
             }
             var current = Server.AppUpdates.Current()?.Release;
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                directory = Server.AppUpdates.Directory,
-                applicationId = current?.ApplicationId,
-                versionCode = current?.VersionCode,
-                size = current?.Size,
-            }, PrettyOptions));
+                ["directory"] = Server.AppUpdates.Directory,
+                ["applicationId"] = current?.ApplicationId,
+                ["versionCode"] = current?.VersionCode,
+                ["size"] = current?.Size,
+            }.ToJsonString(PrettyOptions));
 #else
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
@@ -363,11 +336,11 @@ internal static partial class DebugMcpServer
                 Directory.CreateDirectory(directory);
                 Server.SetImportRootForTesting(directory);
             }
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                importRoot = Server.ResolveImportRoot(),
-                overridden = Server.IsImportRootOverridden,
-            }, PrettyOptions));
+                ["importRoot"] = Server.ResolveImportRoot(),
+                ["overridden"] = Server.IsImportRootOverridden,
+            }.ToJsonString(PrettyOptions));
 #else
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
@@ -386,25 +359,27 @@ internal static partial class DebugMcpServer
                 Directory.CreateDirectory(Path.Combine(directory, "Screenshots"));
                 Server.Sync.SetSyncRootForTesting(directory);
             }
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                syncRoot = Server.Sync.SyncRootOverride,
-                overridden = Server.Sync.IsSyncRootOverridden,
-            }, PrettyOptions));
+                ["syncRoot"] = Server.Sync.SyncRootOverride,
+                ["overridden"] = Server.Sync.IsSyncRootOverridden,
+            }.ToJsonString(PrettyOptions));
 #else
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
         }));
-        host.AddTool("sync_status", _ => Task.FromResult(ToolText(JsonSerializer.Serialize(new
+        host.AddTool("sync_status", _ => Task.FromResult(ToolText(new JsonObject
         {
-            defaultSyncDirectory = Server.Settings.SyncDirectory,
-            deviceConfigs = Server.Settings.DeviceSyncFolders,
-            overridden = Server.Sync.IsSyncRootOverridden,
-            watchedDirectoryCount = Server.Sync.WatchedDirectoryCount,
-            lanDiscoveryListening = Server.IsLanDiscoveryListening,
-            lanDiscoveryPort = Server.LanDiscoveryPort,
-            statuses = Server.Sync.GetStatuses(),
-        }, PrettyOptions))));
+            ["defaultSyncDirectory"] = Server.Settings.SyncDirectory,
+            ["deviceConfigs"] = JsonSerializer.SerializeToNode(
+                Server.Settings.DeviceSyncFolders, JeekPhotoJsonContext.Default.ListDeviceSyncConfig),
+            ["overridden"] = Server.Sync.IsSyncRootOverridden,
+            ["watchedDirectoryCount"] = Server.Sync.WatchedDirectoryCount,
+            ["lanDiscoveryListening"] = Server.IsLanDiscoveryListening,
+            ["lanDiscoveryPort"] = Server.LanDiscoveryPort,
+            ["statuses"] = JsonSerializer.SerializeToNode(
+                Server.Sync.GetStatuses(), JeekPhotoJsonContext.Default.IReadOnlyListDeviceSyncStatus),
+        }.ToJsonString(PrettyOptions))));
         host.AddTool("lan_discovery_probe", async args =>
         {
             var timeoutMs = Math.Clamp(args["timeoutMs"]?.GetValue<int>() ?? 1500, 100, 5000);
@@ -415,13 +390,15 @@ internal static partial class DebugMcpServer
                 timeout: TimeSpan.FromMilliseconds(timeoutMs),
                 discoveryPort: Server.LanDiscoveryPort,
                 targetAddress: System.Net.IPAddress.Loopback);
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                listening = Server.IsLanDiscoveryListening,
-                discoveryPort = Server.LanDiscoveryPort,
-                found = reply is not null,
-                reply,
-            }, PrettyOptions));
+                ["listening"] = Server.IsLanDiscoveryListening,
+                ["discoveryPort"] = Server.LanDiscoveryPort,
+                ["found"] = reply is not null,
+                ["reply"] = reply is not null
+                    ? JsonSerializer.SerializeToNode(reply, JeekPhotoJsonContext.Default.LanDiscoveryReply)
+                    : null,
+            }.ToJsonString(PrettyOptions));
         });
         host.AddTool("android_sync_probe", args =>
         {
@@ -437,7 +414,7 @@ internal static partial class DebugMcpServer
         });
         host.AddTool("push_pairing_qr_image", PushPairingQrImageAsync);
         host.AddTool("server_status", _ => Task.FromResult(ToolText(
-            JsonSerializer.Serialize(BuildServerSnapshot(), PrettyOptions))));
+            BuildServerSnapshot().ToJsonString(PrettyOptions))));
         host.AddTool("auto_start_status", async _ =>
         {
             var host = CurrentApp.Host;
@@ -446,14 +423,14 @@ internal static partial class DebugMcpServer
             bool? savedEnabled = null;
             try { savedEnabled = AutoStart.SavedPreference(host.Paths.DataDirectory); }
             catch (Exception ex) { error ??= ex.Message; }
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                taskName = AutoStart.TaskName,
-                enabled,
-                savedEnabled,
-                defaultEnabled = true,
-                initializationError = error,
-            }, PrettyOptions));
+                ["taskName"] = AutoStart.TaskName,
+                ["enabled"] = enabled,
+                ["savedEnabled"] = savedEnabled,
+                ["defaultEnabled"] = true,
+                ["initializationError"] = error,
+            }.ToJsonString(PrettyOptions));
         });
         host.AddTool("firewall_status", async args =>
         {
@@ -462,13 +439,17 @@ internal static partial class DebugMcpServer
                 await OnUiAsync(() => { host.EnsureFirewall(); return true; });
             var state = args["inspect"]?.GetValue<bool>() == true
                 ? await host.Firewall.InspectAsync(Server.Port) : host.Firewall.Status;
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                state = state.State, port = state.Port, ready = state.Ready, error = state.Error,
-                ruleName = state.RuleName, automaticBlockCount = state.AutomaticBlockCount,
-                customBlockCount = state.CustomBlockCount,
-                isAdministrator = Firewall.IsElevated,
-            }, PrettyOptions));
+                ["state"] = state.State,
+                ["port"] = state.Port,
+                ["ready"] = state.Ready,
+                ["error"] = state.Error,
+                ["ruleName"] = state.RuleName,
+                ["automaticBlockCount"] = state.AutomaticBlockCount,
+                ["customBlockCount"] = state.CustomBlockCount,
+                ["isAdministrator"] = Firewall.IsElevated,
+            }.ToJsonString(PrettyOptions));
         });
         host.AddTool("background_activity", async args => await OnUiAsync(() =>
         {
@@ -476,16 +457,16 @@ internal static partial class DebugMcpServer
             if (args["scenario"]?.GetValue<string>() is { } scenario)
                 governor.Simulate(scenario, args["seconds"]?.GetValue<int>() ?? 60);
             var state = governor.Current;
-            return ToolText(JsonSerializer.Serialize(new
+            return ToolText(new JsonObject
             {
-                sample = state.Sample,
-                reason = governor.Describe(),
-                allowedParallelism = governor.AllowedParallelism(Server.Settings.MaxParallelism),
-                manuallyPaused = Server.GenerationPaused,
-                simulated = state.Simulated,
-                probeError = state.ProbeError,
-                cachedQueryRefreshes = Server.Library?.Database.CachedQueryRefreshes,
-            }, PrettyOptions));
+                ["sample"] = JsonSerializer.SerializeToNode(state.Sample, JeekPhotoJsonContext.Default.ActivitySample),
+                ["reason"] = governor.Describe(),
+                ["allowedParallelism"] = governor.AllowedParallelism(Server.Settings.MaxParallelism),
+                ["manuallyPaused"] = Server.GenerationPaused,
+                ["simulated"] = state.Simulated,
+                ["probeError"] = state.ProbeError,
+                ["cachedQueryRefreshes"] = Server.Library?.Database.CachedQueryRefreshes,
+            }.ToJsonString(PrettyOptions));
         }));
         host.AddTool("api_request", ApiRequestAsync);
         host.AddTool("rerender_media", async args =>
@@ -609,30 +590,75 @@ internal static partial class DebugMcpServer
     private static IClassicDesktopStyleApplicationLifetime? Desktop =>
         Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
 
-    private static object ResolveRoot(string name) => name switch
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2075",
+        Justification = "Best-effort tray click simulation for diagnostics.")]
+    private static JsonObject ClickTrayIconOnUi()
     {
-        "App" => CurrentApp,
-        "Desktop" => Desktop ?? throw new InvalidOperationException("No desktop lifetime."),
-        "MainWindow" => Desktop?.MainWindow
-                        ?? throw new InvalidOperationException("The main window is not open; call show_main_window first."),
-        "MainVm" => Desktop?.MainWindow?.DataContext
-                    ?? throw new InvalidOperationException("The main window is not open; call show_main_window first."),
-        "Browser" => CurrentApp.Browser
-                     ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
-        "BrowserVm" => CurrentApp.Browser?.Browser
-                       ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
-        "RemoteBrowser" => _remoteBrowser
-                           ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
-        "RemoteBrowserVm" => _remoteBrowser?.Browser
-                             ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
-        "MobileDownloadWindow" => (object?)Views.ServerMobileDownloadWindow.Current ?? MobileDownloadWindow.Current
-                                  ?? throw new InvalidOperationException("The mobile download window is not open; call show_mobile_download_window first."),
-        "AboutWindow" => AboutWindow.Current
-                         ?? throw new InvalidOperationException("The about window is not open; call show_about_window first."),
-        "Host" => CurrentApp.Host,
-        "Server" => Server,
-        _ => throw new InvalidOperationException($"Unknown root '{name}'. Available roots: App, Desktop, MainWindow, MainVm, Browser, BrowserVm, RemoteBrowser, RemoteBrowserVm, Host, Server."),
-    };
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var icon = TrayIcon.GetIcons(CurrentApp)?.FirstOrDefault()
+            ?? throw new InvalidOperationException("No tray icon registered.");
+        var impl = typeof(TrayIcon).GetField("_impl", flags)?.GetValue(icon);
+        var onClicked = impl?.GetType().GetProperty("OnClicked", flags)?.GetValue(impl) as Action;
+        if (onClicked is not null)
+        {
+            onClicked();
+        }
+        else
+        {
+            var clicked = typeof(TrayIcon).GetField("Clicked", flags)?.GetValue(icon) as EventHandler
+                ?? throw new InvalidOperationException("Tray icon has no Clicked handler.");
+            clicked(icon, EventArgs.Empty);
+        }
+
+        return new JsonObject
+        {
+            ["browserOpen"] = CurrentApp.Browser is { IsVisible: true },
+            ["browserTitle"] = CurrentApp.Browser?.Title,
+            ["mainWindowOpen"] = Desktop?.MainWindow is { IsVisible: true },
+            ["mainWindowTitle"] = Desktop?.MainWindow?.Title,
+        };
+    }
+
+    private static Visual ResolveVisualRoot(string path)
+    {
+        var trimmed = path.Trim();
+        string? controlName = null;
+        string rootName = trimmed;
+        int hashIndex = trimmed.IndexOf('#');
+        if (hashIndex >= 0)
+        {
+            rootName = trimmed[..hashIndex].TrimEnd('.');
+            controlName = trimmed[(hashIndex + 1)..].Trim();
+        }
+
+        Visual root = rootName switch
+        {
+            "" or "MainWindow" => Desktop?.MainWindow
+                ?? throw new InvalidOperationException("The main window is not open; call show_main_window first."),
+            "Browser" => CurrentApp.Browser
+                ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
+            "RemoteBrowser" => _remoteBrowser
+                ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
+            "MobileDownloadWindow" => (Visual?)Views.ServerMobileDownloadWindow.Current ?? MobileDownloadWindow.Current
+                ?? throw new InvalidOperationException("The mobile download window is not open; call show_mobile_download_window first."),
+            "AboutWindow" => AboutWindow.Current
+                ?? throw new InvalidOperationException("The about window is not open; call show_about_window first."),
+            _ => Desktop?.Windows.FirstOrDefault(w =>
+                    w.GetType().Name.Equals(rootName, StringComparison.OrdinalIgnoreCase)
+                    || (w.Title?.Equals(rootName, StringComparison.OrdinalIgnoreCase) ?? false))
+                ?? throw new InvalidOperationException($"Unknown visual root '{rootName}'."),
+        };
+
+        if (!string.IsNullOrEmpty(controlName))
+        {
+            return FindDescendantByName(root, controlName)
+                   ?? throw new InvalidOperationException($"Control '#{controlName}' not found under '{rootName}'.");
+        }
+
+        return root;
+    }
 
     private static Visual? FindDescendantByName(Visual root, string name)
     {
@@ -657,7 +683,7 @@ internal static partial class DebugMcpServer
     private static string BuildDescribeText()
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"JeekPhoto debug MCP server (version {AppVersion.Current}, display={AppVersion.DisplayText}, isDev={AppVersion.IsDev}).");
+        sb.AppendLine($"JeekPhoto MCP server (version {AppVersion.Current}, display={AppVersion.DisplayText}, isDev={AppVersion.IsDev}).");
         sb.AppendLine($"TrayText: {CurrentApp.TrayText}");
         sb.AppendLine($"InstanceId: {DebugInstanceContext.InstanceId}");
         sb.AppendLine($"WorkspaceRoot: {DebugInstanceContext.WorkspaceRoot}");
@@ -668,17 +694,6 @@ internal static partial class DebugMcpServer
         sb.AppendLine($"HTTPS: https://127.0.0.1:{Server.Port} (listening={Server.IsRunning})");
         sb.AppendLine($"Data: {CurrentApp.Host.Paths.DataDirectory}");
         sb.AppendLine($"Cache: {Server.CacheDirectory}");
-        sb.AppendLine();
-        sb.AppendLine("Roots for object paths:");
-        sb.AppendLine("- App: the Avalonia Application (ShowMainWindow, ExitAsync)");
-        sb.AppendLine("- Desktop: the desktop lifetime");
-        sb.AppendLine("- MainWindow / MainVm: the management window and its view model (open it with show_main_window)");
-        sb.AppendLine("- Browser / BrowserVm: the photo browser window and its BrowserViewModel (open it with show_browser): " +
-                      "SelectTab(\"Timeline\"), OpenFolder(id), Page, Viewer, OpenViewer({$path:...}, index), ChangeCellSize(1)");
-        sb.AppendLine("- Host: AppHost (Paths, Server)");
-        sb.AppendLine("- Server: PhotoServer (Settings, status, services)");
-        sb.AppendLine();
-        sb.AppendLine(DebugMcpContract.PathHelp);
         sb.AppendLine();
 
         if (Desktop is { } desktop)
@@ -694,25 +709,25 @@ internal static partial class DebugMcpServer
         return sb.ToString();
     }
 
-    private static object BuildServerSnapshot() => new
+    private static JsonObject BuildServerSnapshot() => new()
     {
-        trayText = CurrentApp.TrayText,
-        keepingAwake = SleepGuard.IsHolding,
-        lastPhoneRequest = Server.LastPhoneRequest,
-        autoStartTask = AutoStart.TaskName,
-        status = Server.GetStatus(),
-        fingerprint = Server.CertificateFingerprint,
-        cacheDirectory = Server.CacheDirectory,
-        settings = new
+        ["trayText"] = CurrentApp.TrayText,
+        ["keepingAwake"] = SleepGuard.IsHolding,
+        ["lastPhoneRequest"] = Server.LastPhoneRequest,
+        ["autoStartTask"] = AutoStart.TaskName,
+        ["status"] = JsonSerializer.SerializeToNode(Server.GetStatus(), JeekPhotoJsonContext.Default.ServerStatus),
+        ["fingerprint"] = Server.CertificateFingerprint,
+        ["cacheDirectory"] = Server.CacheDirectory,
+        ["settings"] = new JsonObject
         {
-            Server.Settings.ServerEnabled,
-            Server.Settings.PhotoRoot,
-            Server.Settings.CacheDirectory,
-            Server.Settings.Port,
-            Server.Settings.PublicHost,
-            Server.Settings.PublicPort,
-            Server.Settings.ServerName,
-            Server.Settings.MaxParallelism,
+            ["ServerEnabled"] = Server.Settings.ServerEnabled,
+            ["PhotoRoot"] = Server.Settings.PhotoRoot,
+            ["CacheDirectory"] = Server.Settings.CacheDirectory,
+            ["Port"] = Server.Settings.Port,
+            ["PublicHost"] = Server.Settings.PublicHost,
+            ["PublicPort"] = Server.Settings.PublicPort,
+            ["ServerName"] = Server.Settings.ServerName,
+            ["MaxParallelism"] = Server.Settings.MaxParallelism,
         },
     };
 
@@ -729,8 +744,7 @@ internal static partial class DebugMcpServer
 
         var text = await OnUiAsync(() =>
         {
-            if (Graph.Resolve(path) is not Visual root)
-                throw new InvalidOperationException($"'{path}' is not a Visual.");
+            var root = ResolveVisualRoot(path);
 
             var sb = new StringBuilder();
             var count = 0;
@@ -759,13 +773,13 @@ internal static partial class DebugMcpServer
         switch (visual)
         {
             case TextBlock { Text.Length: > 0 } textBlock:
-                sb.Append($" Text=\"{ObjectGraph.Truncate(textBlock.Text, 80)}\"");
+                sb.Append($" Text=\"{McpHost.Truncate(textBlock.Text, 80)}\"");
                 break;
             case TextBox textBox:
-                sb.Append($" Text=\"{ObjectGraph.Truncate(textBox.Text ?? "", 80)}\"");
+                sb.Append($" Text=\"{McpHost.Truncate(textBox.Text ?? "", 80)}\"");
                 break;
             case ContentControl { Content: string content }:
-                sb.Append($" Content=\"{ObjectGraph.Truncate(content, 80)}\"");
+                sb.Append($" Content=\"{McpHost.Truncate(content, 80)}\"");
                 break;
         }
 
@@ -781,7 +795,7 @@ internal static partial class DebugMcpServer
         var path = args["path"]?.GetValue<string>() ?? "MainWindow";
         var (bytes, width, height) = await OnUiAsync(() =>
         {
-            if (Graph.Resolve(path) is not TopLevel window)
+            if (ResolveVisualRoot(path) is not TopLevel window)
                 throw new InvalidOperationException($"'{path}' is not a window.");
             var scaling = window.RenderScaling;
             var size = new PixelSize(
@@ -856,7 +870,7 @@ internal static partial class DebugMcpServer
                 }
             }
 
-            sb.Append(ObjectGraph.Truncate(text, 30000));
+            sb.Append(McpHost.Truncate(text, 30000));
         }
         else
         {
@@ -1045,14 +1059,14 @@ internal static partial class DebugMcpServer
         var unauthenticated = await client.GetAsync("/api/v1/status");
         Check(unauthenticated.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"no token -> 401 (got {(int)unauthenticated.StatusCode})");
 
-        var pair = await client.PostAsync("/api/v1/pair", JsonContent(new { code, deviceName = "pairing_check" }));
+        var pair = await client.PostAsync("/api/v1/pair", PairJsonContent(code, "pairing_check"));
         Check(pair.IsSuccessStatusCode, $"valid code pairs (got {(int)pair.StatusCode})");
         var body = JsonNode.Parse(await pair.Content.ReadAsStringAsync());
         var token = body?["token"]?.GetValue<string>() ?? "";
         var deviceId = body?["deviceId"]?.GetValue<string>() ?? "";
         Check(token.Length >= 40, "token is at least 256 bits");
 
-        var reuse = await client.PostAsync("/api/v1/pair", JsonContent(new { code, deviceName = "pairing_check reuse" }));
+        var reuse = await client.PostAsync("/api/v1/pair", PairJsonContent(code, "pairing_check reuse"));
         Check(reuse.StatusCode == System.Net.HttpStatusCode.Forbidden, $"a used code is refused (got {(int)reuse.StatusCode})");
 
         using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
@@ -1071,7 +1085,7 @@ internal static partial class DebugMcpServer
         }
 
         Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
-        var wrong = await client.PostAsync("/api/v1/pair", JsonContent(new { code = "wrong-code", deviceName = "x" }));
+        var wrong = await client.PostAsync("/api/v1/pair", PairJsonContent("wrong-code", "x"));
         Check(wrong.StatusCode == System.Net.HttpStatusCode.Forbidden, $"wrong code -> 403 (got {(int)wrong.StatusCode})");
         Server.Pairing.Cancel();
 
@@ -1133,8 +1147,8 @@ internal static partial class DebugMcpServer
         return $"adb {arguments[0]} exited with {process.ExitCode}: {output.Trim()}";
     }
 
-    private static StringContent JsonContent(object value) =>
-        new(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");
+    private static StringContent PairJsonContent(string code, string deviceName) =>
+        new(new JsonObject { ["code"] = code, ["deviceName"] = deviceName }.ToJsonString(), Encoding.UTF8, "application/json");
 
     private static async Task<JsonObject> PairAndroidDeviceAsync(JsonObject args)
     {

@@ -132,7 +132,9 @@ public sealed class PeopleStore(string file)
             return _people;
         try
         {
-            _people = File.Exists(file) ? JsonSerializer.Deserialize<List<PersonRecord>>(File.ReadAllText(file), Options) ?? [] : [];
+            _people = File.Exists(file)
+                ? JsonSerializer.Deserialize(File.ReadAllText(file), CoreJsonContext.Default.ListPersonRecord) ?? []
+                : [];
         }
         catch (Exception ex) when (ex is IOException or JsonException)
         {
@@ -149,7 +151,11 @@ public sealed class PeopleStore(string file)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(people, Options));
+        var relaxedContext = new CoreJsonContext(new JsonSerializerOptions(CoreJsonContext.Default.Options)
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
+        File.WriteAllText(temp, JsonSerializer.Serialize(people, relaxedContext.ListPersonRecord));
         File.Move(temp, file, overwrite: true);
     }
 }

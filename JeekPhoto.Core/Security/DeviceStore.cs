@@ -151,7 +151,7 @@ public sealed class DeviceStore
     private void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        SharedDataFile.WriteAllTextAtomic(_path, JsonSerializer.Serialize(_devices, JsonSettingsFile.JsonOptions));
+        SharedDataFile.WriteAllTextAtomic(_path, JsonSerializer.Serialize(_devices, CoreJsonContext.Default.ListPairedDevice));
     }
 
     private static List<PairedDevice> Load(string path)
@@ -159,7 +159,7 @@ public sealed class DeviceStore
         try
         {
             return File.Exists(path)
-                ? JsonSerializer.Deserialize<List<PairedDevice>>(File.ReadAllText(path), JsonSettingsFile.JsonOptions) ?? []
+                ? JsonSerializer.Deserialize(File.ReadAllText(path), CoreJsonContext.Default.ListPairedDevice) ?? []
                 : [];
         }
         catch (JsonException)

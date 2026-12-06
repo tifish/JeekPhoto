@@ -39,7 +39,7 @@ public sealed class ServerSettings
 
     public static ServerSettings Load(AppPaths paths)
     {
-        JsonSettingsFile.TryLoad(paths.SettingsFile, out ServerSettings settings);
+        JsonSettingsFile.TryLoad(paths.SettingsFile, CoreJsonContext.Default.ServerSettings, out ServerSettings settings);
         settings.DeviceSyncFolders ??= [];
         return settings;
     }
@@ -47,10 +47,12 @@ public sealed class ServerSettings
     public void Save(AppPaths paths)
     {
         Directory.CreateDirectory(paths.DataDirectory);
-        SharedDataFile.WriteAllTextAtomic(paths.SettingsFile, JsonSettingsFile.Serialize(this));
+        SharedDataFile.WriteAllTextAtomic(
+            paths.SettingsFile,
+            JsonSettingsFile.Serialize(this, CoreJsonContext.Default.ServerSettings));
     }
 
-    public ServerSettings Clone() => JsonSettingsFile.Clone(this);
+    public ServerSettings Clone() => JsonSettingsFile.Clone(this, CoreJsonContext.Default.ServerSettings);
 }
 
 public sealed class DeviceSyncConfig

@@ -30,7 +30,7 @@ public sealed class BrowserSession : IDisposable
     {
         Source = source;
         _settingsPath = settingsPath;
-        JsonSettingsFile.TryLoad(settingsPath, out BrowserSettings settings);
+        JsonSettingsFile.TryLoad(settingsPath, ClientJsonContext.Default.BrowserSettings, out BrowserSettings settings);
         Settings = settings;
         Images = new ImageLoader(source, source.IsLocal ? 6 : 8);
     }
@@ -48,7 +48,9 @@ public sealed class BrowserSession : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-            SharedDataFile.WriteAllTextAtomic(_settingsPath, JsonSettingsFile.Serialize(Settings));
+            SharedDataFile.WriteAllTextAtomic(
+                _settingsPath,
+                JsonSettingsFile.Serialize(Settings, ClientJsonContext.Default.BrowserSettings));
         }
         catch (IOException)
         {

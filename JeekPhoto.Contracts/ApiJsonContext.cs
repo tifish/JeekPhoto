@@ -1,0 +1,68 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using JeekPhoto.Core;
+using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Media;
+
+namespace JeekPhoto.Core.Api;
+
+[JsonSourceGenerationOptions(
+    JsonSerializerDefaults.Web,
+    UseStringEnumConverter = true,
+    NumberHandling = JsonNumberHandling.Strict)]
+[JsonSerializable(typeof(PairRequest))]
+[JsonSerializable(typeof(PairResponse))]
+[JsonSerializable(typeof(AppRelease))]
+[JsonSerializable(typeof(ServerStatus))]
+[JsonSerializable(typeof(VideoState))]
+[JsonSerializable(typeof(FolderSummary))]
+[JsonSerializable(typeof(FolderCrumb))]
+[JsonSerializable(typeof(FolderDetail))]
+[JsonSerializable(typeof(MediaItem))]
+[JsonSerializable(typeof(MediaLookupRequest))]
+[JsonSerializable(typeof(RotateRequest))]
+[JsonSerializable(typeof(FavoriteRequest))]
+[JsonSerializable(typeof(MediaListResponse))]
+[JsonSerializable(typeof(MonthBucket))]
+[JsonSerializable(typeof(MonthListResponse))]
+[JsonSerializable(typeof(DayBucket))]
+[JsonSerializable(typeof(DayListResponse))]
+[JsonSerializable(typeof(MediaDetail))]
+[JsonSerializable(typeof(SearchResult))]
+[JsonSerializable(typeof(PersonSummary))]
+[JsonSerializable(typeof(PeopleOverview))]
+[JsonSerializable(typeof(NameRequest))]
+[JsonSerializable(typeof(RemoveFacesRequest))]
+[JsonSerializable(typeof(ImportFoldersResponse))]
+[JsonSerializable(typeof(ImportPhotoResponse))]
+[JsonSerializable(typeof(ImportFinishRequest))]
+[JsonSerializable(typeof(ImportFinishResponse))]
+[JsonSerializable(typeof(FolderOption))]
+[JsonSerializable(typeof(FolderListResponse))]
+[JsonSerializable(typeof(RenameMediaRequest))]
+[JsonSerializable(typeof(RenameMediaResponse))]
+[JsonSerializable(typeof(MoveMediaRequest))]
+[JsonSerializable(typeof(MoveMediaResponse))]
+[JsonSerializable(typeof(DeleteMediaRequest))]
+[JsonSerializable(typeof(DeleteMediaResponse))]
+[JsonSerializable(typeof(RenameFolderRequest))]
+[JsonSerializable(typeof(MoveFolderRequest))]
+[JsonSerializable(typeof(DeleteFolderResponse))]
+[JsonSerializable(typeof(SyncCategoryConfig))]
+[JsonSerializable(typeof(SyncConfigResponse))]
+[JsonSerializable(typeof(SyncFileEntry))]
+[JsonSerializable(typeof(SyncManifestResponse))]
+[JsonSerializable(typeof(SyncUploadResponse))]
+[JsonSerializable(typeof(SyncUploadOffsetResponse))]
+[JsonSerializable(typeof(SyncUploadChunkResponse))]
+[JsonSerializable(typeof(SyncFingerprintResponse))]
+[JsonSerializable(typeof(SyncRenameRequest))]
+[JsonSerializable(typeof(SyncRenameResponse))]
+[JsonSerializable(typeof(SyncDeleteRequest))]
+[JsonSerializable(typeof(SyncDeleteResponse))]
+[JsonSerializable(typeof(SyncConflictRenameRequest))]
+[JsonSerializable(typeof(SyncConflictRenameResponse))]
+[JsonSerializable(typeof(SyncProgressReport))]
+[JsonSerializable(typeof(ImportFromSyncRequest))]
+[JsonSerializable(typeof(ImportFromSyncResponse))]
+public partial class ApiJsonContext : JsonSerializerContext;
