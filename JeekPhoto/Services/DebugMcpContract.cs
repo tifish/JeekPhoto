@@ -38,6 +38,9 @@ public static class DebugMcpContract
             "capture it with Tools\\WindowShot.ps1 (the screenshot tool garbles its drawn grids). With remote=true, a second browser that goes " +
             "through this server's HTTPS API like another computer (roots RemoteBrowser, RemoteBrowserVm).",
             new() { ["remote"] = Prop("boolean", "Browse over HTTPS (loopback, pinned certificate, debug token) instead of in process.") }),
+        Tool("click_tray_icon",
+            "Simulate clicking the system tray icon through its real Clicked callback and report whether the browser or management window is visible.",
+            new()),
         Tool("send_keys",
             "Press keys in a window of this app, as raised input events routed from its focused element (tunnel, bubble, focus " +
             "navigation), never through the system, so nothing reaches other applications. Space-separated chords: " +

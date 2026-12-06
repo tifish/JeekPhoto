@@ -179,22 +179,34 @@ public partial class App : Application
         return (Desktop.MainWindow as MainWindow)?.ShowDownloadLink();
     }
 
-    private void OnTrayIconClicked(object? sender, EventArgs e) => ShowMainWindow();
+    private void OnTrayIconClicked(object? sender, EventArgs e) => ShowBrowser();
 
     private void OnBrowseClicked(object? sender, EventArgs e) => ShowBrowser();
+
+    private bool _creatingBrowser;
 
     /// <summary>The photo browser over this computer's library (in process, no network); one window.</summary>
     public BrowserWindow? Browser { get; private set; }
 
-    public BrowserWindow ShowBrowser()
+    public BrowserWindow? ShowBrowser()
     {
+        if (_exiting || _creatingBrowser)
+            return Browser;
         if (Browser is not { } window)
         {
-            var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
-            window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
+            _creatingBrowser = true;
+            try
             {
-                Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico"))),
-            };
+                var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
+                window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
+                {
+                    Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico"))),
+                };
+            }
+            finally
+            {
+                _creatingBrowser = false;
+            }
             window.Closed += (_, _) =>
             {
                 if (ReferenceEquals(Browser, window))

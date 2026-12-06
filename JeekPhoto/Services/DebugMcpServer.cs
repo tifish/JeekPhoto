@@ -96,6 +96,36 @@ internal static partial class DebugMcpServer
             await OnUiAsync(() => CurrentApp.ShowBrowser());
             return ToolText("Browser window shown; roots Browser (the window) and BrowserVm (its BrowserViewModel).");
         });
+        host.AddTool("click_tray_icon", async _ =>
+        {
+            var result = await OnUiAsync(() =>
+            {
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var icon = TrayIcon.GetIcons(CurrentApp)?.FirstOrDefault()
+                    ?? throw new InvalidOperationException("No tray icon registered.");
+                var impl = typeof(TrayIcon).GetField("_impl", flags)?.GetValue(icon);
+                var onClicked = impl?.GetType().GetProperty("OnClicked", flags)?.GetValue(impl) as Action;
+                if (onClicked is not null)
+                {
+                    onClicked();
+                }
+                else
+                {
+                    var clicked = typeof(TrayIcon).GetField("Clicked", flags)?.GetValue(icon) as EventHandler
+                        ?? throw new InvalidOperationException("Tray icon has no Clicked handler.");
+                    clicked(icon, EventArgs.Empty);
+                }
+
+                return new
+                {
+                    browserOpen = CurrentApp.Browser is { IsVisible: true },
+                    browserTitle = CurrentApp.Browser?.Title,
+                    mainWindowOpen = Desktop?.MainWindow is { IsVisible: true },
+                    mainWindowTitle = Desktop?.MainWindow?.Title,
+                };
+            });
+            return ToolText(JsonSerializer.Serialize(result, PrettyOptions));
+        });
         host.AddTool("pair_viewer", args => Task.FromResult(PairViewer(args["picture"]?.GetValue<bool>() == true)));
         host.AddTool("send_keys", async args =>
         {
