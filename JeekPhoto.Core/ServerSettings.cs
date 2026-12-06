@@ -10,6 +10,9 @@ public sealed class ServerSettings
     /// <summary>Empty means the Cache folder next to the executable.</summary>
     public string CacheDirectory { get; set; } = "";
 
+    /// <summary>Whether the HTTPS network service port is enabled (defaults to true; can be manually turned off).</summary>
+    public bool ServerEnabled { get; set; } = true;
+
     /// <summary>HTTPS port to listen on; 0 uses the build's default port.</summary>
     public int Port { get; set; }
 

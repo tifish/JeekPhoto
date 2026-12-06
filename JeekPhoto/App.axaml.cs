@@ -136,7 +136,8 @@ public partial class App : Application
 
         var brand = AppVersion.TrayBrandText;
         var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
-        TrayText = !status.Listening ? $"{brand} · 未运行：{status.ListenError}"
+        TrayText = !status.ServerEnabled ? $"{brand} · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}（服务端口已关闭）"
+            : !status.Listening ? $"{brand} · 未运行：{status.ListenError}"
             : activeSync is not null ? $"{brand} · 正在同步 {activeSync.DeviceName}（{(activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)}）"
             : status.LastScanError is { Length: > 0 } error ? $"{brand} · 扫描出错：{error}"
             : activityPaused ? $"{brand} · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
@@ -185,13 +186,12 @@ public partial class App : Application
 
     private WindowIcon AppWindowIcon => new(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico")));
 
-    /// <summary>Opens the companion Android QR download dialog (CNB vs GitHub speed test).</summary>
-    public MobileDownloadWindow ShowMobileDownload(Window? owner = null) =>
-        MobileDownloadWindow.ShowFor(
+    /// <summary>Opens the PC-hosted companion Android QR download dialog.</summary>
+    public ServerMobileDownloadWindow ShowMobileDownload(Window? owner = null) =>
+        ServerMobileDownloadWindow.ShowFor(
             owner ?? ActiveWindowOrNull(),
             AppWindowIcon,
-            Host.Updater.MobileDownloadResolver,
-            openLocalDownloadPage: () => ShowDownloadLink());
+            Host);
 
     /// <summary>Opens the About &amp; Update dialog.</summary>
     public AboutWindow ShowAbout(Window? owner = null) =>
@@ -213,6 +213,9 @@ public partial class App : Application
 
     private async Task CheckForUpdatesQuietlyAsync()
     {
+        // Always ensure local Android APK stays up to date at install/update/startup,
+        // even when the PC itself has no update or is a dev build.
+        var companionTask = SyncCompanionApkQuietlyAsync();
         try
         {
             await Host.Updater.CheckAsync(manual: false);
@@ -220,6 +223,19 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log.ZLogDebug($"Background update check failed: {ex.Message}");
+        }
+        await companionTask;
+    }
+
+    private async Task SyncCompanionApkQuietlyAsync()
+    {
+        try
+        {
+            await Host.Updater.SyncCompanionApkAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogDebug($"Background companion APK sync failed: {ex.Message}");
         }
     }
 
@@ -243,12 +259,22 @@ public partial class App : Application
 
     private async Task<AboutUpdateInfo> CheckUpdateForAboutAsync(CancellationToken ct)
     {
+        var companionTask = TrySyncCompanionApkAsync(ct);
         var check = await Host.Updater.CheckAsync(manual: true, ct);
+        var companion = await companionTask;
         if (check is null)
-            return new AboutUpdateInfo(false, $"已是最新版本（当前 {AppVersion.DisplayText}）。", null, null);
+        {
+            var apkNote = companion switch
+            {
+                { Downloaded: true } => $"本地手机端安装包已自动更新到 {companion.Release.VersionName}。",
+                { Release: var rel } => $"本地手机端安装包已是最新 {rel.VersionName}。",
+                _ => "",
+            };
+            return new AboutUpdateInfo(false, $"已是最新版本（当前 {AppVersion.DisplayText}）。{apkNote}", null, null);
+        }
 
         var sourceLabel = CompanionDownloadResolver.SourceDisplayName(check.ManifestSource.Name);
-        var sizeText = check.Manifest.Size > 0 ? $"，大小 {check.Manifest.Size / (1024.0 * 1024.0):0.1} MB" : "";
+        var sizeText = check.Manifest.Size > 0 ? $"，大小 {check.Manifest.Size / (1024.0 * 1024.0):0.0} MB" : "";
         var summary = AppVersion.IsDev
             ? $"检测到线上最新版本 {check.Manifest.DisplayVersion}（来源：{sourceLabel}{sizeText}）。当前为开发版，点击下方按钮可覆盖升级到正式版。"
             : $"发现新版本 {check.Manifest.DisplayVersion}（当前 {AppVersion.DisplayText}，来源：{sourceLabel}{sizeText}）。";
@@ -257,6 +283,19 @@ public partial class App : Application
             Summary: summary,
             Notes: check.Manifest.Notes,
             ApplyAsync: (progress, applyCt) => Host.Updater.DownloadAndApplyAsync(check, PrepareForSelfUpdateAsync, progress, applyCt));
+    }
+
+    private async Task<CompanionSyncResult?> TrySyncCompanionApkAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await Host.Updater.SyncCompanionApkAsync(cancellationToken: ct);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogDebug($"Companion APK sync during manual check failed: {ex.Message}");
+            return null;
+        }
     }
 
     private async Task PrepareForSelfUpdateAsync()
@@ -268,6 +307,7 @@ public partial class App : Application
             SleepGuard.Update(false);
             DebugMcpServer.Stop();
             AboutWindow.Current?.Close();
+            ServerMobileDownloadWindow.Current?.Close();
             MobileDownloadWindow.Current?.Close();
             Desktop.MainWindow?.Close();
             Browser?.Close();

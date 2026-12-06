@@ -11,7 +11,7 @@ namespace JeekPhoto.Core;
 public sealed class AppUpdates(string directory)
 {
     private readonly object _gate = new();
-    private (DateTime Stamp, AppRelease? Release, string? ApkPath) _cached;
+    private (DateTime Stamp, string? ApkPath, DateTime ApkStamp, long ApkLength, AppRelease? Release) _cached;
 
     public string Directory { get; } = directory;
 
@@ -25,8 +25,15 @@ public sealed class AppUpdates(string directory)
         var stamp = File.GetLastWriteTimeUtc(MetadataPath);
         lock (_gate)
         {
-            if (_cached.Stamp == stamp && _cached.Release is { } cachedRelease && _cached.ApkPath is { } cachedPath && File.Exists(cachedPath))
-                return (cachedRelease, cachedPath);
+            if (_cached.Stamp == stamp
+                && _cached.Release is { } cachedRelease
+                && _cached.ApkPath is { } cachedPath
+                && File.Exists(cachedPath))
+            {
+                var fi = new FileInfo(cachedPath);
+                if (fi.LastWriteTimeUtc == _cached.ApkStamp && fi.Length == _cached.ApkLength)
+                    return (cachedRelease, cachedPath);
+            }
         }
 
         try
@@ -37,6 +44,7 @@ public sealed class AppUpdates(string directory)
             var apkPath = Path.Combine(Directory, element.GetProperty("outputFile").GetString()!);
             if (!File.Exists(apkPath))
                 return null;
+            var apkInfo = new FileInfo(apkPath);
             string sha256;
             using (var stream = File.OpenRead(apkPath))
                 sha256 = Convert.ToHexString(SHA256.HashData(stream));
@@ -44,10 +52,10 @@ public sealed class AppUpdates(string directory)
                 root.GetProperty("applicationId").GetString() ?? "",
                 element.GetProperty("versionCode").GetInt64(),
                 element.GetProperty("versionName").GetString() ?? "",
-                new FileInfo(apkPath).Length,
+                apkInfo.Length,
                 sha256);
             lock (_gate)
-                _cached = (stamp, release, apkPath);
+                _cached = (stamp, apkPath, apkInfo.LastWriteTimeUtc, apkInfo.Length, release);
             return (release, apkPath);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or IndexOutOfRangeException or InvalidOperationException or IOException)

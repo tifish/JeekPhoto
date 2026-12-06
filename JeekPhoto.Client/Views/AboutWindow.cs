@@ -306,11 +306,11 @@ public sealed class AboutWindow : Window
                 _progressBar.IsIndeterminate = false;
                 _progressBar.Value = Math.Clamp((double)p.ReceivedBytes / p.TotalBytes.Value, 0, 1);
                 var pct = (int)Math.Round(_progressBar.Value * 100);
-                _statusText.Text = $"正在从 {sourceLabel} 下载… {pct}%（{p.ReceivedBytes / (1024.0 * 1024.0):0.1} / {p.TotalBytes.Value / (1024.0 * 1024.0):0.1} MB）";
+                _statusText.Text = $"正在从 {sourceLabel} 下载… {pct}%（{p.ReceivedBytes / (1024.0 * 1024.0):0.0} / {p.TotalBytes.Value / (1024.0 * 1024.0):0.0} MB）";
             }
             else
             {
-                _statusText.Text = $"正在从 {sourceLabel} 下载… {p.ReceivedBytes / (1024.0 * 1024.0):0.1} MB";
+                _statusText.Text = $"正在从 {sourceLabel} 下载… {p.ReceivedBytes / (1024.0 * 1024.0):0.0} MB";
             }
         }));
 

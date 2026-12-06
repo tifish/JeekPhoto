@@ -114,31 +114,61 @@ internal static partial class DebugMcpServer
         });
         host.AddTool("get_mobile_download", async args =>
         {
-            var probe = args["probe"]?.GetValue<bool>() ?? true;
-            var result = await CurrentApp.Host.Updater.MobileDownloadResolver.ResolveAsync(progress: null, probe: probe);
+            var explicitSync = args["sync"]?.GetValue<bool>();
+            var probe = args["probe"]?.GetValue<bool>();
+            var shouldSync = explicitSync ?? (probe ?? (Server.AppUpdates.Current() is null));
+            CompanionSyncResult? synced = null;
+            string? syncError = null;
+            if (shouldSync)
+            {
+                try { synced = await CurrentApp.Host.Updater.SyncCompanionApkAsync(); }
+                catch (Exception ex) { syncError = ex.Message; }
+            }
+
+            var current = Server.AppUpdates.Current()?.Release;
+            var (link, publicUrl, lanUrls) = Server.CreateDownloadLink();
+            var recommendedUrl = lanUrls.FirstOrDefault() ?? publicUrl;
+            var qrBase64 = recommendedUrl is { Length: > 0 }
+                ? Convert.ToBase64String(CompanionDownloadResolver.EncodeQrPng(recommendedUrl))
+                : null;
             return ToolText(JsonSerializer.Serialize(new
             {
-                recommendedSource = result.Recommended.Name,
-                recommendedUrl = result.Recommended.PackageUrl,
-                anyReachable = result.AnyReachable,
-                manifest = result.Manifest is null ? null : new
+                mode = "pc_server",
+                serverEnabled = Server.Settings.ServerEnabled,
+                listening = Server.IsRunning,
+                port = Server.Port,
+                recommendedSource = "PC",
+                recommendedUrl,
+                lanUrls,
+                publicUrl,
+                publicExpiresAt = publicUrl is not null ? link.ExpiresAt : (DateTimeOffset?)null,
+                localPackage = new
                 {
-                    version = result.Manifest.Version,
-                    displayVersion = result.Manifest.DisplayVersion,
-                    file = result.Manifest.FileName,
-                    size = result.Manifest.Size,
-                    sha256 = result.Manifest.Sha256,
+                    available = current is not null,
+                    downloaded = synced?.Downloaded ?? false,
+                    sourceName = synced?.SourceName,
+                    syncing = CurrentApp.Host.Updater.CompanionApk.IsSyncing,
+                    applicationId = current?.ApplicationId,
+                    versionCode = current?.VersionCode,
+                    versionName = current?.VersionName,
+                    size = current?.Size,
+                    sha256 = current?.Sha256,
+                    error = syncError ?? CurrentApp.Host.Updater.CompanionApk.LastError,
                 },
-                probes = result.Probes.Select(p => new
-                {
-                    source = p.SourceName,
-                    state = p.State,
-                    ok = p.Ok,
-                    bytesPerSecond = Math.Round(p.BytesPerSecond, 1),
-                    bytes = p.Bytes,
-                    timedOut = p.TimedOut,
-                    error = p.Error,
-                }).ToList(),
+                qrPngBase64 = qrBase64,
+            }, PrettyOptions));
+        });
+        host.AddTool("set_server_enabled", async args =>
+        {
+            var enabled = args["enabled"]?.GetValue<bool>()
+                ?? throw new ArgumentException("enabled (boolean) is required.");
+            await Task.Run(() => CurrentApp.Host.SetServerEnabledAsync(enabled));
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                serverEnabled = Server.Settings.ServerEnabled,
+                listening = Server.IsRunning,
+                port = Server.Port,
+                listenError = Server.ListenError,
             }, PrettyOptions));
         });
         host.AddTool("show_about_window", async _ =>
@@ -164,6 +194,11 @@ internal static partial class DebugMcpServer
         {
             var manual = args["manual"]?.GetValue<bool>() ?? true;
             var check = await CurrentApp.Host.Updater.CheckAsync(manual: manual);
+            CompanionSyncResult? companionSync = null;
+            string? companionError = null;
+            try { companionSync = await CurrentApp.Host.Updater.SyncCompanionApkAsync(); }
+            catch (Exception ex) { companionError = ex.Message; }
+            var currentApk = Server.AppUpdates.Current()?.Release;
             return ToolText(JsonSerializer.Serialize(new
             {
                 currentVersion = AppVersion.Major,
@@ -176,6 +211,17 @@ internal static partial class DebugMcpServer
                 source = check?.ManifestSource.Name,
                 packageUrl = check?.ManifestSource.PackageUrl,
                 size = check?.Manifest.Size,
+                companionPackage = new
+                {
+                    available = currentApk is not null,
+                    downloaded = companionSync?.Downloaded ?? false,
+                    sourceName = companionSync?.SourceName,
+                    versionCode = currentApk?.VersionCode,
+                    versionName = currentApk?.VersionName,
+                    size = currentApk?.Size,
+                    sha256 = currentApk?.Sha256,
+                    error = companionError,
+                },
             }, PrettyOptions));
         });
         host.AddTool("show_browser", async args =>
@@ -579,7 +625,7 @@ internal static partial class DebugMcpServer
                            ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
         "RemoteBrowserVm" => _remoteBrowser?.Browser
                              ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
-        "MobileDownloadWindow" => MobileDownloadWindow.Current
+        "MobileDownloadWindow" => (object?)Views.ServerMobileDownloadWindow.Current ?? MobileDownloadWindow.Current
                                   ?? throw new InvalidOperationException("The mobile download window is not open; call show_mobile_download_window first."),
         "AboutWindow" => AboutWindow.Current
                          ?? throw new InvalidOperationException("The about window is not open; call show_about_window first."),
@@ -659,6 +705,7 @@ internal static partial class DebugMcpServer
         cacheDirectory = Server.CacheDirectory,
         settings = new
         {
+            Server.Settings.ServerEnabled,
             Server.Settings.PhotoRoot,
             Server.Settings.CacheDirectory,
             Server.Settings.Port,

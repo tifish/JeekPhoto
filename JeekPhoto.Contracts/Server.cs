@@ -76,5 +76,6 @@ namespace JeekPhoto.Core
         string FaceDevice,
         string? OfferedAppVersion,
         IReadOnlyList<string>? LanHosts = null,
-        string? PublicHost = null);
+        string? PublicHost = null,
+        bool ServerEnabled = true);
 }

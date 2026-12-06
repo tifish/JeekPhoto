@@ -398,7 +398,7 @@ public sealed class MobileDownloadWindow : Window
     {
         if (manifest is null)
             return;
-        var sizeText = manifest.Size > 0 ? $" · {manifest.Size / (1024.0 * 1024.0):0.1} MB" : "";
+        var sizeText = manifest.Size > 0 ? $" · {manifest.Size / (1024.0 * 1024.0):0.0} MB" : "";
         _versionBadge.Text = $"Android 最新版本：{manifest.DisplayVersion}{sizeText}";
         _versionBadge.IsVisible = true;
     }
@@ -430,7 +430,7 @@ public sealed class MobileDownloadWindow : Window
     }
 
     private static string FormatSpeed(double bytesPerSecond) => bytesPerSecond >= 1024 * 1024
-        ? $"{bytesPerSecond / (1024 * 1024):0.1} MB/s"
+        ? $"{bytesPerSecond / (1024 * 1024):0.0} MB/s"
         : $"{bytesPerSecond / 1024:0} KB/s";
 
     private void CancelProbe()

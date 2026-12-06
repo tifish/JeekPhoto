@@ -189,6 +189,8 @@
 
                     <StackPanel Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" Spacing="10" Margin="0,16,0,0">
                         <TextBlock Text="系统" FontWeight="SemiBold" />
+                        <CheckBox x:Name="ServerEnabledCheckBox" IsChecked="{Binding ServerEnabled}" IsEnabled="{Binding !ServerToggleBusy}"
+                                  Content="启用 PC 网络服务端口（默认开启，供手机连接、同步和扫码下载；可随时手工关闭）" />
                         <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
                                   Content="登录 Windows 时自动启动（意外退出后每分钟自动重启）" />
                         <StackPanel Orientation="Horizontal" Spacing="12">

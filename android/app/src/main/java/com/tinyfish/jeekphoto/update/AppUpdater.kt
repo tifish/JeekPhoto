@@ -11,17 +11,12 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.IntentCompat
-import com.jeektools.update.ManifestClient
-import com.jeektools.update.UpdateInfo
-import com.jeektools.update.UpdateSources
 import com.tinyfish.jeekphoto.BuildConfig
 import com.tinyfish.jeekphoto.MainActivity
 import com.tinyfish.jeekphoto.api.models.AppRelease
 import com.tinyfish.jeekphoto.net.ServerConnection
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -29,9 +24,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,21 +52,9 @@ sealed interface UpdateState {
 object AppUpdater {
     private const val TAG = "JeekPhotoUpdate"
     private const val PREFS = "app_update_install"
-    private const val RELEASE_PACKAGE_ID = "com.tinyfish.jeekphoto"
-    private val ONLINE_SOURCES = UpdateSources.forGitHubAndCnb(
-        githubRepo = "tifish/JeekPhoto",
-        cnbRepo = "tifish-dev/JeekPhoto",
-        releaseTag = "latest",
-        manifestFileName = "android-latest.json",
-        apkFileName = "JeekPhoto-android.apk",
-    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var preparingInstall = false
     private var finishingSession: Int? = null
-    // When non-null and matching the offered versionCode, download uses CNB/GitHub instead of the paired PC server.
-    @Volatile private var pendingOnlineInfo: UpdateInfo? = null
-    @Volatile private var preferredOnlineHost: String? = null
-    @Volatile private var preferredOnlineHostExpiresAtMs: Long = 0L
     // Controlled only by the receiver in src/debug; Release has no such entry point.
     internal var forceConfirmationForTesting = false
     internal var lastInstallStatus: Int? = null
@@ -98,8 +78,7 @@ object AppUpdater {
     /**
      * A quiet check (app start, back to the foreground) runs at most every 10 minutes and only
      * pops up a dialog for a version not postponed yet; a manual check also reports "up to date"
-     * and errors. Checks both the paired server (/api/v1/app) and, for release builds, the fixed
-     * CNB + GitHub latest channel, selecting whichever offers a newer version.
+     * and errors. Always checks exclusively against the paired PC server (/api/v1/app).
      */
     suspend fun check(context: Context, connection: ServerConnection, manual: Boolean) {
         if (busy() || prefs(context).contains("session")) return
@@ -110,64 +89,17 @@ object AppUpdater {
         }
         if (manual) _state.value = UpdateState.Checking
 
-        var serverError: Exception? = null
-        val (serverRelease, onlineInfo) = coroutineScope {
-            val serverDeferred = async {
-                try {
-                    val response = connection.app.getAppRelease()
-                    if (response.code() == 404) null else response.body()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    serverError = e
-                    null
-                }
-            }
-            val onlineDeferred = async {
-                if (context.packageName != RELEASE_PACKAGE_ID) {
-                    null
-                } else {
-                    try {
-                        ManifestClient.fetchLatest(
-                            sources = ONLINE_SOURCES,
-                            userAgent = "JeekPhoto-Android/${BuildConfig.VERSION_CODE}",
-                        )
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        null
-                    }
-                }
-            }
-            serverDeferred.await() to onlineDeferred.await()
-        }
-
-        val serverNewer = serverRelease?.takeIf {
-            it.applicationId == context.packageName && it.versionCode > BuildConfig.VERSION_CODE
-        }
-        val onlineNewer = onlineInfo?.takeIf {
-            context.packageName == RELEASE_PACKAGE_ID && it.versionCode > BuildConfig.VERSION_CODE
-        }
-
-        if (serverNewer == null && onlineNewer == null && serverError != null && onlineInfo == null) {
-            if (manual) _state.value = UpdateState.Failed("无法检查更新：${serverError.message}")
+        val serverRelease = try {
+            val response = connection.app.getAppRelease()
+            if (response.code() == 404) null else response.body()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (manual) _state.value = UpdateState.Failed("无法检查更新：${e.message}")
             return
         }
 
-        val chosen: AppRelease?
-        if (serverNewer != null && (onlineNewer == null || serverNewer.versionCode >= onlineNewer.versionCode.toLong())) {
-            pendingOnlineInfo = null
-            chosen = serverNewer
-        } else if (onlineNewer != null) {
-            pendingOnlineInfo = onlineNewer
-            chosen = AppRelease(
-                applicationId = context.packageName,
-                versionCode = onlineNewer.versionCode.toLong(),
-                versionName = onlineNewer.versionName,
-                propertySize = onlineNewer.sizeBytes,
-                sha256 = onlineNewer.sha256.orEmpty(),
-            )
-        } else {
-            pendingOnlineInfo = null
-            chosen = null
+        val chosen = serverRelease?.takeIf {
+            it.applicationId == context.packageName && it.versionCode > BuildConfig.VERSION_CODE
         }
 
         _available.value = chosen
@@ -202,16 +134,11 @@ object AppUpdater {
         val directory = File(context.cacheDir, "updates")
         // A deferred permission-dialog cleanup must never delete a subsequent retry's file.
         val target = File(directory, "JeekPhoto-${release.versionCode}-${UUID.randomUUID()}.apk")
-        val online = pendingOnlineInfo?.takeIf { it.versionCode.toLong() == release.versionCode }
         try {
             withContext(Dispatchers.IO) {
                 directory.mkdirs()
                 directory.listFiles()?.forEach { it.delete() }
-                if (online != null) {
-                    downloadFromMirrors(online, release, target)
-                } else {
-                    downloadFromPairedServer(connection, release, target)
-                }
+                downloadFromPairedServer(connection, release, target)
             }
         } catch (e: Exception) {
             withContext(NonCancellable + Dispatchers.IO) { target.delete() }
@@ -252,104 +179,6 @@ object AppUpdater {
             }
         }
     }
-
-    private suspend fun downloadFromMirrors(info: UpdateInfo, release: AppRelease, target: File) {
-        val candidates = orderOnlineCandidates((listOf(info.apkUrl) + info.fallbackApkUrls).distinct())
-        var lastError: Exception? = null
-        for (url in candidates) {
-            target.delete()
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 25_000
-                setRequestProperty("User-Agent", "JeekPhoto-Android/${BuildConfig.VERSION_CODE}")
-            }
-            try {
-                if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
-                val digest = MessageDigest.getInstance("SHA-256")
-                val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes.takeIf { it > 0 } ?: 1L
-                var done = 0L
-                conn.inputStream.use { input ->
-                    target.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
-                            done += read
-                            _state.value = UpdateState.Downloading(release, (done.toFloat() / total).coerceIn(0f, 1f))
-                        }
-                    }
-                }
-                val hash = digest.digest().joinToString("") { "%02X".format(it) }
-                val expectedSha = info.sha256
-                if ((info.sizeBytes > 0 && done != info.sizeBytes) ||
-                    (expectedSha != null && !hash.equals(expectedSha, ignoreCase = true))
-                ) {
-                    throw IOException("安装包校验失败")
-                }
-                rememberOnlineHost(url)
-                return
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                lastError = e
-            } finally {
-                conn.disconnect()
-            }
-        }
-        throw lastError ?: IOException("所有下载源均不可用")
-    }
-
-    private suspend fun orderOnlineCandidates(urls: List<String>): List<String> {
-        if (urls.size <= 1) return urls
-        val now = System.currentTimeMillis()
-        val cached = preferredOnlineHost?.takeIf { now < preferredOnlineHostExpiresAtMs }
-        if (cached != null && urls.any { hostOf(it) == cached }) {
-            return urls.sortedBy { if (hostOf(it) == cached) 0 else 1 }
-        }
-        val probed = coroutineScope {
-            urls.map { url -> async(Dispatchers.IO) { url to probeOnlineSpeed(url) } }.awaitAll()
-        }
-        val best = probed.filter { it.second > 0.0 }.maxByOrNull { it.second }?.first ?: return urls
-        rememberOnlineHost(best)
-        return urls.sortedBy { if (it == best) 0 else 1 }
-    }
-
-    private fun probeOnlineSpeed(url: String): Double {
-        val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull() ?: return 0.0
-        val start = System.nanoTime()
-        return try {
-            conn.connectTimeout = 3_000
-            conn.readTimeout = 3_000
-            conn.setRequestProperty("User-Agent", "JeekPhoto-Android/${BuildConfig.VERSION_CODE}")
-            if (conn.responseCode !in 200..299) return 0.0
-            var total = 0L
-            val buf = ByteArray(32 * 1024)
-            val deadline = start + 3_000L * 1_000_000L
-            conn.inputStream.use { input ->
-                while (total < 512 * 1024L && System.nanoTime() < deadline) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    total += n
-                }
-            }
-            if (total < 32 * 1024L) 0.0
-            else total / ((System.nanoTime() - start).coerceAtLeast(1_000_000L) / 1e9)
-        } catch (_: Exception) {
-            0.0
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    private fun rememberOnlineHost(url: String) {
-        val host = hostOf(url) ?: return
-        preferredOnlineHost = host
-        preferredOnlineHostExpiresAtMs = System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000L
-    }
-
-    private fun hostOf(url: String): String? = runCatching { URL(url).host.lowercase() }.getOrNull()
 
     /** All supported Android versions use sessions; Android 12+ may omit confirmation. */
     suspend fun install(context: Context, file: File) {

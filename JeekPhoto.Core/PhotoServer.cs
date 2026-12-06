@@ -37,7 +37,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     private readonly AppPaths _paths;
     private readonly int _defaultPort;
-    private readonly LanDiscoveryBeacon _lanDiscovery;
+    private LanDiscoveryBeacon? _lanDiscovery;
     private WebApplication? _web;
     private CancellationTokenSource? _libraryCancellation;
     private Task _scanTask = Task.CompletedTask;
@@ -61,10 +61,6 @@ public sealed class PhotoServer : IAsyncDisposable
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
         Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory);
-        _lanDiscovery = new LanDiscoveryBeacon(
-            service: "jeekphoto",
-            certificateFingerprint: CertificateFingerprint,
-            getAdvertisement: () => (Settings.ServerName, Port, GetAddresses().LanHosts));
         Api = new PhotoService(this);
     }
 
@@ -72,10 +68,28 @@ public sealed class PhotoServer : IAsyncDisposable
     public PhotoSyncService Sync { get; }
 
     /// <summary>Whether the zero-idle-traffic UDP LAN auto-discovery responder is listening.</summary>
-    public bool IsLanDiscoveryListening => _lanDiscovery.IsListening;
+    public bool IsLanDiscoveryListening => _lanDiscovery?.IsListening ?? false;
 
     /// <summary>UDP port used for LAN auto-discovery probes.</summary>
-    public int LanDiscoveryPort => _lanDiscovery.DiscoveryPort;
+    public int LanDiscoveryPort => _lanDiscovery?.DiscoveryPort ?? LanDiscoveryBeacon.DefaultPort;
+
+    private void StartLanDiscovery()
+    {
+        if (_lanDiscovery is { IsListening: true })
+            return;
+        _lanDiscovery?.Dispose();
+        _lanDiscovery = new LanDiscoveryBeacon(
+            service: "jeekphoto",
+            certificateFingerprint: CertificateFingerprint,
+            getAdvertisement: () => (Settings.ServerName, Port, GetAddresses().LanHosts));
+        _lanDiscovery.Start();
+    }
+
+    private void StopLanDiscovery()
+    {
+        _lanDiscovery?.Dispose();
+        _lanDiscovery = null;
+    }
 
     /// <summary>What the API answers, for the endpoints and for the PC browser in this process.</summary>
     public PhotoService Api { get; }
@@ -240,14 +254,23 @@ public sealed class PhotoServer : IAsyncDisposable
     {
         StartLibrary();
         Sync.ReloadWatchers(Devices.List());
-        _lanDiscovery.Start();
-        await StartWebAsync();
+        if (Settings.ServerEnabled)
+        {
+            StartLanDiscovery();
+            await StartWebAsync();
+        }
+        else
+        {
+            ListenError = "";
+        }
     }
 
     /// <summary>Applies new settings, restarting the parts they affect.</summary>
     public async Task ApplySettingsAsync(ServerSettings settings)
     {
-        var restartWeb = settings.Port != Settings.Port;
+        var wasEnabled = Settings.ServerEnabled;
+        var nowEnabled = settings.ServerEnabled;
+        var portChanged = settings.Port != Settings.Port;
         var restartLibrary = !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase)
                              || !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
         Settings = settings.Clone();
@@ -259,9 +282,16 @@ public sealed class PhotoServer : IAsyncDisposable
             StartLibrary();
         }
 
-        if (restartWeb)
+        if (!nowEnabled)
+        {
+            StopLanDiscovery();
+            await StopWebAsync();
+            ListenError = "";
+        }
+        else if (!wasEnabled || !IsRunning || portChanged)
         {
             await StopWebAsync();
+            StartLanDiscovery();
             await StartWebAsync();
         }
     }
@@ -315,7 +345,8 @@ public sealed class PhotoServer : IAsyncDisposable
             People?.Device ?? "",
             OfferedAppVersion(allowRefresh),
             addresses.LanHosts,
-            addresses.PublicHost);
+            addresses.PublicHost,
+            Settings.ServerEnabled);
     }
 
     private string? _offeredAppVersion;
@@ -596,7 +627,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _lanDiscovery.Dispose();
+        StopLanDiscovery();
         await StopWebAsync();
         await StopLibraryAsync();
         Sync.Dispose();

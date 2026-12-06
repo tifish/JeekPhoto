@@ -167,6 +167,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _autoStartEnabled;
 
     [ObservableProperty]
+    private bool _serverEnabled = true;
+
+    [ObservableProperty]
+    private bool _serverToggleBusy;
+
+    [ObservableProperty]
     private string _systemMessage = "";
 
     [ObservableProperty]
@@ -179,11 +185,42 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _firewallBusy;
 
     private bool _loadingAutoStart;
+    private bool _loadingServerEnabled;
 
     partial void OnAutoStartEnabledChanged(bool value)
     {
         if (!_loadingAutoStart)
             _ = SetAutoStartAsync(value);
+    }
+
+    partial void OnServerEnabledChanged(bool value)
+    {
+        if (!_loadingServerEnabled)
+            _ = SetServerEnabledAsync(value);
+    }
+
+    private async Task SetServerEnabledAsync(bool value)
+    {
+        ServerToggleBusy = true;
+        try
+        {
+            await Task.Run(() => _host.SetServerEnabledAsync(value));
+            SystemMessage = value
+                ? $"已开启网络服务端口（HTTPS {Server.Port}）。"
+                : "已手动关闭网络服务端口（本地照片浏览仍可正常使用）。";
+            await RefreshStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            SystemMessage = $"切换服务端口状态失败：{ex.Message}";
+            _loadingServerEnabled = true;
+            ServerEnabled = Server.Settings.ServerEnabled;
+            _loadingServerEnabled = false;
+        }
+        finally
+        {
+            ServerToggleBusy = false;
+        }
     }
 
     // schtasks runs off the UI thread: a blocking wait there pumps messages, so a queued tray
@@ -238,6 +275,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void LoadSettings(ServerSettings settings)
     {
+        _loadingServerEnabled = true;
+        ServerEnabled = settings.ServerEnabled;
+        _loadingServerEnabled = false;
         PhotoRoot = settings.PhotoRoot;
         CacheDirectory = settings.CacheDirectory;
         Port = settings.Port > 0 ? settings.Port.ToString() : "";
@@ -443,9 +483,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             addressParts.Add($"内网：{string.Join("，", lanHosts)}");
         if (status.PublicHost is { Length: > 0 } publicHost)
             addressParts.Add($"外网：{publicHost}");
-        EndpointText = status.Listening
-            ? $"HTTPS 端口 {status.Port}（运行中）" + (addressParts.Count > 0 ? $"{Environment.NewLine}{string.Join(" · ", addressParts)}" : "")
-            : $"HTTPS 端口 {status.Port} 未运行：{status.ListenError}";
+        EndpointText = !status.ServerEnabled
+            ? "网络服务端口已手动关闭（本地浏览照片仍可正常使用）"
+            : status.Listening
+                ? $"HTTPS 端口 {status.Port}（运行中）" + (addressParts.Count > 0 ? $"{Environment.NewLine}{string.Join(" · ", addressParts)}" : "")
+                : $"HTTPS 端口 {status.Port} 未运行：{status.ListenError}";
+        if (!_loadingServerEnabled && !ServerToggleBusy && ServerEnabled != status.ServerEnabled)
+        {
+            _loadingServerEnabled = true;
+            ServerEnabled = status.ServerEnabled;
+            _loadingServerEnabled = false;
+        }
         FingerprintText = Server.CertificateFingerprint;
         LibraryText = $"照片 {status.PhotoCount:N0} 张，视频 {status.VideoCount:N0} 个，目录 {status.FolderCount:N0} 个";
         ScanText = status.Scanning
@@ -454,8 +502,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 ? $"扫描出错：{error}"
                 : status.LastScanFinished is { } finished ? $"索引已是最新（{finished:MM-dd HH:mm:ss} 扫描完成）" : "等待扫描";
         AppText = status.OfferedAppVersion is { } version
-            ? $"手机 App：提供版本 {version}，已配对的手机启动时会提示更新"
-            : $"手机 App：没有可供更新的安装包（放到 {_host.Paths.AndroidDirectory}）";
+            ? $"手机 App：已缓存版本 {version}，手机扫码安装与已配对手机更新均直接从本机获取"
+            : _host.Updater.CompanionApk.IsSyncing
+                ? "手机 App：正在自动下载最新手机端安装包到本机…"
+                : $"手机 App：尚未缓存安装包（将自动下载到 {_host.Paths.AndroidDirectory}）";
         var activity = status.GenerationPaused ? "已手动暂停" : _host.Governor.Describe();
         var backgroundPaused = status.GenerationPaused || _host.Governor.AllowedParallelism(1) == 0;
         AppText += Environment.NewLine + _windowsAppText;

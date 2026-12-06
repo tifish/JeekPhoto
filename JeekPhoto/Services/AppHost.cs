@@ -40,8 +40,17 @@ public sealed class AppHost
     public async Task ApplySettingsAsync(ServerSettings settings)
     {
         var previousPort = Server.Port;
+        var wasRunning = Server.IsRunning;
         await Server.ApplySettingsAsync(settings);
-        if (Server.IsRunning && previousPort != Server.Port) EnsureFirewall();
+        if (Server.Settings.ServerEnabled && Server.IsRunning && (!wasRunning || previousPort != Server.Port))
+            EnsureFirewall();
+    }
+
+    public async Task SetServerEnabledAsync(bool enabled)
+    {
+        var settings = Server.Settings.Clone();
+        settings.ServerEnabled = enabled;
+        await ApplySettingsAsync(settings);
     }
 
     public Task<string?> AutoStartInitialization { get; }
@@ -68,7 +77,7 @@ public sealed class AppHost
         try
         {
             await Server.StartAsync();
-            if (Server.IsRunning) EnsureFirewall();
+            if (Server.Settings.ServerEnabled && Server.IsRunning) EnsureFirewall();
         }
         catch (Exception ex)
         {
