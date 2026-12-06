@@ -77,7 +77,9 @@ jobs:
           JEEK_STOREPASSWORD: ${{ secrets.STORE_PASSWORD }}
           JEEK_KEYALIAS: ${{ secrets.KEY_ALIAS }}
           JEEK_KEYPASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :jeektools-update:lintDebug :jeektools-update:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease
+        run: |
+          chmod +x gradlew
+          ./gradlew :jeektools-update:lintDebug :jeektools-update:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease
 
       - uses: actions/upload-artifact@v7
         if: always()
