@@ -130,7 +130,7 @@ public sealed class ImageRenderer
         if (magick.Width > size || magick.Height > size)
             magick.Thumbnail(new MagickGeometry((uint)size, (uint)size));
         magick.ColorSpace = ColorSpace.sRGB;
-        magick.Alpha(AlphaOption.Remove);
+        magick.Alpha(AlphaAction.Remove);
         var pixels = magick.GetPixelsUnsafe().ToByteArray(PixelMapping.RGB)
                      ?? throw new InvalidDataException("ImageMagick returned no pixels.");
         return Image.NewFromMemoryCopy(pixels, (int)magick.Width, (int)magick.Height, 3, Enums.BandFormat.Uchar);
