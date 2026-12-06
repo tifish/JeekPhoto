@@ -1,6 +1,7 @@
 using Avalonia;
 using JeekPhoto.Services;
 using JeekTools;
+using JeekTools.Update;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -16,6 +17,16 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (SelfUpdateApplier.TryHandleApplyUpdate(
+                args,
+                out var applyExitCode,
+                isPayloadFile: AppUpdateService.IsUpdatePayloadFile,
+                targetExeName: "JeekPhoto.exe"))
+        {
+            Environment.ExitCode = applyExitCode;
+            return;
+        }
+
         using var mutex = new Mutex(true, DebugInstanceContext.SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
         {

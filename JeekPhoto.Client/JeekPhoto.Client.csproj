@@ -27,6 +27,7 @@
   <ItemGroup>
     <ProjectReference Include="..\JeekPhoto.Contracts\JeekPhoto.Contracts.csproj" />
     <ProjectReference Include="..\JeekTools.NET\JeekTools.csproj" />
+    <ProjectReference Include="..\JeekTools.NET\Update\JeekTools.Update.csproj" />
   </ItemGroup>
 
   <ItemGroup>

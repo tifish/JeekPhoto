@@ -84,6 +84,18 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private PageAction? _update;
 
+    /// <summary>Opens the phone photo sync configuration/status view (local host).</summary>
+    [ObservableProperty]
+    private PageAction? _syncAction;
+
+    /// <summary>Opens the companion Android QR download dialog (CNB vs GitHub speed test).</summary>
+    [ObservableProperty]
+    private PageAction? _mobileDownloadAction;
+
+    /// <summary>Opens the About &amp; Update dialog.</summary>
+    [ObservableProperty]
+    private PageAction? _aboutAction;
+
     /// <summary>Asks the user (title, message, OK button); set by the view. Without one, everything is confirmed.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
 

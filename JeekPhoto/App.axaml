@@ -12,9 +12,12 @@
                     <NativeMenu>
                         <NativeMenuItem Header="浏览照片" Click="OnBrowseClicked" />
                         <NativeMenuItem Header="打开管理窗口" Click="OnOpenClicked" />
+                        <NativeMenuItem Header="手机照片同步" Click="OnSyncClicked" />
+                        <NativeMenuItem Header="扫码下载手机端…" Click="OnMobileDownloadClicked" />
                         <NativeMenuItem Header="配对手机…" Click="OnPairClicked" />
                         <NativeMenuItem Header="暂停后台生成" ToggleType="CheckBox" Click="OnPauseClicked" />
                         <NativeMenuItem Header="打开日志目录" Click="OnOpenLogsClicked" />
+                        <NativeMenuItem Header="关于 JeekPhoto…" Click="OnAboutClicked" />
                         <NativeMenuItemSeparator />
                         <NativeMenuItem Header="退出" Click="OnExitClicked" />
                     </NativeMenu>

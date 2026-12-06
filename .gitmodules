@@ -1,3 +1,6 @@
 [submodule "JeekTools.NET"]
 	path = JeekTools.NET
 	url = https://github.com/tifish/JeekTools.NET
+[submodule "JeekTools.Android"]
+	path = JeekTools.Android
+	url = https://github.com/tifish/JeekTools.Android

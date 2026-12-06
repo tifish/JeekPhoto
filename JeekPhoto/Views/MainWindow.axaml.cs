@@ -24,6 +24,12 @@ public partial class MainWindow : Window
 
     private void OnBrowseClicked(object? sender, RoutedEventArgs e) => App.ShowBrowser();
 
+    private void OnSyncQuickClicked(object? sender, RoutedEventArgs e) => ShowSync();
+
+    private void OnMobileDownloadClicked(object? sender, RoutedEventArgs e) => App.ShowMobileDownload(this);
+
+    private void OnAboutClicked(object? sender, RoutedEventArgs e) => App.ShowAbout(this);
+
     /// <summary>Makes a new download page link and shows it as a QR code (also used by Debug MCP).</summary>
     public DownloadLinkWindow ShowDownloadLink()
     {

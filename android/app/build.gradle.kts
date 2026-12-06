@@ -51,10 +51,20 @@ android {
         versionName = "$gitCommitCount"
     }
 
-    // Release signing comes from the shared signing.properties next to the repositories
-    // (STORE_FILE, STORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD); it is never committed.
+    // Release signing comes from CI environment variables (JEEK_STOREFILE / JEEK_STOREPASSWORD /
+    // JEEK_KEYALIAS / JEEK_KEYPASSWORD) or the shared ../../signing.properties next to the repositories.
+    val envStoreFile = System.getenv("JEEK_STOREFILE")?.takeIf { it.isNotBlank() }
     val signingFile = rootProject.file("../../signing.properties")
-    if (signingFile.exists()) {
+    if (envStoreFile != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(envStoreFile)
+                storePassword = System.getenv("JEEK_STOREPASSWORD")
+                keyAlias = System.getenv("JEEK_KEYALIAS")
+                keyPassword = System.getenv("JEEK_KEYPASSWORD")
+            }
+        }
+    } else if (signingFile.exists()) {
         val signing = Properties().apply { signingFile.inputStream().use { load(it) } }
         signingConfigs {
             create("release") {
@@ -91,6 +101,7 @@ tasks.named("preBuild") {
 }
 
 dependencies {
+    implementation(project(":jeektools-update"))
     implementation(libs.core.ktx)
     implementation(libs.exifinterface)
     implementation(libs.activity.compose)

@@ -1,0 +1,174 @@
+name: Desktop
+
+# Windows 桌面端（JeekPhoto 主程序 + JeekPhotoViewer 独立客户端）。
+# 推送到 main 时运行单元测试、发布自包含安装包，覆盖发布到固定标签 latest
+# （JeekPhoto-desktop-win-x64.zip + desktop-latest.json、JeekPhotoViewer-win-x64.zip + viewer-latest.json）
+# 并同步到腾讯 CNB 镜像（tifish-dev/JeekPhoto），不堆积历史 Release。
+# 版本号 = Git 提交数（写入 AssemblyVersion.Major，开发版为 0）。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "JeekPhoto/**"
+      - "JeekPhoto.Core/**"
+      - "JeekPhoto.Client/**"
+      - "JeekPhoto.Contracts/**"
+      - "JeekPhotoViewer/**"
+      - "Tests/**"
+      - "Tools/**"
+      - "bin/Scripts/**"
+      - "LibVlc.props"
+      - "JeekPhoto.slnx"
+      - "JeekTools.NET"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "JeekPhoto/**"
+      - "JeekPhoto.Core/**"
+      - "JeekPhoto.Client/**"
+      - "JeekPhoto.Contracts/**"
+      - "JeekPhotoViewer/**"
+      - "Tests/**"
+      - "LibVlc.props"
+      - "JeekPhoto.slnx"
+      - "JeekTools.NET"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 版本号 = Git 提交数，需要完整历史
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version
+        run: |
+          count=$(git rev-list --count HEAD)
+          echo "VERSION=$count" >> "$GITHUB_ENV"
+          echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: dotnet test Tests/JeekPhoto.Tests/JeekPhoto.Tests.csproj -c Release
+
+      - name: Publish JeekPhoto & JeekPhotoViewer
+        run: |
+          dotnet publish JeekPhoto/JeekPhoto.csproj -c Release -r win-x64 --self-contained \
+            -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhoto
+          mkdir -p publish/JeekPhoto/Scripts
+          cp -r bin/Scripts/* publish/JeekPhoto/Scripts/
+          find publish/JeekPhoto -name "*.pdb" -delete
+
+          dotnet publish JeekPhotoViewer/JeekPhotoViewer.csproj -c Release -r win-x64 --self-contained \
+            -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhotoViewer
+          find publish/JeekPhotoViewer -name "*.pdb" -delete
+
+      - name: Package
+        run: |
+          cd publish/JeekPhoto
+          7z a -tzip "../../JeekPhoto-desktop-win-x64.zip" . > /dev/null
+          cd ../JeekPhotoViewer
+          7z a -tzip "../../JeekPhotoViewer-win-x64.zip" . > /dev/null
+          cd ../..
+          ls -lh JeekPhoto-desktop-win-x64.zip JeekPhotoViewer-win-x64.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: JeekPhoto-desktop
+          path: |
+            JeekPhoto-desktop-win-x64.zip
+            JeekPhotoViewer-win-x64.zip
+
+      - name: Release notes and manifests
+        if: env.PUBLISH == 'true'
+        run: |
+          last=$(python JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+            --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
+            --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
+          if [ -z "$last" ] || ! git cat-file -e "${last}^{commit}" 2>/dev/null; then
+            range="-20"
+          elif [ "$last" != "${{ github.sha }}" ]; then
+            range="$last..HEAD"
+          else
+            range="-1"
+          fi
+          printf 'Windows x64 免安装版（%s）。\n\n' "$DISPLAY_VERSION" > release-notes.md
+          git log --no-merges --pretty='- %s' $range -- JeekPhoto JeekPhoto.Core JeekPhoto.Client JeekPhoto.Contracts JeekPhotoViewer JeekTools.NET .github/workflows/desktop.yml >> release-notes.md
+
+          python JeekTools.NET/Update/scripts/write-update-manifest.py write \
+            --version "$VERSION" \
+            --display-version "$DISPLAY_VERSION" \
+            --tag latest \
+            --file "JeekPhoto-desktop-win-x64.zip" \
+            --notes-file release-notes.md \
+            --commit "${{ github.sha }}" \
+            --output desktop-latest.json
+
+          python JeekTools.NET/Update/scripts/write-update-manifest.py write \
+            --version "$VERSION" \
+            --display-version "$DISPLAY_VERSION" \
+            --tag latest \
+            --file "JeekPhotoViewer-win-x64.zip" \
+            --notes-file release-notes.md \
+            --commit "${{ github.sha }}" \
+            --output viewer-latest.json
+
+      - uses: softprops/action-gh-release@v3
+        if: env.PUBLISH == 'true'
+        with:
+          tag_name: latest
+          name: JeekPhoto 最新版
+          body: |
+            本发行版始终保留最新正式版本，不堆积历史版本。
+
+            - **Windows 桌面服务端 / 本机浏览端**：下载 `JeekPhoto-desktop-win-x64.zip`，解压到可写目录后运行 `JeekPhoto.exe`。
+            - **Windows 独立远程客户端**：下载 `JeekPhotoViewer-win-x64.zip`，解压后运行 `JeekPhotoViewer.exe`。
+            - **Android 手机端**：下载 `JeekPhoto-android.apk` 安装。
+            - **国内高速镜像（腾讯 CNB）**：<https://cnb.cool/tifish-dev/JeekPhoto/-/releases/tag/latest>
+          files: |
+            JeekPhoto-desktop-win-x64.zip
+            JeekPhotoViewer-win-x64.zip
+            desktop-latest.json
+            viewer-latest.json
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      - name: Sync release to CNB
+        if: env.PUBLISH == 'true'
+        continue-on-error: true
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: tifish-dev/JeekPhoto
+        run: |
+          python JeekTools.NET/Update/scripts/sync-cnb-release.py \
+            --skip-if-no-token \
+            --skip-metadata-if-exists \
+            --tag latest \
+            --name "JeekPhoto 最新版" \
+            --body "本发行版始终保留最新正式版本，不堆积历史版本。Windows 桌面端下载 JeekPhoto-desktop-win-x64.zip，独立远程客户端下载 JeekPhotoViewer-win-x64.zip，Android 手机端下载 JeekPhoto-android.apk。" \
+            --make-latest true \
+            --file "JeekPhoto-desktop-win-x64.zip" \
+            --file "JeekPhotoViewer-win-x64.zip" \
+            --file "desktop-latest.json" \
+            --file "viewer-latest.json"

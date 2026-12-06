@@ -154,6 +154,24 @@ public partial class BrowserView : UserControl
             await update.Run();
     }
 
+    private async void OnSyncClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SyncAction is { } action)
+            await action.Run();
+    }
+
+    private async void OnMobileDownloadClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.MobileDownloadAction is { } action)
+            await action.Run();
+    }
+
+    private async void OnAboutClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.AboutAction is { } action)
+            await action.Run();
+    }
+
     private void OnSmallerClicked(object? sender, RoutedEventArgs e) => Vm?.ChangeCellSize(-1);
 
     private void OnLargerClicked(object? sender, RoutedEventArgs e) => Vm?.ChangeCellSize(1);

@@ -1,144 +1,229 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Security.Cryptography;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekTools;
+using JeekTools.Update;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
 namespace JeekPhotoViewer;
 
 /// <summary>
-/// Self-update from the paired server, like the phone app: after connecting, a newer version
-/// shows an "update" button; it downloads the zip through the pinned connection, checks its
-/// SHA-256, unpacks it next to the old version and lets a small script copy it over this
-/// folder once the viewer has exited, then start it again. Debug builds only check when asked
-/// (Debug MCP), so a Release package never replaces a development build by itself.
+/// Self-update of the standalone PC viewer: checks both the paired server (/api/v1/app/windows)
+/// and the fixed CNB + GitHub latest channel (viewer-latest.json), picking the highest available
+/// version. Replaces files via the newly extracted EXE's --apply-update mode (no PowerShell script).
 /// </summary>
-internal sealed class ViewerUpdater(RemotePhotoSource source, BrowserViewModel browser)
+internal sealed class ViewerUpdater
 {
+    public const string GitHubRepo = "tifish/JeekPhoto";
+    public const string CnbRepo = "tifish-dev/JeekPhoto";
+    public const string ReleaseTag = "latest";
+    public const string ViewerManifestFile = "viewer-latest.json";
+    public const string ViewerPackageFile = "JeekPhotoViewer-win-x64.zip";
+    public const string AndroidManifestFile = "android-latest.json";
+    public const string AndroidPackageFile = "JeekPhoto-android.apk";
+
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(ViewerUpdater));
 
-    public static int CurrentVersion => typeof(ViewerUpdater).Assembly.GetName().Version?.Major ?? 0;
+    private readonly RemotePhotoSource? _source;
+    private readonly BrowserViewModel? _browser;
+    private readonly AppUpdateClient _onlineClient;
 
-    /// <summary>The release offered by the server when it is newer than this one.</summary>
+    public ViewerUpdater(RemotePhotoSource? source, BrowserViewModel? browser)
+    {
+        _source = source;
+        _browser = browser;
+        _onlineClient = new AppUpdateClient(new UpdateOptions
+        {
+            Sources = UpdateSources.ForGitHubAndCnb(
+                githubRepo: GitHubRepo,
+                cnbRepo: CnbRepo,
+                releaseTag: ReleaseTag,
+                manifestFileName: ViewerManifestFile,
+                packageFileName: ViewerPackageFile),
+            AppExeName = "JeekPhotoViewer.exe",
+            StagingRoot = Path.Combine(Program.DataDirectory, "update"),
+            PreferredSourceCachePath = Path.Combine(Program.DataDirectory, "update-source.json"),
+            UserAgent = $"JeekPhotoViewer/{CurrentVersion}",
+        });
+    }
+
+    public static int CurrentVersion => UpdateVersion.ReadMajor(Assembly.GetEntryAssembly());
+
+    public static bool IsDev => UpdateVersion.IsDevVersion(CurrentVersion);
+
+    public static DateTimeOffset? BuildTime { get; } = UpdateVersion.ReadBuildTime(Assembly.GetEntryAssembly());
+
+    public static string? BuildTimeText { get; } = UpdateVersion.FormatBuildTime(BuildTime);
+
+    public static string DisplayVersion { get; } = UpdateVersion.FormatVersionDisplay(CurrentVersion, BuildTime);
+
+    public static CompanionDownloadResolver CreateMobileDownloadResolver() => new(
+        UpdateSources.ForGitHubAndCnb(
+            githubRepo: GitHubRepo,
+            cnbRepo: CnbRepo,
+            releaseTag: ReleaseTag,
+            manifestFileName: AndroidManifestFile,
+            packageFileName: AndroidPackageFile),
+        userAgent: $"JeekPhotoViewer/{CurrentVersion}");
+
+    /// <summary>The paired-server release offered when it is newer than this build.</summary>
     public AppRelease? Available { get; private set; }
 
-    public async Task<AppRelease?> CheckAsync()
+    /// <summary>The CNB/GitHub release offered when it is newer than this build.</summary>
+    public UpdateCheckResult? AvailableOnline { get; private set; }
+
+    public void CleanUp() => _onlineClient.CleanUp(AppContext.BaseDirectory);
+
+    public async Task<AppRelease?> CheckAsync(bool manual = false, CancellationToken cancellationToken = default)
     {
+        AppRelease? serverRelease = null;
+        if (_source is not null)
+        {
+            try
+            {
+                using var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows"));
+                if (response.IsSuccessStatusCode)
+                {
+                    var candidate = await response.Content.ReadFromJsonAsync<AppRelease>(ApiJson.Options, cancellationToken);
+                    if (candidate is not null && candidate.VersionCode > CurrentVersion)
+                        serverRelease = candidate;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogDebug($"Paired server update check failed: {ex.Message}");
+            }
+        }
+
+        UpdateCheckResult? onlineRelease = null;
         try
         {
-            using var response = await source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows"));
-            if (!response.IsSuccessStatusCode)
-                return null;
-            var release = await response.Content.ReadFromJsonAsync<AppRelease>(ApiJson.Options);
-            if (release is null || release.VersionCode <= CurrentVersion)
-                return null;
-            Available = release;
-            browser.Update = new PageAction($"更新到 {release.VersionCode}", () => InstallAsync(release));
-            return release;
+            onlineRelease = await _onlineClient.CheckAsync(allowDevCheck: manual, cancellationToken);
         }
         catch (Exception ex)
         {
-            Log.ZLogDebug($"Update check failed: {ex.Message}");
-            return null;
+            Log.ZLogDebug($"Online update check failed: {ex.Message}");
         }
+
+        if (serverRelease is not null && (onlineRelease is null || serverRelease.VersionCode >= onlineRelease.Manifest.Version))
+        {
+            Available = serverRelease;
+            AvailableOnline = null;
+            if (_browser is not null)
+                _browser.Update = new PageAction($"更新到 v{serverRelease.VersionCode}", () => InstallFromServerAsync(serverRelease));
+            return serverRelease;
+        }
+
+        if (onlineRelease is not null)
+        {
+            Available = null;
+            AvailableOnline = onlineRelease;
+            if (_browser is not null)
+                _browser.Update = new PageAction($"更新到 {onlineRelease.Manifest.DisplayVersion}", () => InstallFromOnlineAsync(onlineRelease, progress: null));
+            return new AppRelease("JeekPhotoViewer", onlineRelease.Manifest.Version, onlineRelease.Manifest.DisplayVersion, onlineRelease.Manifest.Size, onlineRelease.Manifest.Sha256 ?? "");
+        }
+
+        return null;
     }
 
     /// <summary>Installs the offered release (the update button; Debug MCP).</summary>
-    public Task InstallAvailableAsync() => Available is { } release ? InstallAsync(release) : Task.CompletedTask;
+    public Task InstallAvailableAsync(IProgress<UpdateDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        if (Available is { } serverRelease)
+            return InstallFromServerAsync(serverRelease, cancellationToken);
+        if (AvailableOnline is { } onlineRelease)
+            return InstallFromOnlineAsync(onlineRelease, progress, cancellationToken);
+        return Task.CompletedTask;
+    }
 
-    private async Task InstallAsync(AppRelease release)
+    private async Task InstallFromOnlineAsync(
+        UpdateCheckResult check,
+        IProgress<UpdateDownloadProgress>? progress,
+        CancellationToken cancellationToken = default)
     {
         var target = AppContext.BaseDirectory;
-        if (!CanWrite(target))
+        if (!SelfUpdateApplier.IsDirectoryWritable(target))
         {
-            browser.ShowToast($"不能写入 {target}，请在浏览器里从服务器的下载页下载新版本。");
+            _browser?.ShowToast($"不能写入 {target}，请手动下载最新版本覆盖安装。");
             return;
         }
 
-        var work = Path.Combine(Path.GetTempPath(), "JeekPhotoViewerUpdate");
+        try
+        {
+            _browser?.ShowToast($"正在下载 {check.Manifest.DisplayVersion}…");
+            var (stagedExe, winner) = await _onlineClient.DownloadAndStageAsync(check, progress, cancellationToken);
+            Log.ZLogInformation($"Updating JeekPhotoViewer to v{check.Manifest.Version} from {winner.Name}; exiting");
+            _onlineClient.LaunchApplyUpdate(stagedExe, target);
+            Environment.Exit(0);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Online update failed");
+            _browser?.ShowToast($"更新失败：{ex.Message}");
+            throw;
+        }
+    }
+
+    private async Task InstallFromServerAsync(AppRelease release, CancellationToken cancellationToken = default)
+    {
+        if (_source is null)
+            return;
+
+        var target = AppContext.BaseDirectory;
+        if (!SelfUpdateApplier.IsDirectoryWritable(target))
+        {
+            _browser?.ShowToast($"不能写入 {target}，请在浏览器里从服务器的下载页下载新版本。");
+            return;
+        }
+
+        var work = Path.Combine(Program.DataDirectory, "update");
         try
         {
             if (Directory.Exists(work))
                 Directory.Delete(work, recursive: true);
             Directory.CreateDirectory(work);
             var zip = Path.Combine(work, "JeekPhotoViewer.zip");
-            browser.ShowToast($"正在下载 {release.Size / 1024.0 / 1024:0} MB…");
-            using (var response = await source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows/zip"),
+            _browser?.ShowToast($"正在下载 {release.Size / 1024.0 / 1024:0} MB…");
+            using (var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows/zip"),
                        HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
                 await using var file = File.Create(zip);
-                await response.Content.CopyToAsync(file);
+                await response.Content.CopyToAsync(file, cancellationToken);
             }
 
             string sha256;
             await using (var stream = File.OpenRead(zip))
-                sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+                sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
             if (!sha256.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                browser.ShowToast("下载的文件校验失败，请稍后再试。");
+                _browser?.ShowToast("下载的文件校验失败，请稍后再试。");
                 return;
             }
 
-            var unpacked = Path.Combine(work, "App");
-            await Task.Run(() => ZipFile.ExtractToDirectory(zip, unpacked));
-            if (!File.Exists(Path.Combine(unpacked, "JeekPhotoViewer.exe")))
+            var unpacked = Path.Combine(work, "extracted");
+            await Task.Run(() => ZipFile.ExtractToDirectory(zip, unpacked), cancellationToken);
+            var stagedExe = Directory.EnumerateFiles(unpacked, "JeekPhotoViewer.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (stagedExe is null)
             {
-                browser.ShowToast("安装包不完整。");
+                _browser?.ShowToast("安装包不完整。");
                 return;
             }
 
-            StartReplacement(unpacked, target);
-            Log.ZLogInformation($"Updating to {release.VersionCode}; exiting");
+            Log.ZLogInformation($"Updating JeekPhotoViewer to v{release.VersionCode} from paired server; exiting");
+            SelfUpdateApplier.LaunchApplyUpdate(stagedExe, target);
             Environment.Exit(0);
         }
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Update failed");
-            browser.ShowToast($"更新失败：{ex.Message}");
-        }
-    }
-
-    /// <summary>A hidden PowerShell waits for this process to exit, copies the new files over the old ones and starts the viewer.</summary>
-    private static void StartReplacement(string source, string target)
-    {
-        var exe = Path.Combine(target, "JeekPhotoViewer.exe");
-        var script = Path.Combine(Path.GetDirectoryName(source)!, "Update.ps1");
-        var log = Path.Combine(Path.GetDirectoryName(source)!, "Update.log");
-        File.WriteAllText(script, $$"""
-            Start-Transcript -Path '{{log.Replace("'", "''")}}' -Force | Out-Null
-            $ErrorActionPreference = "Continue"
-            Wait-Process -Id {{Environment.ProcessId}} -Timeout 60 -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 500
-            Copy-Item -Path '{{source.Replace("'", "''")}}\*' -Destination '{{target.TrimEnd('\\').Replace("'", "''")}}' -Recurse -Force
-            Start-Process -FilePath '{{exe.Replace("'", "''")}}'
-            """);
-        Process.Start(new ProcessStartInfo("powershell.exe")
-        {
-            ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script },
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        });
-    }
-
-    private static bool CanWrite(string directory)
-    {
-        try
-        {
-            var probe = Path.Combine(directory, $".write-test-{Guid.NewGuid():N}");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
+            _browser?.ShowToast($"更新失败：{ex.Message}");
         }
     }
 }

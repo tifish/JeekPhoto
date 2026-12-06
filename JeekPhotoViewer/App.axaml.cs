@@ -10,6 +10,7 @@ using JeekPhoto.Client.Remote;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Client.Views;
 using JeekTools;
+using JeekTools.Update;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -50,6 +51,7 @@ public partial class App : Application
         {
             desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
             ProtocolRegistration.Register();
+            new ViewerUpdater(null, null).CleanUp();
             DebugMcpServer.Start();
             Program.MessageReceived += message => Dispatcher.UIThread.Post(() => OnMessage(message));
             if (RemoteConfig.Load(ConfigPath) is { } config)
@@ -107,8 +109,18 @@ public partial class App : Application
         var window = new BrowserWindow(browser, title) { Icon = Icon };
         Browser = window;
         var updater = Updater = new ViewerUpdater(source, browser);
+        browser.MobileDownloadAction = new PageAction("扫码下载手机端", () =>
+        {
+            MobileDownloadWindow.ShowFor(window, Icon, ViewerUpdater.CreateMobileDownloadResolver());
+            return Task.CompletedTask;
+        });
+        browser.AboutAction = new PageAction("关于与检查更新", () =>
+        {
+            ShowAbout(window, updater);
+            return Task.CompletedTask;
+        });
         // Once per run, after the server first answers; Debug builds only when asked.
-        var checkedForUpdate = Program.IsDebugBuild;
+        var checkedForUpdate = Program.IsDebugBuild || ViewerUpdater.IsDev;
         source.StatusChanged += () =>
         {
             if (checkedForUpdate || source.Status != ConnectionStatus.Connected)
@@ -171,6 +183,32 @@ public partial class App : Application
         PairWindow?.Close();
         return Task.CompletedTask;
     }
+
+    private void ShowAbout(Window owner, ViewerUpdater updater) =>
+        AboutWindow.ShowFor(
+            owner,
+            Icon,
+            appName: "JeekPhotoViewer",
+            subtitle: "JeekPhoto 独立电脑浏览客户端",
+            versionDisplay: ViewerUpdater.DisplayVersion,
+            isDev: ViewerUpdater.IsDev,
+            buildTimeText: ViewerUpdater.BuildTimeText,
+            checkUpdateAsync: async ct =>
+            {
+                var found = await updater.CheckAsync(manual: true, ct);
+                if (found is null)
+                    return new AboutUpdateInfo(false, $"已是最新版本（当前 {ViewerUpdater.DisplayVersion}）。", null, null);
+                var via = updater.AvailableOnline is { } online
+                    ? CompanionDownloadResolver.SourceDisplayName(online.ManifestSource.Name)
+                    : "已配对服务器";
+                var summary = $"发现新版本 v{found.VersionCode}（当前 {ViewerUpdater.DisplayVersion}，来源：{via}）。";
+                return new AboutUpdateInfo(
+                    HasUpdate: true,
+                    Summary: summary,
+                    Notes: updater.AvailableOnline?.Manifest.Notes,
+                    ApplyAsync: (progress, applyCt) => updater.InstallAvailableAsync(progress, applyCt));
+            },
+            openMobileDownload: () => MobileDownloadWindow.ShowFor(AboutWindow.Current ?? owner, Icon, ViewerUpdater.CreateMobileDownloadResolver()));
 
     private async Task UnpairAsync()
     {

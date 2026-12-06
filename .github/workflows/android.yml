@@ -1,0 +1,146 @@
+name: Android
+
+# Android 手机端（android/）。推送到 main 且改动了 android/ 或 api/openapi.json：
+# lint、单元测试、构建签名的 release APK，覆盖发布到固定标签 latest
+# （JeekPhoto-android.apk 与 android-latest.json）并同步到腾讯 CNB 镜像（tifish-dev/JeekPhoto）。
+# 版本号 = Git 提交数（versionCode = N，展示名 vN）。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "!android/**.md"
+      - "api/openapi.json"
+      - "JeekTools.Android"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "api/openapi.json"
+      - "JeekTools.Android"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 版本号 = Git 提交数，需要完整历史
+          submodules: true
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Check app changes
+        if: env.PUBLISH == 'true' && github.event_name != 'workflow_dispatch'
+        run: |
+          last=$(python3 "$GITHUB_WORKSPACE/JeekTools.NET/Update/scripts/write-update-manifest.py" read-commit \
+            --url "https://github.com/tifish/JeekPhoto/releases/download/latest/android-latest.json" \
+            --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/android-latest.json" || true)
+          echo "LAST_RELEASE_COMMIT=$last" >> "$GITHUB_ENV"
+          if [ -n "$last" ] && git cat-file -e "${last}^{commit}" 2>/dev/null; then
+            if [ -z "$(git diff --name-only "$last" HEAD -- ':(top)android' ':(top)api/openapi.json' ':(top)JeekTools.Android' ':(top).github/workflows/android.yml' ':(top,exclude)android/app/src/test' ':(top,exclude,glob)android/**/*.md')" ]; then
+              echo "自 $last 以来 Android App 没有变化，不发布"
+              echo "PUBLISH=false" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Decode keystore
+        if: env.PUBLISH == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "JEEK_STOREFILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Lint, unit tests, release build
+        env:
+          JEEK_STOREPASSWORD: ${{ secrets.STORE_PASSWORD }}
+          JEEK_KEYALIAS: ${{ secrets.KEY_ALIAS }}
+          JEEK_KEYPASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :jeektools-update:lintDebug :jeektools-update:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-reports
+          path: android/app/build/reports/
+          if-no-files-found: ignore
+
+      - name: Prepare release
+        if: env.PUBLISH == 'true'
+        run: |
+          count=$(git rev-list --count HEAD)
+          echo "VERSION=$count" >> "$GITHUB_ENV"
+          echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/JeekPhoto-android.apk"
+          last="${LAST_RELEASE_COMMIT:-}"
+          if [ -n "$last" ] && git cat-file -e "${last}^{commit}" 2>/dev/null && [ "$last" != "${{ github.sha }}" ]; then
+            range="$last..HEAD"
+          else
+            range="-20"
+          fi
+          git log --no-merges --pretty='- %s' $range -- . ../api/openapi.json ../JeekTools.Android > "$GITHUB_WORKSPACE/release-notes.md"
+          python3 "$GITHUB_WORKSPACE/JeekTools.NET/Update/scripts/write-update-manifest.py" write \
+            --version "$count" \
+            --display-version "v$count" \
+            --tag latest \
+            --file "$GITHUB_WORKSPACE/JeekPhoto-android.apk" \
+            --notes-file "$GITHUB_WORKSPACE/release-notes.md" \
+            --commit "${{ github.sha }}" \
+            --output "$GITHUB_WORKSPACE/android-latest.json"
+
+      - uses: softprops/action-gh-release@v3
+        if: env.PUBLISH == 'true'
+        with:
+          tag_name: latest
+          name: JeekPhoto 最新版
+          body: |
+            本发行版始终保留最新正式版本，不堆积历史版本。
+
+            - **Windows 桌面服务端 / 本机浏览端**：下载 `JeekPhoto-desktop-win-x64.zip`，解压到可写目录后运行 `JeekPhoto.exe`。
+            - **Windows 独立远程客户端**：下载 `JeekPhotoViewer-win-x64.zip`，解压后运行 `JeekPhotoViewer.exe`。
+            - **Android 手机端**：下载 `JeekPhoto-android.apk` 安装。
+            - **国内高速镜像（腾讯 CNB）**：<https://cnb.cool/tifish-dev/JeekPhoto/-/releases/tag/latest>
+          files: |
+            JeekPhoto-android.apk
+            android-latest.json
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      - name: Sync release to CNB
+        if: env.PUBLISH == 'true'
+        continue-on-error: true
+        working-directory: ${{ github.workspace }}
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: tifish-dev/JeekPhoto
+        run: |
+          python3 JeekTools.NET/Update/scripts/sync-cnb-release.py \
+            --skip-if-no-token \
+            --skip-metadata-if-exists \
+            --tag latest \
+            --name "JeekPhoto 最新版" \
+            --body "本发行版始终保留最新正式版本，不堆积历史版本。Windows 桌面端下载 JeekPhoto-desktop-win-x64.zip，独立远程客户端下载 JeekPhotoViewer-win-x64.zip，Android 手机端下载 JeekPhoto-android.apk。" \
+            --make-latest true \
+            --file "JeekPhoto-android.apk" \
+            --file "android-latest.json"

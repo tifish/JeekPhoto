@@ -17,6 +17,7 @@ using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekTools;
 using JeekTools.Sync;
+using JeekTools.Update;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -84,6 +85,98 @@ internal static partial class DebugMcpServer
                 return true;
             });
             return ToolText("Main window shown.");
+        });
+        host.AddTool("show_sync_window", async _ =>
+        {
+            await OnUiAsync(() =>
+            {
+                CurrentApp.ShowSync();
+                return true;
+            });
+            return ToolText("Sync tab shown.");
+        });
+        host.AddTool("show_mobile_download_window", async _ =>
+        {
+            var info = await OnUiAsync(() =>
+            {
+                var win = CurrentApp.ShowMobileDownload();
+                return new
+                {
+                    title = win.Title,
+                    phase = win.Phase,
+                    headline = win.Headline,
+                    qrVisible = win.QrVisible,
+                    activeSource = win.ActiveSourceName,
+                    activeUrl = win.ActiveUrl,
+                };
+            });
+            return ToolText(JsonSerializer.Serialize(info, PrettyOptions));
+        });
+        host.AddTool("get_mobile_download", async args =>
+        {
+            var probe = args["probe"]?.GetValue<bool>() ?? true;
+            var result = await CurrentApp.Host.Updater.MobileDownloadResolver.ResolveAsync(progress: null, probe: probe);
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                recommendedSource = result.Recommended.Name,
+                recommendedUrl = result.Recommended.PackageUrl,
+                anyReachable = result.AnyReachable,
+                manifest = result.Manifest is null ? null : new
+                {
+                    version = result.Manifest.Version,
+                    displayVersion = result.Manifest.DisplayVersion,
+                    file = result.Manifest.FileName,
+                    size = result.Manifest.Size,
+                    sha256 = result.Manifest.Sha256,
+                },
+                probes = result.Probes.Select(p => new
+                {
+                    source = p.SourceName,
+                    state = p.State,
+                    ok = p.Ok,
+                    bytesPerSecond = Math.Round(p.BytesPerSecond, 1),
+                    bytes = p.Bytes,
+                    timedOut = p.TimedOut,
+                    error = p.Error,
+                }).ToList(),
+            }, PrettyOptions));
+        });
+        host.AddTool("show_about_window", async _ =>
+        {
+            var info = await OnUiAsync(() =>
+            {
+                var win = CurrentApp.ShowAbout();
+                return new
+                {
+                    title = win.Title,
+                    version = AppVersion.Major,
+                    isDev = AppVersion.IsDev,
+                    buildTime = AppVersion.BuildTimeText,
+                    displayVersion = AppVersion.DisplayText,
+                    versionText = win.VersionText,
+                    buildTimeText = win.BuildTimeText,
+                    trayText = CurrentApp.TrayText,
+                };
+            });
+            return ToolText(JsonSerializer.Serialize(info, PrettyOptions));
+        });
+        host.AddTool("check_update", async args =>
+        {
+            var manual = args["manual"]?.GetValue<bool>() ?? true;
+            var check = await CurrentApp.Host.Updater.CheckAsync(manual: manual);
+            return ToolText(JsonSerializer.Serialize(new
+            {
+                currentVersion = AppVersion.Major,
+                isDev = AppVersion.IsDev,
+                buildTime = AppVersion.BuildTimeText,
+                displayVersion = AppVersion.DisplayText,
+                updateAvailable = check is not null,
+                latestVersion = check?.Manifest.Version,
+                latestDisplayVersion = check?.Manifest.DisplayVersion,
+                source = check?.ManifestSource.Name,
+                packageUrl = check?.ManifestSource.PackageUrl,
+                size = check?.Manifest.Size,
+            }, PrettyOptions));
         });
         host.AddTool("show_browser", async args =>
         {
@@ -486,6 +579,10 @@ internal static partial class DebugMcpServer
                            ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
         "RemoteBrowserVm" => _remoteBrowser?.Browser
                              ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
+        "MobileDownloadWindow" => MobileDownloadWindow.Current
+                                  ?? throw new InvalidOperationException("The mobile download window is not open; call show_mobile_download_window first."),
+        "AboutWindow" => AboutWindow.Current
+                         ?? throw new InvalidOperationException("The about window is not open; call show_about_window first."),
         "Host" => CurrentApp.Host,
         "Server" => Server,
         _ => throw new InvalidOperationException($"Unknown root '{name}'. Available roots: App, Desktop, MainWindow, MainVm, Browser, BrowserVm, RemoteBrowser, RemoteBrowserVm, Host, Server."),
@@ -514,7 +611,8 @@ internal static partial class DebugMcpServer
     private static string BuildDescribeText()
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"JeekPhoto debug MCP server (version {AppVersion.Current}).");
+        sb.AppendLine($"JeekPhoto debug MCP server (version {AppVersion.Current}, display={AppVersion.DisplayText}, isDev={AppVersion.IsDev}).");
+        sb.AppendLine($"TrayText: {CurrentApp.TrayText}");
         sb.AppendLine($"InstanceId: {DebugInstanceContext.InstanceId}");
         sb.AppendLine($"WorkspaceRoot: {DebugInstanceContext.WorkspaceRoot}");
         sb.AppendLine($"ProcessId: {Environment.ProcessId}");

@@ -466,7 +466,7 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text("版本", style = MaterialTheme.typography.titleMedium)
-            Text("当前版本 ${AppUpdater.currentVersion}；电脑上部署了新版本时，App 启动会提示更新。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("当前版本 v${AppUpdater.currentVersion}；启动时自动检查电脑端与腾讯 CNB / GitHub 镜像的最新版本。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(
                 onClick = { scope.launch { AppUpdater.check(context, connection, manual = true) } },
                 modifier = Modifier.testTag("checkUpdateButton"),

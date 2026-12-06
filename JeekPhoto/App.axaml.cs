@@ -13,6 +13,7 @@ using JeekPhoto.Services;
 using JeekPhoto.ViewModels;
 using JeekPhoto.Views;
 using JeekTools;
+using JeekTools.Update;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -24,8 +25,8 @@ public partial class App : Application
     private bool _exiting;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(10) };
 
-    /// <summary>Text of the tray icon tooltip, e.g. "JeekPhoto · 生成缩略图，剩余 1,234".</summary>
-    public string TrayText { get; private set; } = "JeekPhoto";
+    /// <summary>Text of the tray icon tooltip, e.g. "JeekPhoto · 生成缩略图，剩余 1,234" (dev builds include build timestamp).</summary>
+    public string TrayText { get; private set; } = AppVersion.TrayBrandText;
     public AppHost Host { get; private set; } = null!;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -47,10 +48,14 @@ public partial class App : Application
             };
             McpAdapterInstaller.Install();
             DebugMcpServer.Start();
+            if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } trayIcon)
+                trayIcon.ToolTipText = TrayText;
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
+            Host.Updater.AvailableChanged += OnUpdateAvailableChanged;
             _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
             _statusTimer.Start();
             _ = StartServerAsync(showWindow: Host.IsFirstRun);
+            _ = CheckForUpdatesQuietlyAsync();
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -129,19 +134,20 @@ public partial class App : Application
         // The content model stays loaded only while there are items to recognize.
         SleepGuard.Update(phoneActive || activeSync is not null || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
 
+        var brand = AppVersion.TrayBrandText;
         var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
-        TrayText = !status.Listening ? $"JeekPhoto · 未运行：{status.ListenError}"
-            : activeSync is not null ? $"JeekPhoto · 正在同步 {activeSync.DeviceName}（{(activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)}）"
-            : status.LastScanError is { Length: > 0 } error ? $"JeekPhoto · 扫描出错：{error}"
-            : activityPaused ? $"JeekPhoto · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
-            : status.Scanning ? "JeekPhoto · 正在扫描照片"
-            : status.GenerationPaused && status.ImagesPending > 0 ? $"JeekPhoto · 已暂停，缩略图剩余 {status.ImagesPending:N0}"
-            : status.ImagesPending > 0 ? $"JeekPhoto · 生成缩略图，剩余 {status.ImagesPending:N0}"
-            : status.VideosPending > 0 ? $"JeekPhoto · 转换视频，剩余 {status.VideosPending:N0}"
-            : status.ContentPending > 0 && !status.GenerationPaused ? $"JeekPhoto · 识别画面，剩余 {status.ContentPending:N0}"
-            : status.FacesPending > 0 && !status.GenerationPaused ? $"JeekPhoto · 识别人脸，剩余 {status.FacesPending:N0}"
-            : status.FacesGrouping ? "JeekPhoto · 正在给人脸分组"
-            : $"JeekPhoto · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}";
+        TrayText = !status.Listening ? $"{brand} · 未运行：{status.ListenError}"
+            : activeSync is not null ? $"{brand} · 正在同步 {activeSync.DeviceName}（{(activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)}）"
+            : status.LastScanError is { Length: > 0 } error ? $"{brand} · 扫描出错：{error}"
+            : activityPaused ? $"{brand} · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
+            : status.Scanning ? $"{brand} · 正在扫描照片"
+            : status.GenerationPaused && status.ImagesPending > 0 ? $"{brand} · 已暂停，缩略图剩余 {status.ImagesPending:N0}"
+            : status.ImagesPending > 0 ? $"{brand} · 生成缩略图，剩余 {status.ImagesPending:N0}"
+            : status.VideosPending > 0 ? $"{brand} · 转换视频，剩余 {status.VideosPending:N0}"
+            : status.ContentPending > 0 && !status.GenerationPaused ? $"{brand} · 识别画面，剩余 {status.ContentPending:N0}"
+            : status.FacesPending > 0 && !status.GenerationPaused ? $"{brand} · 识别人脸，剩余 {status.FacesPending:N0}"
+            : status.FacesGrouping ? $"{brand} · 正在给人脸分组"
+            : $"{brand} · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}";
         if (phoneActive)
             TrayText += "（手机正在访问）";
         if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } icon)
@@ -170,7 +176,112 @@ public partial class App : Application
         return (Desktop.MainWindow as MainWindow)?.ShowPairing();
     }
 
+    /// <summary>Opens the management window directly on the Sync tab.</summary>
+    public void ShowSync()
+    {
+        ShowMainWindow();
+        (Desktop.MainWindow as MainWindow)?.ShowSync();
+    }
+
+    private WindowIcon AppWindowIcon => new(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico")));
+
+    /// <summary>Opens the companion Android QR download dialog (CNB vs GitHub speed test).</summary>
+    public MobileDownloadWindow ShowMobileDownload(Window? owner = null) =>
+        MobileDownloadWindow.ShowFor(
+            owner ?? ActiveWindowOrNull(),
+            AppWindowIcon,
+            Host.Updater.MobileDownloadResolver,
+            openLocalDownloadPage: () => ShowDownloadLink());
+
+    /// <summary>Opens the About &amp; Update dialog.</summary>
+    public AboutWindow ShowAbout(Window? owner = null) =>
+        AboutWindow.ShowFor(
+            owner ?? ActiveWindowOrNull(),
+            AppWindowIcon,
+            appName: "JeekPhoto",
+            subtitle: "私人照片库服务与本机浏览端",
+            versionDisplay: AppVersion.DisplayText,
+            isDev: AppVersion.IsDev,
+            buildTimeText: AppVersion.BuildTimeText,
+            checkUpdateAsync: CheckUpdateForAboutAsync,
+            openMobileDownload: () => ShowMobileDownload(AboutWindow.Current));
+
+    private Window? ActiveWindowOrNull() =>
+        Browser is { IsVisible: true } browser ? browser
+        : Desktop.MainWindow is { IsVisible: true } main ? main
+        : null;
+
+    private async Task CheckForUpdatesQuietlyAsync()
+    {
+        try
+        {
+            await Host.Updater.CheckAsync(manual: false);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogDebug($"Background update check failed: {ex.Message}");
+        }
+    }
+
+    private void OnUpdateAvailableChanged(UpdateCheckResult? available)
+    {
+        if (available is null)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Browser?.Browser is { } vm)
+                vm.Update = CreateBrowserUpdateAction(available);
+        });
+    }
+
+    private PageAction CreateBrowserUpdateAction(UpdateCheckResult check) =>
+        new($"更新到 {check.Manifest.DisplayVersion}", () =>
+        {
+            ShowAbout(Browser);
+            return Task.CompletedTask;
+        });
+
+    private async Task<AboutUpdateInfo> CheckUpdateForAboutAsync(CancellationToken ct)
+    {
+        var check = await Host.Updater.CheckAsync(manual: true, ct);
+        if (check is null)
+            return new AboutUpdateInfo(false, $"已是最新版本（当前 {AppVersion.DisplayText}）。", null, null);
+
+        var sourceLabel = CompanionDownloadResolver.SourceDisplayName(check.ManifestSource.Name);
+        var sizeText = check.Manifest.Size > 0 ? $"，大小 {check.Manifest.Size / (1024.0 * 1024.0):0.1} MB" : "";
+        var summary = AppVersion.IsDev
+            ? $"检测到线上最新版本 {check.Manifest.DisplayVersion}（来源：{sourceLabel}{sizeText}）。当前为开发版，点击下方按钮可覆盖升级到正式版。"
+            : $"发现新版本 {check.Manifest.DisplayVersion}（当前 {AppVersion.DisplayText}，来源：{sourceLabel}{sizeText}）。";
+        return new AboutUpdateInfo(
+            HasUpdate: true,
+            Summary: summary,
+            Notes: check.Manifest.Notes,
+            ApplyAsync: (progress, applyCt) => Host.Updater.DownloadAndApplyAsync(check, PrepareForSelfUpdateAsync, progress, applyCt));
+    }
+
+    private async Task PrepareForSelfUpdateAsync()
+    {
+        _exiting = true;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            _statusTimer.Stop();
+            SleepGuard.Update(false);
+            DebugMcpServer.Stop();
+            AboutWindow.Current?.Close();
+            MobileDownloadWindow.Current?.Close();
+            Desktop.MainWindow?.Close();
+            Browser?.Close();
+        });
+        await Host.StopAsync();
+    }
+
     private void OnPairClicked(object? sender, EventArgs e) => ShowPairing();
+
+    private void OnSyncClicked(object? sender, EventArgs e) => ShowSync();
+
+    private void OnMobileDownloadClicked(object? sender, EventArgs e) => ShowMobileDownload();
+
+    private void OnAboutClicked(object? sender, EventArgs e) => ShowAbout();
 
     /// <summary>Opens the management window with a new app download link on top.</summary>
     public DownloadLinkWindow? ShowDownloadLink()
@@ -198,9 +309,30 @@ public partial class App : Application
             try
             {
                 var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
-                window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
+                var vm = new BrowserViewModel(session)
                 {
-                    Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico"))),
+                    SyncAction = new PageAction("手机照片同步", () =>
+                    {
+                        ShowSync();
+                        return Task.CompletedTask;
+                    }),
+                    MobileDownloadAction = new PageAction("扫码下载手机端", () =>
+                    {
+                        ShowMobileDownload(Browser);
+                        return Task.CompletedTask;
+                    }),
+                    AboutAction = new PageAction("关于与检查更新", () =>
+                    {
+                        ShowAbout(Browser);
+                        return Task.CompletedTask;
+                    }),
+                    Update = Host.Updater.Available is { } available && !AppVersion.IsDev
+                        ? CreateBrowserUpdateAction(available)
+                        : null,
+                };
+                window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
+                {
+                    Icon = AppWindowIcon,
                 };
             }
             finally

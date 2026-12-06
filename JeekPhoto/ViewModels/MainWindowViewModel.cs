@@ -74,6 +74,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public string Title { get; }
 
+    public string VersionText { get; } = $"当前版本：{AppVersion.DisplayText}";
+
     private PhotoServer Server => _host.Server;
 
     [ObservableProperty]

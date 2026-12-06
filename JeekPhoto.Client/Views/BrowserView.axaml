@@ -141,6 +141,21 @@
                         <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）">
                             <PathIcon Data="{x:Static views:Icons.Refresh}" />
                         </Button>
+                        <Button Classes="Icon" x:Name="SyncButton" Click="OnSyncClicked"
+                                IsVisible="{Binding SyncAction, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                ToolTip.Tip="手机照片同步">
+                            <PathIcon Data="{x:Static views:Icons.Sync}" />
+                        </Button>
+                        <Button Classes="Icon" x:Name="MobileDownloadButton" Click="OnMobileDownloadClicked"
+                                IsVisible="{Binding MobileDownloadAction, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                ToolTip.Tip="扫码下载手机端 (Android)">
+                            <PathIcon Data="{x:Static views:Icons.MobileDownload}" />
+                        </Button>
+                        <Button Classes="Icon" x:Name="AboutButton" Click="OnAboutClicked"
+                                IsVisible="{Binding AboutAction, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                ToolTip.Tip="关于与检查更新">
+                            <PathIcon Data="{x:Static views:Icons.Info}" />
+                        </Button>
                         <Button Classes="Icon" x:Name="ShortcutsButton" Click="OnShortcutsClicked" ToolTip.Tip="键盘快捷键（F1）">
                             <PathIcon Data="{x:Static views:Icons.Keyboard}" />
                         </Button>

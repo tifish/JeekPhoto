@@ -33,8 +33,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="BuildTimeUtc" Value="$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))" />
     <ProjectReference Include="..\JeekPhoto.Client\JeekPhoto.Client.csproj" />
     <ProjectReference Include="..\JeekTools.NET\JeekTools.csproj" />
+    <ProjectReference Include="..\JeekTools.NET\Update\JeekTools.Update.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,18 +48,22 @@
   </ItemGroup>
 
   <!--
-    The version is the git commit count, like the tray app's and the Android app's.
-    -p:VersionOverride=N builds another version, for testing self-update (Tools\PackViewer.ps1 -VersionOverride).
+    Unified single-integer version = Git commit count in AssemblyVersion.Major (<N>.0.0).
+    Local Debug builds default to 0.0.0 (dev build). Release builds read the git commit count;
+    CI passes -p:JeekVersion=<N>.0.0; -p:VersionOverride=N stays supported for Tools\PackViewer.ps1.
   -->
   <Target Name="SetVersionFromGit" BeforeTargets="GetAssemblyVersion">
-    <Exec Command="git rev-list --count HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
+    <Exec Condition="'$(JeekVersion)' == '' and '$(VersionOverride)' == '' and '$(Configuration)' == 'Release'" Command="git rev-list --count HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitCount" />
     </Exec>
     <PropertyGroup>
+      <GitCommitCount Condition="'$(Configuration)' != 'Release' and '$(VersionOverride)' == ''">0</GitCommitCount>
       <GitCommitCount Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(GitCommitCount)', '^\d+$'))">0</GitCommitCount>
       <GitCommitCount Condition="'$(VersionOverride)' != ''">$(VersionOverride)</GitCommitCount>
-      <Version>$(GitCommitCount).0</Version>
-      <InformationalVersion>$(GitCommitCount)</InformationalVersion>
+      <Version Condition="'$(JeekVersion)' != ''">$(JeekVersion)</Version>
+      <Version Condition="'$(JeekVersion)' == ''">$(GitCommitCount).0.0</Version>
+      <InformationalVersion Condition="'$(JeekVersion)' != ''">$([System.String]::Copy('$(JeekVersion)').Split('.')[0])</InformationalVersion>
+      <InformationalVersion Condition="'$(JeekVersion)' == ''">$(GitCommitCount)</InformationalVersion>
       <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     </PropertyGroup>
   </Target>

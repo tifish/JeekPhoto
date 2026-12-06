@@ -1,6 +1,7 @@
 using Avalonia;
 using JeekPhoto.Services;
 using JeekTools;
+using JeekTools.Update;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -35,6 +36,15 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (SelfUpdateApplier.TryHandleApplyUpdate(
+                args,
+                out var applyExitCode,
+                targetExeName: "JeekPhotoViewer.exe"))
+        {
+            Environment.ExitCode = applyExitCode;
+            return;
+        }
+
         Directory.CreateDirectory(DataDirectory);
         LogManager.LogsDirectory = Path.Combine(DataDirectory, "Logs");
         using var instance = new SingleInstance(IsDebugBuild ? $"JeekPhotoViewer.{InstanceId}" : "JeekPhotoViewer");

@@ -331,6 +331,11 @@
         "resolved": "6.0.0",
         "contentHash": "hqTM5628jSsQiv+HGpiq3WKBl2c8v1KZfby2J6Pr7pEPlK9waPdgEO6b8A/+/xn/yZ9ulv8HuqK71ONy2tg67A=="
       },
+      "Net.Codecrete.QrCodeGenerator": {
+        "type": "Transitive",
+        "resolved": "3.2.1",
+        "contentHash": "MLseDo4x2T8+7gbXDt5vLjC4b6v4SavtrwoM+adKjlicnTHAqII4zAWy8VL5D94oB3VA8qz7bvMyOxfVLJnARg=="
+      },
       "NetVips": {
         "type": "Transitive",
         "resolved": "3.2.0",
@@ -507,6 +512,7 @@
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "JeekPhoto.Contracts": "[1.0.0, )",
           "JeekTools": "[1.0.0, )",
+          "JeekTools.Update": "[1.0.0, )",
           "LibVLCSharp": "[3.10.1, )",
           "System.Security.Cryptography.ProtectedData": "[10.0.12, )",
           "Vortice.D3DCompiler": "[3.8.3, )",
@@ -524,6 +530,7 @@
           "Dapper": "[2.1.89, )",
           "JeekPhoto.Contracts": "[1.0.0, )",
           "JeekTools": "[1.0.0, )",
+          "JeekTools.Update": "[1.0.0, )",
           "Magick.NET-Q8-x64": "[14.17.2, )",
           "MetadataExtractor": "[2.9.3, )",
           "Microsoft.AspNetCore.OpenApi": "[10.0.12, )",
@@ -539,11 +546,18 @@
         "dependencies": {
           "DotNetRunCmd": "[2.2.2, )",
           "JeekTools.Sync": "[1.0.0, )",
+          "JeekTools.Update": "[1.0.0, )",
           "ZLogger": "[2.6.2, )"
         }
       },
       "jeektools.sync": {
         "type": "Project"
+      },
+      "jeektools.update": {
+        "type": "Project",
+        "dependencies": {
+          "Net.Codecrete.QrCodeGenerator": "[3.2.1, )"
+        }
       }
     },
     "net10.0-windows10.0.19041/win-x64": {

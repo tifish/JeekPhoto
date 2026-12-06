@@ -20,6 +20,8 @@ public sealed class AppHost
             settings.Save(Paths);
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
         Models = new ModelInstaller(Paths, Server);
+        Updater = new AppUpdateService(Paths);
+        Updater.CleanUp();
         AutoStartInitialization = InitializeAutoStartAsync();
     }
 
@@ -30,6 +32,7 @@ public sealed class AppHost
     public PhotoServer Server { get; }
 
     public ModelInstaller Models { get; }
+    public AppUpdateService Updater { get; }
     public Firewall Firewall { get; } = new();
 
     public void EnsureFirewall() => Firewall.Start(Server.Port);

@@ -42,6 +42,9 @@
                 <Button x:Name="UnpairButton" Content="重新配对…" Command="{Binding UnpairCommand}" />
                 <TextBlock Text="换一台服务器，或者这台电脑的配对被吊销了。" VerticalAlignment="Center" Foreground="#9A9A9A" />
             </StackPanel>
+
+            <TextBlock Text="版本" FontSize="16" FontWeight="SemiBold" Margin="0,24,0,0" />
+            <TextBlock x:Name="VersionText" Text="{Binding VersionText}" Foreground="#9A9A9A" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

@@ -1,7 +1,9 @@
+using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
+using JeekTools.Update;
 
 namespace JeekPhoto.Client.Remote;
 
@@ -25,6 +27,10 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     public string PairedHosts => string.Join("、", _source.Config.Hosts);
 
     public string Fingerprint => _source.Config.Fingerprint;
+
+    public string VersionText { get; } = $"当前版本：{UpdateVersion.FormatVersionDisplay(
+        UpdateVersion.ReadEntryAssemblyMajor(),
+        UpdateVersion.ReadBuildTime(Assembly.GetEntryAssembly()))}";
 
     [ObservableProperty]
     private string _connectionText = "";
