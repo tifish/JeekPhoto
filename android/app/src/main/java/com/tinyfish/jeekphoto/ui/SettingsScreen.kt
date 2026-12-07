@@ -1,10 +1,24 @@
 package com.tinyfish.jeekphoto.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.StatFs
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -95,12 +109,23 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     var editingCustom by remember { mutableStateOf(false) }
     var editingHost by remember { mutableStateOf(false) }
     var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
+    var localNetworkGranted by remember { mutableStateOf(hasLocalNetworkPermission(context)) }
+    val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        val nowGranted = allowed || hasLocalNetworkPermission(context)
+        localNetworkGranted = nowGranted
+        if (nowGranted) connection.preferLanIfAvailable()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val granted = canManageMedia()
         if (granted && !manageMediaGranted) {
             app.moveQueue.schedulePendingWork(canSilentDeleteAwaiting = true)
         }
         manageMediaGranted = granted
+        val lanGranted = hasLocalNetworkPermission(context)
+        if (lanGranted && !localNetworkGranted) {
+            connection.preferLanIfAvailable()
+        }
+        localNetworkGranted = lanGranted
     }
 
     LaunchedEffect(cacheMb) {
@@ -228,6 +253,38 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
                 },
                 modifier = Modifier.testTag("connectionText"),
             )
+            if (!localNetworkGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("localNetworkPermissionCard"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "需要“本地网络”权限",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            "Android 17 默认拦截局域网直连，未授权时只能回退外网。授予权限后即可自动切回内网高速直连。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) {
+                                Text("授予权限")
+                            }
+                            OutlinedButton(onClick = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                                )
+                            }) {
+                                Text("应用设置")
+                            }
+                        }
+                    }
+                }
+            }
             val advertisedLan = connection.config.lanHosts.ifEmpty {
                 connection.config.hosts.filter { com.tinyfish.jeekphoto.net.isLanHost(it) }
             }
@@ -612,3 +669,8 @@ private fun ManualHostDialog(current: String, defaultPort: String, onDismiss: ()
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }
+
+private fun hasLocalNetworkPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+        context.applicationInfo.targetSdkVersion < Build.VERSION_CODES.CINNAMON_BUN ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED

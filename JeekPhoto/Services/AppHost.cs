@@ -21,8 +21,41 @@ public sealed class AppHost
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
         Models = new ModelInstaller(Paths, Server);
         Updater = new AppUpdateService(Paths);
+        Server.RefreshAppUpdateAsync = EnsureFreshCompanionApkForPhoneAsync;
         Updater.CleanUp();
         AutoStartInitialization = InitializeAutoStartAsync();
+    }
+
+    private static readonly TimeSpan CompanionRefreshCooldown = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan CompanionRefreshWaitLimit = TimeSpan.FromSeconds(3);
+
+    private async Task EnsureFreshCompanionApkForPhoneAsync(CancellationToken ct)
+    {
+        var sync = Updater.CompanionApk;
+        var current = sync.Current();
+        var lastChecked = sync.LastCheckedAt;
+        var stale = current is null
+            || lastChecked is null
+            || DateTimeOffset.UtcNow - lastChecked.Value >= CompanionRefreshCooldown;
+        if (!stale)
+            return;
+
+        var syncTask = Task.Run(async () =>
+        {
+            try { await Updater.SyncCompanionApkAsync(); }
+            catch (Exception ex) { Log.ZLogDebug($"On-demand companion APK sync failed: {ex.Message}"); }
+        });
+
+        try
+        {
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            waitCts.CancelAfter(CompanionRefreshWaitLimit);
+            await Task.WhenAny(syncTask, Task.Delay(Timeout.Infinite, waitCts.Token));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Keep downloading in the background while returning the cached release promptly.
+        }
     }
 
     public ActivityGovernor Governor { get; } = new();

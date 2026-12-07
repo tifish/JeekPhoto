@@ -188,11 +188,16 @@ internal static partial class DebugMcpServer
         host.AddTool("check_update", async args =>
         {
             var manual = args["manual"]?.GetValue<bool>() ?? true;
-            var check = await CurrentApp.Host.Updater.CheckAsync(manual: manual);
-            CompanionSyncResult? companionSync = null;
-            string? companionError = null;
-            try { companionSync = await CurrentApp.Host.Updater.SyncCompanionApkAsync(); }
-            catch (Exception ex) { companionError = ex.Message; }
+            var companionTask = Task.Run(async () =>
+            {
+                try { return (Result: (CompanionSyncResult?)await CurrentApp.Host.Updater.SyncCompanionApkAsync(), Error: (string?)null); }
+                catch (Exception ex) { return (Result: (CompanionSyncResult?)null, Error: ex.Message); }
+            });
+            UpdateCheckResult? check = null;
+            string? desktopError = null;
+            try { check = await CurrentApp.Host.Updater.CheckAsync(manual: manual); }
+            catch (Exception ex) { desktopError = ex.Message; }
+            var (companionSync, companionError) = await companionTask;
             var currentApk = Server.AppUpdates.Current()?.Release;
             var payload = new JsonObject
             {
@@ -201,6 +206,7 @@ internal static partial class DebugMcpServer
                 ["buildTime"] = AppVersion.BuildTimeText,
                 ["displayVersion"] = AppVersion.DisplayText,
                 ["updateAvailable"] = check is not null,
+                ["desktopError"] = desktopError,
                 ["latestVersion"] = check?.Manifest.Version,
                 ["latestDisplayVersion"] = check?.Manifest.DisplayVersion,
                 ["source"] = check?.ManifestSource.Name,

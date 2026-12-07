@@ -24,6 +24,7 @@ public partial class App : Application
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(App));
     private bool _exiting;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+    private readonly DispatcherTimer _companionSyncTimer = new() { Interval = TimeSpan.FromMinutes(30) };
 
     /// <summary>Text of the tray icon tooltip, e.g. "JeekPhoto · 生成缩略图，剩余 1,234" (dev builds include build timestamp).</summary>
     public string TrayText { get; private set; } = AppVersion.TrayBrandText;
@@ -54,6 +55,8 @@ public partial class App : Application
             Host.Updater.AvailableChanged += OnUpdateAvailableChanged;
             _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
             _statusTimer.Start();
+            _companionSyncTimer.Tick += (_, _) => _ = SyncCompanionApkQuietlyAsync();
+            _companionSyncTimer.Start();
             _ = StartServerAsync(showWindow: Host.IsFirstRun);
             _ = CheckForUpdatesQuietlyAsync();
         }
@@ -260,18 +263,38 @@ public partial class App : Application
     private async Task<AboutUpdateInfo> CheckUpdateForAboutAsync(CancellationToken ct)
     {
         var companionTask = TrySyncCompanionApkAsync(ct);
-        var check = await Host.Updater.CheckAsync(manual: true, ct);
-        var companion = await companionTask;
-        if (check is null)
+        UpdateCheckResult? check = null;
+        Exception? desktopError = null;
+        try
         {
-            var apkNote = companion switch
-            {
-                { Downloaded: true } => $"本地手机端安装包已自动更新到 {companion.Release.VersionName}。",
-                { Release: var rel } => $"本地手机端安装包已是最新 {rel.VersionName}。",
-                _ => "",
-            };
-            return new AboutUpdateInfo(false, $"已是最新版本（当前 {AppVersion.DisplayText}）。{apkNote}", null, null);
+            check = await Host.Updater.CheckAsync(manual: true, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            desktopError = ex;
+        }
+
+        var companion = await companionTask;
+        var apkNote = companion switch
+        {
+            { Downloaded: true } => $"本地手机端安装包已自动更新到 {companion.Release.VersionName}。",
+            { Release: var rel } => $"本地手机端安装包已是最新 {rel.VersionName}。",
+            _ => "",
+        };
+
+        if (desktopError is not null)
+        {
+            if (companion is not null)
+                return new AboutUpdateInfo(false, $"PC 端检查更新失败（{desktopError.Message}）。{apkNote}", null, null);
+            throw desktopError;
+        }
+
+        if (check is null)
+            return new AboutUpdateInfo(false, $"已是最新版本（当前 {AppVersion.DisplayText}）。{apkNote}", null, null);
 
         var sourceLabel = CompanionDownloadResolver.SourceDisplayName(check.ManifestSource.Name);
         var sizeText = check.Manifest.Size > 0 ? $"，大小 {check.Manifest.Size / (1024.0 * 1024.0):0.0} MB" : "";

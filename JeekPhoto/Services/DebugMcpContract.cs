@@ -26,7 +26,7 @@ public static class DebugMcpContract
             new() { ["enabled"] = Prop("boolean", "True to enable and start listening; false to stop the network service port.") }, ["enabled"]),
         Tool("show_about_window", "Open (or activate) the About & Update dialog and return current version, dev build timestamp, and tray tooltip text.", new()),
         Tool("check_update",
-            "Check CNB + GitHub fixed latest channel for desktop updates and also ensure the PC's local Android companion APK is synced to the latest release.",
+            "Check CNB + GitHub fixed latest channel for desktop updates and independently sync the PC's local Android companion APK even when the desktop check fails.",
             new() { ["manual"] = Prop("boolean", "Allow checking even on dev builds (default true).") }),
         Tool("show_pairing_window", "Open the management window and the pairing QR code window.", new()),
         Tool("show_browser",

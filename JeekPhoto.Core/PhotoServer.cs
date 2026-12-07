@@ -125,6 +125,12 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>The Android app offered to phones for self-update.</summary>
     public AppUpdates AppUpdates { get; private set; }
 
+    /// <summary>Optional bounded refresh callback invoked before serving /api/v1/app when using the default APK directory.</summary>
+    public Func<CancellationToken, Task>? RefreshAppUpdateAsync { get; set; }
+
+    internal bool UsesDefaultAppUpdatesDirectory =>
+        string.Equals(AppUpdates.Directory, _paths.AndroidDirectory, StringComparison.OrdinalIgnoreCase);
+
 #if DEBUG
     /// <summary>Swap only the Debug instance's update source; never overwrite deployed APKs.</summary>
     public void SetAppUpdateSourceForTesting(string? directory) =>

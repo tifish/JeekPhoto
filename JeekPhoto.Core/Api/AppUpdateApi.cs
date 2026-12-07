@@ -13,8 +13,16 @@ internal static class AppUpdateApi
     {
         var group = app.MapGroup("/api/v1/app").WithTags("App");
 
-        group.MapGet("", Results<Ok<AppRelease>, NotFound> () =>
-                server.AppUpdates.Current() is { } current ? TypedResults.Ok(current.Release) : TypedResults.NotFound())
+        group.MapGet("", async Task<Results<Ok<AppRelease>, NotFound>> (CancellationToken ct) =>
+            {
+                if (server.UsesDefaultAppUpdatesDirectory && server.RefreshAppUpdateAsync is { } refresh)
+                {
+                    try { await refresh(ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch { /* Return cached APK release if online refresh fails or times out. */ }
+                }
+                return server.AppUpdates.Current() is { } current ? TypedResults.Ok(current.Release) : TypedResults.NotFound();
+            })
             .WithName("getAppRelease")
             .WithSummary("The Android app version this server offers; 404 when none is deployed.");
 
