@@ -183,21 +183,27 @@ fun SettingsScreen(
     val anySyncCategory = syncPhotos || syncScreenshots
     val photosCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.PHOTOS }
     val screenshotsCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
-    val pcSyncNeedsSetup = anySyncCategory && pcSyncConfig != null && (
-        !pcSyncConfig!!.syncEnabled ||
-            (syncPhotos && (photosCat == null || !photosCat.configured || !photosCat.directoryExists || !photosCat.markerValid)) ||
-            (syncScreenshots && (screenshotsCat == null || !screenshotsCat.configured || !screenshotsCat.directoryExists || !screenshotsCat.markerValid))
-        )
+    val photosIssue = syncPhotos && pcSyncConfig != null &&
+        (photosCat == null || !photosCat.configured || !photosCat.directoryExists || !photosCat.markerValid)
+    val screenshotsIssue = syncScreenshots && pcSyncConfig != null &&
+        (screenshotsCat == null || !screenshotsCat.configured || !screenshotsCat.directoryExists || !screenshotsCat.markerValid)
+    val pcAllowsSync = pcSyncConfig?.syncEnabled ?: true
+    val allEnabledBlocked = anySyncCategory && pcSyncConfig != null &&
+        !(syncPhotos && !photosIssue) && !(syncScreenshots && !screenshotsIssue)
+    val anyEnabledBlocked = photosIssue || screenshotsIssue
 
-    val (syncPillText, syncPillWarning) = when {
-        syncStatus.isRunning -> "同步中" to false
-        !anySyncCategory -> "未开启" to false
-        !activePeerSyncEnabled -> "已暂停" to true
-        pcSyncNeedsSetup -> "需配置" to true
-        syncStatus.state == SyncRunState.ERROR -> "出错" to true
-        syncStatus.state == SyncRunState.WAITING_WIFI -> "等 Wi-Fi" to false
-        else -> "已开启" to false
+    val (syncPillText, syncPillTone) = when {
+        syncStatus.isRunning -> "同步中" to SyncPillTone.INFO
+        !activePeerSyncEnabled -> "未启用此电脑" to SyncPillTone.NEUTRAL
+        !pcAllowsSync -> "电脑已暂停" to SyncPillTone.WARNING
+        !anySyncCategory -> "未开启" to SyncPillTone.NEUTRAL
+        allEnabledBlocked -> "需电脑设目录" to SyncPillTone.WARNING
+        syncStatus.state == SyncRunState.WAITING_WIFI -> "等待 Wi-Fi" to SyncPillTone.NEUTRAL
+        syncStatus.state == SyncRunState.ERROR -> "上次出错" to SyncPillTone.WARNING
+        anyEnabledBlocked -> "部分待配置" to SyncPillTone.WARNING
+        else -> "已开启" to SyncPillTone.SUCCESS
     }
+    val syncPillWarning = syncPillTone == SyncPillTone.WARNING
 
     val syncRowSubtitle = remember(
         syncStatus,
@@ -207,8 +213,9 @@ fun SettingsScreen(
         syncScreenshotsDirection,
         syncWifiOnly,
         activePeerSyncEnabled,
-        pcSyncConfig,
-        pcSyncNeedsSetup,
+        pcAllowsSync,
+        allEnabledBlocked,
+        anyEnabledBlocked,
     ) {
         when {
             syncStatus.isRunning -> if (syncStatus.total > 0) {
@@ -216,11 +223,12 @@ fun SettingsScreen(
             } else {
                 syncStatus.phase.ifBlank { "正在扫描…" }
             }
-            !anySyncCategory -> "同步手机「照片」和「截图」到电脑（双向 / 仅备份 / 仅下载）"
-            !activePeerSyncEnabled -> "已暂停与当前电脑同步 · 点击恢复或管理"
-            pcSyncConfig?.syncEnabled == false -> "电脑端已暂停此手机同步 · 点击查看详情"
-            pcSyncNeedsSetup -> "电脑端尚未配置同步目录 · 点击查看详情"
+            !activePeerSyncEnabled -> "尚未开启与当前电脑同步 · 点击进入设置"
+            !pcAllowsSync -> "电脑端已暂停此手机同步 · 点击查看详情"
+            !anySyncCategory -> "同步手机「照片」和「截图」到电脑"
+            allEnabledBlocked -> "电脑端尚未配置同步目录 · 点击查看详情"
             !syncStatus.error.isNullOrBlank() -> "上次出错：${syncStatus.error}"
+            anyEnabledBlocked -> "部分已开启目录尚未在电脑端配置"
             else -> buildList {
                 if (syncPhotos) add("照片（${syncDirectionLabel(syncPhotosDirection)}）")
                 if (syncScreenshots) add("截图（${syncDirectionLabel(syncScreenshotsDirection)}）")
@@ -427,7 +435,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("照片同步", style = MaterialTheme.typography.titleMedium)
-                                SyncStatusPill(text = syncPillText, isWarning = syncPillWarning)
+                                SyncStatusPill(text = syncPillText, tone = syncPillTone)
                             }
                             Text(
                                 syncRowSubtitle,

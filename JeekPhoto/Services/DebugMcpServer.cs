@@ -79,12 +79,25 @@ internal static partial class DebugMcpServer
         host.AddTool("show_sync_window", async args =>
         {
             var section = args["section"]?.GetValue<string>();
-            await OnUiAsync(() =>
+            var expandUnconfigured = args["expandUnconfigured"]?.GetValue<bool>();
+            var editDeviceId = args["editDeviceId"]?.GetValue<string>();
+            var summary = await OnUiAsync(() =>
             {
                 CurrentApp.ShowSync(section);
-                return true;
+                if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
+                {
+                    if (expandUnconfigured is { } exp)
+                        vm.IsUnconfiguredExpanded = exp;
+                    if (editDeviceId is not null)
+                    {
+                        foreach (var r in vm.DeviceSyncRows)
+                            r.IsEditing = editDeviceId.Length > 0 && string.Equals(r.DeviceId, editDeviceId, StringComparison.Ordinal);
+                    }
+                    return $"Sync tab shown (section={section ?? "phone"}, configured={vm.ConfiguredSyncRows.Count}, unconfigured={vm.UnconfiguredSyncRows.Count}, expanded={vm.IsUnconfiguredExpanded}).";
+                }
+                return $"Sync tab shown (section={section ?? "phone"}).";
             });
-            return ToolText($"Sync tab shown (section={section ?? "phone"}).");
+            return ToolText(summary);
         });
         host.AddTool("show_mobile_download_window", async _ =>
         {

@@ -19,9 +19,26 @@
         </Style>
         <Style Selector="Border.badge">
             <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="8,2" />
             <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.badge.badgeSuccess">
+            <Setter Property="Background" Value="#242ECC71" />
+            <Setter Property="BorderBrush" Value="#552ECC71" />
+        </Style>
+        <Style Selector="Border.badge.badgeInfo">
+            <Setter Property="Background" Value="#263B82F6" />
+            <Setter Property="BorderBrush" Value="#663B82F6" />
+        </Style>
+        <Style Selector="Border.badge.badgeError">
+            <Setter Property="Background" Value="#28EF4444" />
+            <Setter Property="BorderBrush" Value="#66EF4444" />
+        </Style>
+        <Style Selector="TextBlock.errorText">
+            <Setter Property="Foreground" Value="#F87171" />
         </Style>
         <Style Selector="Border.segmentTrack">
             <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
@@ -140,20 +157,14 @@
                     <Panel>
                         <!-- Sub-view 1: Phone Photo Sync -->
                         <StackPanel x:Name="PhoneSyncPanel" Spacing="12" IsVisible="{Binding IsPhoneSyncSelected}">
-                            <Border Classes="card">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                            <TextBlock Text="手机照片同步" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            <Border Classes="badge">
-                                                <TextBlock x:Name="SyncOverviewBadgeText" Text="{Binding SyncOverviewBadge}" FontSize="12" />
-                                            </Border>
-                                        </StackPanel>
-                                        <Button Grid.Column="1" x:Name="SyncPairPhoneButton" Content="配对手机…" Click="OnPairClicked" />
-                                    </Grid>
-                                    <TextBlock Text="将手机的「照片」和「截图」与本机文件夹同步；在手机端设置同步开关与方向（双向同步 / 仅上传备份 / 仅下载）。"
-                                               TextWrapping="Wrap" Opacity="0.75" FontSize="12.5" />
-                                    <TextBlock x:Name="SyncTabStatusText" Text="{Binding SyncText}" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Grid.Column="0" Spacing="6" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SyncTabStatusText"
+                                               Text="{Binding PhoneSyncSummaryText}"
+                                               Classes.errorText="{Binding PhoneSyncSummaryIsError}"
+                                               TextWrapping="Wrap"
+                                               Opacity="0.85"
+                                               FontSize="13" />
                                     <ProgressBar x:Name="SyncTabProgressBar"
                                                  IsVisible="{Binding SyncActive}"
                                                  IsIndeterminate="{Binding SyncIndeterminate}"
@@ -162,57 +173,39 @@
                                                  Value="{Binding SyncProgressValue}"
                                                  Height="6" />
                                 </StackPanel>
+                                <Button Grid.Column="1" x:Name="SyncPairPhoneButton" Content="配对手机…" Click="OnPairClicked" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <Border Classes="card" IsVisible="{Binding !HasAnySyncPhones}">
+                                <TextBlock x:Name="NoSyncDevicesText"
+                                           Text="还没有配对的手机。请点击右上角“配对手机…”，在手机端扫码完成配对。"
+                                           Opacity="0.75" TextWrapping="Wrap" />
                             </Border>
 
-                            <Border Classes="card">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="默认同步根目录（可选）" FontWeight="SemiBold" FontSize="13.5" />
-                                            <TextBlock Text="{Binding DefaultSyncDirSummaryText}" Opacity="0.7" FontSize="12.5" TextWrapping="Wrap" />
-                                        </StackPanel>
-                                        <Button Grid.Column="1" x:Name="ToggleDefaultSyncDirButton"
-                                                Content="{Binding DefaultSyncDirToggleText}"
-                                                Command="{Binding ToggleDefaultSyncDirEditingCommand}"
-                                                VerticalAlignment="Center" />
-                                    </Grid>
-                                    <StackPanel Spacing="8" IsVisible="{Binding IsDefaultSyncDirEditing}">
-                                        <TextBlock Text="未单独指定目录的手机，会自动保存到此目录下的「&lt;手机名&gt;\Camera」和「&lt;手机名&gt;\Screenshots」。"
-                                                   TextWrapping="Wrap" Opacity="0.7" FontSize="12" />
-                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                            <TextBox Grid.Column="0" x:Name="SyncDirectoryBox" Text="{Binding SyncDirectory}"
-                                                     PlaceholderText="留空表示仅对已单独设置目录的手机启用同步" />
-                                            <Button Grid.Column="1" Content="浏览…" Click="OnBrowseDefaultSyncDirectory" />
-                                            <Button Grid.Column="2" x:Name="SaveSyncDirectoryButton" Content="保存" Command="{Binding SaveDefaultSyncDirectoryCommand}" />
-                                        </Grid>
-                                    </StackPanel>
-                                    <TextBlock x:Name="SyncSettingsMessageText" Text="{Binding SyncSettingsMessage}"
-                                               IsVisible="{Binding HasSyncSettingsMessage}" TextWrapping="Wrap" FontSize="12.5" Opacity="0.85" />
-                                </StackPanel>
-                            </Border>
-
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="已配对手机（已配置的置顶显示）" FontWeight="SemiBold" FontSize="14" />
-                                <Border Classes="card" IsVisible="{Binding !DeviceSyncRows.Count}">
-                                    <TextBlock x:Name="NoSyncDevicesText"
-                                               Text="还没有配对的手机。请点击上方“配对手机…”，在手机端扫码完成配对。"
-                                               Opacity="0.75" TextWrapping="Wrap" />
-                                </Border>
-                                <ItemsControl x:Name="DeviceSyncList" ItemsSource="{Binding DeviceSyncRows}">
+                            <!-- Configured phones (actively participating in sync) -->
+                            <StackPanel Spacing="8" IsVisible="{Binding HasConfiguredSyncRows}">
+                                <TextBlock Text="已配置同步的手机" FontWeight="SemiBold" FontSize="13.5" Opacity="0.9" />
+                                <ItemsControl x:Name="DeviceSyncList" ItemsSource="{Binding ConfiguredSyncRows}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:DeviceSyncRow">
                                             <Border Classes="card" Margin="0,0,0,8">
-                                                <StackPanel Spacing="8">
+                                                <StackPanel Spacing="10">
                                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
-                                                            <Border Classes="badge">
-                                                                <TextBlock Text="{Binding StateBadgeText}" FontSize="12" />
-                                                            </Border>
+                                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
+                                                                <Border Classes="badge"
+                                                                        Classes.badgeSuccess="{Binding IsBadgeSuccess}"
+                                                                        Classes.badgeInfo="{Binding IsBadgeInfo}"
+                                                                        Classes.badgeError="{Binding IsBadgeError}">
+                                                                    <TextBlock Text="{Binding StateBadgeText}" FontSize="11.5" />
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding SubtitleText}" Opacity="0.6" FontSize="12" />
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                                             <Button Content="{Binding EditButtonText}" Tag="{Binding}" Click="OnToggleEditDeviceSyncClicked" VerticalAlignment="Center" />
-                                                            <ToggleSwitch OnContent="允许同步" OffContent="已暂停"
+                                                            <ToggleSwitch OnContent="允许" OffContent="暂停"
                                                                           IsChecked="{Binding SyncEnabled, Mode=OneWay}"
                                                                           Tag="{Binding}"
                                                                           IsCheckedChanged="OnDeviceSyncToggleChanged" />
@@ -220,7 +213,7 @@
                                                     </Grid>
 
                                                     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4"
-                                                          IsVisible="{Binding ShowDetailsSummary}">
+                                                          IsVisible="{Binding ShowReadOnlyDetails}">
                                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" Opacity="0.65" FontSize="12.5" />
                                                         <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding EffectivePhotosText}" TextWrapping="Wrap" FontSize="12.5" />
 
@@ -228,10 +221,12 @@
                                                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding EffectiveScreenshotsText}" TextWrapping="Wrap" FontSize="12.5" />
 
                                                         <TextBlock Grid.Row="2" Grid.Column="0" Text="同步状态" Opacity="0.65" FontSize="12.5" />
-                                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding StatusText}" TextWrapping="Wrap" Opacity="0.8" FontSize="12.5" />
+                                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding StatusText}"
+                                                                   Classes.errorText="{Binding StatusIsError}"
+                                                                   TextWrapping="Wrap" Opacity="0.85" FontSize="12.5" />
                                                     </Grid>
 
-                                                    <TextBlock Text="{Binding Message}" IsVisible="{Binding HasMessage}" Opacity="0.8" FontSize="12.5" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding Message}" IsVisible="{Binding HasMessage}" Opacity="0.85" FontSize="12.5" TextWrapping="Wrap" />
 
                                                     <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
                                                             BorderThickness="0,1,0,0" Padding="0,10,0,0"
@@ -239,21 +234,21 @@
                                                         <StackPanel Spacing="8">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
                                                                 <Button Content="一键选父目录…" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
-                                                                <Button Content="恢复使用默认根目录" Tag="{Binding}"
+                                                                <Button Content="{Binding ClearConfigButtonText}" Tag="{Binding}"
                                                                         IsVisible="{Binding HasCustomDirectories}"
                                                                         Click="OnResetDeviceSyncToDefaultClicked" />
                                                             </StackPanel>
-                                                            <TextBlock Text="“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录；留空则沿用上方默认同步根目录。"
+                                                            <TextBlock Text="“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录。"
                                                                        TextWrapping="Wrap" Opacity="0.65" FontSize="12" />
                                                             <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="8">
                                                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" VerticalAlignment="Center" />
                                                                 <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PhotosDirectory}"
-                                                                         PlaceholderText="留空时使用默认同步根目录" />
+                                                                         PlaceholderText="{Binding DirectoryPlaceholderText}" />
                                                                 <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
 
                                                                 <TextBlock Grid.Row="1" Grid.Column="0" Text="截图目录" VerticalAlignment="Center" />
                                                                 <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ScreenshotsDirectory}"
-                                                                         PlaceholderText="留空时使用默认同步根目录" />
+                                                                         PlaceholderText="{Binding DirectoryPlaceholderText}" />
                                                                 <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
                                                             </Grid>
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -268,79 +263,184 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </StackPanel>
+
+                            <!-- Unconfigured paired phones (collapsed by default once at least one phone is configured) -->
+                            <Border Classes="card" IsVisible="{Binding HasUnconfiguredSyncRows}">
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="UnconfiguredSectionTitleText"
+                                                       Text="{Binding UnconfiguredSectionTitle}"
+                                                       FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock Text="未指定目录的手机不会进行照片同步；需要时点“配置目录”即可启用。"
+                                                       Opacity="0.65" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" x:Name="ToggleUnconfiguredButton"
+                                                Content="{Binding UnconfiguredToggleText}"
+                                                Command="{Binding ToggleUnconfiguredExpandedCommand}"
+                                                VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <ItemsControl x:Name="UnconfiguredSyncList"
+                                                  ItemsSource="{Binding UnconfiguredSyncRows}"
+                                                  IsVisible="{Binding IsUnconfiguredExpanded}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:DeviceSyncRow">
+                                                <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+                                                        BorderThickness="0,1,0,0" Padding="0,10,0,2" Margin="0,2,0,0">
+                                                    <StackPanel Spacing="8">
+                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" />
+                                                                    <Border Classes="badge badgeInfo" IsVisible="{Binding HasAttemptedSync}">
+                                                                        <TextBlock Text="曾尝试同步" FontSize="11.5" />
+                                                                    </Border>
+                                                                </StackPanel>
+                                                                <TextBlock Text="{Binding SubtitleText}" Opacity="0.6" FontSize="12" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" Content="{Binding EditButtonText}" Tag="{Binding}"
+                                                                    Click="OnToggleEditDeviceSyncClicked" VerticalAlignment="Center" />
+                                                        </Grid>
+
+                                                        <TextBlock Text="{Binding Message}" IsVisible="{Binding HasMessage}" Opacity="0.85" FontSize="12.5" TextWrapping="Wrap" />
+
+                                                        <StackPanel Spacing="8" IsVisible="{Binding IsEditing}" Margin="0,4,0,4">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <Button Content="一键选父目录…" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录。"
+                                                                       TextWrapping="Wrap" Opacity="0.65" FontSize="12" />
+                                                            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="8">
+                                                                <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" VerticalAlignment="Center" />
+                                                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PhotosDirectory}"
+                                                                         PlaceholderText="{Binding DirectoryPlaceholderText}" />
+                                                                <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
+
+                                                                <TextBlock Grid.Row="1" Grid.Column="0" Text="截图目录" VerticalAlignment="Center" />
+                                                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ScreenshotsDirectory}"
+                                                                         PlaceholderText="{Binding DirectoryPlaceholderText}" />
+                                                                <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
+                                                            </Grid>
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <Button Content="保存并启用同步" Tag="{Binding}" Click="OnSaveDeviceSyncClicked" />
+                                                                <Button Content="取消" Tag="{Binding}" Click="OnCancelEditDeviceSyncClicked" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Optional fallback root directory (secondary, at bottom) -->
+                            <Border Classes="card">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="默认同步根目录（可选）" FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock Text="{Binding DefaultSyncDirSummaryText}" Opacity="0.65" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" x:Name="ToggleDefaultSyncDirButton"
+                                                Content="{Binding DefaultSyncDirToggleText}"
+                                                Command="{Binding ToggleDefaultSyncDirEditingCommand}"
+                                                VerticalAlignment="Center" />
+                                    </Grid>
+                                    <StackPanel Spacing="8" IsVisible="{Binding IsDefaultSyncDirEditing}">
+                                        <TextBlock Text="设置后，所有未单独指定目录的已配对手机都会自动归档到此目录下的「&lt;手机名&gt;\Camera」和「&lt;手机名&gt;\Screenshots」。"
+                                                   TextWrapping="Wrap" Opacity="0.65" FontSize="12" />
+                                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                                            <TextBox Grid.Column="0" x:Name="SyncDirectoryBox" Text="{Binding SyncDirectory}"
+                                                     PlaceholderText="留空表示仅同步上方单独配置了目录的手机" />
+                                            <Button Grid.Column="1" Content="浏览…" Click="OnBrowseDefaultSyncDirectory" />
+                                            <Button Grid.Column="2" x:Name="SaveSyncDirectoryButton" Content="保存" Command="{Binding SaveDefaultSyncDirectoryCommand}" />
+                                            <Button Grid.Column="3" Content="清除"
+                                                    IsVisible="{Binding HasDefaultSyncDir}"
+                                                    Command="{Binding ClearDefaultSyncDirectoryCommand}" />
+                                        </Grid>
+                                    </StackPanel>
+                                    <TextBlock x:Name="SyncSettingsMessageText" Text="{Binding SyncSettingsMessage}"
+                                               IsVisible="{Binding HasSyncSettingsMessage}" TextWrapping="Wrap" FontSize="12.5" Opacity="0.85" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
                         <!-- Sub-view 2: PC-to-PC Mesh Sync -->
-                        <StackPanel x:Name="PcSyncPanel" Spacing="14" IsVisible="{Binding IsPcSyncSelected}">
+                        <StackPanel x:Name="PcSyncPanel" Spacing="12" IsVisible="{Binding IsPcSyncSelected}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="多台电脑同步收藏与人物" FontSize="14.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="仅双向同步「收藏」和「人物」标注（不同步照片原文件）；互联后手机与查看器可免扫码切换电脑。"
+                                               TextWrapping="Wrap" Opacity="0.7" FontSize="12.5" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button x:Name="ShowPairingLinkForPcButton" Content="获取本机配对链接…" Click="OnPairClicked" />
+                                    <Button x:Name="SyncAllMeshPeersButton" Content="立即同步全部"
+                                            Command="{Binding SyncAllMeshPeersCommand}"
+                                            IsEnabled="{Binding !MeshBusy}"
+                                            IsVisible="{Binding HasMeshPeers}" />
+                                </StackPanel>
+                            </Grid>
+
                             <Border Classes="card">
-                                <StackPanel Spacing="10">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                        <TextBlock Grid.Column="0" Text="多台电脑间同步（收藏与人物）" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                            <Button x:Name="ShowPairingLinkForPcButton" Content="生成本机配对链接…" Click="OnPairClicked" />
-                                            <Button x:Name="SyncAllMeshPeersButton" Content="立即同步全部"
-                                                    Command="{Binding SyncAllMeshPeersCommand}"
-                                                    IsEnabled="{Binding !MeshBusy}"
-                                                    IsVisible="{Binding HasMeshPeers}" />
-                                        </StackPanel>
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="连接另一台电脑" FontWeight="SemiBold" FontSize="13.5" />
+                                    <TextBlock Text="在另一台电脑点“获取本机配对链接…”并复制，粘贴到下方即可互联："
+                                               TextWrapping="Wrap" Opacity="0.7" FontSize="12" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBox Grid.Column="0" x:Name="PeerPairingLinkBox" Text="{Binding PeerPairingLink}"
+                                                 PlaceholderText="粘贴对方电脑的配对链接（jeekphoto://pair?...）" />
+                                        <Button Grid.Column="1" x:Name="PairPeerButton" Content="连接电脑"
+                                                Command="{Binding PairPeerServerCommand}" IsEnabled="{Binding !MeshBusy}" />
                                     </Grid>
-                                    <TextBlock Text="将多台装有 JeekPhoto 的电脑互联后，会自动双向同步「收藏」和「人物」标注（不同步照片原文件）。已配对的手机与查看器也会自动获得授权，可免扫码切换电脑。"
-                                               TextWrapping="Wrap" Opacity="0.75" FontSize="12.5" />
-                                    <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="连接另一台电脑" FontWeight="SemiBold" FontSize="13" />
-                                            <TextBlock Text="在另一台电脑打开“配对新设备…”并点击“复制配对链接”，将链接粘贴到下方："
-                                                       TextWrapping="Wrap" Opacity="0.7" FontSize="12" />
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                <TextBox Grid.Column="0" x:Name="PeerPairingLinkBox" Text="{Binding PeerPairingLink}"
-                                                         PlaceholderText="粘贴其他电脑的配对链接（jeekphoto://pair?...）" />
-                                                <Button Grid.Column="1" x:Name="PairPeerButton" Content="连接电脑"
-                                                        Command="{Binding PairPeerServerCommand}" IsEnabled="{Binding !MeshBusy}" />
-                                            </Grid>
-                                            <TextBlock x:Name="MeshMessageText" Text="{Binding MeshMessage}"
-                                                       IsVisible="{Binding HasMeshMessage}" TextWrapping="Wrap" FontSize="12.5" />
-                                        </StackPanel>
-                                    </Border>
+                                    <TextBlock x:Name="MeshMessageText" Text="{Binding MeshMessage}"
+                                               IsVisible="{Binding HasMeshMessage}" TextWrapping="Wrap" FontSize="12.5" Opacity="0.85" />
                                 </StackPanel>
                             </Border>
 
                             <StackPanel Spacing="8">
-                                <TextBlock Text="已连接的电脑" FontWeight="SemiBold" FontSize="14" />
+                                <TextBlock Text="已连接的电脑" FontWeight="SemiBold" FontSize="13.5" Opacity="0.9" />
                                 <Border Classes="card" IsVisible="{Binding !MeshPeers.Count}">
                                     <TextBlock x:Name="NoMeshPeersText"
                                                Text="暂未连接其他电脑。如果你在多台电脑上管理同一份照片库，可在上方粘贴配对链接将它们互联。"
-                                               Opacity="0.75" TextWrapping="Wrap" />
+                                               Opacity="0.7" TextWrapping="Wrap" FontSize="12.5" />
                                 </Border>
                                 <ItemsControl x:Name="MeshPeerList" ItemsSource="{Binding MeshPeers}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:MeshPeerRow">
-                                            <Border Classes="card" Margin="0,0,0,10">
+                                            <Border Classes="card" Margin="0,0,0,8">
                                                 <StackPanel Spacing="8">
                                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
                                                             <Border Classes="badge">
-                                                                <TextBlock Text="{Binding SourceText}" FontSize="12" />
+                                                                <TextBlock Text="{Binding SourceText}" FontSize="11.5" />
                                                             </Border>
                                                         </StackPanel>
-                                                        <ToggleSwitch Grid.Column="1"
-                                                                      OnContent="同步收藏与人物" OffContent="仅互联不同步"
-                                                                      IsChecked="{Binding SyncEnabled, Mode=OneWay}"
-                                                                      Tag="{Binding}"
-                                                                      IsCheckedChanged="OnMeshPeerSyncToggleChanged" />
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                            <TextBlock Text="同步收藏与人物" Opacity="0.75" FontSize="12.5" VerticalAlignment="Center" />
+                                                            <ToggleSwitch OnContent="开" OffContent="关"
+                                                                          IsChecked="{Binding SyncEnabled, Mode=OneWay}"
+                                                                          Tag="{Binding}"
+                                                                          IsCheckedChanged="OnMeshPeerSyncToggleChanged" />
+                                                        </StackPanel>
                                                     </Grid>
                                                     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="4">
                                                         <TextBlock Grid.Row="0" Grid.Column="0" Text="连接地址" Opacity="0.65" FontSize="12.5" />
                                                         <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding HostsText}" TextWrapping="Wrap" FontSize="12.5" />
 
                                                         <TextBlock Grid.Row="1" Grid.Column="0" Text="同步状态" Opacity="0.65" FontSize="12.5" />
-                                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding StatusText}" TextWrapping="Wrap" Opacity="0.85" FontSize="12.5" />
+                                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding StatusText}"
+                                                                   Classes.errorText="{Binding HasError}"
+                                                                   TextWrapping="Wrap" Opacity="0.85" FontSize="12.5" />
                                                     </Grid>
                                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                                         <Button Content="立即同步" Tag="{Binding DeviceId}"
                                                                 IsEnabled="{Binding SyncEnabled}"
                                                                 Click="OnSyncMeshPeerClicked" />
-                                                        <Button Content="吊销授权" Tag="{Binding DeviceId}" Click="OnRevokeMeshPeerClicked" />
+                                                        <Button Content="断开并吊销" Tag="{Binding DeviceId}" Click="OnRevokeMeshPeerClicked" />
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Border>
@@ -348,9 +448,6 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </StackPanel>
-
-                            <SelectableTextBlock x:Name="MeshSummaryText" Text="{Binding MeshSummaryText}"
-                                                 Opacity="0.55" FontSize="12" TextWrapping="Wrap" Margin="2,0,0,0" />
                         </StackPanel>
                     </Panel>
                 </ScrollViewer>

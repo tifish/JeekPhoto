@@ -42,9 +42,9 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,8 +54,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -126,16 +128,16 @@ fun SyncProgressBanner(
     val status by app.photoSync.status.collectAsState()
     val syncPhotos by app.settings.syncPhotos.collectAsState(initial = false)
     val syncScreenshots by app.settings.syncScreenshots.collectAsState(initial = false)
-    val syncPhotosDirection by app.settings.syncPhotosDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
-    val syncScreenshotsDirection by app.settings.syncScreenshotsDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
     val excludedWifis by app.settings.syncExcludedWifis.collectAsState(initial = emptyList())
-    val knownWifis by app.settings.knownWifiSsids.collectAsState(initial = emptyList())
+    val meshServers by app.settings.meshServers.collectAsState(initial = emptyList())
     var showDetailSheet by remember { mutableStateOf(false) }
     var showMeteredConfirm by remember { mutableStateOf(false) }
     var meteredBlockedSsid by remember { mutableStateOf<String?>(null) }
-    var showExcludedWifis by remember { mutableStateOf(false) }
     var deleteConsent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+
+    val currentPeer = meshServers.firstOrNull { it.fingerprint.equals(connection.config.fingerprint, ignoreCase = true) }
+    val activePeerSyncEnabled = currentPeer?.syncEnabled ?: true
 
     val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         deleteConsent?.complete(it.resultCode == Activity.RESULT_OK)
@@ -165,8 +167,12 @@ fun SyncProgressBanner(
     }
 
     fun startSyncRequested() {
+        if (!activePeerSyncEnabled) {
+            Toast.makeText(context, "未开启与当前电脑的照片同步，请先在同步设置中开启", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!syncPhotos && !syncScreenshots) {
-            Toast.makeText(context, "请先开启要同步的目录（照片或截图）", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "请先在同步设置中开启要同步的目录（照片或截图）", Toast.LENGTH_SHORT).show()
             return
         }
         when (val block = app.syncNetworkBlock(wifiOnly = syncWifiOnly, allowMeteredOnce = false, excludedWifiSsids = excludedWifis)) {
@@ -201,77 +207,12 @@ fun SyncProgressBanner(
         )
     }
 
-    if (showExcludedWifis) {
-        ExcludedWifiDialog(
-            excludedWifis = excludedWifis,
-            knownWifis = knownWifis,
-            onAddWifi = { ssid ->
-                scope.launch {
-                    app.settings.addExcludedWifi(ssid)
-                    app.refreshSyncSchedule(triggerImmediate = false)
-                }
-            },
-            onRemoveWifi = { ssid ->
-                scope.launch {
-                    val wasCurrent = ssid.equals(app.currentWifiSsid(), ignoreCase = true)
-                    app.settings.removeExcludedWifi(ssid)
-                    app.refreshSyncSchedule(triggerImmediate = wasCurrent)
-                }
-            },
-            onToggleWifi = { ssid ->
-                scope.launch {
-                    val removing = isWifiSsidExcluded(ssid, excludedWifis)
-                    val wasCurrent = ssid.equals(app.currentWifiSsid(), ignoreCase = true)
-                    app.settings.toggleExcludedWifi(ssid)
-                    app.refreshSyncSchedule(triggerImmediate = removing && wasCurrent)
-                }
-            },
-            onDismiss = { showExcludedWifis = false },
-        )
-    }
-
     if (showDetailSheet) {
         ModalBottomSheet(onDismissRequest = { showDetailSheet = false }) {
             SyncDetailSheetContent(
                 serverName = connection.config.serverName,
                 status = status,
-                syncPhotos = syncPhotos,
-                syncScreenshots = syncScreenshots,
-                syncPhotosDirection = syncPhotosDirection,
-                syncScreenshotsDirection = syncScreenshotsDirection,
-                syncWifiOnly = syncWifiOnly,
-                excludedWifis = excludedWifis,
-                onTogglePhotos = { enabled ->
-                    scope.launch {
-                        app.settings.setSyncPhotos(enabled)
-                        app.refreshSyncSchedule(triggerImmediate = enabled)
-                    }
-                },
-                onToggleScreenshots = { enabled ->
-                    scope.launch {
-                        app.settings.setSyncScreenshots(enabled)
-                        app.refreshSyncSchedule(triggerImmediate = enabled)
-                    }
-                },
-                onChangePhotosDirection = { dir ->
-                    scope.launch {
-                        app.settings.setSyncPhotosDirection(dir)
-                        app.refreshSyncSchedule(triggerImmediate = syncPhotos)
-                    }
-                },
-                onChangeScreenshotsDirection = { dir ->
-                    scope.launch {
-                        app.settings.setSyncScreenshotsDirection(dir)
-                        app.refreshSyncSchedule(triggerImmediate = syncScreenshots)
-                    }
-                },
-                onToggleWifiOnly = { wifiOnly ->
-                    scope.launch {
-                        app.settings.setSyncWifiOnly(wifiOnly)
-                        app.refreshSyncSchedule(triggerImmediate = false)
-                    }
-                },
-                onManageExcludedWifis = { showExcludedWifis = true },
+                canStartSync = activePeerSyncEnabled && (syncPhotos || syncScreenshots),
                 onSyncNow = { startSyncRequested() },
                 onCancelSync = { app.photoSync.requestCancel() },
                 onConfirmDeletes = { confirmPendingLocalDeletes() },
@@ -494,17 +435,17 @@ private fun buildBannerModel(status: SyncUiStatus): SyncBannerModel? {
 
 internal fun syncDirectionLabel(direction: SyncDirection): String = when (direction) {
     SyncDirection.SEND_RECEIVE -> "双向同步"
-    SyncDirection.SEND_ONLY -> "仅上传备份"
-    SyncDirection.RECEIVE_ONLY -> "仅下载到手机"
+    SyncDirection.SEND_ONLY -> "仅上传"
+    SyncDirection.RECEIVE_ONLY -> "仅下载"
 }
 
 internal fun syncDirectionDescription(direction: SyncDirection): String = when (direction) {
-    SyncDirection.SEND_RECEIVE -> "手机和电脑的新增与删除会互相保持一致。"
-    SyncDirection.SEND_ONLY -> "仅将手机新增文件备份到电脑；在电脑删除不会删手机原图。"
-    SyncDirection.RECEIVE_ONLY -> "仅将电脑同步目录中的文件下载到手机，不上传手机文件。"
+    SyncDirection.SEND_RECEIVE -> "手机和电脑的新增与删除保持一致"
+    SyncDirection.SEND_ONLY -> "仅备份到电脑，电脑删除不会删手机原图"
+    SyncDirection.RECEIVE_ONLY -> "仅从电脑下载到手机，不上传手机文件"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SyncDirectionChips(
     direction: SyncDirection,
@@ -512,27 +453,30 @@ internal fun SyncDirectionChips(
     testTagPrefix: String,
     showDescription: Boolean = true,
 ) {
+    val options = listOf(
+        SyncDirection.SEND_RECEIVE,
+        SyncDirection.SEND_ONLY,
+        SyncDirection.RECEIVE_ONLY,
+    )
     Column(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val options = listOf(
-                SyncDirection.SEND_RECEIVE,
-                SyncDirection.SEND_ONLY,
-                SyncDirection.RECEIVE_ONLY,
-            )
-            for (mode in options) {
-                FilterChip(
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, mode ->
+                SegmentedButton(
                     selected = direction == mode,
                     onClick = { onSelect(mode) },
-                    label = { Text(syncDirectionLabel(mode), style = MaterialTheme.typography.labelMedium) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                     modifier = Modifier.testTag("${testTagPrefix}_${mode.name}"),
-                )
+                ) {
+                    Text(
+                        syncDirectionLabel(mode),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         if (showDescription) {
@@ -549,18 +493,7 @@ internal fun SyncDirectionChips(
 private fun SyncDetailSheetContent(
     serverName: String,
     status: SyncUiStatus,
-    syncPhotos: Boolean,
-    syncScreenshots: Boolean,
-    syncPhotosDirection: SyncDirection,
-    syncScreenshotsDirection: SyncDirection,
-    syncWifiOnly: Boolean,
-    excludedWifis: List<String>,
-    onTogglePhotos: (Boolean) -> Unit,
-    onToggleScreenshots: (Boolean) -> Unit,
-    onChangePhotosDirection: (SyncDirection) -> Unit,
-    onChangeScreenshotsDirection: (SyncDirection) -> Unit,
-    onToggleWifiOnly: (Boolean) -> Unit,
-    onManageExcludedWifis: () -> Unit,
+    canStartSync: Boolean,
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
     onConfirmDeletes: () -> Unit,
@@ -568,25 +501,24 @@ private fun SyncDetailSheetContent(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("照片同步", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "目标电脑：$serverName",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("照片同步状态", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "目标电脑：$serverName",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (status.isRunning) {
+            if (status.total > 0) {
+                LinearProgressIndicator(
+                    progress = { (status.done.toFloat() / status.total).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
-            }
-            if (onOpenFullSettings != null) {
-                TextButton(
-                    onClick = onOpenFullSettings,
-                    modifier = Modifier.testTag("sheetOpenSyncSettings"),
-                ) { Text("完整设置") }
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
         Text(
@@ -594,71 +526,44 @@ private fun SyncDetailSheetContent(
                 if (status.isRunning) {
                     append(if (status.total > 0) "正在同步：${status.done}/${status.total}" else status.phase.ifBlank { "正在扫描…" })
                     if (status.currentFile.isNotBlank()) append(" · ${status.currentFile}")
+                } else if (status.state == SyncRunState.WAITING_WIFI) {
+                    val blocked = status.blockedWifiSsid
+                    append(if (!blocked.isNullOrBlank()) "当前 Wi-Fi「$blocked」已设为不同步" else "等待连接 Wi-Fi 后自动继续")
                 } else if (!status.error.isNullOrBlank()) {
                     append("上次出错：${status.error}")
                 } else if (status.lastSyncAt != null) {
                     val time = Instant.ofEpochMilli(status.lastSyncAt).atZone(ZoneId.systemDefault()).format(syncTimeFormatter)
                     append("最近同步：$time（${status.lastSummary ?: "已是最新"}）")
                 } else {
-                    append("开启下方目录后，手机与电脑会自动保持同步。")
+                    append("可在同步设置中选择目录、同步方向和网络条件。")
                 }
             },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (!status.error.isNullOrBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (!status.error.isNullOrBlank() && !status.isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        HorizontalDivider()
         Row(
-            Modifier.fillMaxWidth().toggleable(value = syncPhotos, onValueChange = onTogglePhotos),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("照片（相机相册）")
-                Text("DCIM/Camera", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = syncPhotos, onCheckedChange = null)
-        }
-        if (syncPhotos) {
-            SyncDirectionChips(syncPhotosDirection, onChangePhotosDirection, "sheetPhotosDir")
-        }
-        Row(
-            Modifier.fillMaxWidth().toggleable(value = syncScreenshots, onValueChange = onToggleScreenshots),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("截图与录屏")
-                Text("Screenshots", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = syncScreenshots, onCheckedChange = null)
-        }
-        if (syncScreenshots) {
-            SyncDirectionChips(syncScreenshotsDirection, onChangeScreenshotsDirection, "sheetScreenshotsDir")
-        }
-        HorizontalDivider()
-        Row(
-            Modifier.fillMaxWidth().toggleable(value = syncWifiOnly, onValueChange = onToggleWifiOnly),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("仅在 Wi-Fi 下同步", Modifier.weight(1f))
-            Switch(checked = syncWifiOnly, onCheckedChange = null)
-        }
-        ExcludedWifiRow(
-            excludedWifis = excludedWifis,
-            onManage = onManageExcludedWifis,
-            testTag = "sheetExcludedWifiRow",
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (status.isRunning) {
                 OutlinedButton(onClick = onCancelSync) { Text("停止同步") }
             } else {
                 OutlinedButton(
                     onClick = onSyncNow,
-                    enabled = syncPhotos || syncScreenshots,
+                    enabled = canStartSync,
                 ) { Text("立即同步") }
             }
             if (status.pendingLocalDeletes.isNotEmpty()) {
                 OutlinedButton(onClick = onConfirmDeletes) {
                     Text("确认删除 ${status.pendingLocalDeletes.size} 项")
                 }
+            }
+            if (onOpenFullSettings != null) {
+                Button(
+                    onClick = onOpenFullSettings,
+                    modifier = Modifier.testTag("sheetOpenSyncSettings"),
+                ) { Text("同步设置") }
             }
         }
     }
@@ -676,7 +581,7 @@ internal fun ExcludedWifiRow(
         hasPermission = WifiSyncHelper.hasWifiSsidPermission(context)
     }
     val summary = when {
-        excludedWifis.isEmpty() -> "未设置（点击可手工输入或从 Wi-Fi 列表选取）"
+        excludedWifis.isEmpty() -> "未设置（连上指定 Wi-Fi 时暂停同步）"
         excludedWifis.size <= 2 -> "已排除：${excludedWifis.joinToString("、")}"
         else -> "已排除 ${excludedWifis.size} 个：${excludedWifis.take(2).joinToString("、")} 等"
     }

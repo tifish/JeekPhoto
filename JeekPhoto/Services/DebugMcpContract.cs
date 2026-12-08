@@ -17,7 +17,12 @@ public static class DebugMcpContract
             new() { ["path"] = Prop("string", "Window path (default MainWindow).") }),
         Tool("show_main_window", "Open (or activate) the management window.", new()),
         Tool("show_sync_window", "Open (or activate) the management window on the Sync tab.",
-            new() { ["section"] = Prop("string", "Optional sub-section: 'phone' (default) or 'pc'.") }),
+            new()
+            {
+                ["section"] = Prop("string", "Optional sub-section: 'phone' (default) or 'pc'."),
+                ["expandUnconfigured"] = Prop("boolean", "Optional: expand or collapse the unconfigured phones list."),
+                ["editDeviceId"] = Prop("string", "Optional: open inline directory editor for the given deviceId (or empty string to close all editors)."),
+            }),
         Tool("show_mobile_download_window", "Open (or activate) the PC-hosted companion Android QR download dialog (serves directly from this PC's server and auto-syncs the latest Android APK).", new()),
         Tool("get_mobile_download",
             "Return PC-hosted Android APK download URLs (/download and optional temporary /d/{token}), serverEnabled state, localPackage metadata, and QR PNG. Pass sync=true to sync latest APK from CNB/GitHub before returning.",
