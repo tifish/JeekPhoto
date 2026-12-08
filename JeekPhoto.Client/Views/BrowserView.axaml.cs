@@ -114,8 +114,11 @@ public partial class BrowserView : UserControl
             case Key.D5 or Key.NumPad5 when ctrl && browsing && vm.IsRemote:
                 vm.SelectTab(BrowserTab.Offline);
                 break;
-            case Key.OemComma when ctrl && browsing && vm.IsRemote:
-                vm.SelectTab(BrowserTab.Settings);
+            case Key.OemComma when ctrl && browsing && (vm.IsRemote || vm.SettingsAction is not null):
+                if (vm.IsRemote)
+                    vm.SelectTab(BrowserTab.Settings);
+                else
+                    _ = vm.SettingsAction!.Run();
                 break;
             case Key.F when ctrl && browsing:
             case Key.Oem2 when e.KeyModifiers == KeyModifiers.None && !typing && browsing:
@@ -157,6 +160,12 @@ public partial class BrowserView : UserControl
     private async void OnSyncClicked(object? sender, RoutedEventArgs e)
     {
         if (Vm?.SyncAction is { } action)
+            await action.Run();
+    }
+
+    private async void OnSettingsClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SettingsAction is { } action)
             await action.Run();
     }
 

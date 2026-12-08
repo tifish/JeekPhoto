@@ -45,6 +45,27 @@
                 <Setter Property="Foreground" Value="White" />
             </Style>
         </ControlTheme>
+        <ControlTheme x:Key="NavActionTheme" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#C8C8C8" />
+            <Setter Property="Padding" Value="0,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Margin="6,2" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="#2C2C2C" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="Background" Value="#33507A" />
+                <Setter Property="Foreground" Value="White" />
+            </Style>
+        </ControlTheme>
     </UserControl.Resources>
 
     <UserControl.Styles>
@@ -52,6 +73,12 @@
             <Setter Property="Theme" Value="{StaticResource NavTabTheme}" />
         </Style>
         <Style Selector="RadioButton.Tab StackPanel">
+            <Setter Property="Spacing" Value="4" />
+        </Style>
+        <Style Selector="Button.NavAction">
+            <Setter Property="Theme" Value="{StaticResource NavActionTheme}" />
+        </Style>
+        <Style Selector="Button.NavAction StackPanel">
             <Setter Property="Spacing" Value="4" />
         </Style>
         <!-- Icon buttons: vector icons of one size, centred in square buttons (the viewer uses them too). -->
@@ -77,7 +104,17 @@
             <!-- Navigation rail -->
             <Border DockPanel.Dock="Left" Width="76" Background="#161616" BorderBrush="#2A2A2A" BorderThickness="0,0,1,0">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,8" Spacing="2">
+                        <Button Classes="NavAction" x:Name="SyncButton" Click="OnSyncClicked"
+                                IsVisible="{Binding SyncAction, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                ToolTip.Tip="同步（手机照片同步 / 多台电脑同步）">
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Sync}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="同步" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button Classes="NavAction" x:Name="LocalSettingsButton" Click="OnSettingsClicked"
+                                IsVisible="{Binding SettingsAction, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                ToolTip.Tip="设置（Ctrl+,）">
+                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Settings}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="设置" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                        </Button>
                         <RadioButton Classes="Tab" x:Name="SettingsTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Settings, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Settings}">
@@ -140,11 +177,6 @@
                         </Button>
                         <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）">
                             <PathIcon Data="{x:Static views:Icons.Refresh}" />
-                        </Button>
-                        <Button Classes="Icon" x:Name="SyncButton" Click="OnSyncClicked"
-                                IsVisible="{Binding SyncAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="手机照片同步">
-                            <PathIcon Data="{x:Static views:Icons.Sync}" />
                         </Button>
                         <Button Classes="Icon" x:Name="MobileDownloadButton" Click="OnMobileDownloadClicked"
                                 IsVisible="{Binding MobileDownloadAction, Converter={x:Static ObjectConverters.IsNotNull}}"

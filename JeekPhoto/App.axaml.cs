@@ -187,6 +187,13 @@ public partial class App : Application
         (Desktop.MainWindow as MainWindow)?.ShowSync(section);
     }
 
+    /// <summary>Opens the management window directly on the Settings tab.</summary>
+    public void ShowSettings()
+    {
+        ShowMainWindow();
+        (Desktop.MainWindow as MainWindow)?.ShowSettings();
+    }
+
     private WindowIcon AppWindowIcon => new(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico")));
 
     /// <summary>Opens the PC-hosted companion Android QR download dialog.</summary>
@@ -374,9 +381,14 @@ public partial class App : Application
                 var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
                 var vm = new BrowserViewModel(session)
                 {
-                    SyncAction = new PageAction("手机照片同步", () =>
+                    SyncAction = new PageAction("同步", () =>
                     {
                         ShowSync();
+                        return Task.CompletedTask;
+                    }),
+                    SettingsAction = new PageAction("设置", () =>
+                    {
+                        ShowSettings();
                         return Task.CompletedTask;
                     }),
                     MobileDownloadAction = new PageAction("扫码下载手机端", () =>

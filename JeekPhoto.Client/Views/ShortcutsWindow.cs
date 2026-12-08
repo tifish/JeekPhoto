@@ -19,6 +19,7 @@ public static class ShortcutsWindow
             ("F5", "刷新"),
             ("Ctrl+= / Ctrl+-", "放大、缩小缩略图（也可以 Ctrl+滚轮）"),
             ("Ctrl+Shift+F", "只看收藏（文件夹和时间）"),
+            ("Ctrl+,", "设置"),
             ("Tab", "在导航、按钮和内容之间切换"),
             ("F1 或 ?", "这个列表"),
         ]),
