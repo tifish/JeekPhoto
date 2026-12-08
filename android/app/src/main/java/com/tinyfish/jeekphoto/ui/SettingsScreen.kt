@@ -10,16 +10,9 @@ import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.core.content.ContextCompat
-import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,19 +20,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -55,16 +54,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.SyncCategory
 import com.tinyfish.jeekphoto.api.models.SyncConfigResponse
 import com.tinyfish.jeekphoto.data.SyncDirection
-import com.tinyfish.jeekphoto.data.SyncNetworkBlock
+import com.tinyfish.jeekphoto.data.SyncRunState
 import com.tinyfish.jeekphoto.data.canManageMedia
-import com.tinyfish.jeekphoto.data.isWifiSsidExcluded
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
@@ -72,15 +73,21 @@ import com.tinyfish.jeekphoto.update.AppUpdater
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val CacheSizes = listOf(512, 1024, 2048, 4096, 8192)
+private val settingsTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(
+    onOpenSyncSettings: () -> Unit,
+    onOpenOfflineManager: () -> Unit,
+    onBack: () -> Unit,
+) {
     val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
     val loader = LocalImageLoader.current
@@ -93,16 +100,11 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     val syncPhotosDirection by app.settings.syncPhotosDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncScreenshotsDirection by app.settings.syncScreenshotsDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
-    val excludedWifis by app.settings.syncExcludedWifis.collectAsState(initial = emptyList())
-    val knownWifis by app.settings.knownWifiSsids.collectAsState(initial = emptyList())
     val meshServers by app.settings.meshServers.collectAsState(initial = emptyList())
     val syncStatus by app.photoSync.status.collectAsState()
     var switchingServerId by remember { mutableStateOf<String?>(null) }
     var meshSwitchMessage by remember { mutableStateOf<String?>(null) }
     var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
-    var showSyncMeteredDialog by remember { mutableStateOf(false) }
-    var meteredBlockedSsid by remember { mutableStateOf<String?>(null) }
-    var showExcludedWifis by remember { mutableStateOf(false) }
     val hdrThumbs = LocalHdrThumbs.current
     val scope = rememberCoroutineScope()
     var usedBytes by remember { mutableLongStateOf(0L) }
@@ -137,11 +139,13 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
             usedBytes = thumbBytes + (loader.diskCache?.size ?: 0)
         }
     }
-    LaunchedEffect(state is ConnectionState.Connected) {
+    LaunchedEffect(state is ConnectionState.Connected, connection.config.fingerprint) {
         if (state is ConnectionState.Connected) {
             pcSyncConfig = withContext(Dispatchers.IO) {
                 runCatching { connection.sync.getSyncConfig().takeIf { it.isSuccessful }?.body() }.getOrNull()
             }
+        } else {
+            pcSyncConfig = null
         }
     }
 
@@ -174,52 +178,59 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
         )
     }
 
-    if (showSyncMeteredDialog) {
-        SyncMeteredConfirmDialog(
-            blockedWifiSsid = meteredBlockedSsid,
-            onDismiss = { showSyncMeteredDialog = false },
-            onSyncOnce = {
-                showSyncMeteredDialog = false
-                app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = true)
-            },
-            onWaitWifi = {
-                val blocked = meteredBlockedSsid
-                showSyncMeteredDialog = false
-                app.photoSync.markWaitingWifi(blockedWifiSsid = blocked)
-                if (blocked == null) {
-                    app.photoSync.triggerSync(wifiOnly = true, allowMeteredOnce = false, replace = false)
-                }
-            },
+    val currentPeer = meshServers.firstOrNull { it.fingerprint.equals(connection.config.fingerprint, ignoreCase = true) }
+    val activePeerSyncEnabled = currentPeer?.syncEnabled ?: true
+    val anySyncCategory = syncPhotos || syncScreenshots
+    val photosCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.PHOTOS }
+    val screenshotsCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
+    val pcSyncNeedsSetup = anySyncCategory && pcSyncConfig != null && (
+        !pcSyncConfig!!.syncEnabled ||
+            (syncPhotos && (photosCat == null || !photosCat.configured || !photosCat.directoryExists || !photosCat.markerValid)) ||
+            (syncScreenshots && (screenshotsCat == null || !screenshotsCat.configured || !screenshotsCat.directoryExists || !screenshotsCat.markerValid))
         )
+
+    val (syncPillText, syncPillWarning) = when {
+        syncStatus.isRunning -> "同步中" to false
+        !anySyncCategory -> "未开启" to false
+        !activePeerSyncEnabled -> "已暂停" to true
+        pcSyncNeedsSetup -> "需配置" to true
+        syncStatus.state == SyncRunState.ERROR -> "出错" to true
+        syncStatus.state == SyncRunState.WAITING_WIFI -> "等 Wi-Fi" to false
+        else -> "已开启" to false
     }
 
-    if (showExcludedWifis) {
-        ExcludedWifiDialog(
-            excludedWifis = excludedWifis,
-            knownWifis = knownWifis,
-            onAddWifi = { ssid ->
-                scope.launch {
-                    app.settings.addExcludedWifi(ssid)
-                    app.refreshSyncSchedule(triggerImmediate = false)
+    val syncRowSubtitle = remember(
+        syncStatus,
+        syncPhotos,
+        syncScreenshots,
+        syncPhotosDirection,
+        syncScreenshotsDirection,
+        syncWifiOnly,
+        activePeerSyncEnabled,
+        pcSyncConfig,
+        pcSyncNeedsSetup,
+    ) {
+        when {
+            syncStatus.isRunning -> if (syncStatus.total > 0) {
+                "正在同步 ${syncStatus.done}/${syncStatus.total}…"
+            } else {
+                syncStatus.phase.ifBlank { "正在扫描…" }
+            }
+            !anySyncCategory -> "同步手机「照片」和「截图」到电脑（双向 / 仅备份 / 仅下载）"
+            !activePeerSyncEnabled -> "已暂停与当前电脑同步 · 点击恢复或管理"
+            pcSyncConfig?.syncEnabled == false -> "电脑端已暂停此手机同步 · 点击查看详情"
+            pcSyncNeedsSetup -> "电脑端尚未配置同步目录 · 点击查看详情"
+            !syncStatus.error.isNullOrBlank() -> "上次出错：${syncStatus.error}"
+            else -> buildList {
+                if (syncPhotos) add("照片（${syncDirectionLabel(syncPhotosDirection)}）")
+                if (syncScreenshots) add("截图（${syncDirectionLabel(syncScreenshotsDirection)}）")
+                if (syncWifiOnly) add("仅 Wi-Fi")
+                syncStatus.lastSyncAt?.let { lastAt ->
+                    val time = Instant.ofEpochMilli(lastAt).atZone(ZoneId.systemDefault()).format(settingsTimeFormatter)
+                    add("最近 $time")
                 }
-            },
-            onRemoveWifi = { ssid ->
-                scope.launch {
-                    val wasCurrent = ssid.equals(app.currentWifiSsid(), ignoreCase = true)
-                    app.settings.removeExcludedWifi(ssid)
-                    app.refreshSyncSchedule(triggerImmediate = wasCurrent)
-                }
-            },
-            onToggleWifi = { ssid ->
-                scope.launch {
-                    val removing = isWifiSsidExcluded(ssid, excludedWifis)
-                    val wasCurrent = ssid.equals(app.currentWifiSsid(), ignoreCase = true)
-                    app.settings.toggleExcludedWifi(ssid)
-                    app.refreshSyncSchedule(triggerImmediate = removing && wasCurrent)
-                }
-            },
-            onDismiss = { showExcludedWifis = false },
-        )
+            }.joinToString(" · ")
+        }
     }
 
     val compactLandscape = isCompactLandscape()
@@ -240,378 +251,354 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
         },
     ) { padding ->
         Column(
-            Modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .edgeToEdgeContentPadding(padding, consumeBottom = false)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + padding.calculateBottomPadding()),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp + padding.calculateBottomPadding()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("服务器", style = MaterialTheme.typography.titleMedium)
-            Text("名称：${connection.config.serverName}")
-            Text(
-                when (val s = state) {
-                    is ConnectionState.Connected -> "已连接（${if (s.isLan) "内网" else "外网"}）：${s.host}"
-                    is ConnectionState.Offline -> s.reason
-                    ConnectionState.Connecting -> "正在连接…"
-                },
-                modifier = Modifier.testTag("connectionText"),
-            )
-            if (!localNetworkGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("localNetworkPermissionCard"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "需要“本地网络”权限",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Text(
-                            "Android 17 默认拦截局域网直连，未授权时只能回退外网。授予权限后即可自动切回内网高速直连。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) {
-                                Text("授予权限")
-                            }
-                            OutlinedButton(onClick = {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+            // Card 1: Server & Connection
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("电脑服务器", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        val (connBadge, connWarn) = when (val s = state) {
+                            is ConnectionState.Connected -> (if (s.isLan) "内网直连" else "外网连接") to false
+                            ConnectionState.Connecting -> "连接中" to false
+                            is ConnectionState.Offline -> "离线" to true
+                        }
+                        SyncStatusPill(text = connBadge, isWarning = connWarn)
+                    }
+                    Text("名称：${connection.config.serverName}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        when (val s = state) {
+                            is ConnectionState.Connected -> "已连接（${if (s.isLan) "内网" else "外网"}）：${s.host}"
+                            is ConnectionState.Offline -> s.reason
+                            ConnectionState.Connecting -> "正在连接…"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("connectionText"),
+                    )
+                    if (!localNetworkGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("localNetworkPermissionCard"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "需要“本地网络”权限",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
-                            }) {
-                                Text("应用设置")
+                                Text(
+                                    "Android 17 默认拦截局域网直连，未授权时只能回退外网。授予权限后即可自动切回内网高速直连。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) {
+                                        Text("授予权限")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                                        )
+                                    }) {
+                                        Text("应用设置")
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-            val advertisedLan = connection.config.lanHosts.ifEmpty {
-                connection.config.hosts.filter { com.tinyfish.jeekphoto.net.isLanHost(it) }
-            }
-            val advertisedPublic = connection.config.publicHost.ifBlank {
-                connection.config.hosts.firstOrNull { !com.tinyfish.jeekphoto.net.isLanHost(it) }.orEmpty()
-            }
-            Text(
-                "内网地址：${if (advertisedLan.isEmpty()) "无" else advertisedLan.joinToString("、")}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("lanHostsText"),
-            )
-            Text(
-                "外网地址：${advertisedPublic.ifBlank { "未配置" }}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("publicHostText"),
-            )
-            Text(
-                "手动地址：${connection.config.manualHost.ifBlank { "未设置" }}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("manualHostText"),
-            )
-            OutlinedButton(onClick = { editingHost = true }, modifier = Modifier.testTag("manualHostButton")) { Text("设置域名和端口") }
-            Text("证书指纹：${connection.config.fingerprint.take(16)}…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-            if (meshServers.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 16.dp))
-                Text("同步网络设备（自动授权）", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "与任一节点配对后，自动拥有网内所有电脑的连接授权；可随时免扫码切换，并单独开关每台电脑的照片同步。",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                meshSwitchMessage?.let { msg ->
-                    Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                }
-                meshServers.forEach { peer ->
-                    val isCurrent = peer.fingerprint.equals(connection.config.fingerprint, ignoreCase = true)
-                    val sourceLabel = if (peer.source == "direct") {
-                        "直接配对"
-                    } else if (peer.introducedBy.isNotBlank()) {
-                        "网内自动授权（由 ${peer.introducedBy} 介绍）"
-                    } else {
-                        "网内自动授权"
+                    val advertisedLan = connection.config.lanHosts.ifEmpty {
+                        connection.config.hosts.filter { com.tinyfish.jeekphoto.net.isLanHost(it) }
                     }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        tonalElevation = 1.dp,
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val advertisedPublic = connection.config.publicHost.ifBlank {
+                        connection.config.hosts.firstOrNull { !com.tinyfish.jeekphoto.net.isLanHost(it) }.orEmpty()
+                    }
+                    Text(
+                        "内网地址：${if (advertisedLan.isEmpty()) "无" else advertisedLan.joinToString("、")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("lanHostsText"),
+                    )
+                    Text(
+                        "外网地址：${advertisedPublic.ifBlank { "未配置" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("publicHostText"),
+                    )
+                    Text(
+                        "手动地址：${connection.config.manualHost.ifBlank { "未设置" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("manualHostText"),
+                    )
+                    Text(
+                        "证书指纹：${connection.config.fingerprint.take(16)}…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = { editingHost = true }, modifier = Modifier.testTag("manualHostButton")) {
+                        Text("设置域名和端口")
+                    }
+
+                    val otherServers = meshServers.filterNot { it.fingerprint.equals(connection.config.fingerprint, ignoreCase = true) }
+                    if (otherServers.isNotEmpty()) {
+                        HorizontalDivider(Modifier.padding(top = 4.dp))
+                        Text("可切换的其他电脑", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "同网络内的电脑已自动共享授权，点击即可免扫码切换。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        meshSwitchMessage?.let { msg ->
+                            Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        otherServers.forEach { peer ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(
-                                        if (isCurrent) "${peer.name}（当前连接）" else peer.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(sourceLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(peer.name, style = MaterialTheme.typography.bodyMedium)
                                     if (peer.allHosts.isNotEmpty()) {
                                         Text(
                                             peer.allHosts.joinToString("、"),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
-                                if (!isCurrent) {
-                                    OutlinedButton(
-                                        enabled = switchingServerId == null,
-                                        onClick = {
-                                            switchingServerId = peer.deviceId
-                                            meshSwitchMessage = "正在自动授权并切换到 ${peer.name}…"
-                                            scope.launch {
-                                                runCatching { app.switchToMeshServer(peer) }
-                                                    .onSuccess { meshSwitchMessage = "已切换到 ${peer.name}。" }
-                                                    .onFailure { meshSwitchMessage = "切换失败：${it.message}" }
-                                                switchingServerId = null
-                                            }
-                                        },
-                                    ) {
-                                        Text(if (switchingServerId == peer.deviceId) "连接中…" else "切换连接")
-                                    }
+                                OutlinedButton(
+                                    enabled = switchingServerId == null,
+                                    onClick = {
+                                        switchingServerId = peer.deviceId
+                                        meshSwitchMessage = "正在切换到 ${peer.name}…"
+                                        scope.launch {
+                                            runCatching { app.switchToMeshServer(peer) }
+                                                .onSuccess { meshSwitchMessage = "已切换到 ${peer.name}。" }
+                                                .onFailure { meshSwitchMessage = "切换失败：${it.message}" }
+                                            switchingServerId = null
+                                        }
+                                    },
+                                ) {
+                                    Text(if (switchingServerId == peer.deviceId) "连接中…" else "切换")
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Card 2: Sync & Offline (Clean entry points to dedicated screens)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenSyncSettings)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("openSyncSettingsRow"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
-                                Modifier.fillMaxWidth().toggleable(value = peer.syncEnabled, onValueChange = { enabled ->
-                                    scope.launch {
-                                        app.settings.setMeshServerSyncEnabled(peer.deviceId, enabled)
-                                        if (isCurrent) app.refreshSyncSchedule(triggerImmediate = enabled)
-                                    }
-                                }),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("允许与此电脑同步照片", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                Switch(checked = peer.syncEnabled, onCheckedChange = null)
+                                Text("照片同步", style = MaterialTheme.typography.titleMedium)
+                                SyncStatusPill(text = syncPillText, isWarning = syncPillWarning)
                             }
+                            Text(
+                                syncRowSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (syncPillWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "进入照片同步设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenOfflineManager)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("offlineManagerButton"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("离线内容", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "管理下载到手机本地的相册与照片",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "管理离线内容",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
 
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            OutlinedButton(
-                onClick = onOpenOfflineManager,
-                modifier = Modifier.testTag("offlineManagerButton"),
-            ) { Text("管理离线内容") }
-
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("照片同步", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "手机与电脑双向同步，按文件大小和修改时间比对，并在电脑端指定同步目录。已同步的照片在整理到电脑时免重复传输。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                Modifier.fillMaxWidth().toggleable(value = syncPhotos, onValueChange = { enabled ->
-                    scope.launch {
-                        app.settings.setSyncPhotos(enabled)
-                        app.refreshSyncSchedule(triggerImmediate = enabled)
-                    }
-                }).testTag("syncPhotosSwitch"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("同步“照片”目录（DCIM/Camera）", Modifier.weight(1f))
-                Switch(checked = syncPhotos, onCheckedChange = null)
-            }
-            if (syncPhotos) {
-                SyncDirectionChips(
-                    direction = syncPhotosDirection,
-                    onSelect = { dir ->
-                        scope.launch {
-                            app.settings.setSyncPhotosDirection(dir)
-                            app.refreshSyncSchedule(triggerImmediate = true)
-                        }
-                    },
-                    testTagPrefix = "settingsPhotosDir",
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().toggleable(value = syncScreenshots, onValueChange = { enabled ->
-                    scope.launch {
-                        app.settings.setSyncScreenshots(enabled)
-                        app.refreshSyncSchedule(triggerImmediate = enabled)
-                    }
-                }).testTag("syncScreenshotsSwitch"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("同步“截图”目录", Modifier.weight(1f))
-                Switch(checked = syncScreenshots, onCheckedChange = null)
-            }
-            if (syncScreenshots) {
-                SyncDirectionChips(
-                    direction = syncScreenshotsDirection,
-                    onSelect = { dir ->
-                        scope.launch {
-                            app.settings.setSyncScreenshotsDirection(dir)
-                            app.refreshSyncSchedule(triggerImmediate = true)
-                        }
-                    },
-                    testTagPrefix = "settingsScreenshotsDir",
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().toggleable(value = syncWifiOnly, onValueChange = { wifiOnly ->
-                    scope.launch {
-                        app.settings.setSyncWifiOnly(wifiOnly)
-                        app.refreshSyncSchedule(triggerImmediate = false)
-                    }
-                }).testTag("syncWifiOnlySwitch"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("仅在 Wi-Fi 下同步", Modifier.weight(1f))
-                Switch(checked = syncWifiOnly, onCheckedChange = null)
-            }
-            ExcludedWifiRow(
-                excludedWifis = excludedWifis,
-                onManage = { showExcludedWifis = true },
-                testTag = "settingsExcludedWifiRow",
-            )
-            pcSyncConfig?.let { cfg ->
-                val photosCat = cfg.categories.firstOrNull { it.category == SyncCategory.PHOTOS }
-                val screenshotsCat = cfg.categories.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
-                val pcConfigSummary = buildString {
-                    append("电脑端目录：照片 ")
-                    append(when {
-                        photosCat == null || !photosCat.configured -> "未配置"
-                        !photosCat.directoryExists -> "目录不存在"
-                        !photosCat.markerValid -> "缺少 .stfolder"
-                        else -> "已配置"
-                    })
-                    append("，截图 ")
-                    append(when {
-                        screenshotsCat == null || !screenshotsCat.configured -> "未配置"
-                        !screenshotsCat.directoryExists -> "目录不存在"
-                        !screenshotsCat.markerValid -> "缺少 .stfolder"
-                        else -> "已配置"
-                    })
-                }
-                Text(
-                    pcConfigSummary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("syncPcConfigStatus"),
-                )
-            }
-            val syncSummaryText = remember(syncStatus) {
-                when {
-                    syncStatus.isRunning -> if (syncStatus.total > 0) {
-                        "同步中：${syncStatus.done}/${syncStatus.total} ${syncStatus.currentFile}".trim()
-                    } else {
-                        syncStatus.phase.ifBlank { "正在扫描…" }
-                    }
-                    !syncStatus.error.isNullOrBlank() -> "上次出错：${syncStatus.error}"
-                    syncStatus.lastSyncAt != null -> {
-                        val lastAt = syncStatus.lastSyncAt!!
-                        val time = Instant.ofEpochMilli(lastAt)
-                            .atZone(ZoneId.systemDefault())
-                            .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                        "最近同步：$time（${syncStatus.lastSummary ?: "已是最新"}）"
-                    }
-                    else -> "尚未同步"
-                }
-            }
-            Text(
-                syncSummaryText,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("syncStatusText"),
-            )
-            OutlinedButton(
-                onClick = {
-                    if (syncStatus.isRunning) {
-                        app.photoSync.requestCancel()
-                    } else {
-                        when (val block = app.syncNetworkBlock(wifiOnly = syncWifiOnly, allowMeteredOnce = false, excludedWifiSsids = excludedWifis)) {
-                            SyncNetworkBlock.None -> app.scheduleSyncIfEnabled(manual = true, allowMeteredOnce = false)
-                            SyncNetworkBlock.WaitingWifi -> {
-                                meteredBlockedSsid = null
-                                showSyncMeteredDialog = true
-                            }
-                            is SyncNetworkBlock.ExcludedWifi -> {
-                                meteredBlockedSsid = block.ssid
-                                showSyncMeteredDialog = true
-                            }
-                        }
-                    }
-                },
-                enabled = syncStatus.isRunning || syncPhotos || syncScreenshots,
-                modifier = Modifier.padding(top = 8.dp).testTag("syncNowButton"),
-            ) { Text(if (syncStatus.isRunning) "停止同步" else "立即同步") }
-
+            // Card 3: Local Photos Permission
             if (supportsSilentMediaDelete()) {
-                HorizontalDivider(Modifier.padding(vertical = 16.dp))
-                Text("手机本地照片", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (manageMediaGranted) "免弹窗删除原图（所有文件访问权限）：已开启（后台移动照片到电脑后自动删除原图）"
-                    else "免弹窗删除原图（所有文件访问权限）：未开启（开启后后台移动照片到电脑可自动删除手机原图，不再每次弹出系统确认）",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("manageMediaStatus"),
-                )
-                OutlinedButton(
-                    onClick = { openManageAllFilesSettings(context) },
-                    modifier = Modifier.padding(top = 8.dp).testTag("manageMediaButton"),
-                ) { Text(if (manageMediaGranted) "管理文件访问权限" else "开启免弹窗删除权限") }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("自动缓存", style = MaterialTheme.typography.titleMedium)
-            Text("看过的缩略图、大图和原图保存在手机上，超过上限时先删最久没看的。缩略图优先：大图和原图只用缩略图剩下的空间（至少 200 MB），不会把缩略图挤掉。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("已用：缩略图 ${thumbBytes / 1024 / 1024} MB，大图和原图 ${(usedBytes - thumbBytes) / 1024 / 1024} MB",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("cacheUsage"))
-            CacheSizes.forEach { size ->
-                Row(
-                    Modifier.fillMaxWidth().selectable(selected = cacheMb == size, onClick = { scope.launch { applyCacheSize(size) } }),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    tonalElevation = 1.dp,
                 ) {
-                    RadioButton(selected = cacheMb == size, onClick = null)
-                    Text(formatCacheSize(size), Modifier.padding(start = 8.dp))
-                }
-            }
-            val custom = cacheMb > 0 && cacheMb !in CacheSizes
-            Row(
-                Modifier.fillMaxWidth().selectable(selected = custom, onClick = { editingCustom = true }).testTag("customCacheSize"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = custom, onClick = null)
-                Text(if (custom) "自定义：${formatCacheSize(cacheMb)}" else "自定义…", Modifier.padding(start = 8.dp))
-            }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        loader.diskCache?.clear()
-                        thumbLoader.diskCache?.clear()
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("手机本地照片", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            SyncStatusPill(text = if (manageMediaGranted) "已开启" else "未开启", isWarning = false)
+                        }
+                        Text(
+                            if (manageMediaGranted) "已授予所有文件访问权限：整理移动或同步删除时可自动删除手机原图，不再弹出系统确认。"
+                            else "授予所有文件访问权限后，整理移动或同步删除时可自动删除手机原图，不再每次弹出系统确认。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("manageMediaStatus"),
+                        )
+                        OutlinedButton(
+                            onClick = { openManageAllFilesSettings(context) },
+                            modifier = Modifier.testTag("manageMediaButton"),
+                        ) { Text(if (manageMediaGranted) "管理文件访问权限" else "开启免弹窗删除权限") }
                     }
-                    loader.memoryCache?.clear()
-                    usedBytes = 0
-                    thumbBytes = 0
                 }
-            }) { Text("清空自动缓存") }
-
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("HDR", style = MaterialTheme.typography.titleMedium)
-            Row(
-                Modifier.fillMaxWidth().toggleable(value = hdrThumbs, onValueChange = { scope.launch { app.settings.setHdrThumbnails(it) } })
-                    .testTag("hdrThumbsSwitch"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("缩略图显示 HDR", Modifier.weight(1f))
-                Switch(checked = hdrThumbs, onCheckedChange = null)
             }
-            Text(
-                "HDR 照片在网格里也显示 HDR，打开时不会再“亮一下”。开启后界面一直处于 HDR 模式，部分手机会把其他内容压暗，也更耗电。查看 HDR 照片的大图不受影响，始终是 HDR。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("版本", style = MaterialTheme.typography.titleMedium)
-            Text("当前版本 v${AppUpdater.currentVersion}；启动时自动检查电脑端与腾讯 CNB / GitHub 镜像的最新版本。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(
-                onClick = { scope.launch { AppUpdater.check(context, connection, manual = true) } },
-                modifier = Modifier.testTag("checkUpdateButton"),
-            ) { Text("检查更新") }
+            // Card 4: Cache & Display
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("自动缓存", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "看过的缩略图、大图和原图保存在手机上，超过上限时先删最久没看的。缩略图优先保留，不会被大图挤掉。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "已用：缩略图 ${thumbBytes / 1024 / 1024} MB，大图和原图 ${(usedBytes - thumbBytes) / 1024 / 1024} MB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("cacheUsage"),
+                    )
+                    CacheSizes.forEach { size ->
+                        Row(
+                            Modifier.fillMaxWidth().selectable(selected = cacheMb == size, onClick = { scope.launch { applyCacheSize(size) } }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = cacheMb == size, onClick = null)
+                            Text(formatCacheSize(size), Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    val custom = cacheMb > 0 && cacheMb !in CacheSizes
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = custom, onClick = { editingCustom = true }).testTag("customCacheSize"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = custom, onClick = null)
+                        Text(if (custom) "自定义：${formatCacheSize(cacheMb)}" else "自定义…", Modifier.padding(start = 8.dp))
+                    }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                loader.diskCache?.clear()
+                                thumbLoader.diskCache?.clear()
+                            }
+                            loader.memoryCache?.clear()
+                            usedBytes = 0
+                            thumbBytes = 0
+                        }
+                    }) { Text("清空自动缓存") }
 
-            HorizontalDivider(Modifier.padding(vertical = 16.dp))
-            Text("配对", style = MaterialTheme.typography.titleMedium)
-            Text("设备编号：${connection.config.deviceId}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { confirmUnpair = true }, modifier = Modifier.testTag("unpairButton")) { Text("取消配对") }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Text("HDR 显示", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = hdrThumbs, onValueChange = { scope.launch { app.settings.setHdrThumbnails(it) } })
+                            .testTag("hdrThumbsSwitch"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("缩略图显示 HDR", Modifier.weight(1f))
+                        Switch(checked = hdrThumbs, onCheckedChange = null)
+                    }
+                    Text(
+                        "HDR 照片在网格里也显示 HDR，打开时不会再“亮一下”。开启后更耗电，部分手机会压暗其他内容；查看大图始终支持 HDR。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Card 5: Version & Pairing
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("版本与配对", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "当前版本 v${AppUpdater.currentVersion}；启动时自动检查电脑端与镜像源的最新版本。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "设备编号：${connection.config.deviceId}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { scope.launch { AppUpdater.check(context, connection, manual = true) } },
+                            modifier = Modifier.testTag("checkUpdateButton"),
+                        ) { Text("检查更新") }
+                        OutlinedButton(
+                            onClick = { confirmUnpair = true },
+                            modifier = Modifier.testTag("unpairButton"),
+                        ) { Text("取消配对") }
+                    }
+                }
+            }
         }
     }
 

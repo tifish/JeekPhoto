@@ -86,6 +86,7 @@ fun HomeScreen(
     onOpenFolder: (Long) -> Unit,
     onOpenViewer: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSyncSettings: () -> Unit,
     onOpenPerson: (String, String) -> Unit,
 ) {
     val app = JeekPhotoApp.instance
@@ -187,6 +188,7 @@ fun HomeScreen(
                 bottomBar = if (compactLandscape) null else bottomBar,
                 navigationRail = if (compactLandscape) navigationRail else null,
                 onOpenSettings = onOpenSettings,
+                onOpenSyncSettings = onOpenSyncSettings,
                 updateVersion = update?.versionCode,
                 onOpenUpdate = if (update != null) AppUpdater::offer else null,
                 connection = connection,
@@ -292,7 +294,7 @@ fun HomeScreen(
             val modifier = Modifier.edgeToEdgeContentPadding(padding, consumeBottom = !compactLandscape)
             val bottomPadding = if (compactLandscape) padding.calculateBottomPadding() else 0.dp
             Column(modifier.fillMaxSize()) {
-                SyncProgressBanner(connection = connection)
+                SyncProgressBanner(connection = connection, onOpenSyncSettings = onOpenSyncSettings)
                 val contentModifier = Modifier.weight(1f).fillMaxWidth()
                 when (selected) {
                     HomeTab.FOLDERS -> FolderContent(folders, onOpenFolder, onOpenViewer, contentModifier, bottomPadding)

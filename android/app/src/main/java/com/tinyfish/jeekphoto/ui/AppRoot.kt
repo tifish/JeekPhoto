@@ -28,6 +28,7 @@ object Routes {
     const val FOLDER = "folder/{id}"
     const val VIEWER = "viewer"
     const val SETTINGS = "settings"
+    const val SYNC_SETTINGS = "sync_settings"
     const val LOCAL_PHOTOS = "local_photos"
     const val OFFLINE_MANAGER = "offline"
     const val OFFLINE_SET = "offline/{id}"
@@ -126,6 +127,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                         onOpenFolder = { entry.go(Routes.folder(it)) },
                         onOpenViewer = { entry.go(Routes.VIEWER) },
                         onOpenSettings = { entry.go(Routes.SETTINGS) },
+                        onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
                         onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
                     )
                 }
@@ -166,13 +168,21 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                 }
                 composable(Routes.SETTINGS) { entry ->
                     SettingsScreen(
+                        onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
                         onOpenOfflineManager = { entry.go(Routes.OFFLINE_MANAGER) },
                         onBack = { entry.back() },
                     )
                 }
+                composable(Routes.SYNC_SETTINGS) { entry ->
+                    SyncSettingsScreen(onBack = { entry.back() })
+                }
                 // Accept navigation state saved by versions that opened local photos as a separate screen.
                 composable(Routes.LOCAL_PHOTOS) { entry ->
-                    LocalPhotosScreen(onBack = { entry.back() }, onOpenSettings = { entry.go(Routes.SETTINGS) })
+                    LocalPhotosScreen(
+                        onBack = { entry.back() },
+                        onOpenSettings = { entry.go(Routes.SETTINGS) },
+                        onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
+                    )
                 }
             }
         }

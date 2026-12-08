@@ -117,6 +117,7 @@ private data class SyncBannerModel(
 fun SyncProgressBanner(
     connection: ServerConnection?,
     modifier: Modifier = Modifier,
+    onOpenSyncSettings: (() -> Unit)? = null,
 ) {
     if (connection == null) return
     val app = JeekPhotoApp.instance
@@ -232,6 +233,7 @@ fun SyncProgressBanner(
     if (showDetailSheet) {
         ModalBottomSheet(onDismissRequest = { showDetailSheet = false }) {
             SyncDetailSheetContent(
+                serverName = connection.config.serverName,
                 status = status,
                 syncPhotos = syncPhotos,
                 syncScreenshots = syncScreenshots,
@@ -273,6 +275,12 @@ fun SyncProgressBanner(
                 onSyncNow = { startSyncRequested() },
                 onCancelSync = { app.photoSync.requestCancel() },
                 onConfirmDeletes = { confirmPendingLocalDeletes() },
+                onOpenFullSettings = onOpenSyncSettings?.let { open ->
+                    {
+                        showDetailSheet = false
+                        open()
+                    }
+                },
             )
         }
     }
@@ -484,27 +492,54 @@ private fun buildBannerModel(status: SyncUiStatus): SyncBannerModel? {
     }
 }
 
+internal fun syncDirectionLabel(direction: SyncDirection): String = when (direction) {
+    SyncDirection.SEND_RECEIVE -> "双向同步"
+    SyncDirection.SEND_ONLY -> "仅上传备份"
+    SyncDirection.RECEIVE_ONLY -> "仅下载到手机"
+}
+
+internal fun syncDirectionDescription(direction: SyncDirection): String = when (direction) {
+    SyncDirection.SEND_RECEIVE -> "手机和电脑的新增与删除会互相保持一致。"
+    SyncDirection.SEND_ONLY -> "仅将手机新增文件备份到电脑；在电脑删除不会删手机原图。"
+    SyncDirection.RECEIVE_ONLY -> "仅将电脑同步目录中的文件下载到手机，不上传手机文件。"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SyncDirectionChips(
     direction: SyncDirection,
     onSelect: (SyncDirection) -> Unit,
     testTagPrefix: String,
+    showDescription: Boolean = true,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        val options = listOf(
-            SyncDirection.SEND_RECEIVE to "双向同步",
-            SyncDirection.SEND_ONLY to "仅上传备份",
-            SyncDirection.RECEIVE_ONLY to "仅下载到手机",
-        )
-        for ((mode, label) in options) {
-            FilterChip(
-                selected = direction == mode,
-                onClick = { onSelect(mode) },
-                label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                modifier = Modifier.testTag("${testTagPrefix}_${mode.name}"),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val options = listOf(
+                SyncDirection.SEND_RECEIVE,
+                SyncDirection.SEND_ONLY,
+                SyncDirection.RECEIVE_ONLY,
+            )
+            for (mode in options) {
+                FilterChip(
+                    selected = direction == mode,
+                    onClick = { onSelect(mode) },
+                    label = { Text(syncDirectionLabel(mode), style = MaterialTheme.typography.labelMedium) },
+                    modifier = Modifier.testTag("${testTagPrefix}_${mode.name}"),
+                )
+            }
+        }
+        if (showDescription) {
+            Text(
+                syncDirectionDescription(direction),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -512,6 +547,7 @@ internal fun SyncDirectionChips(
 
 @Composable
 private fun SyncDetailSheetContent(
+    serverName: String,
     status: SyncUiStatus,
     syncPhotos: Boolean,
     syncScreenshots: Boolean,
@@ -528,32 +564,57 @@ private fun SyncDetailSheetContent(
     onSyncNow: () -> Unit,
     onCancelSync: () -> Unit,
     onConfirmDeletes: () -> Unit,
+    onOpenFullSettings: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("手机与电脑照片同步", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("照片同步", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "目标电脑：$serverName",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onOpenFullSettings != null) {
+                TextButton(
+                    onClick = onOpenFullSettings,
+                    modifier = Modifier.testTag("sheetOpenSyncSettings"),
+                ) { Text("完整设置") }
+            }
+        }
         Text(
             buildString {
                 if (status.isRunning) {
-                    append(if (status.total > 0) "同步中：${status.done}/${status.total}" else status.phase.ifBlank { "正在扫描…" })
+                    append(if (status.total > 0) "正在同步：${status.done}/${status.total}" else status.phase.ifBlank { "正在扫描…" })
                     if (status.currentFile.isNotBlank()) append(" · ${status.currentFile}")
+                } else if (!status.error.isNullOrBlank()) {
+                    append("上次出错：${status.error}")
                 } else if (status.lastSyncAt != null) {
                     val time = Instant.ofEpochMilli(status.lastSyncAt).atZone(ZoneId.systemDefault()).format(syncTimeFormatter)
-                    append("上次同步：$time（${status.lastSummary ?: "已是最新"}）")
+                    append("最近同步：$time（${status.lastSummary ?: "已是最新"}）")
                 } else {
-                    append("支持双向同步、仅上传备份与仅下载模式，兼容 .stfolder / .stignore。")
+                    append("开启下方目录后，手机与电脑会自动保持同步。")
                 }
             },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (!status.error.isNullOrBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        HorizontalDivider()
         Row(
             Modifier.fillMaxWidth().toggleable(value = syncPhotos, onValueChange = onTogglePhotos),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("同步“照片”目录（DCIM/Camera）", Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("照片（相机相册）")
+                Text("DCIM/Camera", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Switch(checked = syncPhotos, onCheckedChange = null)
         }
         if (syncPhotos) {
@@ -563,12 +624,16 @@ private fun SyncDetailSheetContent(
             Modifier.fillMaxWidth().toggleable(value = syncScreenshots, onValueChange = onToggleScreenshots),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("同步“截图”目录", Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("截图与录屏")
+                Text("Screenshots", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Switch(checked = syncScreenshots, onCheckedChange = null)
         }
         if (syncScreenshots) {
             SyncDirectionChips(syncScreenshotsDirection, onChangeScreenshotsDirection, "sheetScreenshotsDir")
         }
+        HorizontalDivider()
         Row(
             Modifier.fillMaxWidth().toggleable(value = syncWifiOnly, onValueChange = onToggleWifiOnly),
             verticalAlignment = Alignment.CenterVertically,

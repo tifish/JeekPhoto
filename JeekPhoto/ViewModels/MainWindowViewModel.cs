@@ -46,13 +46,34 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void OnSyncStatusChanged() => Dispatcher.UIThread.Post(RefreshSyncStatus);
 
-    public string MeshSummaryText => $"网内编号：{Server.Mesh.MeshId}（本机 ID：{Server.Mesh.DeviceId}）";
+    public string MeshSummaryText => $"网络标识：{Server.Mesh.MeshId} · 本机节点：{Server.Mesh.DeviceId}";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPcSyncSelected))]
+    private bool _isPhoneSyncSelected = true;
+
+    public bool IsPcSyncSelected => !IsPhoneSyncSelected;
+
+    public string PhoneSyncTabLabel => DeviceSyncRows.Count > 0 ? $"手机照片同步（{DeviceSyncRows.Count}）" : "手机照片同步";
+
+    public string PcSyncTabLabel => MeshPeers.Count > 0 ? $"多台电脑同步（{MeshPeers.Count}）" : "多台电脑同步";
+
+    public bool HasMeshPeers => MeshPeers.Count > 0;
+
+    [RelayCommand]
+    private void SelectPhoneSync() => IsPhoneSyncSelected = true;
+
+    [RelayCommand]
+    private void SelectPcSync() => IsPhoneSyncSelected = false;
 
     [ObservableProperty]
     private string _peerPairingLink = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMeshMessage))]
     private string _meshMessage = "";
+
+    public bool HasMeshMessage => !string.IsNullOrWhiteSpace(MeshMessage);
 
     [ObservableProperty]
     private bool _meshBusy;
@@ -67,14 +88,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 endpoints.Add(peer.PublicHost);
             var sourceLabel = peer.Source == "direct"
                 ? "直接配对"
-                : string.IsNullOrEmpty(peer.IntroducedBy) ? "网内自动授权" : $"网内自动授权（由 {peer.IntroducedBy} 介绍）";
+                : string.IsNullOrEmpty(peer.IntroducedBy) ? "自动发现" : $"自动发现 · 由 {peer.IntroducedBy} 介绍";
             var statusLabel = !peer.SyncEnabled
-                ? "已授权连接（未勾选同步）"
+                ? "已授权互联，未开启收藏与人物同步"
                 : !string.IsNullOrWhiteSpace(peer.LastError)
                     ? $"同步失败：{peer.LastError}"
                     : peer.LastSyncedAt is { } ts
-                        ? $"{peer.LastSyncSummary}（{ts:HH:mm:ss}）"
-                        : "等待同步";
+                        ? $"最近同步（{ts:HH:mm:ss}）：{peer.LastSyncSummary}"
+                        : "已开启，等待同步";
             MeshPeers.Add(new MeshPeerRow(
                 peer.DeviceId,
                 peer.Name,
@@ -84,6 +105,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 peer.SyncEnabled));
         }
         OnPropertyChanged(nameof(MeshSummaryText));
+        OnPropertyChanged(nameof(PcSyncTabLabel));
+        OnPropertyChanged(nameof(HasMeshPeers));
     }
 
     [RelayCommand]
@@ -205,22 +228,42 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var existingById = DeviceSyncRows.ToDictionary(r => r.DeviceId, StringComparer.Ordinal);
         var configs = Server.Settings.DeviceSyncFolders ?? [];
         var statuses = Server.Sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
-        DeviceSyncRows.Clear();
-        foreach (var device in paired.Where(d => d.Role != "server"))
+        var builtRows = new List<(DeviceSyncRow Row, DateTimeOffset SortTime)>();
+        foreach (var device in paired.Where(d => d.Role != "server" && d.Role != "viewer"))
         {
             var cfg = configs.FirstOrDefault(c => string.Equals(c.DeviceId, device.Id, StringComparison.Ordinal));
+            var savedPhotos = cfg?.PhotosDirectory ?? "";
+            var savedScreenshots = cfg?.ScreenshotsDirectory ?? "";
             var row = existingById.TryGetValue(device.Id, out var prev)
                 ? prev
                 : new DeviceSyncRow(device.Id, device.Name)
                 {
-                    PhotosDirectory = cfg?.PhotosDirectory ?? "",
-                    ScreenshotsDirectory = cfg?.ScreenshotsDirectory ?? "",
+                    PhotosDirectory = savedPhotos,
+                    ScreenshotsDirectory = savedScreenshots,
                 };
             row.DeviceName = device.Name;
             row.SyncEnabled = device.SyncEnabled;
-            row.StatusText = FormatDeviceSyncStatus(statuses.GetValueOrDefault(device.Id));
-            DeviceSyncRows.Add(row);
+            row.SavedPhotosDirectory = savedPhotos;
+            row.SavedScreenshotsDirectory = savedScreenshots;
+            if (!row.IsEditing)
+            {
+                row.PhotosDirectory = savedPhotos;
+                row.ScreenshotsDirectory = savedScreenshots;
+            }
+            UpdateDeviceSyncRowPresentation(row, statuses.GetValueOrDefault(device.Id));
+            builtRows.Add((row, device.LastSeenAt ?? device.CreatedAt));
         }
+
+        DeviceSyncRows.Clear();
+        foreach (var item in builtRows
+                     .OrderByDescending(x => x.Row.IsConfigured)
+                     .ThenByDescending(x => x.SortTime))
+        {
+            DeviceSyncRows.Add(item.Row);
+        }
+        OnPropertyChanged(nameof(PhoneSyncTabLabel));
+        OnPropertyChanged(nameof(DefaultSyncDirSummaryText));
+        OnPropertyChanged(nameof(DefaultSyncDirToggleText));
     }
 
     public string Title { get; }
@@ -290,10 +333,33 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private double _syncProgressValue;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DefaultSyncDirSummaryText))]
+    [NotifyPropertyChangedFor(nameof(DefaultSyncDirToggleText))]
     private string _syncDirectory = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DefaultSyncDirToggleText))]
+    private bool _isDefaultSyncDirEditing;
+
+    public string DefaultSyncDirSummaryText => string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory)
+        ? "未设置（仅对单独指定目录的手机同步）"
+        : Server.Settings.SyncDirectory;
+
+    public string DefaultSyncDirToggleText => IsDefaultSyncDirEditing
+        ? "收起"
+        : string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory) ? "设置" : "修改";
+
+    [RelayCommand]
+    private void ToggleDefaultSyncDirEditing() => IsDefaultSyncDirEditing = !IsDefaultSyncDirEditing;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSyncSettingsMessage))]
     private string _syncSettingsMessage = "";
+
+    public bool HasSyncSettingsMessage => !string.IsNullOrWhiteSpace(SyncSettingsMessage);
+
+    [ObservableProperty]
+    private string _syncOverviewBadge = "未配置";
 
     [ObservableProperty]
     private string _appText = "";
@@ -448,7 +514,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var statuses = Server.Sync.GetStatuses();
         var byDevice = statuses.ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
         foreach (var row in DeviceSyncRows)
-            row.StatusText = FormatDeviceSyncStatus(byDevice.GetValueOrDefault(row.DeviceId));
+            UpdateDeviceSyncRowPresentation(row, byDevice.GetValueOrDefault(row.DeviceId));
 
         var active = statuses.FirstOrDefault(s => s.Active);
         if (active is not null)
@@ -466,6 +532,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             var detail = active.Total > 0
                 ? $"{active.Done}/{active.Total}" + (string.IsNullOrEmpty(active.CurrentFile) ? "" : $" · {active.CurrentFile}")
                 : (string.IsNullOrEmpty(active.Phase) ? "正在扫描…" : active.Phase);
+            SyncOverviewBadge = "同步中";
             SyncText = $"照片同步：正在与 {active.DeviceName} 同步{catLabel}（{detail}）";
             return;
         }
@@ -478,21 +545,55 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var latest = statuses.FirstOrDefault();
         if (latest is { LastCompletedAt: { } completed })
         {
+            SyncOverviewBadge = "已就绪";
             SyncText = $"照片同步：空闲（{latest.DeviceName} 最近于 {completed:MM-dd HH:mm:ss}：{latest.LastSummary}）";
         }
         else if (latest is { Error: { Length: > 0 } err })
         {
+            SyncOverviewBadge = "出错";
             SyncText = $"照片同步：{latest.DeviceName} 上次出错：{err}";
+        }
+        else if (DeviceSyncRows.Count == 0)
+        {
+            SyncOverviewBadge = "未配对";
+            SyncText = "照片同步：尚未配对手机，请先点击下方“配对手机…”完成配对";
         }
         else
         {
-            var hasConfigured = !string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory)
-                || (Server.Settings.DeviceSyncFolders?.Any(d =>
-                    !string.IsNullOrWhiteSpace(d.PhotosDirectory) || !string.IsNullOrWhiteSpace(d.ScreenshotsDirectory)) == true);
+            var hasConfigured = DeviceSyncRows.Any(r => r.IsConfigured);
+            SyncOverviewBadge = hasConfigured ? "已就绪" : "待设目录";
             SyncText = hasConfigured
-                ? "照片同步：已配置，等待手机连接同步"
-                : "照片同步：未配置本地同步目录（请在“同步”页指定）";
+                ? "照片同步：目录已就绪，在手机端开启同步开关后会自动同步"
+                : "照片同步：尚未设置电脑同步目录，请为手机设置目录或配置默认同步根目录";
         }
+    }
+
+    private void UpdateDeviceSyncRowPresentation(DeviceSyncRow row, DeviceSyncStatus? status)
+    {
+        var effectivePhotos = Server.Sync.ResolveDirectory(row.DeviceId, row.DeviceName, SyncCategory.Photos, createFallbackIfRootExists: false);
+        var effectiveScreenshots = Server.Sync.ResolveDirectory(row.DeviceId, row.DeviceName, SyncCategory.Screenshots, createFallbackIfRootExists: false);
+        var hasCustomPhotos = !string.IsNullOrWhiteSpace(row.SavedPhotosDirectory);
+        var hasCustomScreenshots = !string.IsNullOrWhiteSpace(row.SavedScreenshotsDirectory);
+
+        row.EffectivePhotosText = effectivePhotos is not null
+            ? hasCustomPhotos ? effectivePhotos : $"{effectivePhotos}（默认根目录）"
+            : "未设置（请在下方指定目录或配置默认根目录）";
+        row.EffectiveScreenshotsText = effectiveScreenshots is not null
+            ? hasCustomScreenshots ? effectiveScreenshots : $"{effectiveScreenshots}（默认根目录）"
+            : "未设置";
+        row.IsConfigured = effectivePhotos is not null || effectiveScreenshots is not null;
+        row.HasCustomDirectories = hasCustomPhotos || hasCustomScreenshots;
+        row.StatusText = FormatDeviceSyncStatus(status);
+        row.ShowDetailsSummary = row.IsConfigured || status is not null;
+        row.StateBadgeText = !row.SyncEnabled
+            ? "已暂停"
+            : status is { Active: true }
+                ? "同步中"
+                : status is { Error.Length: > 0 }
+                    ? "出错"
+                    : !row.IsConfigured
+                        ? "未设目录"
+                        : "已就绪";
     }
 
     private static string FormatDeviceSyncStatus(DeviceSyncStatus? status)
@@ -528,8 +629,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         settings.SyncDirectory = path;
         await Task.Run(() => _host.ApplySettingsAsync(settings));
         SyncDirectory = Server.Settings.SyncDirectory;
+        IsDefaultSyncDirEditing = false;
+        RefreshDevices();
         RefreshSyncStatus();
-        SyncSettingsMessage = $"已保存（{DateTime.Now:HH:mm:ss}）";
+        SyncSettingsMessage = path.Length > 0
+            ? $"默认根目录已保存（{DateTime.Now:HH:mm:ss}）"
+            : $"已清空默认根目录（{DateTime.Now:HH:mm:ss}）";
     }
 
     public async Task SaveDeviceSyncAsync(DeviceSyncRow row)
@@ -564,8 +669,26 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         await Task.Run(() => _host.ApplySettingsAsync(settings));
         row.PhotosDirectory = photosDir;
         row.ScreenshotsDirectory = screenshotsDir;
+        row.SavedPhotosDirectory = photosDir;
+        row.SavedScreenshotsDirectory = screenshotsDir;
+        row.IsEditing = false;
         RefreshSyncStatus();
-        row.Message = $"已保存（{DateTime.Now:HH:mm:ss}）";
+        row.Message = $"目录已保存（{DateTime.Now:HH:mm:ss}）";
+    }
+
+    public async Task ResetDeviceSyncToDefaultAsync(DeviceSyncRow row)
+    {
+        row.PhotosDirectory = "";
+        row.ScreenshotsDirectory = "";
+        await SaveDeviceSyncAsync(row);
+    }
+
+    public void CancelEditDeviceSync(DeviceSyncRow row)
+    {
+        row.PhotosDirectory = row.SavedPhotosDirectory;
+        row.ScreenshotsDirectory = row.SavedScreenshotsDirectory;
+        row.Message = "";
+        row.IsEditing = false;
     }
 
     private static bool TryEnsureDirectory(string path, out string error)
@@ -781,9 +904,41 @@ public partial class DeviceSyncRow(string deviceId, string deviceName) : Observa
     [ObservableProperty]
     private string _screenshotsDirectory = "";
 
+    public string SavedPhotosDirectory { get; set; } = "";
+
+    public string SavedScreenshotsDirectory { get; set; } = "";
+
+    [ObservableProperty]
+    private string _effectivePhotosText = "未设置";
+
+    [ObservableProperty]
+    private string _effectiveScreenshotsText = "未设置";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EditButtonText))]
+    private bool _isConfigured;
+
+    [ObservableProperty]
+    private bool _hasCustomDirectories;
+
+    [ObservableProperty]
+    private bool _showDetailsSummary;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EditButtonText))]
+    private bool _isEditing;
+
+    public string EditButtonText => IsEditing ? "收起" : (IsConfigured ? "修改目录" : "设置目录");
+
+    [ObservableProperty]
+    private string _stateBadgeText = "未设目录";
+
     [ObservableProperty]
     private string _statusText = "尚未同步";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasMessage))]
     private string _message = "";
+
+    public bool HasMessage => !string.IsNullOrWhiteSpace(Message);
 }

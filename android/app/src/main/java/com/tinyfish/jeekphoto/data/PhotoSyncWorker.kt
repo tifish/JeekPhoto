@@ -133,7 +133,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     }
 
                     if (!app.settings.isActiveServerSyncEnabled()) {
-                        store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = isManual)
+                        store.finishRun(
+                            0, 0, 0, 0,
+                            error = if (isManual) "已关闭与此电脑的照片同步，请先在同步设置中开启" else null,
+                            showBannerIfIdle = isManual,
+                        )
                         return@withContext Result.success()
                     }
 
@@ -148,7 +152,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 throw IOException("获取电脑同步配置失败（HTTP ${configResponse.code()}）")
                             }
                             if (!configResponse.body()!!.syncEnabled) {
-                                store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = isManual)
+                                store.finishRun(
+                                    0, 0, 0, 0,
+                                    error = if (isManual) "电脑端已暂停此手机的同步，请在电脑“同步”页开启“允许同步”" else null,
+                                    showBannerIfIdle = isManual,
+                                )
                                 return@withContext Result.success()
                             }
                             val fetched = configResponse.body()!!.categories.map {

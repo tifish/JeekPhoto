@@ -16,7 +16,14 @@ public partial class MainWindow : Window
 
     public void ShowSettings() => Tabs.SelectedItem = SettingsTab;
 
-    public void ShowSync() => Tabs.SelectedItem = SyncTab;
+    public void ShowSync(string? section = null)
+    {
+        Tabs.SelectedItem = SyncTab;
+        if (Vm is { } vm)
+        {
+            vm.IsPhoneSyncSelected = !string.Equals(section, "pc", StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
 
@@ -68,10 +75,15 @@ public partial class MainWindow : Window
             App.Host.Server.RevokeDevice(id);
     }
 
-    private async void OnMeshPeerSyncToggleClicked(object? sender, RoutedEventArgs e)
+    private async void OnMeshPeerSyncToggleChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is CheckBox { Tag: string id } box && Vm is { } vm)
-            await vm.SetMeshPeerSyncEnabledAsync(id, box.IsChecked == true);
+        if (sender is ToggleSwitch { Tag: MeshPeerRow peer } sw && Vm is { } vm)
+        {
+            var next = sw.IsChecked == true;
+            if (next == peer.SyncEnabled)
+                return;
+            await vm.SetMeshPeerSyncEnabledAsync(peer.DeviceId, next);
+        }
     }
 
     private async void OnSyncMeshPeerClicked(object? sender, RoutedEventArgs e)
@@ -84,14 +96,42 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
             return;
-        if (await ConfirmDialog.ShowAsync(this, "吊销节点", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并广播至全网。确定吊销吗？", "吊销"))
+        if (await ConfirmDialog.ShowAsync(this, "吊销授权", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？", "吊销"))
             App.Host.Server.RevokeDevice(id);
     }
 
-    private void OnDeviceSyncToggleClicked(object? sender, RoutedEventArgs e)
+    private void OnDeviceSyncToggleChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is CheckBox { Tag: string id } box && Vm is { } vm)
-            vm.SetDeviceSyncEnabled(id, box.IsChecked == true);
+        if (sender is ToggleSwitch { Tag: DeviceSyncRow row } sw && Vm is { } vm)
+        {
+            var next = sw.IsChecked == true;
+            if (next == row.SyncEnabled)
+                return;
+            vm.SetDeviceSyncEnabled(row.DeviceId, next);
+        }
+    }
+
+    private void OnToggleEditDeviceSyncClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row })
+        {
+            if (row.IsEditing)
+                Vm?.CancelEditDeviceSync(row);
+            else
+                row.IsEditing = true;
+        }
+    }
+
+    private async void OnResetDeviceSyncToDefaultClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
+            await vm.ResetDeviceSyncToDefaultAsync(row);
+    }
+
+    private void OnCancelEditDeviceSyncClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
+            vm.CancelEditDeviceSync(row);
     }
 
     private static App App => (App)Avalonia.Application.Current!;

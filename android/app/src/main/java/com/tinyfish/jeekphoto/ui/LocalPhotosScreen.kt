@@ -120,6 +120,7 @@ fun LocalPhotosScreen(
     bottomBar: (@Composable () -> Unit)? = null,
     navigationRail: (@Composable () -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenSyncSettings: (() -> Unit)? = null,
     updateVersion: Long? = null,
     onOpenUpdate: (() -> Unit)? = null,
     connection: ServerConnection? = null,
@@ -754,7 +755,7 @@ fun LocalPhotosScreen(
                         }
                     }
                     if (connection != null) {
-                        SyncProgressBanner(connection = connection)
+                        SyncProgressBanner(connection = connection, onOpenSyncSettings = onOpenSyncSettings)
                         MoveQueueBanner(
                             jobs = moveJobs,
                             paused = movePaused,

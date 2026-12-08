@@ -181,10 +181,10 @@ public partial class App : Application
     }
 
     /// <summary>Opens the management window directly on the Sync tab.</summary>
-    public void ShowSync()
+    public void ShowSync(string? section = null)
     {
         ShowMainWindow();
-        (Desktop.MainWindow as MainWindow)?.ShowSync();
+        (Desktop.MainWindow as MainWindow)?.ShowSync(section);
     }
 
     private WindowIcon AppWindowIcon => new(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico")));

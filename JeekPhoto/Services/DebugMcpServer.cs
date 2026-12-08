@@ -76,14 +76,15 @@ internal static partial class DebugMcpServer
             });
             return ToolText("Main window shown.");
         });
-        host.AddTool("show_sync_window", async _ =>
+        host.AddTool("show_sync_window", async args =>
         {
+            var section = args["section"]?.GetValue<string>();
             await OnUiAsync(() =>
             {
-                CurrentApp.ShowSync();
+                CurrentApp.ShowSync(section);
                 return true;
             });
-            return ToolText("Sync tab shown.");
+            return ToolText($"Sync tab shown (section={section ?? "phone"}).");
         });
         host.AddTool("show_mobile_download_window", async _ =>
         {

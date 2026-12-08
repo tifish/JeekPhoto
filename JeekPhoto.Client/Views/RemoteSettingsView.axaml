@@ -38,8 +38,8 @@
             </StackPanel>
 
             <StackPanel Spacing="8" Margin="0,12,0,0" IsVisible="{Binding HasOtherMeshServers}">
-                <TextBlock Text="网内其他服务器（自动授权）" FontSize="16" FontWeight="SemiBold" />
-                <TextBlock Text="与任一节点配对后，自动拥有同网内其他所有服务器的连接授权，点击即可切换，无需重新扫码。" Foreground="#9A9A9A" TextWrapping="Wrap" />
+                <TextBlock Text="可切换的其他电脑" FontSize="16" FontWeight="SemiBold" />
+                <TextBlock Text="同网络内已互联的其他电脑会自动共享授权，点击即可免扫码切换连接。" Foreground="#9A9A9A" TextWrapping="Wrap" />
                 <ItemsControl ItemsSource="{Binding MeshServers}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="r:MeshServerRow">
