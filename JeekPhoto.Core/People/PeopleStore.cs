@@ -46,6 +46,8 @@ public sealed class PeopleStore(string file)
     private readonly Lock _lock = new();
     private List<PersonRecord>? _people;
 
+    public event Action? Changed;
+
     /// <summary>A copy of everyone, safe to read while the store changes.</summary>
     public List<PersonRecord> Snapshot()
     {
@@ -58,13 +60,15 @@ public sealed class PeopleStore(string file)
     /// <summary>Changes the people under the store's lock and saves them.</summary>
     public T Update<T>(Func<List<PersonRecord>, T> change)
     {
+        T result;
         lock (_lock)
         {
             var people = Load();
-            var result = change(people);
+            result = change(people);
             Save(people);
-            return result;
         }
+        Changed?.Invoke();
+        return result;
     }
 
     /// <summary>Updates face references after media files or folders were renamed or moved.</summary>

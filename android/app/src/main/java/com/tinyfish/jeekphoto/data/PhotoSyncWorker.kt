@@ -132,6 +132,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         }
                     }
 
+                    if (!app.settings.isActiveServerSyncEnabled()) {
+                        store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = isManual)
+                        return@withContext Result.success()
+                    }
+
                     // Prefer live category metadata already pushed over SSE; only call GET /sync/config if missing or manual.
                     val liveRemote = store.liveRemoteSnapshot()
                     val configByCategory: Map<SyncCategory, LiveRemoteCategory> =
@@ -141,6 +146,10 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             val configResponse = connection.sync.getSyncConfig()
                             if (!configResponse.isSuccessful || configResponse.body() == null) {
                                 throw IOException("获取电脑同步配置失败（HTTP ${configResponse.code()}）")
+                            }
+                            if (!configResponse.body()!!.syncEnabled) {
+                                store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = isManual)
+                                return@withContext Result.success()
                             }
                             val fetched = configResponse.body()!!.categories.map {
                                 LiveRemoteCategory(

@@ -103,6 +103,7 @@ public partial class App : Application
     {
         var source = new RemotePhotoSource(config, Program.DataDirectory);
         source.UnpairRequested += () => Dispatcher.UIThread.Post(() => _ = UnpairAsync());
+        source.SwitchServerRequested += next => Dispatcher.UIThread.Post(() => _ = OnPairedAsync(next));
         var session = new BrowserSession(source, Path.Combine(Program.DataDirectory, "Browser.json"));
         var title = $"JeekPhoto · {source.Name}" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
         var browser = new BrowserViewModel(session);

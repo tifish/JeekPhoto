@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using JeekTools;
+using JeekTools.Sync;
 
 namespace JeekPhoto.Core.Security;
 
@@ -19,6 +20,18 @@ public sealed class PairedDevice
     public DateTimeOffset? LastSeenAt { get; set; }
 
     public string? LastAddress { get; set; }
+
+    /// <summary>"direct" when paired via one-time QR/code, "mesh" when auto-authorized via mesh proof.</summary>
+    public string Source { get; set; } = "direct";
+
+    /// <summary>"phone", "viewer", or "server".</summary>
+    public string Role { get; set; } = "phone";
+
+    /// <summary>Name of the peer that introduced this device, if any.</summary>
+    public string IntroducedBy { get; set; } = "";
+
+    /// <summary>Whether folder/metadata sync is enabled for this device on this PC.</summary>
+    public bool SyncEnabled { get; set; } = true;
 }
 
 /// <summary>
@@ -52,25 +65,95 @@ public sealed class DeviceStore
     }
 
     /// <summary>Creates a device and returns its token, the only time the token exists in clear.</summary>
-    public (PairedDevice Device, string Token) Add(string name)
+    public (PairedDevice Device, string Token) Add(string name) =>
+        AddOrAuthorize(requestedDeviceId: null, name: name, source: "direct", role: "phone", introducedBy: "", defaultSyncEnabled: true);
+
+    /// <summary>
+    /// Creates or re-authorizes a device (preserving a valid requested ID for mesh peers) and returns a fresh 256-bit token.
+    /// </summary>
+    public (PairedDevice Device, string Token) AddOrAuthorize(
+        string? requestedDeviceId,
+        string name,
+        string source = "direct",
+        string role = "phone",
+        string introducedBy = "",
+        bool defaultSyncEnabled = true)
     {
         var token = Base64Url(RandomNumberGenerator.GetBytes(32));
-        var device = new PairedDevice
-        {
-            Id = Base64Url(RandomNumberGenerator.GetBytes(6)),
-            Name = string.IsNullOrWhiteSpace(name) ? "手机" : name.Trim()[..Math.Min(name.Trim().Length, 60)],
-            TokenHash = Hash(token),
-            CreatedAt = DateTimeOffset.Now,
-        };
+        var tokenHash = Hash(token);
+        var cleanName = string.IsNullOrWhiteSpace(name) ? "设备" : name.Trim()[..Math.Min(name.Trim().Length, 60)];
+        var cleanRole = role is "server" or "phone" or "viewer" ? role : "phone";
+        var cleanSource = source == "mesh" ? "mesh" : "direct";
+        var cleanIntroducer = (introducedBy ?? "").Trim();
+        if (cleanIntroducer.Length > 100) cleanIntroducer = cleanIntroducer[..100];
+
+        var normalizedId = MeshTrust.IsValidDeviceId(requestedDeviceId) ? requestedDeviceId!.Trim() : null;
+        PairedDevice result;
         lock (_gate)
         {
-            _devices.Add(device);
-            _byHash[device.TokenHash] = device;
+            var existing = normalizedId is not null
+                ? _devices.FirstOrDefault(d => string.Equals(d.Id, normalizedId, StringComparison.Ordinal))
+                : null;
+            if (existing is not null)
+            {
+                if (!string.IsNullOrEmpty(existing.TokenHash))
+                    _byHash.TryRemove(existing.TokenHash, out _);
+                existing.Name = cleanName;
+                existing.Role = cleanRole;
+                existing.TokenHash = tokenHash;
+                existing.LastSeenAt = DateTimeOffset.Now;
+                if (cleanSource == "direct")
+                {
+                    existing.Source = "direct";
+                    existing.SyncEnabled = true;
+                }
+                else if (string.IsNullOrEmpty(existing.IntroducedBy) && cleanIntroducer.Length > 0)
+                {
+                    existing.IntroducedBy = cleanIntroducer;
+                }
+                _byHash[tokenHash] = existing;
+                Save();
+                result = Copy(existing);
+            }
+            else
+            {
+                var device = new PairedDevice
+                {
+                    Id = normalizedId ?? Base64Url(RandomNumberGenerator.GetBytes(6)),
+                    Name = cleanName,
+                    TokenHash = tokenHash,
+                    CreatedAt = DateTimeOffset.Now,
+                    Source = cleanSource,
+                    Role = cleanRole,
+                    IntroducedBy = cleanIntroducer,
+                    SyncEnabled = defaultSyncEnabled,
+                };
+                _devices.Add(device);
+                _byHash[device.TokenHash] = device;
+                Save();
+                result = Copy(device);
+            }
+        }
+
+        Changed?.Invoke();
+        return (result, token);
+    }
+
+    public bool SetSyncEnabled(string id, bool enabled)
+    {
+        lock (_gate)
+        {
+            var device = _devices.FirstOrDefault(d => d.Id == id);
+            if (device is null)
+                return false;
+            if (device.SyncEnabled == enabled)
+                return true;
+            device.SyncEnabled = enabled;
             Save();
         }
 
         Changed?.Invoke();
-        return (Copy(device), token);
+        return true;
     }
 
     /// <summary>A token valid only for this process (Debug MCP); never written to disk.</summary>
@@ -146,6 +229,10 @@ public sealed class DeviceStore
         CreatedAt = d.CreatedAt,
         LastSeenAt = d.LastSeenAt,
         LastAddress = d.LastAddress,
+        Source = string.IsNullOrEmpty(d.Source) ? "direct" : d.Source,
+        Role = string.IsNullOrEmpty(d.Role) ? "phone" : d.Role,
+        IntroducedBy = d.IntroducedBy ?? "",
+        SyncEnabled = d.SyncEnabled,
     };
 
     private void Save()

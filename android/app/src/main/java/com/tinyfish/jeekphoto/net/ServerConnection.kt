@@ -1,9 +1,11 @@
 package com.tinyfish.jeekphoto.net
 
+import com.jeektools.sync.MeshTrust
 import com.tinyfish.jeekphoto.api.apis.AppApi
 import com.tinyfish.jeekphoto.api.apis.FoldersApi
 import com.tinyfish.jeekphoto.api.apis.ImportsApi
 import com.tinyfish.jeekphoto.api.apis.MediaApi
+import com.tinyfish.jeekphoto.api.apis.MeshApi
 import com.tinyfish.jeekphoto.api.apis.PeopleApi
 import com.tinyfish.jeekphoto.api.apis.SearchApi
 import com.tinyfish.jeekphoto.api.apis.ServerApi
@@ -112,6 +114,7 @@ class ServerConnection(
     val app: AppApi = retrofit.create(AppApi::class.java)
     val imports: ImportsApi = retrofit.create(ImportsApi::class.java)
     val sync: SyncApi = retrofit.create(SyncApi::class.java)
+    val mesh: MeshApi = retrofit.create(MeshApi::class.java)
 
     /** The list APIs answered from the offline copies only, never the network. */
     val cached = CachedApis(
@@ -255,6 +258,46 @@ class ServerConnection(
         _state.value = ConnectionState.Connected(winner.host, winner.isLan)
         if (settings.lastHost() != winner.host) settings.setLastHost(winner.host)
         updateAdvertisedAddresses(winner.advertisedLanHosts, winner.advertisedPublicHost)
+        scope.launch(Dispatchers.IO) { runCatching { gossipMesh() } }
+    }
+
+    private suspend fun gossipMesh() {
+        val cfg = currentConfig
+        if (cfg.meshId.isBlank() || cfg.token.isBlank()) return
+        val localServers = settings.currentMeshServers().map { s ->
+            com.tinyfish.jeekphoto.api.models.MeshPeerDto(
+                deviceId = s.deviceId,
+                name = s.name,
+                platform = "windows",
+                role = "server",
+                fingerprint = s.fingerprint,
+                lanHosts = s.lanHosts,
+                publicHost = s.publicHost.ifBlank { null },
+                updatedAtMs = s.updatedAtMs,
+                introducedBy = s.introducedBy.ifBlank { null },
+            )
+        }
+        val localRevoked = settings.currentMeshRevoked().map { (id, ts) ->
+            com.tinyfish.jeekphoto.api.models.MeshRevocationDto(deviceId = id, revokedAtMs = ts)
+        }
+        val resp = mesh.meshGossip(
+            com.tinyfish.jeekphoto.api.models.MeshGossipRequest(
+                meshId = cfg.meshId,
+                directory = localServers,
+                revoked = localRevoked,
+                senderDeviceId = cfg.deviceId.ifBlank { null },
+                senderName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim(),
+            )
+        )
+        if (!resp.isSuccessful) return
+        val body = resp.body() ?: return
+        settings.mergeMeshDirectory(
+            meshId = body.meshId,
+            meshKey = null,
+            remoteDirectory = body.directory,
+            remoteRevoked = body.revoked,
+            introducerName = body.serverName.ifBlank { cfg.serverName },
+        )
     }
 
     private suspend fun updateAdvertisedAddresses(lanHosts: List<String>, publicHost: String?) {
@@ -331,16 +374,27 @@ class ServerConnection(
     }
 }
 
-/** Exchanges the one-time code of a pairing QR code for this phone's token. */
+data class PairingOutcome(
+    val config: PairingConfig,
+    val meshDirectory: List<com.tinyfish.jeekphoto.api.models.MeshPeerDto> = emptyList(),
+    val meshRevoked: List<com.tinyfish.jeekphoto.api.models.MeshRevocationDto> = emptyList(),
+)
+
+/** Exchanges the one-time code of a pairing QR code for this phone's token, or switches peers via mesh auth. */
 object PairingClient {
-    suspend fun pair(uri: com.tinyfish.jeekphoto.data.PairingUri, deviceName: String): PairingConfig = withContext(Dispatchers.IO) {
+    suspend fun pair(uri: com.tinyfish.jeekphoto.data.PairingUri, deviceName: String): PairingOutcome = withContext(Dispatchers.IO) {
         val client = pinnedClientBuilder(uri.fingerprint)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
         val body = Serializer.kotlinxSerializationJson.encodeToString(
             com.tinyfish.jeekphoto.api.models.PairRequest.serializer(),
-            com.tinyfish.jeekphoto.api.models.PairRequest(code = uri.code, deviceName = deviceName),
+            com.tinyfish.jeekphoto.api.models.PairRequest(
+                code = uri.code,
+                deviceName = deviceName,
+                platform = "android",
+                role = "phone",
+            ),
         )
         var lastError: Exception? = null
         // Try LAN addresses first so pairing on the same LAN connects directly without hitting the WAN.
@@ -363,14 +417,21 @@ object PairingClient {
                             val publicHost = paired.publicHost?.trim().orEmpty().ifEmpty {
                                 orderedHosts.firstOrNull { !isLanHost(it) }.orEmpty()
                             }
-                            return@withContext PairingConfig(
-                                serverName = paired.serverName.ifBlank { uri.serverName },
-                                hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
-                                fingerprint = uri.fingerprint,
-                                token = paired.token,
-                                deviceId = paired.deviceId,
-                                lanHosts = lanHosts,
-                                publicHost = publicHost,
+                            return@withContext PairingOutcome(
+                                config = PairingConfig(
+                                    serverName = paired.serverName.ifBlank { uri.serverName },
+                                    hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
+                                    fingerprint = uri.fingerprint,
+                                    token = paired.token,
+                                    deviceId = paired.deviceId,
+                                    lanHosts = lanHosts,
+                                    publicHost = publicHost,
+                                    serverDeviceId = paired.serverDeviceId.orEmpty(),
+                                    meshId = paired.meshId.orEmpty(),
+                                    meshKey = paired.meshKey.orEmpty(),
+                                ),
+                                meshDirectory = paired.meshDirectory.orEmpty(),
+                                meshRevoked = paired.meshRevoked.orEmpty(),
                             )
                         }
                         response.code == 403 -> throw PairingException("二维码已失效或已被使用，请在电脑上重新生成。")
@@ -384,6 +445,114 @@ object PairingClient {
             }
         }
         throw PairingException("连接不上服务器（${uri.hosts.joinToString()}）：${lastError?.message ?: "未知错误"}")
+    }
+
+    /**
+     * Automatically authenticates to another PC server in the shared mesh without scanning any QR code,
+     * using POST /api/v1/mesh/challenge + POST /api/v1/mesh/auth via JeekTools.Android MeshTrust.
+     */
+    suspend fun meshSwitch(
+        current: PairingConfig,
+        target: com.tinyfish.jeekphoto.data.MeshServerEntry,
+        deviceName: String,
+    ): PairingOutcome = withContext(Dispatchers.IO) {
+        if (!MeshTrust.isValidHex64(current.meshKey)) {
+            throw PairingException("尚未获得网内共享密钥，请先重新配对一次。")
+        }
+        if (!MeshTrust.isValidHex64(target.fingerprint) || target.allHosts.isEmpty()) {
+            throw PairingException("目标服务器缺少有效地址或证书指纹。")
+        }
+        val deviceId = current.deviceId.takeIf { MeshTrust.isValidDeviceId(it) } ?: MeshTrust.generateIdHex()
+        val client = pinnedClientBuilder(target.fingerprint)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+
+        var lastError: Exception? = null
+        val orderedHosts = target.allHosts
+        for (host in orderedHosts) {
+            try {
+                val challengeBody = Serializer.kotlinxSerializationJson.encodeToString(
+                    com.tinyfish.jeekphoto.api.models.MeshChallengeRequest.serializer(),
+                    com.tinyfish.jeekphoto.api.models.MeshChallengeRequest(deviceId = deviceId),
+                )
+                val challengeReq = Request.Builder()
+                    .url("https://$host/api/v1/mesh/challenge")
+                    .post(challengeBody.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val challenge = client.newCall(challengeReq).execute().use { resp ->
+                    when {
+                        resp.isSuccessful -> Serializer.kotlinxSerializationJson.decodeFromString(
+                            com.tinyfish.jeekphoto.api.models.MeshChallengeResponse.serializer(),
+                            resp.body.string(),
+                        )
+                        resp.code == 403 -> throw PairingException("目标服务器已吊销本机访问权限。")
+                        else -> {
+                            lastError = IOException("Challenge HTTP ${resp.code} from $host")
+                            null
+                        }
+                    }
+                } ?: continue
+
+                val proof = MeshTrust.computeAuthProof(
+                    meshKeyHex = current.meshKey,
+                    nonce = challenge.nonce,
+                    clientDeviceId = deviceId,
+                    serverPin = target.fingerprint,
+                    service = "jeekphoto",
+                )
+                val authBody = Serializer.kotlinxSerializationJson.encodeToString(
+                    com.tinyfish.jeekphoto.api.models.MeshAuthRequest.serializer(),
+                    com.tinyfish.jeekphoto.api.models.MeshAuthRequest(
+                        deviceId = deviceId,
+                        deviceName = deviceName,
+                        nonce = challenge.nonce,
+                        proof = proof,
+                        platform = "android",
+                        role = "phone",
+                    ),
+                )
+                val authReq = Request.Builder()
+                    .url("https://$host/api/v1/mesh/auth")
+                    .post(authBody.toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(authReq).execute().use { resp ->
+                    when {
+                        resp.isSuccessful -> {
+                            val authed = Serializer.kotlinxSerializationJson.decodeFromString(
+                                com.tinyfish.jeekphoto.api.models.MeshAuthResponse.serializer(),
+                                resp.body.string(),
+                            )
+                            val lanHosts = authed.lanHosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                            val pub = authed.publicHost?.trim().orEmpty()
+                            return@withContext PairingOutcome(
+                                config = PairingConfig(
+                                    serverName = authed.serverName.ifBlank { target.name },
+                                    hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
+                                    fingerprint = target.fingerprint.uppercase(),
+                                    token = authed.token,
+                                    deviceId = authed.deviceId,
+                                    lanHosts = lanHosts,
+                                    publicHost = pub,
+                                    serverDeviceId = authed.serverDeviceId,
+                                    meshId = authed.meshId.ifBlank { current.meshId },
+                                    meshKey = current.meshKey,
+                                ),
+                                meshDirectory = authed.meshDirectory,
+                                meshRevoked = authed.meshRevoked,
+                            )
+                        }
+                        resp.code == 403 -> throw PairingException("网内自动授权被拒绝，请确认两台设备属于同一网络。")
+                        else -> lastError = IOException("MeshAuth HTTP ${resp.code} from $host")
+                    }
+                }
+            } catch (e: PairingException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw PairingException("无法连接 ${target.name}：${lastError?.message ?: "未知错误"}")
     }
 }
 

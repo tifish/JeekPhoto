@@ -95,7 +95,10 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
     val excludedWifis by app.settings.syncExcludedWifis.collectAsState(initial = emptyList())
     val knownWifis by app.settings.knownWifiSsids.collectAsState(initial = emptyList())
+    val meshServers by app.settings.meshServers.collectAsState(initial = emptyList())
     val syncStatus by app.photoSync.status.collectAsState()
+    var switchingServerId by remember { mutableStateOf<String?>(null) }
+    var meshSwitchMessage by remember { mutableStateOf<String?>(null) }
     var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
     var showSyncMeteredDialog by remember { mutableStateOf(false) }
     var meteredBlockedSsid by remember { mutableStateOf<String?>(null) }
@@ -308,6 +311,82 @@ fun SettingsScreen(onOpenOfflineManager: () -> Unit, onBack: () -> Unit) {
             )
             OutlinedButton(onClick = { editingHost = true }, modifier = Modifier.testTag("manualHostButton")) { Text("设置域名和端口") }
             Text("证书指纹：${connection.config.fingerprint.take(16)}…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (meshServers.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 16.dp))
+                Text("同步网络设备（自动授权）", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "与任一节点配对后，自动拥有网内所有电脑的连接授权；可随时免扫码切换，并单独开关每台电脑的照片同步。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                meshSwitchMessage?.let { msg ->
+                    Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                }
+                meshServers.forEach { peer ->
+                    val isCurrent = peer.fingerprint.equals(connection.config.fingerprint, ignoreCase = true)
+                    val sourceLabel = if (peer.source == "direct") {
+                        "直接配对"
+                    } else if (peer.introducedBy.isNotBlank()) {
+                        "网内自动授权（由 ${peer.introducedBy} 介绍）"
+                    } else {
+                        "网内自动授权"
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        tonalElevation = 1.dp,
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (isCurrent) "${peer.name}（当前连接）" else peer.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(sourceLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (peer.allHosts.isNotEmpty()) {
+                                        Text(
+                                            peer.allHosts.joinToString("、"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (!isCurrent) {
+                                    OutlinedButton(
+                                        enabled = switchingServerId == null,
+                                        onClick = {
+                                            switchingServerId = peer.deviceId
+                                            meshSwitchMessage = "正在自动授权并切换到 ${peer.name}…"
+                                            scope.launch {
+                                                runCatching { app.switchToMeshServer(peer) }
+                                                    .onSuccess { meshSwitchMessage = "已切换到 ${peer.name}。" }
+                                                    .onFailure { meshSwitchMessage = "切换失败：${it.message}" }
+                                                switchingServerId = null
+                                            }
+                                        },
+                                    ) {
+                                        Text(if (switchingServerId == peer.deviceId) "连接中…" else "切换连接")
+                                    }
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().toggleable(value = peer.syncEnabled, onValueChange = { enabled ->
+                                    scope.launch {
+                                        app.settings.setMeshServerSyncEnabled(peer.deviceId, enabled)
+                                        if (isCurrent) app.refreshSyncSchedule(triggerImmediate = enabled)
+                                    }
+                                }),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("允许与此电脑同步照片", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                Switch(checked = peer.syncEnabled, onCheckedChange = null)
+                            }
+                        }
+                    }
+                }
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             OutlinedButton(

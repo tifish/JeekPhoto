@@ -64,8 +64,34 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
             return;
-        if (await ConfirmDialog.ShowAsync(this, "吊销设备", $"吊销“{device.Name}”后，这台手机需要重新扫码配对才能访问。确定吊销吗？", "吊销"))
-            App.Host.Server.Devices.Revoke(id);
+        if (await ConfirmDialog.ShowAsync(this, "吊销设备", $"吊销“{device.Name}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？", "吊销"))
+            App.Host.Server.RevokeDevice(id);
+    }
+
+    private async void OnMeshPeerSyncToggleClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox { Tag: string id } box && Vm is { } vm)
+            await vm.SetMeshPeerSyncEnabledAsync(id, box.IsChecked == true);
+    }
+
+    private async void OnSyncMeshPeerClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string id } && Vm is { } vm)
+            await vm.SyncSingleMeshPeerAsync(id);
+    }
+
+    private async void OnRevokeMeshPeerClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
+            return;
+        if (await ConfirmDialog.ShowAsync(this, "吊销节点", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并广播至全网。确定吊销吗？", "吊销"))
+            App.Host.Server.RevokeDevice(id);
+    }
+
+    private void OnDeviceSyncToggleClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox { Tag: string id } box && Vm is { } vm)
+            vm.SetDeviceSyncEnabled(id, box.IsChecked == true);
     }
 
     private static App App => (App)Avalonia.Application.Current!;

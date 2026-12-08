@@ -514,6 +514,7 @@
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "JeekPhoto.Contracts": "[1.0.0, )",
           "JeekTools": "[1.0.0, )",
+          "JeekTools.Sync": "[1.0.0, )",
           "JeekTools.Update": "[1.0.0, )",
           "LibVLCSharp": "[3.10.2, )",
           "System.Security.Cryptography.ProtectedData": "[11.0.0, )",

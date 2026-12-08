@@ -52,10 +52,10 @@
         <TabItem Header="设备">
             <DockPanel Margin="8">
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="12" Margin="0,0,0,12">
-                    <Button x:Name="PairButton" Content="配对新手机…" Click="OnPairClicked" />
+                    <Button x:Name="PairButton" Content="配对新设备…" Click="OnPairClicked" />
                     <Button x:Name="DeviceMobileDownloadButton" Content="扫码下载手机端…" Click="OnMobileDownloadClicked" />
                     <Button x:Name="DownloadLinkButton" Content="局域网/外网下载页…" Click="OnDownloadLinkClicked" />
-                    <TextBlock Text="家人共用照片库，每台手机单独配对，丢失时可以单独吊销。" VerticalAlignment="Center" Opacity="0.7" />
+                    <TextBlock Text="同网内任意设备配对后即自动互相授权，丢失时可单独吊销并同步至全网。" VerticalAlignment="Center" Opacity="0.7" />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Top" x:Name="NoDevicesText" Text="还没有配对的手机。" Opacity="0.7"
                            IsVisible="{Binding !Devices.Count}" />
@@ -96,6 +96,50 @@
                     </StackPanel>
 
                     <Border BorderBrush="Gray" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Text="点对点同步网络（无同步组）" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" x:Name="SyncAllMeshPeersButton" Content="立即同步全部"
+                                        Command="{Binding SyncAllMeshPeersCommand}" IsEnabled="{Binding !MeshBusy}" />
+                            </Grid>
+                            <TextBlock x:Name="MeshSummaryText" Text="{Binding MeshSummaryText}" Opacity="0.75" TextWrapping="Wrap" />
+                            <TextBlock Text="参与同步的机器默认组成同一局域网，与任一节点配对后自动获得与网内所有设备的连接授权；每台机器通过勾选自主决定同步对象。"
+                                       TextWrapping="Wrap" Opacity="0.7" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBox Grid.Column="0" x:Name="PeerPairingLinkBox" Text="{Binding PeerPairingLink}"
+                                         PlaceholderText="粘贴其他电脑的配对链接（jeekphoto://pair?...）以加入同一网络" />
+                                <Button Grid.Column="1" x:Name="PairPeerButton" Content="连接其他电脑"
+                                        Command="{Binding PairPeerServerCommand}" IsEnabled="{Binding !MeshBusy}" />
+                            </Grid>
+                            <TextBlock x:Name="MeshMessageText" Text="{Binding MeshMessage}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="NoMeshPeersText" Text="暂未连接其他电脑节点。" Opacity="0.7"
+                                       IsVisible="{Binding !MeshPeers.Count}" />
+                            <ItemsControl x:Name="MeshPeerList" ItemsSource="{Binding MeshPeers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:MeshPeerRow">
+                                        <Border BorderBrush="Gray" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding HostsText}" Opacity="0.75" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding SourceText}" Opacity="0.7" FontSize="12" />
+                                                    <TextBlock Text="{Binding StatusText}" Opacity="0.8" FontSize="12" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <CheckBox Content="启用同步" IsChecked="{Binding SyncEnabled, Mode=OneWay}"
+                                                              Tag="{Binding DeviceId}" Click="OnMeshPeerSyncToggleClicked" />
+                                                    <Button Content="同步" Tag="{Binding DeviceId}" Click="OnSyncMeshPeerClicked" />
+                                                    <Button Content="吊销" Tag="{Binding DeviceId}" Click="OnRevokeMeshPeerClicked" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <Border BorderBrush="Gray" BorderThickness="0,1,0,0" Padding="0,10,0,0">
                         <StackPanel Spacing="6">
                             <TextBlock Text="默认同步根目录（可选）" FontWeight="SemiBold" />
                             <TextBlock Text="未为单台手机单独指定目录时，默认同步到此目录下的 &lt;设备名&gt;\Camera 和 &lt;设备名&gt;\Screenshots。"
@@ -123,7 +167,11 @@
                                         <Border BorderBrush="Gray" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
                                             <StackPanel Spacing="8">
                                                 <DockPanel>
-                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding DeviceName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <CheckBox Content="允许同步" IsChecked="{Binding SyncEnabled, Mode=OneWay}"
+                                                                  Tag="{Binding DeviceId}" Click="OnDeviceSyncToggleClicked" />
+                                                    </StackPanel>
                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" Opacity="0.75"
                                                                TextWrapping="Wrap" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                                 </DockPanel>

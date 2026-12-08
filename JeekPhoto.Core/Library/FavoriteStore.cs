@@ -12,6 +12,8 @@ public sealed class FavoriteStore(string file)
     private readonly Lock _lock = new();
     private HashSet<string>? _paths;
 
+    public event Action<string, bool>? FavoriteChanged;
+
     public IReadOnlyList<string> Paths()
     {
         lock (_lock)
@@ -27,8 +29,9 @@ public sealed class FavoriteStore(string file)
             if (!(favorite ? paths.Add(relPath) : paths.Remove(relPath)))
                 return false;
             Save(paths);
-            return true;
         }
+        FavoriteChanged?.Invoke(relPath, favorite);
+        return true;
     }
 
     /// <summary>Updates stored paths after files or folders were renamed or moved.</summary>

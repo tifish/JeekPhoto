@@ -102,6 +102,7 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation(project(":jeektools-update"))
+    implementation(project(":jeektools-sync"))
     implementation(libs.core.ktx)
     implementation(libs.exifinterface)
     implementation(libs.activity.compose)

@@ -54,6 +54,7 @@ public sealed class PhotoServer : IAsyncDisposable
         CertificateFingerprint = ServerCertificate.Fingerprint(Certificate);
         Ffmpeg = new FfmpegTools(paths.AppDirectory);
         Devices = new DeviceStore(paths.DevicesFile);
+        Mesh = new MeshStore(paths.MeshFile);
         AppUpdates = new AppUpdates(paths.AndroidDirectory);
         WindowsClient = new WindowsClientUpdates(paths.WindowsDirectory);
         Pairing = new PairingService(Devices);
@@ -61,6 +62,7 @@ public sealed class PhotoServer : IAsyncDisposable
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
         Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory);
+        MeshSync = new MeshSyncService(this, paths.MeshJournalFile);
         Api = new PhotoService(this);
     }
 
@@ -121,6 +123,20 @@ public sealed class PhotoServer : IAsyncDisposable
     }
 
     public DeviceStore Devices { get; }
+
+    /// <summary>Decentralized peer-to-peer mesh identity, keys, directory, and revocations.</summary>
+    public MeshStore Mesh { get; }
+
+    /// <summary>Peer-to-peer mesh pairing, auto-authorization, gossip, and metadata sync.</summary>
+    public MeshSyncService MeshSync { get; }
+
+    /// <summary>Revokes a paired device locally and records a mesh-wide revocation tombstone.</summary>
+    public bool RevokeDevice(string deviceId)
+    {
+        var revokedLocal = Devices.Revoke(deviceId);
+        Mesh.RecordRevocation(deviceId);
+        return revokedLocal;
+    }
 
     /// <summary>The Android app offered to phones for self-update.</summary>
     public AppUpdates AppUpdates { get; private set; }
@@ -264,6 +280,7 @@ public sealed class PhotoServer : IAsyncDisposable
         {
             StartLanDiscovery();
             await StartWebAsync();
+            MeshSync.StartBackgroundLoop();
         }
         else
         {
@@ -290,6 +307,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
         if (!nowEnabled)
         {
+            MeshSync.StopBackgroundLoop();
             StopLanDiscovery();
             await StopWebAsync();
             ListenError = "";
@@ -299,6 +317,7 @@ public sealed class PhotoServer : IAsyncDisposable
             await StopWebAsync();
             StartLanDiscovery();
             await StartWebAsync();
+            MeshSync.StartBackgroundLoop();
         }
     }
 
@@ -579,6 +598,7 @@ public sealed class PhotoServer : IAsyncDisposable
         PairingApi.UseTokenCheck(web, this);
         web.UseResponseCompression();
         PairingApi.Map(web, this);
+        MeshApi.Map(web, this);
         PhotoApi.Map(web, this);
         MediaFileApi.Map(web, this);
         PeopleApi.Map(web, this);
@@ -633,6 +653,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        MeshSync.Dispose();
         StopLanDiscovery();
         await StopWebAsync();
         await StopLibraryAsync();

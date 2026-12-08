@@ -10,7 +10,7 @@
         "tags": [
           "Pairing"
         ],
-        "summary": "Exchanges the one-time code from the pairing QR code for this phone's own token.",
+        "summary": "Exchanges the one-time code from the pairing QR code for this device's token and shared mesh credentials.",
         "operationId": "pair",
         "requestBody": {
           "content": {
@@ -71,6 +71,136 @@
           },
           "404": {
             "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/mesh/challenge": {
+      "post": {
+        "tags": [
+          "Mesh"
+        ],
+        "summary": "Issues a short-lived single-use challenge nonce for decentralized mesh authentication.",
+        "operationId": "meshChallenge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshChallengeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshChallengeResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/mesh/auth": {
+      "post": {
+        "tags": [
+          "Mesh"
+        ],
+        "summary": "Verifies a mesh HMAC proof and automatically issues a durable device token without re-pairing.",
+        "operationId": "meshAuth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshAuthRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshAuthResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/mesh/gossip": {
+      "post": {
+        "tags": [
+          "Mesh"
+        ],
+        "summary": "Exchanges peer directory entries and revocation tombstones across the mesh.",
+        "operationId": "meshGossip",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshGossipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshGossipResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mesh/sync": {
+      "post": {
+        "tags": [
+          "Mesh"
+        ],
+        "summary": "Bidirectionally merges Favorites and People LWW metadata across peer servers in the mesh.",
+        "operationId": "meshSync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeshMetadataState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeshMetadataState"
+                }
+              }
+            }
           }
         }
       }
@@ -3006,6 +3136,383 @@
           }
         }
       },
+      "MeshAuthRequest": {
+        "required": [
+          "deviceId",
+          "deviceName",
+          "nonce",
+          "proof"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "nullable": true
+          },
+          "fingerprint": {
+            "type": "string",
+            "nullable": true
+          },
+          "lanHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "publicHost": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MeshAuthResponse": {
+        "required": [
+          "deviceId",
+          "token",
+          "serverDeviceId",
+          "serverName",
+          "lanHosts",
+          "publicHost",
+          "meshId",
+          "meshDirectory",
+          "meshRevoked"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "serverDeviceId": {
+            "type": "string"
+          },
+          "serverName": {
+            "type": "string"
+          },
+          "lanHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publicHost": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshId": {
+            "type": "string"
+          },
+          "meshDirectory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshPeerDto"
+            }
+          },
+          "meshRevoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshRevocationDto"
+            }
+          }
+        }
+      },
+      "MeshChallengeRequest": {
+        "required": [
+          "deviceId"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          }
+        }
+      },
+      "MeshChallengeResponse": {
+        "required": [
+          "nonce",
+          "serverDeviceId",
+          "serverName",
+          "fingerprint",
+          "meshId"
+        ],
+        "type": "object",
+        "properties": {
+          "nonce": {
+            "type": "string"
+          },
+          "serverDeviceId": {
+            "type": "string"
+          },
+          "serverName": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "meshId": {
+            "type": "string"
+          }
+        }
+      },
+      "MeshFaceRefDto": {
+        "required": [
+          "path",
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number",
+            "format": "float"
+          },
+          "y": {
+            "type": "number",
+            "format": "float"
+          },
+          "w": {
+            "type": "number",
+            "format": "float"
+          },
+          "h": {
+            "type": "number",
+            "format": "float"
+          }
+        }
+      },
+      "MeshFavoriteRecord": {
+        "required": [
+          "path",
+          "favorite",
+          "updatedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "favorite": {
+            "type": "boolean"
+          },
+          "updatedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MeshGossipRequest": {
+        "required": [
+          "meshId",
+          "directory",
+          "revoked"
+        ],
+        "type": "object",
+        "properties": {
+          "meshId": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshPeerDto"
+            }
+          },
+          "revoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshRevocationDto"
+            }
+          },
+          "senderDeviceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "senderName": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MeshGossipResponse": {
+        "required": [
+          "meshId",
+          "serverDeviceId",
+          "serverName",
+          "directory",
+          "revoked"
+        ],
+        "type": "object",
+        "properties": {
+          "meshId": {
+            "type": "string"
+          },
+          "serverDeviceId": {
+            "type": "string"
+          },
+          "serverName": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshPeerDto"
+            }
+          },
+          "revoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshRevocationDto"
+            }
+          }
+        }
+      },
+      "MeshMetadataState": {
+        "required": [
+          "favorites",
+          "people"
+        ],
+        "type": "object",
+        "properties": {
+          "favorites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshFavoriteRecord"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshPersonRecord"
+            }
+          }
+        }
+      },
+      "MeshPeerDto": {
+        "required": [
+          "deviceId",
+          "name",
+          "platform",
+          "role",
+          "fingerprint",
+          "lanHosts",
+          "updatedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "lanHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publicHost": {
+            "type": "string",
+            "nullable": true
+          },
+          "updatedAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          },
+          "introducedBy": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MeshPersonRecord": {
+        "required": [
+          "id",
+          "name",
+          "faces",
+          "notFaces",
+          "deleted",
+          "updatedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "faces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshFaceRefDto"
+            }
+          },
+          "notFaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshFaceRefDto"
+            }
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "updatedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MeshRevocationDto": {
+        "required": [
+          "deviceId",
+          "revokedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "revokedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MonthBucket": {
         "required": [
           "month",
@@ -3120,6 +3627,55 @@
           },
           "deviceName": {
             "type": "string"
+          },
+          "deviceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "platform": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "nullable": true
+          },
+          "fingerprint": {
+            "type": "string",
+            "nullable": true
+          },
+          "lanHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "publicHost": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshId": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshDirectory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshPeerDto"
+            },
+            "nullable": true
+          },
+          "meshRevoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshRevocationDto"
+            },
+            "nullable": true
           }
         }
       },
@@ -3149,6 +3705,32 @@
           },
           "publicHost": {
             "type": "string",
+            "nullable": true
+          },
+          "serverDeviceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshId": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "meshDirectory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshPeerDto"
+            },
+            "nullable": true
+          },
+          "meshRevoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshRevocationDto"
+            },
             "nullable": true
           }
         }
@@ -3380,7 +3962,8 @@
           "faceGroupCount",
           "facesGrouping",
           "faceDevice",
-          "offeredAppVersion"
+          "offeredAppVersion",
+          "serverEnabled"
         ],
         "type": "object",
         "properties": {
@@ -3512,6 +4095,10 @@
           "publicHost": {
             "type": "string",
             "nullable": true
+          },
+          "serverEnabled": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -3559,7 +4146,8 @@
         "required": [
           "deviceId",
           "deviceName",
-          "categories"
+          "categories",
+          "syncEnabled"
         ],
         "type": "object",
         "properties": {
@@ -3574,6 +4162,10 @@
             "items": {
               "$ref": "#/components/schemas/SyncCategoryConfig"
             }
+          },
+          "syncEnabled": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -4005,6 +4597,9 @@
     },
     {
       "name": "People"
+    },
+    {
+      "name": "Mesh"
     },
     {
       "name": "Server"

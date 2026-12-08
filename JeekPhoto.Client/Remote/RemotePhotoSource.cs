@@ -56,6 +56,11 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     /// <summary>The user chose to pair again in the settings; the host shows its pairing window.</summary>
     public event Action? UnpairRequested;
 
+    /// <summary>The user switched to another server in the same mesh without re-pairing.</summary>
+    public event Action<RemoteConfig>? SwitchServerRequested;
+
+    public void RequestSwitchServer(RemoteConfig nextConfig) => SwitchServerRequested?.Invoke(nextConfig);
+
     public void SaveConfig() => Config.Save(_configPath);
 
     public string Name => Config.ServerName.Length > 0 ? Config.ServerName : "JeekPhoto";

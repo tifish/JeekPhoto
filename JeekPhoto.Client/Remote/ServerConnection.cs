@@ -319,6 +319,7 @@ public sealed class ServerConnection : IDisposable
                 var status = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.ServerStatus, cancellationToken);
                 if (status is not null)
                     UpdateAdvertisedAddresses(status.LanHosts, status.PublicHost);
+                _ = Task.Run(() => GossipMeshAsync(host), CancellationToken.None);
             }
             catch
             {
@@ -330,6 +331,38 @@ public sealed class ServerConnection : IDisposable
         catch (Exception)
         {
             return null;
+        }
+    }
+
+    private async Task GossipMeshAsync(string host)
+    {
+        if (string.IsNullOrEmpty(_config.MeshId) || string.IsNullOrEmpty(_config.Token))
+            return;
+        try
+        {
+            var localDir = _config.MeshServers.Select(s => new MeshPeerDto(
+                s.DeviceId, s.Name, "windows", "server", s.Fingerprint, s.LanHosts,
+                string.IsNullOrEmpty(s.PublicHost) ? null : s.PublicHost, s.UpdatedAtMs,
+                string.IsNullOrEmpty(s.IntroducedBy) ? null : s.IntroducedBy)).ToList();
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/api/v1/mesh/gossip")
+            {
+                Content = JsonContent.Create(
+                    new MeshGossipRequest(_config.MeshId, localDir, _config.MeshRevoked, _config.DeviceId, Environment.MachineName),
+                    ApiJsonContext.Default.MeshGossipRequest),
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
+            using var resp = await _probeClient.SendAsync(req);
+            if (!resp.IsSuccessStatusCode)
+                return;
+            var gossip = await resp.Content.ReadFromJsonAsync(ApiJsonContext.Default.MeshGossipResponse);
+            if (gossip is null)
+                return;
+            if (_config.MergeMeshDirectory(gossip.MeshId, null, gossip.Directory, gossip.Revoked, gossip.ServerName))
+                _saveConfig();
+        }
+        catch
+        {
+            // Older servers may not support mesh gossip yet.
         }
     }
 

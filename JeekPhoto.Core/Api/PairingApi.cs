@@ -1,4 +1,5 @@
 using JeekPhoto.Core.Security;
+using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -19,23 +20,71 @@ internal static class PairingApi
     {
         app.MapPost(PairPath, Results<Ok<PairResponse>, StatusCodeHttpResult> (PairRequest request, HttpContext context) =>
             {
-                if (server.Pairing.Redeem(request.Code ?? "", request.DeviceName ?? "") is not { } paired)
+                var role = request.Role is "server" or "phone" or "viewer" ? request.Role : "phone";
+                if (server.Pairing.Redeem(request.Code ?? "", request.DeviceName ?? "", request.DeviceId, role) is not { } paired)
                 {
                     server.Guard.PairingFailed(Address(context));
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
                 }
 
+                // Clear any prior revocation tombstone since the user just explicitly re-paired this device.
+                server.Mesh.ClearRevocation(paired.Device.Id);
+
+                // If another server pairs inbound carrying its own mesh key, accept it so its existing peers stay authorized.
+                if (!string.IsNullOrEmpty(request.MeshKey))
+                    server.Mesh.MergeMeshKey(request.MeshId, request.MeshKey, adoptAsPrimary: false);
+
+                var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (role == "server" && MeshTrust.IsValidHex64(request.Fingerprint))
+                {
+                    var peerDto = new MeshPeerDto(
+                        DeviceId: paired.Device.Id,
+                        Name: paired.Device.Name,
+                        Platform: request.Platform ?? "windows",
+                        Role: "server",
+                        Fingerprint: request.Fingerprint!.ToUpperInvariant(),
+                        LanHosts: request.LanHosts ?? [],
+                        PublicHost: request.PublicHost,
+                        UpdatedAtMs: nowMs);
+                    server.Mesh.UpsertDirectPeer(peerDto, token: null, defaultSyncEnabled: true);
+                }
+                else
+                {
+                    server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
+                        DeviceId: paired.Device.Id,
+                        Name: paired.Device.Name,
+                        Platform: request.Platform ?? (role == "phone" ? "android" : "windows"),
+                        Role: role,
+                        Fingerprint: request.Fingerprint ?? "",
+                        LanHosts: request.LanHosts ?? [],
+                        PublicHost: request.PublicHost,
+                        UpdatedAtMs: nowMs));
+                }
+
+                if (request.MeshDirectory is not null || request.MeshRevoked is not null)
+                {
+                    var (_, newlyRevoked) = server.Mesh.MergeGossip(request.MeshDirectory, request.MeshRevoked, paired.Device.Name);
+                    server.MeshSync.ApplyRemoteRevocations(newlyRevoked);
+                }
+
                 var addresses = server.GetAddresses();
+                var (serverDeviceId, meshId, meshKey, _) = server.Mesh.GetIdentity();
+                var self = server.MeshSync.BuildSelfEntry();
                 return TypedResults.Ok(new PairResponse(
                     paired.Device.Id,
                     paired.Token,
                     server.Settings.ServerName,
                     addresses.LanHosts,
-                    addresses.PublicHost));
+                    addresses.PublicHost,
+                    ServerDeviceId: serverDeviceId,
+                    MeshId: meshId,
+                    MeshKey: meshKey,
+                    MeshDirectory: server.Mesh.GetDirectorySnapshot(self),
+                    MeshRevoked: server.Mesh.GetRevokedSnapshot()));
             })
             .WithName("pair").WithTags("Pairing")
             .Produces(StatusCodes.Status403Forbidden)
-            .WithSummary("Exchanges the one-time code from the pairing QR code for this phone's own token.");
+            .WithSummary("Exchanges the one-time code from the pairing QR code for this device's token and shared mesh credentials.");
     }
 
     /// <summary>
@@ -52,7 +101,10 @@ internal static class PairingApi
 
             var address = Address(context);
             var path = context.Request.Path;
-            var isPublicOrPage = path.StartsWithSegments(PairPath) || path.StartsWithSegments("/openapi") || DownloadPageApi.IsPagePath(path);
+            var isPublicOrPage = path.StartsWithSegments(PairPath)
+                || MeshApi.IsPublicMeshPath(path)
+                || path.StartsWithSegments("/openapi")
+                || DownloadPageApi.IsPagePath(path);
 
             // Already-paired devices presenting a valid 256-bit Bearer token are never locked out
             // by unauthenticated scanner noise sharing a NAT/proxy IP.

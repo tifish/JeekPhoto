@@ -23,3 +23,5 @@ rootProject.name = "JeekPhoto"
 include(":app")
 include(":jeektools-update")
 project(":jeektools-update").projectDir = file("../JeekTools.Android/update")
+include(":jeektools-sync")
+project(":jeektools-sync").projectDir = file("../JeekTools.Android/sync")

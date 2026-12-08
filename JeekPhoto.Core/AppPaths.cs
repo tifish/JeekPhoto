@@ -17,6 +17,12 @@ public sealed class AppPaths(string appDirectory)
 
     public string DevicesFile => Path.Combine(DataDirectory, "Devices.json");
 
+    /// <summary>Decentralized peer-to-peer mesh identity, DPAPI-protected mesh keys, peer directory, and revocations.</summary>
+    public string MeshFile => Path.Combine(DataDirectory, "Mesh.json");
+
+    /// <summary>LWW metadata journal timestamps for peer-to-peer Favorites and People mesh sync.</summary>
+    public string MeshJournalFile => Path.Combine(DataDirectory, "MeshJournal.json");
+
     /// <summary>Hashes and expiry times of the app download links.</summary>
     public string DownloadLinksFile => Path.Combine(DataDirectory, "DownloadLinks.json");
 

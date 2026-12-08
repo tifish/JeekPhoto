@@ -18,14 +18,105 @@ namespace JeekPhoto.Core.Media
 
 namespace JeekPhoto.Core.Api
 {
-    public sealed record PairRequest(string Code, string DeviceName);
+    public sealed record MeshPeerDto(
+        string DeviceId,
+        string Name,
+        string Platform,
+        string Role,
+        string Fingerprint,
+        IReadOnlyList<string> LanHosts,
+        string? PublicHost = null,
+        long UpdatedAtMs = 0,
+        string? IntroducedBy = null);
+
+    public sealed record MeshRevocationDto(string DeviceId, long RevokedAtMs);
+
+    public sealed record PairRequest(
+        string Code,
+        string DeviceName,
+        string? DeviceId = null,
+        string? Platform = null,
+        string? Role = null,
+        string? Fingerprint = null,
+        IReadOnlyList<string>? LanHosts = null,
+        string? PublicHost = null,
+        string? MeshId = null,
+        string? MeshKey = null,
+        IReadOnlyList<MeshPeerDto>? MeshDirectory = null,
+        IReadOnlyList<MeshRevocationDto>? MeshRevoked = null);
 
     public sealed record PairResponse(
         string DeviceId,
         string Token,
         string ServerName,
         IReadOnlyList<string>? LanHosts = null,
+        string? PublicHost = null,
+        string? ServerDeviceId = null,
+        string? MeshId = null,
+        string? MeshKey = null,
+        IReadOnlyList<MeshPeerDto>? MeshDirectory = null,
+        IReadOnlyList<MeshRevocationDto>? MeshRevoked = null);
+
+    public sealed record MeshChallengeRequest(string DeviceId);
+
+    public sealed record MeshChallengeResponse(
+        string Nonce,
+        string ServerDeviceId,
+        string ServerName,
+        string Fingerprint,
+        string MeshId);
+
+    public sealed record MeshAuthRequest(
+        string DeviceId,
+        string DeviceName,
+        string Nonce,
+        string Proof,
+        string? Platform = null,
+        string? Role = null,
+        string? Fingerprint = null,
+        IReadOnlyList<string>? LanHosts = null,
         string? PublicHost = null);
+
+    public sealed record MeshAuthResponse(
+        string DeviceId,
+        string Token,
+        string ServerDeviceId,
+        string ServerName,
+        IReadOnlyList<string> LanHosts,
+        string? PublicHost,
+        string MeshId,
+        IReadOnlyList<MeshPeerDto> MeshDirectory,
+        IReadOnlyList<MeshRevocationDto> MeshRevoked);
+
+    public sealed record MeshGossipRequest(
+        string MeshId,
+        IReadOnlyList<MeshPeerDto> Directory,
+        IReadOnlyList<MeshRevocationDto> Revoked,
+        string? SenderDeviceId = null,
+        string? SenderName = null);
+
+    public sealed record MeshGossipResponse(
+        string MeshId,
+        string ServerDeviceId,
+        string ServerName,
+        IReadOnlyList<MeshPeerDto> Directory,
+        IReadOnlyList<MeshRevocationDto> Revoked);
+
+    public sealed record MeshFavoriteRecord(string Path, bool Favorite, long UpdatedAtMs);
+
+    public sealed record MeshFaceRefDto(string Path, float X, float Y, float W, float H);
+
+    public sealed record MeshPersonRecord(
+        string Id,
+        string Name,
+        IReadOnlyList<MeshFaceRefDto> Faces,
+        IReadOnlyList<MeshFaceRefDto> NotFaces,
+        bool Deleted,
+        long UpdatedAtMs);
+
+    public sealed record MeshMetadataState(
+        IReadOnlyList<MeshFavoriteRecord> Favorites,
+        IReadOnlyList<MeshPersonRecord> People);
 
     /// <summary>JSON as the API writes it: camelCase names, enums as their names.</summary>
     public static class ApiJson

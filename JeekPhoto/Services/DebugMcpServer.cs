@@ -292,6 +292,8 @@ internal static partial class DebugMcpServer
             return ToolText("Pairing window shown.");
         });
         host.AddTool("pairing_check", _ => PairingCheckAsync());
+        host.AddTool("mesh_status", _ => Task.FromResult(MeshStatus()));
+        host.AddTool("mesh_control", MeshControlAsync);
         host.AddTool("download_link_check", _ => DownloadLinkCheckAsync());
         host.AddTool("show_download_link_window", async _ =>
             ToolText(await OnUiAsync(() => CurrentApp.ShowDownloadLink() is not null) ? "Opened the download link window." : "No main window."));
@@ -1182,6 +1184,133 @@ internal static partial class DebugMcpServer
         output = output.Replace(offer.Uri, "<pairing uri>");
         return ToolText($"adb exited with {process.ExitCode}; pairing code for {host} is valid for {PairingService.Lifetime.TotalMinutes} minutes.\n{output.Trim()}",
             isError: process.ExitCode != 0);
+    }
+
+    private static JsonObject MeshStatus()
+    {
+        var addresses = Server.GetAddresses();
+        var peers = new JsonArray();
+        foreach (var p in Server.Mesh.ListPeers())
+        {
+            var lanArr = new JsonArray();
+            foreach (var h in p.LanHosts)
+                lanArr.Add((JsonNode)JsonValue.Create(h)!);
+            peers.Add((JsonNode)new JsonObject
+            {
+                ["deviceId"] = p.DeviceId,
+                ["name"] = p.Name,
+                ["platform"] = p.Platform,
+                ["role"] = p.Role,
+                ["fingerprint"] = p.Fingerprint,
+                ["lanHosts"] = lanArr,
+                ["publicHost"] = p.PublicHost,
+                ["source"] = p.Source,
+                ["introducedBy"] = p.IntroducedBy,
+                ["syncEnabled"] = p.SyncEnabled,
+                ["hasToken"] = p.HasToken,
+                ["lastSyncedAt"] = p.LastSyncedAt?.ToString("O"),
+                ["lastSyncSummary"] = p.LastSyncSummary,
+                ["lastError"] = p.LastError,
+            });
+        }
+
+        var devices = new JsonArray();
+        foreach (var d in Server.Devices.List())
+        {
+            devices.Add((JsonNode)new JsonObject
+            {
+                ["deviceId"] = d.Id,
+                ["name"] = d.Name,
+                ["role"] = d.Role,
+                ["source"] = d.Source,
+                ["introducedBy"] = d.IntroducedBy,
+                ["syncEnabled"] = d.SyncEnabled,
+                ["lastSeenAt"] = d.LastSeenAt?.ToString("O"),
+            });
+        }
+
+        var selfLan = new JsonArray();
+        foreach (var h in addresses.LanHosts)
+            selfLan.Add((JsonNode)JsonValue.Create(h)!);
+
+        var payload = new JsonObject
+        {
+            ["deviceId"] = Server.Mesh.DeviceId,
+            ["meshId"] = Server.Mesh.MeshId,
+            ["serverName"] = Server.Settings.ServerName,
+            ["fingerprint"] = Server.CertificateFingerprint,
+            ["lanHosts"] = selfLan,
+            ["publicHost"] = addresses.PublicHost,
+            ["peers"] = peers,
+            ["authorizedDevices"] = devices,
+            ["revokedCount"] = Server.Mesh.GetRevokedSnapshot().Count,
+            ["favoritesCount"] = Server.Favorites.Paths().Count,
+            ["peopleCount"] = Server.PeopleStore.Snapshot().Count,
+        };
+        return ToolText(payload.ToJsonString(PrettyOptions));
+    }
+
+    private static async Task<JsonObject> MeshControlAsync(JsonObject args)
+    {
+        var action = McpHost.RequiredString(args, "action").Trim().ToLowerInvariant();
+        switch (action)
+        {
+            case "pair":
+            {
+                var uri = McpHost.RequiredString(args, "uri");
+                var peer = await Server.MeshSync.PairWithServerAsync(uri);
+                var obj = new JsonObject
+                {
+                    ["action"] = "pair",
+                    ["deviceId"] = peer.DeviceId,
+                    ["name"] = peer.Name,
+                    ["syncEnabled"] = peer.SyncEnabled,
+                    ["source"] = peer.Source,
+                };
+                return ToolText(obj.ToJsonString(PrettyOptions));
+            }
+            case "set_peer_sync":
+            {
+                var deviceId = McpHost.RequiredString(args, "deviceId");
+                var enabled = args["enabled"]?.GetValue<bool>()
+                    ?? throw new ArgumentException("enabled (boolean) is required.");
+                var ok = Server.Mesh.SetPeerSyncEnabled(deviceId, enabled);
+                if (!ok)
+                    return ToolText($"Mesh peer '{deviceId}' not found.", isError: true);
+                if (enabled)
+                    await Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true);
+                return MeshStatus();
+            }
+            case "set_device_sync":
+            {
+                var deviceId = McpHost.RequiredString(args, "deviceId");
+                var enabled = args["enabled"]?.GetValue<bool>()
+                    ?? throw new ArgumentException("enabled (boolean) is required.");
+                var ok = Server.Devices.SetSyncEnabled(deviceId, enabled);
+                if (!ok)
+                    return ToolText($"Device '{deviceId}' not found.", isError: true);
+                return MeshStatus();
+            }
+            case "sync_now":
+            {
+                var deviceId = args["deviceId"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(deviceId))
+                {
+                    var synced = await Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true);
+                    return ToolText(new JsonObject { ["action"] = "sync_now", ["deviceId"] = deviceId, ["synced"] = synced }.ToJsonString(PrettyOptions));
+                }
+                var (count, failed) = await Server.MeshSync.SyncAllPeersAsync(waitIfBusy: true);
+                return ToolText(new JsonObject { ["action"] = "sync_now", ["syncedPeers"] = count, ["failedPeers"] = failed }.ToJsonString(PrettyOptions));
+            }
+            case "revoke":
+            {
+                var deviceId = McpHost.RequiredString(args, "deviceId");
+                Server.RevokeDevice(deviceId);
+                return MeshStatus();
+            }
+            default:
+                throw new ArgumentException($"Unknown mesh_control action '{action}'. Expected pair, set_peer_sync, set_device_sync, sync_now, or revoke.");
+        }
     }
 
     #endregion

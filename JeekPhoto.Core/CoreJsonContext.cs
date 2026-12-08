@@ -15,6 +15,8 @@ namespace JeekPhoto.Core;
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(List<PersonRecord>))]
 [JsonSerializable(typeof(List<PairedDevice>))]
+[JsonSerializable(typeof(MeshStoreData))]
+[JsonSerializable(typeof(MeshJournalData))]
 [JsonSerializable(typeof(Dictionary<string, DateTimeOffset>))]
 [JsonSerializable(typeof(List<DeviceSyncStatus>))]
 internal partial class CoreJsonContext : JsonSerializerContext;

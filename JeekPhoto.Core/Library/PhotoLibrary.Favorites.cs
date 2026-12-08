@@ -11,6 +11,13 @@ public sealed partial class PhotoLibrary
 
     private FavoriteStore? _favorites;
 
+    /// <summary>Refreshes the index's favorites mirror from the underlying store (e.g. after mesh sync).</summary>
+    public void ReloadFavorites()
+    {
+        if (_favorites is { } favs)
+            LoadFavorites(favs);
+    }
+
     /// <summary>Copies the stored favorites into the index, replacing what it had.</summary>
     private void LoadFavorites(FavoriteStore favorites)
     {

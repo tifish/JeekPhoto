@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -6,6 +7,8 @@ using JeekPhoto.Client.ViewModels;
 using JeekTools.Update;
 
 namespace JeekPhoto.Client.Remote;
+
+public sealed record MeshServerRow(string DeviceId, string Name, string HostsText, string SourceText, bool IsCurrent);
 
 /// <summary>Settings of the remote browser: the server and its addresses, the manual address, the cache, pairing again.</summary>
 public sealed partial class RemoteSettingsViewModel : ObservableObject
@@ -27,6 +30,13 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     public string PairedHosts => string.Join("、", _source.Config.Hosts);
 
     public string Fingerprint => _source.Config.Fingerprint;
+
+    public ObservableCollection<MeshServerRow> MeshServers { get; } = [];
+
+    public bool HasOtherMeshServers => MeshServers.Any(s => !s.IsCurrent);
+
+    [ObservableProperty]
+    private bool _switchingServer;
 
     public string VersionText { get; } = $"当前版本：{UpdateVersion.FormatVersionDisplay(
         UpdateVersion.ReadEntryAssemblyMajor(),
@@ -55,6 +65,16 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
             ConnectionStatus.Connecting => "正在连接…",
             _ => "无法连接",
         };
+        MeshServers.Clear();
+        foreach (var s in _source.Config.MeshServers.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var isCurrent = string.Equals(s.Fingerprint, _source.Config.Fingerprint, StringComparison.OrdinalIgnoreCase);
+            var sourceLabel = s.Source == "direct"
+                ? "直接配对"
+                : string.IsNullOrEmpty(s.IntroducedBy) ? "网内自动授权" : $"网内自动授权（由 {s.IntroducedBy} 介绍）";
+            MeshServers.Add(new MeshServerRow(s.DeviceId, s.Name, string.Join("、", s.AllHosts), sourceLabel, isCurrent));
+        }
+        OnPropertyChanged(nameof(HasOtherMeshServers));
         _ = Task.Run(() =>
         {
             var size = _source.CacheSize();
@@ -101,6 +121,28 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     {
         _source.Reconnect();
         Refresh();
+    }
+
+    public async Task SwitchToMeshServerAsync(string deviceId)
+    {
+        if (SwitchingServer) return;
+        var target = _source.Config.MeshServers.FirstOrDefault(s => string.Equals(s.DeviceId, deviceId, StringComparison.Ordinal));
+        if (target is null) return;
+        SwitchingServer = true;
+        Message = $"正在通过网内自动授权连接 {target.Name}…";
+        try
+        {
+            var next = await Pairing.MeshSwitchAsync(_source.Config, target, Environment.MachineName);
+            _source.RequestSwitchServer(next);
+        }
+        catch (Exception ex)
+        {
+            Message = $"切换失败：{ex.Message}";
+        }
+        finally
+        {
+            SwitchingServer = false;
+        }
     }
 
     [RelayCommand]

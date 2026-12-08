@@ -105,6 +105,18 @@ public static class DebugMcpContract
         Tool("sync_status",
             "Read server-side photo sync configuration, test root override, LAN discovery beacon status, and per-device live progress / last sync summaries.",
             new()),
+        Tool("mesh_status",
+            "Read this PC's decentralized peer-to-peer mesh identity (no secrets), known mesh peer servers, authorized devices, per-peer syncEnabled toggles, and revocation count.",
+            new()),
+        Tool("mesh_control",
+            "Control peer-to-peer mesh sync on this PC (no secrets returned). action: pair (with uri), set_peer_sync (deviceId, enabled), set_device_sync (deviceId, enabled), sync_now (optional deviceId), revoke (deviceId).",
+            new()
+            {
+                ["action"] = Prop("string", "Action: pair, set_peer_sync, set_device_sync, sync_now, or revoke."),
+                ["uri"] = Prop("string", "Pairing URI (jeekphoto://pair?...) for action=pair."),
+                ["deviceId"] = Prop("string", "Target peer/device ID."),
+                ["enabled"] = Prop("boolean", "Desired syncEnabled flag for set_peer_sync / set_device_sync."),
+            }, ["action"]),
         Tool("lan_discovery_probe",
             "Send a loopback UDP LAN discovery probe to verify the server's LanDiscoveryBeacon responds with its current LAN hosts and port.",
             new()

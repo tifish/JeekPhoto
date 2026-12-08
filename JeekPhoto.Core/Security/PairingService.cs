@@ -79,7 +79,11 @@ public sealed class PairingService(DeviceStore devices)
     }
 
     /// <summary>Consumes the active code and creates a device; null when the code is wrong or expired.</summary>
-    public (PairedDevice Device, string Token)? Redeem(string code, string deviceName)
+    public (PairedDevice Device, string Token)? Redeem(
+        string code,
+        string deviceName,
+        string? requestedDeviceId = null,
+        string role = "phone")
     {
         lock (_gate)
         {
@@ -92,7 +96,7 @@ public sealed class PairingService(DeviceStore devices)
             _code = null;
         }
 
-        return devices.Add(deviceName);
+        return devices.AddOrAuthorize(requestedDeviceId, deviceName, source: "direct", role: role, defaultSyncEnabled: true);
     }
 
     /// <summary>

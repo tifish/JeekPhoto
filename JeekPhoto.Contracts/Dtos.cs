@@ -238,7 +238,8 @@ public sealed record SyncCategoryConfig(
 public sealed record SyncConfigResponse(
     string DeviceId,
     string DeviceName,
-    IReadOnlyList<SyncCategoryConfig> Categories);
+    IReadOnlyList<SyncCategoryConfig> Categories,
+    bool SyncEnabled = true);
 
 public sealed record SyncFileEntry(
     string FileName,

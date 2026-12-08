@@ -111,10 +111,37 @@ class JeekPhotoApp : Application() {
         }
     }
 
-    suspend fun pairWith(config: PairingConfig) {
+    suspend fun pairWith(outcome: com.tinyfish.jeekphoto.net.PairingOutcome) {
+        val config = outcome.config
         settings.savePairing(config)
+        settings.mergeMeshDirectory(
+            meshId = config.meshId,
+            meshKey = config.meshKey,
+            remoteDirectory = outcome.meshDirectory,
+            remoteRevoked = outcome.meshRevoked,
+            introducerName = config.serverName,
+            directServerDeviceId = config.serverDeviceId.ifBlank { null },
+        )
         connect(settings.currentPairing() ?: config)
         refreshSyncSchedule(triggerImmediate = true)
+    }
+
+    suspend fun switchToMeshServer(target: com.tinyfish.jeekphoto.data.MeshServerEntry) {
+        val current = settings.currentPairing() ?: error("尚未配对任何服务器")
+        val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val outcome = com.tinyfish.jeekphoto.net.PairingClient.meshSwitch(current, target, deviceName)
+        syncEvents.stop()
+        apiCache.clear()
+        settings.savePairing(outcome.config)
+        settings.mergeMeshDirectory(
+            meshId = outcome.config.meshId,
+            meshKey = outcome.config.meshKey,
+            remoteDirectory = outcome.meshDirectory,
+            remoteRevoked = outcome.meshRevoked,
+            introducerName = outcome.config.serverName,
+        )
+        connect(settings.currentPairing() ?: outcome.config)
+        refreshSyncSchedule(triggerImmediate = false)
     }
 
     /** Saves a hand-entered address ("host:port", "" removes it) and reconnects with it. */

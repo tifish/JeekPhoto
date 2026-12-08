@@ -2,9 +2,44 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using JeekPhoto.Core.Api;
 using JeekTools;
+using JeekTools.Sync;
 
 namespace JeekPhoto.Client.Remote;
+
+/// <summary>A connectable JeekPhoto PC server known in the shared peer-to-peer mesh.</summary>
+public sealed class RemoteMeshServer
+{
+    public string DeviceId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Fingerprint { get; set; } = "";
+    public List<string> LanHosts { get; set; } = [];
+    public string PublicHost { get; set; } = "";
+    public string Source { get; set; } = "mesh";
+    public string IntroducedBy { get; set; } = "";
+    public long UpdatedAtMs { get; set; }
+    public string ProtectedToken { get; set; } = "";
+
+    [JsonIgnore]
+    public string Token
+    {
+        get => RemoteConfig.Unprotect(ProtectedToken);
+        set => ProtectedToken = RemoteConfig.Protect(value);
+    }
+
+    [JsonIgnore]
+    public IReadOnlyList<string> AllHosts
+    {
+        get
+        {
+            var list = new List<string>(LanHosts);
+            if (!string.IsNullOrWhiteSpace(PublicHost))
+                list.Add(PublicHost.Trim());
+            return list.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+}
 
 /// <summary>
 /// The paired server: its addresses, the certificate fingerprint to pin and this computer's
@@ -33,6 +68,28 @@ public sealed class RemoteConfig
 
     public string DeviceId { get; set; } = "";
 
+    /// <summary>Stable mesh device ID of the currently active server.</summary>
+    public string ServerDeviceId { get; set; } = "";
+
+    /// <summary>Shared decentralized mesh identifier.</summary>
+    public string MeshId { get; set; } = "";
+
+    /// <summary>Shared 256-bit mesh key, DPAPI-protected, base64.</summary>
+    public string ProtectedMeshKey { get; set; } = "";
+
+    /// <summary>All known connectable servers in the same mesh.</summary>
+    public List<RemoteMeshServer> MeshServers { get; set; } = [];
+
+    /// <summary>Known revoked mesh device tombstones.</summary>
+    public List<MeshRevocationDto> MeshRevoked { get; set; } = [];
+
+    [JsonIgnore]
+    public string MeshKey
+    {
+        get => Unprotect(ProtectedMeshKey);
+        set => ProtectedMeshKey = Protect(value);
+    }
+
     /// <summary>Disk cache for thumbnails and images, in GB; thumbnails get 40% of it.</summary>
     public double CacheLimitGb { get; set; } = 4;
 
@@ -43,22 +100,107 @@ public sealed class RemoteConfig
     [JsonIgnore]
     public string Token
     {
-        get
-        {
-            try
-            {
-                return ProtectedToken.Length == 0 ? ""
-                    : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ProtectedToken), Entropy, DataProtectionScope.CurrentUser));
-            }
-            catch (Exception ex) when (ex is CryptographicException or FormatException)
-            {
-                return "";
-            }
-        }
-        set => ProtectedToken = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Entropy, DataProtectionScope.CurrentUser));
+        get => Unprotect(ProtectedToken);
+        set => ProtectedToken = Protect(value);
     }
 
     private static readonly byte[] Entropy = "JeekPhotoViewer.Token"u8.ToArray();
+
+    internal static string Protect(string plain) =>
+        string.IsNullOrEmpty(plain)
+            ? ""
+            : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(plain), Entropy, DataProtectionScope.CurrentUser));
+
+    internal static string Unprotect(string protectedText)
+    {
+        try
+        {
+            return protectedText.Length == 0 ? ""
+                : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(protectedText), Entropy, DataProtectionScope.CurrentUser));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            return "";
+        }
+    }
+
+    public bool MergeMeshDirectory(
+        string? meshId,
+        string? meshKey,
+        IReadOnlyList<MeshPeerDto>? directory,
+        IReadOnlyList<MeshRevocationDto>? revoked,
+        string introducerName)
+    {
+        var changed = false;
+        if (MeshTrust.IsValidHex32(meshId) && !string.Equals(MeshId, meshId, StringComparison.OrdinalIgnoreCase))
+        {
+            MeshId = meshId!.ToLowerInvariant();
+            changed = true;
+        }
+        if (MeshTrust.IsValidHex64(meshKey) && !string.Equals(MeshKey, meshKey, StringComparison.OrdinalIgnoreCase))
+        {
+            MeshKey = meshKey!.ToLowerInvariant();
+            changed = true;
+        }
+
+        var localDir = MeshServers
+            .Where(s => MeshTrust.IsValidDeviceId(s.DeviceId))
+            .GroupBy(s => s.DeviceId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g =>
+            {
+                var s = g.First();
+                return new MeshNodeEntry(s.DeviceId, s.Name, "windows", "server", s.Fingerprint, s.LanHosts, s.PublicHost, s.UpdatedAtMs, s.IntroducedBy);
+            }, StringComparer.Ordinal);
+        var localRevoked = MeshRevoked
+            .Where(r => MeshTrust.IsValidDeviceId(r.DeviceId) && r.RevokedAtMs > 0)
+            .GroupBy(r => r.DeviceId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Max(x => x.RevokedAtMs), StringComparer.Ordinal);
+        var remoteDir = directory?.Select(d => new MeshNodeEntry(
+            d.DeviceId, d.Name, d.Platform, d.Role, d.Fingerprint, d.LanHosts, d.PublicHost ?? "", d.UpdatedAtMs, d.IntroducedBy ?? ""));
+        var remoteRevoked = revoked?
+            .Where(r => MeshTrust.IsValidDeviceId(r.DeviceId) && r.RevokedAtMs > 0)
+            .GroupBy(r => r.DeviceId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Max(x => x.RevokedAtMs), StringComparer.Ordinal);
+
+        var merged = MeshTrust.MergeTypedDirectory(localDir, localRevoked, remoteDir, remoteRevoked, DeviceId, introducerName);
+        var byId = MeshServers.ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
+        var nextServers = new List<RemoteMeshServer>();
+        foreach (var node in merged.Directory.Values)
+        {
+            if (node.Role != "server" || !MeshTrust.IsConnectable(node))
+                continue;
+            if (byId.TryGetValue(node.DeviceId, out var existing))
+            {
+                existing.Name = node.Name;
+                existing.Fingerprint = node.Pin.ToUpperInvariant();
+                existing.LanHosts = node.LanHosts.ToList();
+                existing.PublicHost = node.PublicHost;
+                existing.IntroducedBy = node.IntroducedBy;
+                existing.UpdatedAtMs = Math.Max(existing.UpdatedAtMs, node.UpdatedAt);
+                nextServers.Add(existing);
+            }
+            else
+            {
+                nextServers.Add(new RemoteMeshServer
+                {
+                    DeviceId = node.DeviceId,
+                    Name = node.Name,
+                    Fingerprint = node.Pin.ToUpperInvariant(),
+                    LanHosts = node.LanHosts.ToList(),
+                    PublicHost = node.PublicHost,
+                    Source = string.Equals(node.DeviceId, ServerDeviceId, StringComparison.Ordinal) ? "direct" : "mesh",
+                    IntroducedBy = node.IntroducedBy,
+                    UpdatedAtMs = node.UpdatedAt,
+                });
+                changed = true;
+            }
+        }
+        if (nextServers.Count != MeshServers.Count || merged.DiscoveredConnectablePeers.Count > 0 || merged.NewlyRevokedDeviceIds.Count > 0)
+            changed = true;
+        MeshServers = nextServers;
+        MeshRevoked = merged.Revoked.Select(kv => new MeshRevocationDto(kv.Key, kv.Value)).ToList();
+        return changed;
+    }
 
     /// <summary>All known addresses (LAN first, then external/manual).</summary>
     [JsonIgnore]

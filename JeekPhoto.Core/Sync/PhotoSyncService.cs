@@ -229,7 +229,7 @@ public sealed class PhotoSyncService : IDisposable
             }
         }
 
-        return new SyncConfigResponse(device.Id, device.Name, categories);
+        return new SyncConfigResponse(device.Id, device.Name, categories, SyncEnabled: device.SyncEnabled);
     }
 
     public SyncManifestResponse GetManifest(PairedDevice device, SyncCategory category, long? sinceRevision = null, bool forceRefresh = false)

@@ -26,18 +26,161 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _timer.Start();
         _ = RefreshStatusAsync();
         RefreshDevices();
+        RefreshMeshPeers();
         RefreshSyncStatus();
         host.Server.Devices.Changed += OnDevicesChanged;
+        host.Server.Mesh.Changed += OnMeshChanged;
+        host.Server.MeshSync.Changed += OnMeshChanged;
         host.Server.Sync.StatusChanged += OnSyncStatusChanged;
     }
 
     public ObservableCollection<DeviceRow> Devices { get; } = [];
 
+    public ObservableCollection<MeshPeerRow> MeshPeers { get; } = [];
+
     public ObservableCollection<DeviceSyncRow> DeviceSyncRows { get; } = [];
 
     private void OnDevicesChanged() => Dispatcher.UIThread.Post(RefreshDevices);
 
+    private void OnMeshChanged() => Dispatcher.UIThread.Post(RefreshMeshPeers);
+
     private void OnSyncStatusChanged() => Dispatcher.UIThread.Post(RefreshSyncStatus);
+
+    public string MeshSummaryText => $"网内编号：{Server.Mesh.MeshId}（本机 ID：{Server.Mesh.DeviceId}）";
+
+    [ObservableProperty]
+    private string _peerPairingLink = "";
+
+    [ObservableProperty]
+    private string _meshMessage = "";
+
+    [ObservableProperty]
+    private bool _meshBusy;
+
+    public void RefreshMeshPeers()
+    {
+        MeshPeers.Clear();
+        foreach (var peer in Server.Mesh.ListPeers())
+        {
+            var endpoints = peer.LanHosts.ToList();
+            if (!string.IsNullOrWhiteSpace(peer.PublicHost))
+                endpoints.Add(peer.PublicHost);
+            var sourceLabel = peer.Source == "direct"
+                ? "直接配对"
+                : string.IsNullOrEmpty(peer.IntroducedBy) ? "网内自动授权" : $"网内自动授权（由 {peer.IntroducedBy} 介绍）";
+            var statusLabel = !peer.SyncEnabled
+                ? "已授权连接（未勾选同步）"
+                : !string.IsNullOrWhiteSpace(peer.LastError)
+                    ? $"同步失败：{peer.LastError}"
+                    : peer.LastSyncedAt is { } ts
+                        ? $"{peer.LastSyncSummary}（{ts:HH:mm:ss}）"
+                        : "等待同步";
+            MeshPeers.Add(new MeshPeerRow(
+                peer.DeviceId,
+                peer.Name,
+                endpoints.Count > 0 ? string.Join("、", endpoints) : "暂无地址",
+                sourceLabel,
+                statusLabel,
+                peer.SyncEnabled));
+        }
+        OnPropertyChanged(nameof(MeshSummaryText));
+    }
+
+    [RelayCommand]
+    private async Task PairPeerServerAsync()
+    {
+        var link = PeerPairingLink.Trim();
+        if (link.Length == 0)
+        {
+            MeshMessage = "请先粘贴对方电脑的配对链接（jeekphoto://pair?...）。";
+            return;
+        }
+        MeshBusy = true;
+        MeshMessage = "正在与对方电脑配对并合并同步网络…";
+        try
+        {
+            var peer = await Task.Run(() => Server.MeshSync.PairWithServerAsync(link));
+            PeerPairingLink = "";
+            MeshMessage = $"已与“{peer.Name}”连接并加入同一同步网络。";
+            RefreshMeshPeers();
+        }
+        catch (Exception ex)
+        {
+            MeshMessage = $"连接失败：{ex.Message}";
+        }
+        finally
+        {
+            MeshBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SyncAllMeshPeersAsync()
+    {
+        MeshBusy = true;
+        MeshMessage = "正在同步网内已启用的节点…";
+        try
+        {
+            var (synced, failed) = await Task.Run(() => Server.MeshSync.SyncAllPeersAsync(waitIfBusy: true));
+            MeshMessage = failed == 0
+                ? $"同步完成（{synced} 台节点，{DateTime.Now:HH:mm:ss}）。"
+                : $"同步完成：成功 {synced} 台，失败 {failed} 台。";
+            RefreshMeshPeers();
+        }
+        catch (Exception ex)
+        {
+            MeshMessage = $"同步出错：{ex.Message}";
+        }
+        finally
+        {
+            MeshBusy = false;
+        }
+    }
+
+    public async Task SetMeshPeerSyncEnabledAsync(string deviceId, bool enabled)
+    {
+        Server.Mesh.SetPeerSyncEnabled(deviceId, enabled);
+        RefreshMeshPeers();
+        if (enabled)
+        {
+            MeshMessage = "已启用同步，正在自动授权并同步…";
+            try
+            {
+                await Task.Run(() => Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true));
+                MeshMessage = $"已同步（{DateTime.Now:HH:mm:ss}）。";
+            }
+            catch (Exception ex)
+            {
+                MeshMessage = $"同步失败：{ex.Message}";
+            }
+            RefreshMeshPeers();
+        }
+    }
+
+    public async Task SyncSingleMeshPeerAsync(string deviceId)
+    {
+        MeshBusy = true;
+        try
+        {
+            await Task.Run(() => Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true));
+            MeshMessage = $"节点同步完成（{DateTime.Now:HH:mm:ss}）。";
+        }
+        catch (Exception ex)
+        {
+            MeshMessage = $"节点同步失败：{ex.Message}";
+        }
+        finally
+        {
+            MeshBusy = false;
+            RefreshMeshPeers();
+        }
+    }
+
+    public void SetDeviceSyncEnabled(string deviceId, bool enabled)
+    {
+        Server.Devices.SetSyncEnabled(deviceId, enabled);
+        RefreshDevices();
+    }
 
     public void RefreshDevices()
     {
@@ -45,10 +188,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var paired = Server.Devices.List().OrderByDescending(d => d.LastSeenAt ?? d.CreatedAt).ToList();
         foreach (var device in paired)
         {
+            var roleLabel = device.Role switch
+            {
+                "server" => "电脑",
+                "viewer" => "查看器",
+                _ => "手机",
+            };
+            var sourceLabel = device.Source == "mesh" ? "网内自动授权" : "直接配对";
             Devices.Add(new DeviceRow(
                 device.Id,
-                device.Name,
-                $"配对于 {device.CreatedAt:yyyy-MM-dd HH:mm}",
+                $"{device.Name}（{roleLabel} · {sourceLabel}）",
+                $"授权于 {device.CreatedAt:yyyy-MM-dd HH:mm}",
                 device.LastSeenAt is { } seen ? $"最近访问 {seen:yyyy-MM-dd HH:mm}，来自 {device.LastAddress}" : "尚未访问"));
         }
 
@@ -56,7 +206,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var configs = Server.Settings.DeviceSyncFolders ?? [];
         var statuses = Server.Sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
         DeviceSyncRows.Clear();
-        foreach (var device in paired)
+        foreach (var device in paired.Where(d => d.Role != "server"))
         {
             var cfg = configs.FirstOrDefault(c => string.Equals(c.DeviceId, device.Id, StringComparison.Ordinal));
             var row = existingById.TryGetValue(device.Id, out var prev)
@@ -67,6 +217,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     ScreenshotsDirectory = cfg?.ScreenshotsDirectory ?? "",
                 };
             row.DeviceName = device.Name;
+            row.SyncEnabled = device.SyncEnabled;
             row.StatusText = FormatDeviceSyncStatus(statuses.GetValueOrDefault(device.Id));
             DeviceSyncRows.Add(row);
         }
@@ -598,11 +749,21 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         _timer.Stop();
         Server.Devices.Changed -= OnDevicesChanged;
+        Server.Mesh.Changed -= OnMeshChanged;
+        Server.MeshSync.Changed -= OnMeshChanged;
         Server.Sync.StatusChanged -= OnSyncStatusChanged;
     }
 }
 
 public sealed record DeviceRow(string Id, string Name, string PairedText, string SeenText);
+
+public sealed record MeshPeerRow(
+    string DeviceId,
+    string Name,
+    string HostsText,
+    string SourceText,
+    string StatusText,
+    bool SyncEnabled);
 
 public partial class DeviceSyncRow(string deviceId, string deviceName) : ObservableObject
 {
@@ -610,6 +771,9 @@ public partial class DeviceSyncRow(string deviceId, string deviceName) : Observa
 
     [ObservableProperty]
     private string _deviceName = deviceName;
+
+    [ObservableProperty]
+    private bool _syncEnabled = true;
 
     [ObservableProperty]
     private string _photosDirectory = "";
