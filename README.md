@@ -2,37 +2,30 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A home photo server for Windows with an Android app: browse the photo folders on your PC from your phone, at home or anywhere.
+A **self-hosted home photo & video server for Windows** with native **Android** and **standalone Windows Viewer** clients: browse hundreds of thousands of local photos directly from your existing folders at home or anywhere, with offline AI content/face search, Ultra HDR display, two-way phone photo sync, and zero cloud lock-in.
 
-The server is a tray app built with .NET 10, ASP.NET Core and Avalonia. The client is a native Android app (Kotlin + Jetpack Compose).
+**Download**: [Windows Installer (install.cmd)](https://github.com/tifish/JeekPhoto/releases/download/latest/install.cmd) | [Windows Server/Desktop (zip)](https://github.com/tifish/JeekPhoto/releases/download/latest/JeekPhoto-desktop-win-x64.zip) | [Windows Standalone Viewer (zip)](https://github.com/tifish/JeekPhoto/releases/download/latest/JeekPhotoViewer-win-x64.zip) | [Android (apk)](https://github.com/tifish/JeekPhoto/releases/download/latest/JeekPhoto-android.apk)
 
-## Features
+## Key Features
 
-- Reads an existing photo folder as is; never writes to it, so it works next to Syncthing.
-- Browse by folder (album titles and dates parsed from folder names) or by time, with a fast scroller.
-- Text search over folder names, file names, dates (`2007.5`) and camera models.
-- JPEG, PNG, GIF, BMP, WebP, HEIC and RAW (PEF, ARW, CR2, NEF, DNG; embedded previews) photos.
-- Videos: MP4/MOV stream directly; MJPEG, AVI and AVCHD clips are converted to H.264 in the background.
-- Thumbnails and previews are generated in the background, throttled by what you are doing on the PC.
-- Full-size originals on demand: automatically when zooming in on Wi-Fi, with a button on mobile data.
-- Automatic cache on the phone, plus folders, months or selections kept offline.
-- HTTPS with a self-signed certificate pinned by the app; one-time QR code pairing; a token per phone that can be revoked.
-- The app updates itself from the server.
+### Folder-First, Non-Destructive & Built for Huge Libraries
+- **Direct Read Over Your Existing Folders**: Indexes your existing photo directories without restructuring or copying them — works cleanly alongside Syncthing. Modifications only occur on explicit user actions (lossless orientation fix preserving timestamps, organized phone imports, or rename/move/delete to Windows Recycle Bin).
+- **Smooth at 100,000+ Photos**: Browse by folder (automatically parsing album titles and dates from folder names) or timeline with a fast scroller, backed by background thumbnail/preview generation that throttles itself around your PC activity.
+- **Wide Photo, RAW, Video & Ultra HDR Support**: Supports JPEG, PNG, GIF, BMP, WebP, HEIC, RAW (PEF, ARW, CR2, NEF, DNG via embedded previews), and Ultra HDR display; streams MP4/MOV directly and transcodes legacy MJPEG/AVI/AVCHD clips to H.264 in the background.
 
-## Requirements
+### On-Device AI Search & Family Face Grouping
+- **Natural-Language Content Search**: Search scenes by description (e.g. *cat*, *beach*, *kids playing in sand*) and combine with dates or people (e.g. *Mom beach 2015*), running locally without uploading your photos.
+- **Automatic Face Clustering & Shared Favorites**: Groups faces automatically so family members can name, merge, and correct people on their phones; favorites and face labels are shared across the household.
 
-- Windows 10/11 with the .NET 10 Desktop Runtime and ASP.NET Core Runtime.
-- `ffmpeg.exe` and `ffprobe.exe` on `PATH` (or in `bin\ffmpeg\`) for videos.
-- Android 8.0 or later.
-- For access from outside: a public IPv4 address, a (dynamic) domain name and a router port mapping.
+### Two-Way Phone Sync, Smart Organizing & Offline Cache
+- **Two-Way Phone Photo & Screenshot Sync**: Sync `DCIM/Camera` and screenshots/screen recordings between Android and PC over Wi-Fi with deletion tracking (PC deletes go to Recycle Bin) and conflict protection.
+- **One-Tap Phone Cleanup & Smart Filing**: Browse local phone photos by day (filter days with ≥10 shots), auto-detect shooting location from EXIF/video GPS, move to your PC's `Year/Date.Location.Note` folder in a resumable background queue, and automatically reuse already-synced files locally without re-uploading.
+- **Smart Bandwidth & Offline Viewing**: Automatically loads full originals on Wi-Fi zoom (on-demand on mobile data) and lets you pin folders, months, or selections offline on phone or remote PC.
 
-## Setup
-
-1. Build with `Build.cmd` (Release, into `bin\`) and run `bin\JeekPhoto.exe`. It lives in the tray.
-2. In the management window, set the photo folder and, for remote access, your domain and the router's public port. Optionally click *Allow through firewall* and enable *Start when I log on*.
-3. Install the app on a phone: in the management window choose *Devices → Phone download link* and scan the QR code with the phone. It opens a page offering `bin\Android\app-release.apk`; the link works from anywhere for 24 hours, and the LAN address always works at home. `Build.cmd` builds the APK when the Android SDK is installed. Later versions deployed there are offered to paired phones as updates.
-4. Choose *Pair phone* in the tray menu and scan the QR code with the app. The code works once and expires in ten minutes.
+### Private Direct HTTPS, Multi-Client & Zero Cloud Account
+- **Self-Signed TLS with Certificate Pinning**: Pair phones or standalone `JeekPhotoViewer` PCs (`install.cmd -Viewer`) via one-time QR codes (or QR screenshots); each device gets its own revocable token.
+- **Self-Contained Native AOT & In-App Updates**: Windows server and viewer ship as Native AOT binaries with no .NET installation required; paired Android phones automatically receive updates from your PC or dual mirrors.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) and the design documents in [docs](docs) (Chinese). `Run.cmd` builds and starts the Debug build; the Debug MCP (`JeekPhotoDebugMcp.cmd`) lets an agent drive the running app.
+See [AGENTS.md](AGENTS.md) and design docs in [docs/](docs/) (Chinese). Run `Run.cmd` for Debug builds; `Build.cmd` builds Release packages.
