@@ -83,4 +83,28 @@ public static class Icons
 
     public static readonly Geometry MobileDownload = Geometry.Parse(
         "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14zm-1-6h-3V8h-2v5H8l4 4 4-4z");
+
+    public static readonly Geometry VolumeOff = Geometry.Parse(
+        "M3 9v6h4l5 5V4L7 9H3zm12.5 0l4.5 6m0-6l-4.5 6");
+
+    public static readonly Geometry VolumeMuted = Geometry.Parse(
+        "M3 9v6h4l5 5V4L7 9H3zm13.2 3l3.1-3.1-1.4-1.4-3.1 3.1-3.1-3.1-1.4 1.4 3.1 3.1-3.1 3.1 1.4 1.4 3.1-3.1 3.1 3.1 1.4-1.4-3.1-3.1z");
+
+    public static readonly Geometry Copy = Geometry.Parse(
+        "M15 3H6a2 2 0 0 0-2 2v11h2V5h9V3zm3 4H10a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm0 13H10V9h8v11z");
+
+    public static readonly Geometry Status = Geometry.Parse(
+        "M4 13h4v7H4v-7zm6-5h4v12h-4V8zm6-4h4v16h-4V4z");
+
+    public static readonly Geometry Devices = Geometry.Parse(
+        "M4 6h14V4H4a2 2 0 0 0-2 2v11H0v3h12v-3H4V6zm17 2h-6a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1zm-1 9h-4v-7h4v7z");
+
+    public static readonly Geometry Home = Geometry.Parse(
+        "M12 4L3 12h3v8h5v-5h2v5h5v-8h3L12 4z");
+
+    public static readonly Geometry Trash = Geometry.Parse(
+        "M7 19a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V8H7v11zM19 5h-3.5l-1-1h-5l-1 1H5v2h14V5z");
+
+    public static readonly Geometry SelectAll = Geometry.Parse(
+        "M4 4h4v2H6v2H4V4zm12 0h4v4h-2V6h-2V4zM4 16h2v2h2v2H4v-4zm14 2v-2h2v4h-4v-2h2zM8 8h8v8H8V8zm2 2v4h4v-4h-4z");
 }

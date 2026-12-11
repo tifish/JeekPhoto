@@ -56,8 +56,11 @@ public partial class ViewerView : UserControl
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ViewerViewModel.Playing) or nameof(ViewerViewModel.Item))
+        if (e.PropertyName is nameof(ViewerViewModel.Playing) or nameof(ViewerViewModel.Item)
+            or nameof(ViewerViewModel.CanPrevious) or nameof(ViewerViewModel.CanNext))
+        {
             UpdateDocking();
+        }
     }
 
     /// <summary>
@@ -77,7 +80,8 @@ public partial class ViewerView : UserControl
         _docked = vm?.Playing == true || display is not null;
         var bottom = _docked ? Toolbar.Bounds.Height : 0;
         Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, 0, 0, bottom);
-        PreviousButton.IsVisible = NextButton.IsVisible = !_docked;
+        PreviousButton.IsVisible = !_docked && vm?.CanPrevious == true;
+        NextButton.IsVisible = !_docked && vm?.CanNext == true;
         if (_docked)
             Toolbar.Opacity = 1;
     }
@@ -199,10 +203,17 @@ public partial class ViewerView : UserControl
                 Image.ZoomBy(0.8);
                 break;
             case Key.Enter when vm.ShowPlayButton:
+            case Key.Space when vm.ShowPlayButton:
                 vm.PlayCommand.Execute(null);
                 break;
             case Key.Space when vm.Playing:
                 Player.TogglePause();
+                break;
+            case Key.Delete when e.KeyModifiers == KeyModifiers.None:
+                vm.DeleteCommand.Execute(null);
+                break;
+            case Key.F2 when e.KeyModifiers == KeyModifiers.None:
+                vm.RenameCommand.Execute(null);
                 break;
             default:
                 handled = false;
@@ -215,6 +226,8 @@ public partial class ViewerView : UserControl
             ShowToolbar();
         }
     }
+
+    private void OnZoomChipClicked(object? sender, RoutedEventArgs e) => Image.ToggleActualSize();
 
     private void OnFullScreenClicked(object? sender, RoutedEventArgs e) => ToggleFullScreen();
 

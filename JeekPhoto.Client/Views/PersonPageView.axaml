@@ -7,23 +7,38 @@
                 x:DataType="vm:PersonPageViewModel">
     <Grid>
         <DockPanel>
-            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="16,8">
-                <Button x:Name="NameButton" Content="命名…" Click="OnNameClicked" IsVisible="{Binding IsGroup}" />
-                <Button x:Name="RenameButton" Content="改名…" Click="OnNameClicked" IsVisible="{Binding IsNamed}" />
-                <Button x:Name="ForgetButton" Content="忘记这个人…" Click="OnForgetClicked" IsVisible="{Binding IsNamed}" />
-                <TextBlock Text="Ctrl+单击或拖动选择照片，再点“不是 TA”纠正" Foreground="#8A8A8A" VerticalAlignment="Center"
-                           IsVisible="{Binding IsNamed}" />
-            </StackPanel>
+            <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceRailBrush}"
+                    BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1"
+                    Padding="20,8">
+                <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" VerticalAlignment="Center">
+                    <Button x:Name="NameButton" Content="命名…" Classes="primary" FontSize="12.5" Padding="12,5"
+                            Click="OnNameClicked" IsVisible="{Binding IsGroup}" />
+                    <Button x:Name="RenameButton" Content="改名…" FontSize="12.5" Padding="11,5"
+                            Click="OnNameClicked" IsVisible="{Binding IsNamed}" />
+                    <Button x:Name="ForgetButton" Content="忘记这个人…" Classes="danger" FontSize="12.5" Padding="11,5"
+                            Click="OnForgetClicked" IsVisible="{Binding IsNamed}" />
+                    <TextBlock Text="勾选角标、Ctrl+单击或拖动选择照片，再点“不是 TA”即可纠正"
+                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"
+                               IsVisible="{Binding IsNamed}" />
+                </WrapPanel>
+            </Border>
             <views:SelectionBar DockPanel.Dock="Top" />
             <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
-                <c:MediaGrid x:Name="Grid" Margin="16,0,16,24" Sections="{Binding Sections}" Session="{Binding Session}"
-                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+                <c:MediaGrid x:Name="Grid" Margin="20,6,20,28" Sections="{Binding Sections}" Session="{Binding Session}"
+                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}"
+                             Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
             </ScrollViewer>
         </DockPanel>
-        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
-        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+
+        <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <PathIcon Data="{x:Static views:Icons.People}" Width="40" Height="40" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14" TextAlignment="Center" />
+        </StackPanel>
+        <Border IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+        </Border>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" Height="3" />
     </Grid>
 </views:PageView>

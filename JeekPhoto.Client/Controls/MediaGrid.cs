@@ -29,6 +29,9 @@ public sealed class MediaGridEventArgs(MediaSection section, int index, MediaIte
 
     /// <summary>From the keyboard (Enter, Space, the menu key) rather than the mouse: menus open at the cell.</summary>
     public bool FromKeyboard { get; init; }
+
+    /// <summary>True when the user clicked directly on the cell's corner selection check badge.</summary>
+    public bool FromCheckBadge { get; init; }
 }
 
 /// <summary>
@@ -39,8 +42,8 @@ public sealed class MediaGridEventArgs(MediaSection section, int index, MediaIte
 /// </summary>
 public sealed partial class MediaGrid : Control
 {
-    public const double Gap = 2;
-    public const double HeaderHeight = 40;
+    public const double Gap = 4;
+    public const double HeaderHeight = 44;
 
     public static readonly StyledProperty<IReadOnlyList<MediaSection>?> SectionsProperty =
         AvaloniaProperty.Register<MediaGrid, IReadOnlyList<MediaSection>?>(nameof(Sections));
@@ -66,17 +69,28 @@ public sealed partial class MediaGrid : Control
     public static readonly StyledProperty<long> HighlightIdProperty =
         AvaloniaProperty.Register<MediaGrid, long>(nameof(HighlightId));
 
-    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B));
-    private static readonly IBrush FailedBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x25, 0x25));
-    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-    private static readonly IBrush SelectedBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x2D, 0x8C, 0xFF));
-    private static readonly IBrush ShadowBrush = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0));
-    private static readonly IBrush HeaderBrush = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD));
-    private static readonly IBrush LabelBrush = new SolidColorBrush(Color.FromArgb(0xE6, 0x30, 0x30, 0x30));
-    internal static readonly IBrush FavoriteBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x07));
-    private static readonly IPen SelectedPen = new Pen(new SolidColorBrush(Color.FromRgb(0x2D, 0x8C, 0xFF)), 3);
-    private static readonly IPen HighlightPen = new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xC1, 0x07)), 4);
+    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x21, 0x2C));
+    private static readonly IBrush FailedBrush = new SolidColorBrush(Color.FromRgb(0x36, 0x20, 0x24));
+    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+    private static readonly IPen HoverBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)), 1.5);
+    private static readonly IBrush SelectedFrameBrush = new SolidColorBrush(Color.FromArgb(0x28, 0x3B, 0x82, 0xF6));
+    private static readonly IBrush ShadowBrush = new SolidColorBrush(Color.FromArgb(0xB4, 0x0A, 0x0C, 0x10));
+    private static readonly IBrush StarBackBrush = new SolidColorBrush(Color.FromArgb(0x88, 0x0A, 0x0C, 0x10));
+    private static readonly IBrush HdrBadgeBrush = new SolidColorBrush(Color.FromArgb(0x9A, 0x0D, 0x10, 0x17));
+    private static readonly IBrush CheckHoverBrush = new SolidColorBrush(Color.FromArgb(0x88, 0x0A, 0x0C, 0x10));
+    private static readonly IBrush CheckHoverFillBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x3B, 0x82, 0xF6));
+    private static readonly IPen CheckRingPen = new Pen(new SolidColorBrush(Color.FromArgb(0xDD, 0xFF, 0xFF, 0xFF)), 1.6);
+    private static readonly IBrush HeaderBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xF3, 0xF8));
+    private static readonly IBrush HeaderCountBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
+    private static readonly IBrush HeaderHoverBrush = new SolidColorBrush(Color.FromArgb(0x18, 0x82, 0xB4, 0xFF));
+    private static readonly IBrush LabelBrush = new SolidColorBrush(Color.FromArgb(0xEE, 0x1A, 0x1E, 0x28));
+    private static readonly IPen LabelBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), 1);
+    internal static readonly IBrush FavoriteBrush = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
+    private static readonly IBrush AccentBrush = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6));
+    private static readonly IPen SelectedPen = new Pen(AccentBrush, 2);
+    private static readonly IPen HighlightPen = new Pen(new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)), 3);
     private static readonly Typeface TextFace = new(FontFamily.Default);
+    private static readonly Typeface BadgeFace = new(FontFamily.Default, weight: FontWeight.SemiBold);
     private static readonly Typeface HeaderFace = new(FontFamily.Default, weight: FontWeight.SemiBold);
 
     private readonly Dictionary<string, FormattedText> _texts = [];
@@ -90,6 +104,9 @@ public sealed partial class MediaGrid : Control
     private double _height;
     private Rect _viewport;
     private (int Section, int Index)? _hover;
+    private bool _hoverOnCheck;
+    private int _hoverHeader = -1;
+    private int? _selectionAnchorFlat;
     private (int Section, int Index, Point At, MouseButton Button)? _pressed;
     private readonly DragSelectionTracker<long> _dragTracker = new();
     private bool _dragging;
@@ -193,7 +210,14 @@ public sealed partial class MediaGrid : Control
             _pressed = null;
             Watch();
             _hover = null;
+            _hoverOnCheck = false;
+            _hoverHeader = -1;
+            _selectionAnchorFlat = null;
             ClampCursor();
+        }
+        else if (change.Property == SelectionVersionProperty && Selection is not { Count: > 0 })
+        {
+            _selectionAnchorFlat = null;
         }
         else if (change.Property == SessionProperty)
         {
@@ -406,7 +430,32 @@ public sealed partial class MediaGrid : Control
             if (section.Header is { } header)
             {
                 if (top + HeaderHeight > view.Top)
-                    context.DrawText(Text(header, 15, HeaderBrush, HeaderFace), new Point(4, top + 12));
+                {
+                    var split = header.IndexOf("  ", StringComparison.Ordinal);
+                    if (split > 0)
+                    {
+                        var mainText = Text(header[..split], 14.5, HeaderBrush, HeaderFace);
+                        var subText = Text(header[(split + 2)..], 12.5, HeaderCountBrush, TextFace);
+                        var totalW = mainText.Width + 10 + subText.Width;
+                        if (_hoverHeader == s && HeaderInvoked is not null)
+                        {
+                            var pill = new Rect(0, top + 9, totalW + 16, mainText.Height + 10);
+                            context.DrawRectangle(HeaderHoverBrush, null, pill, 6, 6);
+                        }
+                        context.DrawText(mainText, new Point(6, top + 14));
+                        context.DrawText(subText, new Point(6 + mainText.Width + 10, top + 14 + (mainText.Height - subText.Height) / 2));
+                    }
+                    else
+                    {
+                        var text = Text(header, 14.5, HeaderBrush, HeaderFace);
+                        if (_hoverHeader == s && HeaderInvoked is not null)
+                        {
+                            var pill = new Rect(0, top + 9, text.Width + 16, text.Height + 10);
+                            context.DrawRectangle(HeaderHoverBrush, null, pill, 6, 6);
+                        }
+                        context.DrawText(text, new Point(6, top + 14));
+                    }
+                }
                 top += HeaderHeight;
             }
 
@@ -421,8 +470,9 @@ public sealed partial class MediaGrid : Control
                         break;
                     var rect = new Rect(column * Pitch, top + row * Pitch, _cell, _cell);
                     var raw = section.ItemAt(index);
+                    var hovered = _hover == (s, index);
                     DrawCell(context, session, rect, raw is null ? null : session.Updates.Latest(raw), decodeSize, selection, highlight,
-                        _hover == (s, index));
+                        hovered, hovered && _hoverOnCheck);
                 }
             }
         }
@@ -431,67 +481,108 @@ public sealed partial class MediaGrid : Control
         DrawScrollLabel(context, sections, view);
     }
 
-    private void DrawCell(DrawingContext context, BrowserSession session, Rect rect, MediaItem? item, int decodeSize,
-        IReadOnlySet<long>? selection, long highlight, bool hovered)
+    private double CellRadius => _cell >= 90 ? 6 : 3;
+
+    private static Point CheckBadgeCenter(Rect rect) => new(rect.Right - 16, rect.Top + 16);
+
+    private bool IsInCheckBadge(int section, int index, Point point)
     {
+        if (!CanSelect || _cell < 64)
+            return false;
+        var center = CheckBadgeCenter(CellRect(section, index));
+        return Vector.Distance(point, center) <= 13;
+    }
+
+    private void DrawCell(DrawingContext context, BrowserSession session, Rect rect, MediaItem? item, int decodeSize,
+        IReadOnlySet<long>? selection, long highlight, bool hovered, bool hoverOnCheck)
+    {
+        var radius = CellRadius;
         if (item is null)
         {
-            context.FillRectangle(PlaceholderBrush, rect);
+            context.DrawRectangle(PlaceholderBrush, null, rect, radius, radius);
             return;
         }
 
-        var request = ImageRequest.Thumb(item);
-        if (session.Images.Get(request, decodeSize) is { } bitmap)
+        var hasSelection = selection is { Count: > 0 };
+        var selected = hasSelection && selection!.Contains(item.Id);
+
+        var imageRect = selected && _cell >= 72 ? rect.Deflate(5) : rect;
+        var imageRadius = selected && _cell >= 72 ? Math.Max(3, radius - 1) : radius;
+
+        if (selected)
         {
-            var size = bitmap.Size;
-            var side = Math.Min(size.Width, size.Height);
-            var source = new Rect((size.Width - side) / 2, (size.Height - side) / 2, side, side);
-            context.DrawImage(bitmap, source, rect);
+            context.DrawRectangle(SelectedFrameBrush, SelectedPen, rect.Deflate(1), radius, radius);
         }
-        else
+
+        var request = ImageRequest.Thumb(item);
+        using (context.PushClip(new RoundedRect(imageRect, imageRadius)))
         {
-            context.FillRectangle(session.Images.HasFailed(request, decodeSize) ? FailedBrush : PlaceholderBrush, rect);
+            if (session.Images.Get(request, decodeSize) is { } bitmap)
+            {
+                var size = bitmap.Size;
+                var side = Math.Min(size.Width, size.Height);
+                var source = new Rect((size.Width - side) / 2, (size.Height - side) / 2, side, side);
+                context.DrawImage(bitmap, source, imageRect);
+            }
+            else
+            {
+                context.FillRectangle(session.Images.HasFailed(request, decodeSize) ? FailedBrush : PlaceholderBrush, imageRect);
+            }
+
+            if (hovered && !selected)
+                context.FillRectangle(HoverBrush, imageRect);
+        }
+
+        if (hovered && !selected)
+            context.DrawRectangle(null, HoverBorderPen, imageRect.Deflate(0.75), imageRadius, imageRadius);
+
+        if (item.Hdr && _cell >= 105)
+        {
+            var hdrText = Text("HDR", 10, Brushes.White, BadgeFace);
+            var hdrBox = new Rect(imageRect.X + 6, imageRect.Y + 6, hdrText.Width + 10, hdrText.Height + 4);
+            context.DrawRectangle(HdrBadgeBrush, null, hdrBox, 4, 4);
+            context.DrawText(hdrText, new Point(hdrBox.X + 5, hdrBox.Y + 2));
         }
 
         if (item.Kind == MediaKind.Video)
         {
-            // A play icon and the duration, both centred on the badge's middle line.
-            var text = Text(Format.Duration(item.DurationMs), 12, Brushes.White, TextFace);
+            // A play icon and the duration, both centred on the pill badge's middle line.
+            var text = Text(Format.Duration(item.DurationMs), 11.5, Brushes.White, BadgeFace);
             const double IconSize = 12;
-            var box = new Rect(rect.Right - text.Width - IconSize - 16, rect.Bottom - text.Height - 6, text.Width + IconSize + 12, text.Height + 2);
-            context.DrawRectangle(ShadowBrush, null, box, 3, 3);
-            DrawIcon(context, Views.Icons.Play, Brushes.White, new Rect(box.X + 3, box.Center.Y - IconSize / 2, IconSize, IconSize));
-            context.DrawText(text, new Point(box.X + IconSize + 6, box.Center.Y - text.Height / 2));
+            var boxWidth = text.Width + IconSize + 14;
+            var boxHeight = text.Height + 5;
+            var box = new Rect(imageRect.Right - boxWidth - 6, imageRect.Bottom - boxHeight - 6, boxWidth, boxHeight);
+            var pillRadius = boxHeight / 2;
+            context.DrawRectangle(ShadowBrush, null, box, pillRadius, pillRadius);
+            DrawIcon(context, Views.Icons.Play, Brushes.White, new Rect(box.X + 5, box.Center.Y - IconSize / 2, IconSize, IconSize));
+            context.DrawText(text, new Point(box.X + IconSize + 7, box.Center.Y - text.Height / 2));
         }
 
         if (item.Favorite)
         {
-            var star = new Rect(rect.X + 4, rect.Bottom - 22, 18, 18);
-            DrawIcon(context, Views.Icons.Star, ShadowBrush, star.Translate(new Vector(1, 1)));
-            DrawIcon(context, Views.Icons.Star, FavoriteBrush, star);
+            var starCenter = new Point(imageRect.X + 16, imageRect.Bottom - 16);
+            context.DrawEllipse(StarBackBrush, null, starCenter, 11, 11);
+            DrawIcon(context, Views.Icons.Star, FavoriteBrush, new Rect(starCenter.X - 7.5, starCenter.Y - 7.5, 15, 15));
         }
 
-        if (selection is { Count: > 0 })
+        if (CanSelect && (hasSelection || (hovered && _cell >= 64)))
         {
-            var selected = selection.Contains(item.Id);
-            var center = new Point(rect.Right - 14, rect.Top + 14);
+            var center = CheckBadgeCenter(rect);
             if (selected)
             {
-                context.FillRectangle(SelectedBrush, rect);
-                context.DrawRectangle(SelectedPen, rect.Deflate(1.5));
-                context.DrawEllipse(SelectedPen.Brush, null, center, 9, 9);
+                context.DrawEllipse(AccentBrush, new Pen(Brushes.White, 1.5), center, 10, 10);
                 DrawIcon(context, Views.Icons.Check, Brushes.White, new Rect(center.X - 7, center.Y - 7, 14, 14));
             }
             else
             {
-                context.DrawEllipse(ShadowBrush, new Pen(Brushes.White, 1.5), center, 9, 9);
+                context.DrawEllipse(hoverOnCheck ? CheckHoverFillBrush : CheckHoverBrush, CheckRingPen, center, 10, 10);
+                if (hoverOnCheck)
+                    DrawIcon(context, Views.Icons.Check, Brushes.White, new Rect(center.X - 6.5, center.Y - 6.5, 13, 13));
             }
         }
 
-        if (hovered)
-            context.FillRectangle(HoverBrush, rect);
         if (item.Id == highlight)
-            context.DrawRectangle(HighlightPen, rect.Deflate(2));
+            context.DrawRectangle(null, HighlightPen, rect.Deflate(1.5), radius, radius);
     }
 
     /// <summary>Draws a 24×24 icon path scaled into a square.</summary>
@@ -509,12 +600,12 @@ public sealed partial class MediaGrid : Control
         var section = SectionAt(view.Top + 1);
         if (section < 0 || sections[section].ScrollLabel is not { } label)
             return;
-        var text = Text(label, 14, Brushes.White, HeaderFace);
+        var text = Text(label, 13.5, Brushes.White, HeaderFace);
         var fraction = _height > view.Height ? view.Top / (_height - view.Height) : 0;
-        var y = view.Top + 8 + fraction * Math.Max(0, view.Height - text.Height - 24);
-        var box = new Rect(view.Right - text.Width - 40, y, text.Width + 20, text.Height + 8);
-        context.DrawRectangle(LabelBrush, null, box, 6, 6);
-        context.DrawText(text, new Point(box.X + 10, box.Y + 4));
+        var y = view.Top + 10 + fraction * Math.Max(0, view.Height - text.Height - 28);
+        var box = new Rect(view.Right - text.Width - 44, y, text.Width + 24, text.Height + 10);
+        context.DrawRectangle(LabelBrush, LabelBorderPen, box, 14, 14);
+        context.DrawText(text, new Point(box.X + 12, box.Y + 5));
     }
 
     private FormattedText Text(string text, double size, IBrush brush, Typeface face)
@@ -533,9 +624,13 @@ public sealed partial class MediaGrid : Control
         var point = e.GetPosition(this);
         var hit = HitTest(point);
         var hover = hit is { Index: >= 0 } ? hit : null;
-        if (hover != _hover)
+        var hoverHeader = hit is { Index: -1 } ? hit.Value.Section : -1;
+        var hoverOnCheck = hover is { } h && IsInCheckBadge(h.Section, h.Index, point);
+        if (hover != _hover || hoverOnCheck != _hoverOnCheck || hoverHeader != _hoverHeader)
         {
             _hover = hover;
+            _hoverOnCheck = hoverOnCheck;
+            _hoverHeader = hoverHeader;
             InvalidateVisual();
         }
 
@@ -550,9 +645,11 @@ public sealed partial class MediaGrid : Control
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        if (_hover is not null)
+        if (_hover is not null || _hoverOnCheck || _hoverHeader >= 0)
         {
             _hover = null;
+            _hoverOnCheck = false;
+            _hoverHeader = -1;
             InvalidateVisual();
         }
     }
@@ -664,7 +761,11 @@ public sealed partial class MediaGrid : Control
 
         _pressed = null;
         var section = sections[hit.Section];
-        var args = new MediaGridEventArgs(section, hit.Index, hit.Index >= 0 ? section.ItemAt(hit.Index) : null, modifiers, point);
+        var fromCheck = hit.Index >= 0 && button == MouseButton.Left && IsInCheckBadge(hit.Section, hit.Index, point);
+        var args = new MediaGridEventArgs(section, hit.Index, hit.Index >= 0 ? section.ItemAt(hit.Index) : null, modifiers, point)
+        {
+            FromCheckBadge = fromCheck,
+        };
         if (hit.Index < 0)
         {
             if (button == MouseButton.Left)
@@ -676,10 +777,35 @@ public sealed partial class MediaGrid : Control
         }
         else if (button == MouseButton.Left)
         {
+            var flat = FlatIndex(hit.Section, hit.Index);
+            if (CanSelect && (modifiers & KeyModifiers.Shift) != 0 && _selectionAnchorFlat is { } anchor)
+            {
+                SelectFlatRange(anchor, flat);
+                return true;
+            }
+
+            if (CanSelect && (fromCheck || (modifiers & KeyModifiers.Control) != 0 || Selection is { Count: > 0 }))
+                _selectionAnchorFlat = flat;
+
             ItemInvoked?.Invoke(this, args);
         }
 
         return true;
+    }
+
+    private void SelectFlatRange(int anchorFlat, int targetFlat)
+    {
+        var updated = Selection is not null ? new HashSet<long>(Selection) : new HashSet<long>();
+        var start = Math.Min(anchorFlat, targetFlat);
+        var end = Math.Max(anchorFlat, targetFlat);
+        for (var i = start; i <= end; i++)
+        {
+            if (TryGetItemIdAtFlat(i, out var id))
+                updated.Add(id);
+        }
+
+        SelectionReplaced?.Invoke(this, updated);
+        InvalidateVisual();
     }
 
     /// <summary>Maps any point (including gaps, headers and past edges) to the nearest cell in reading order.</summary>

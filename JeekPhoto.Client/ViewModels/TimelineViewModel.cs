@@ -37,12 +37,28 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
     {
         var list = new List<PageAction>
         {
+            new("收藏/取消收藏", ToggleFavoriteSelectedAsync),
             new("移动到…", MoveSelectionAsync),
-            new("删除", DeleteSelectionAsync),
+            new("删除", DeleteSelectionAsync, IsDanger: true),
         };
         if (Browser.CanKeepOffline)
             list.Add(new("离线保存", KeepSelectionOfflineAsync));
         return list;
+    }
+
+    private async Task ToggleFavoriteSelectedAsync()
+    {
+        var items = SelectedItems();
+        if (items.Count == 0)
+            return;
+        var target = items.Any(i => !i.Favorite);
+        foreach (var item in items)
+        {
+            if (item.Favorite != target)
+                await Browser.SetFavoriteAsync(item, target);
+        }
+        Browser.ShowToast(target ? $"已收藏 {items.Count} 项。" : $"已取消收藏 {items.Count} 项。");
+        ClearSelection();
     }
 
     private async Task MoveSelectionAsync()

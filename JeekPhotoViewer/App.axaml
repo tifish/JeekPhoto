@@ -4,5 +4,6 @@
              RequestedThemeVariant="Dark">
     <Application.Styles>
         <FluentTheme />
+        <StyleInclude Source="avares://JeekPhoto.Client/Styles/DesktopTheme.axaml" />
     </Application.Styles>
 </Application>

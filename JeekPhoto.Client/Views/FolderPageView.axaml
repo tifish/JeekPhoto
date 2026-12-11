@@ -1,53 +1,71 @@
 <views:PageView xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:views="using:JeekPhoto.Client.Views"
-             xmlns:vm="using:JeekPhoto.Client.ViewModels"
-             xmlns:c="using:JeekPhoto.Client.Controls"
-             xmlns:api="using:JeekPhoto.Core.Api"
-             x:Class="JeekPhoto.Client.Views.FolderPageView"
-             x:DataType="vm:FolderPageViewModel">
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:views="using:JeekPhoto.Client.Views"
+                xmlns:vm="using:JeekPhoto.Client.ViewModels"
+                xmlns:c="using:JeekPhoto.Client.Controls"
+                xmlns:api="using:JeekPhoto.Core.Api"
+                x:Class="JeekPhoto.Client.Views.FolderPageView"
+                x:DataType="vm:FolderPageViewModel">
     <Grid>
         <DockPanel>
             <views:SelectionBar DockPanel.Dock="Top" />
-            <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="16,8,16,24" Spacing="12">
-                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                        <Button x:Name="RenameFolderButton" Content="重命名文件夹…" Click="OnRenameFolderClicked"
+
+            <!-- Sticky breadcrumb & folder actions bar (hidden cleanly at root when empty) -->
+            <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceRailBrush}"
+                    BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1"
+                    Padding="16,7" IsVisible="{Binding HasSubBar}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button x:Name="RenameFolderButton" Content="重命名…" FontSize="12.5" Padding="10,5" Click="OnRenameFolderClicked"
                                 IsVisible="{Binding CanManageFolder}" />
-                        <Button x:Name="MoveFolderButton" Content="移动文件夹…" Click="OnMoveFolderClicked"
+                        <Button x:Name="MoveFolderButton" Content="移动…" FontSize="12.5" Padding="10,5" Click="OnMoveFolderClicked"
                                 IsVisible="{Binding CanManageFolder}" />
-                        <Button x:Name="DeleteFolderButton" Content="移入回收站…" Click="OnDeleteFolderClicked"
-                                IsVisible="{Binding CanManageFolder}" />
-                        <Button x:Name="KeepOfflineButton" Content="离线保存这个文件夹…" Click="OnKeepOfflineClicked"
+                        <Button x:Name="KeepOfflineButton" Content="离线保存…" FontSize="12.5" Padding="10,5" Click="OnKeepOfflineClicked"
                                 IsVisible="{Binding Browser.CanKeepOffline}" />
+                        <Button x:Name="DeleteFolderButton" Content="移入回收站…" Classes="danger" FontSize="12.5" Padding="10,5" Click="OnDeleteFolderClicked"
+                                IsVisible="{Binding CanManageFolder}" />
                     </StackPanel>
-                    <ItemsControl x:Name="Breadcrumb" ItemsSource="{Binding Crumbs}" IsVisible="{Binding Crumbs.Count}">
+
+                    <ItemsControl x:Name="Breadcrumb" ItemsSource="{Binding Crumbs}" IsVisible="{Binding Crumbs.Count}" VerticalAlignment="Center">
                         <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                            <ItemsPanelTemplate><WrapPanel VerticalAlignment="Center" /></ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="api:FolderCrumb">
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="{Binding Title}" Tag="{Binding Id}" Click="OnCrumbClicked" Background="Transparent"
-                                            Foreground="#8AB4F8" Padding="4,2" Cursor="Hand" />
-                                    <TextBlock Text="›" Foreground="#777" VerticalAlignment="Center" Margin="2,0" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="{Binding Title}" Tag="{Binding Id}" Click="OnCrumbClicked" Classes="subtle"
+                                            Foreground="{DynamicResource AccentTextBrush}" FontSize="12.5" Padding="7,3" CornerRadius="6" />
+                                    <TextBlock Text="›" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="1,0" FontSize="13" />
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <c:CardGrid x:Name="Folders" Cards="{Binding Cards}" Session="{Binding Session}" MinCardWidth="190"
+                </DockPanel>
+            </Border>
+
+            <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="20,16,20,28" Spacing="16">
+                    <c:CardGrid x:Name="Folders" Cards="{Binding Cards}" Session="{Binding Session}" MinCardWidth="196"
                                 IsVisible="{Binding Cards.Count}" />
-                    <TextBlock Text="{Binding MediaHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD" Margin="0,8,0,0"
+                    <TextBlock Text="{Binding MediaHeader}" Classes="sectionTitle" Margin="2,4,0,0"
                                IsVisible="{Binding MediaHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     <c:MediaGrid x:Name="Grid" Sections="{Binding Sections}" Session="{Binding Session}"
-                                 CellSize="{Binding Browser.CellSize}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+                                 CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}"
+                                 Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
-        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
-        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+
+        <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <PathIcon Data="{x:Static views:Icons.Folder}" Width="40" Height="40" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460" />
+        </StackPanel>
+        <Border IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+        </Border>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" Height="3" />
     </Grid>
 </views:PageView>

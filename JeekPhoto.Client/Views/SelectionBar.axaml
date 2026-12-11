@@ -1,24 +1,45 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:JeekPhoto.Client.ViewModels"
+             xmlns:views="using:JeekPhoto.Client.Views"
              x:Class="JeekPhoto.Client.Views.SelectionBar"
              x:DataType="vm:PageViewModel"
              IsVisible="{Binding HasSelection}">
-    <Border Background="#24344C" Padding="16,6">
-        <StackPanel Orientation="Horizontal" Spacing="12">
-            <TextBlock x:Name="SelectionText" Text="{Binding SelectionText}" VerticalAlignment="Center" FontWeight="SemiBold" />
-            <ItemsControl ItemsSource="{Binding SelectionActions}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="8" /></ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:PageAction">
-                        <Button Content="{Binding Label}" Tag="{Binding}" Click="OnActionClicked" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Button x:Name="ClearSelectionButton" Content="取消选择（Esc）" Click="OnClearClicked" />
-            <TextBlock Text="单击、Ctrl+单击或拖动选择更多" VerticalAlignment="Center" Foreground="#9AB" />
-        </StackPanel>
+    <Border Background="{DynamicResource SelectionBarBrush}"
+            BorderBrush="{DynamicResource SelectionBarBorderBrush}"
+            BorderThickness="0,0,0,1"
+            Padding="16,8">
+        <DockPanel>
+            <Button DockPanel.Dock="Right" x:Name="ClearSelectionButton" Classes="subtle" Click="OnClearClicked"
+                    ToolTip.Tip="取消选择（Esc）">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <PathIcon Data="{x:Static views:Icons.Close}" Width="14" Height="14" VerticalAlignment="Center" />
+                    <TextBlock Text="取消选择" FontSize="12.5" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+
+            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" VerticalAlignment="Center">
+                <Border Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}"
+                        BorderThickness="1" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectionText" Text="{Binding SelectionText}" Foreground="#BDD6FF"
+                               FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </Border>
+                <Button x:Name="SelectAllButton" Content="全选" FontSize="12.5" Padding="10,5"
+                        IsVisible="{Binding CanSelectAll}" Click="OnSelectAllClicked" ToolTip.Tip="全选 / 取消全选（Ctrl+A）" />
+                <ItemsControl ItemsSource="{Binding SelectionActions}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PageAction">
+                            <Button Content="{Binding Label}" Tag="{Binding}" Classes.danger="{Binding IsDanger}"
+                                    FontSize="12.5" Padding="11,5" Click="OnActionClicked" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="提示：Shift+单击连选 · 拖动多选 · Esc 取消" VerticalAlignment="Center"
+                           Foreground="#B8CBEB" FontSize="12" Margin="6,0,0,0" />
+            </WrapPanel>
+        </DockPanel>
     </Border>
 </UserControl>

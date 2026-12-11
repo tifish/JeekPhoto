@@ -5,7 +5,7 @@ using JeekPhoto.Core.Api;
 namespace JeekPhoto.Client.ViewModels;
 
 /// <summary>A button of the selection bar.</summary>
-public sealed record PageAction(string Label, Func<Task> Run);
+public sealed record PageAction(string Label, Func<Task> Run, bool IsDanger = false);
 
 /// <summary>A page of the browser: a tab's root, or a folder or person opened on top of it.</summary>
 public abstract partial class PageViewModel(BrowserViewModel browser) : ObservableObject
@@ -47,6 +47,14 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
 
     /// <summary>Whether Ctrl+click selects on this page (and what the selection is for).</summary>
     public virtual bool CanSelect => false;
+
+    /// <summary>Whether Ctrl+A / Select All is supported on this page.</summary>
+    public virtual bool CanSelectAll => false;
+
+    /// <summary>Selects all items on the page (or clears if all are already selected).</summary>
+    public virtual void SelectAll()
+    {
+    }
 
     /// <summary>What can be done with the selected items, next to "取消选择".</summary>
     public virtual IReadOnlyList<PageAction> SelectionActions => [];

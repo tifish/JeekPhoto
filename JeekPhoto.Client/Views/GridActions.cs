@@ -16,7 +16,7 @@ internal static class GridActions
         {
             if (page() is not { } vm || e.Item is null)
                 return;
-            if (vm.CanSelect && (vm.HasSelection || (e.Modifiers & KeyModifiers.Control) != 0))
+            if (vm.CanSelect && (e.FromCheckBadge || vm.HasSelection || (e.Modifiers & KeyModifiers.Control) != 0))
             {
                 vm.ToggleSelection(e.Item);
                 return;

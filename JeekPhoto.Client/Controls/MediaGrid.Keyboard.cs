@@ -231,7 +231,8 @@ public sealed partial class MediaGrid
         if (!IsFocused || _cursor is not { } cursor || cursor.Section >= sections.Count || cursor.Index >= sections[cursor.Section].Count)
             return;
         var rect = CellRect(cursor.Section, cursor.Index).Deflate(1.5);
-        context.DrawRectangle(CursorOuterPen, rect);
-        context.DrawRectangle(CursorInnerPen, rect.Deflate(2));
+        var radius = CellRadius;
+        context.DrawRectangle(null, CursorOuterPen, rect, radius, radius);
+        context.DrawRectangle(null, CursorInnerPen, rect.Deflate(2), Math.Max(2, radius - 1), Math.Max(2, radius - 1));
     }
 }

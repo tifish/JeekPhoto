@@ -36,14 +36,31 @@ public sealed class VideoPlayer : UserControl
 
     private readonly NativeSurface _surface = new() { Name = "VideoSurface" };
     private readonly PathIcon _playIcon = new() { Data = Views.Icons.Pause, Width = 20, Height = 20 };
+    private readonly PathIcon _volumeIcon = new() { Data = Views.Icons.Volume, Width = 19, Height = 19 };
     private readonly Button _playButton = new()
     {
-        Width = 40, Height = 40, Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = Brushes.White,
+        Width = 38, Height = 38, Padding = new Thickness(0), CornerRadius = new CornerRadius(8),
+        Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, Foreground = Brushes.White,
+        Cursor = new Cursor(StandardCursorType.Hand),
         HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
     };
-    private readonly TextBlock _time = new() { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
+    private readonly Button _muteButton = new()
+    {
+        Width = 34, Height = 34, Padding = new Thickness(0), CornerRadius = new CornerRadius(8),
+        Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, Foreground = Brushes.White,
+        Cursor = new Cursor(StandardCursorType.Hand),
+        HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+    };
+    private readonly TextBlock _time = new()
+    {
+        Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0xEA, 0xF3)),
+        FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+        FontSize = 12.5,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(8, 0, 12, 0),
+    };
     private readonly Slider _position = new() { Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center, Name = "VideoPosition" };
-    private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 80, Width = 90, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 80, Width = 92, VerticalAlignment = VerticalAlignment.Center };
     private Session? _session;
     private Task _stopped = Task.CompletedTask;
     private int _generation;
@@ -54,11 +71,20 @@ public sealed class VideoPlayer : UserControl
     {
         Focusable = true;
         _playButton.Content = _playIcon;
+        ToolTip.SetTip(_playButton, "播放 / 暂停（空格）");
         _playButton.Click += (_, _) => TogglePause();
+        _muteButton.Content = _volumeIcon;
+        ToolTip.SetTip(_muteButton, "静音（M）");
+        _muteButton.Click += (_, _) => ToggleMute();
         _volume.PropertyChanged += (_, e) =>
         {
             if (e.Property == RangeBase.ValueProperty && _session is { } session)
+            {
                 session.Player.Volume = (int)_volume.Value;
+                if (_volume.Value > 0 && session.Player.Mute)
+                    session.Player.Mute = false;
+                UpdateVolumeIcon(session.Player);
+            }
         };
         _position.PropertyChanged += (_, e) =>
         {
@@ -67,19 +93,21 @@ public sealed class VideoPlayer : UserControl
         };
         _position.AddHandler(PointerPressedEvent, (_, _) => _seeking = true, RoutingStrategies.Tunnel);
         _position.AddHandler(PointerReleasedEvent, (_, _) => _seeking = false, RoutingStrategies.Tunnel);
-        _volume.Margin = new Thickness(8, 0, 0, 0);
+        _volume.Margin = new Thickness(4, 0, 4, 0);
         var bar = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14)),
-            Padding = new Thickness(8, 2),
+            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x17, 0x20)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x27, 0x2C, 0x3A)),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(10, 4),
             Child = new DockPanel
             {
                 Children =
                 {
                     Docked(_playButton, Dock.Left),
                     Docked(_time, Dock.Left),
-                    Docked(new PathIcon { Data = Views.Icons.Volume, Width = 20, Height = 20, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center }, Dock.Right),
                     Docked(_volume, Dock.Right),
+                    Docked(_muteButton, Dock.Right),
                     _position,
                 },
             },
@@ -164,8 +192,14 @@ public sealed class VideoPlayer : UserControl
     public void ToggleMute()
     {
         if (_session?.Player is { } player)
+        {
             player.Mute = !player.Mute;
+            UpdateVolumeIcon(player);
+        }
     }
+
+    private void UpdateVolumeIcon(MediaPlayer player) =>
+        _volumeIcon.Data = player.Mute || _volume.Value <= 0 ? Views.Icons.VolumeMuted : Views.Icons.Volume;
 
     /// <summary>Waits for every playback being stopped, e.g. before the window closes.</summary>
     public static Task StopAllAsync()
@@ -230,6 +264,7 @@ public sealed class VideoPlayer : UserControl
             return;
         var player = session.Player;
         _playIcon.Data = player.IsPlaying ? Views.Icons.Pause : Views.Icons.Play;
+        UpdateVolumeIcon(player);
         var length = player.Length;
         _time.Text = length > 0 ? $"{Format.Duration(Math.Max(0, player.Time))} / {Format.Duration(length)}" : "";
         if (!_seeking)

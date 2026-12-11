@@ -78,11 +78,13 @@ public sealed class ServerMobileDownloadWindow : Window
     {
         _host = host;
         Title = "扫码下载手机端 (Android)";
-        Width = 460;
+        Width = 480;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = owner is { IsVisible: true } ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
+        RequestedThemeVariant = owner?.RequestedThemeVariant;
         Icon = icon ?? owner?.Icon;
+        this.Bind(Window.BackgroundProperty, this.GetResourceObservable("SurfaceCanvasBrush"));
 
         _headline = new TextBlock
         {
@@ -121,21 +123,15 @@ public sealed class ServerMobileDownloadWindow : Window
             TextWrapping = TextWrapping.Wrap,
         };
 
-        var statusCard = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 10),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(64, 128, 128, 128)),
-            Background = new SolidColorBrush(Color.FromArgb(24, 128, 128, 128)),
-            Child = _statusNote,
-        };
+        var statusCard = new Border { Child = _statusNote };
+        statusCard.Classes.Add("card");
 
         _startServiceButton = new Button
         {
             Name = "StartServiceButton",
             Content = "开启 PC 服务端口",
         };
+        _startServiceButton.Classes.Add("primary");
         _startServiceButton.Click += async (_, _) => await OnActionButtonClickedAsync();
 
         _serviceBlockedSection = new StackPanel
@@ -200,6 +196,7 @@ public sealed class ServerMobileDownloadWindow : Window
         _refreshApkButton.Click += (_, _) => StartSync(forceShowProgress: true);
 
         _copyButton = new Button { Name = "CopyButton", Content = "复制链接" };
+        _copyButton.Classes.Add("primary");
         _copyButton.Click += async (_, _) => await CopyActiveUrlAsync();
 
         _openBrowserButton = new Button { Name = "OpenBrowserButton", Content = "浏览器打开" };

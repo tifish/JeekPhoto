@@ -33,15 +33,20 @@ public static class Dialogs
         var excluded = CollectExcluded(folders, excludeSubtreeId);
         var available = folders.Where(f => !excluded.Contains(f.Id)).ToList();
 
+        var parentWindow = TopLevel.GetTopLevel(owner) as Window;
         var dialog = new Window
         {
             Title = title,
-            Width = 480,
-            Height = 480,
+            Width = 500,
+            Height = 500,
+            MinWidth = 380,
+            MinHeight = 360,
             CanResize = true,
             ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
         };
+        dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
 
         var pathBox = new TextBox
         {
@@ -58,6 +63,7 @@ public static class Dialogs
         {
             Name = "FolderListBox",
             ItemsSource = available.Select(DisplayFolder).ToList(),
+            CornerRadius = new CornerRadius(8),
         };
         var visible = available.ToList();
 
@@ -97,18 +103,20 @@ public static class Dialogs
         };
 
         var ok = new Button { Content = "移动", Name = "DialogOkButton", IsDefault = true };
+        ok.Classes.Add("primary");
         var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
         ok.Click += (_, _) => Confirm();
         cancel.Click += (_, _) => dialog.Close();
 
-        var root = new DockPanel { Margin = new Thickness(18), LastChildFill = true };
+        var root = new DockPanel { Margin = new Thickness(22), LastChildFill = true };
         var top = new StackPanel
         {
-            Spacing = 8,
-            Margin = new Thickness(0, 0, 0, 10),
+            Spacing = 10,
+            Margin = new Thickness(0, 0, 0, 12),
             Children =
             {
-                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 },
                 pathBox,
                 searchBox,
             },
@@ -118,14 +126,16 @@ public static class Dialogs
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 10,
-            Margin = new Thickness(0, 12, 0, 0),
-            Children = { ok, cancel },
+            Spacing = 8,
+            Margin = new Thickness(0, 14, 0, 0),
+            Children = { cancel, ok },
         };
         DockPanel.SetDock(buttons, Dock.Bottom);
+        var listCard = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(4), Child = list };
+        listCard.Classes.Add("card");
         root.Children.Add(top);
         root.Children.Add(buttons);
-        root.Children.Add(list);
+        root.Children.Add(listCard);
         dialog.Content = root;
 
         dialog.Opened += (_, _) =>
@@ -168,17 +178,22 @@ public static class Dialogs
     private static Task<string?> ShowAsync(Visual owner, string title, string message, string okText, string? input)
     {
         string? result = null;
+        var parentWindow = TopLevel.GetTopLevel(owner) as Window;
         var dialog = new Window
         {
             Title = title,
-            Width = 400,
+            Width = 420,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
             ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
         };
+        dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
         var box = input is null ? null : new TextBox { Text = input, Name = "PromptBox" };
         var ok = new Button { Content = okText, Name = "DialogOkButton", IsDefault = true };
+        var isDanger = okText.Contains("删除") || okText.Contains("忘记") || okText.Contains("重新配对") || okText.Contains("吊销");
+        ok.Classes.Add(isDanger ? "danger" : "primary");
         var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
         ok.Click += (_, _) =>
         {
@@ -188,9 +203,13 @@ public static class Dialogs
         cancel.Click += (_, _) => dialog.Close();
         var panel = new StackPanel
         {
-            Margin = new Thickness(20),
+            Margin = new Thickness(22),
             Spacing = 14,
-            Children = { new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap } },
+            Children =
+            {
+                new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, LineHeight = 20 },
+            },
         };
         if (box is not null)
             panel.Children.Add(box);
@@ -198,8 +217,9 @@ public static class Dialogs
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 10,
-            Children = { ok, cancel },
+            Spacing = 8,
+            Margin = new Thickness(0, 4, 0, 0),
+            Children = { cancel, ok },
         });
         dialog.Content = panel;
         dialog.Opened += (_, _) =>
@@ -209,8 +229,8 @@ public static class Dialogs
         };
         var completion = new TaskCompletionSource<string?>();
         dialog.Closed += (_, _) => completion.TrySetResult(result);
-        if (TopLevel.GetTopLevel(owner) is Window window)
-            _ = dialog.ShowDialog(window);
+        if (parentWindow is not null)
+            _ = dialog.ShowDialog(parentWindow);
         else
             dialog.Show();
         return completion.Task;

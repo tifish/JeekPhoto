@@ -28,9 +28,13 @@ public sealed class CardEventArgs(Card card, Point position) : EventArgs
 /// </summary>
 public sealed partial class CardGrid : Control
 {
-    private const double Gap = 12;
-    private const double TitleSize = 14;
+    private const double Gap = 16;
+    private const double EdgePad = 4;
+    private const double TitleSize = 13.5;
     private const double SubtitleSize = 12;
+    private const double CardTextPadX = 10;
+    private const double CardTextPadTop = 8;
+    private const double CardTextPadBottom = 10;
 
     public static readonly StyledProperty<IReadOnlyList<Card>?> CardsProperty =
         AvaloniaProperty.Register<CardGrid, IReadOnlyList<Card>?>(nameof(Cards));
@@ -41,11 +45,19 @@ public sealed partial class CardGrid : Control
     public static readonly StyledProperty<BrowserSession?> SessionProperty =
         AvaloniaProperty.Register<CardGrid, BrowserSession?>(nameof(Session));
 
-    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B));
-    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
-    private static readonly IBrush TitleBrush = new SolidColorBrush(Color.FromRgb(0xEE, 0xEE, 0xEE));
-    private static readonly IBrush SubtitleBrush = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0x9A));
-    private static readonly Typeface TitleFace = new(FontFamily.Default, weight: FontWeight.Medium);
+    private static readonly IBrush CardSurfaceBrush = new SolidColorBrush(Color.FromRgb(0x19, 0x1D, 0x27));
+    private static readonly IBrush CardSurfaceHoverBrush = new SolidColorBrush(Color.FromRgb(0x21, 0x26, 0x34));
+    private static readonly IPen CardBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x28, 0x2E, 0x3D)), 1);
+    private static readonly IPen CardHoverBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x4B, 0x6B, 0xA8)), 1.25);
+    private static readonly IBrush AvatarHoverBackdrop = new SolidColorBrush(Color.FromArgb(0x88, 0x1E, 0x24, 0x32));
+    private static readonly IPen AvatarRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x2F, 0x36, 0x48)), 1.5);
+    private static readonly IPen AvatarHoverRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x52, 0x94, 0xFF)), 2);
+    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x20, 0x25, 0x33));
+    private static readonly IBrush PlaceholderIconBrush = new SolidColorBrush(Color.FromRgb(0x4E, 0x57, 0x6B));
+    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+    private static readonly IBrush TitleBrush = new SolidColorBrush(Color.FromRgb(0xF2, 0xF4, 0xF8));
+    private static readonly IBrush SubtitleBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
+    private static readonly Typeface TitleFace = new(FontFamily.Default, weight: FontWeight.SemiBold);
     private static readonly Typeface SubtitleFace = new(FontFamily.Default);
 
     private int _columns = 1;
@@ -166,13 +178,14 @@ public sealed partial class CardGrid : Control
     private void Layout()
     {
         var cards = Cards ?? [];
-        _columns = Math.Max(1, (int)((_width + Gap) / (MinCardWidth + Gap)));
-        _cardWidth = Math.Max(1, (_width - (_columns - 1) * Gap) / _columns);
+        var innerWidth = Math.Max(1, _width - EdgePad * 2);
+        _columns = Math.Max(1, (int)((innerWidth + Gap) / (MinCardWidth + Gap)));
+        _cardWidth = Math.Max(1, (innerWidth - (_columns - 1) * Gap) / _columns);
         _titles = new FormattedText[cards.Count];
         _subtitles = new FormattedText[cards.Count];
         var rows = (cards.Count + _columns - 1) / _columns;
         _rowTops = new double[rows + 1];
-        double y = 0;
+        double y = EdgePad;
         for (var row = 0; row < rows; row++)
         {
             _rowTops[row] = y;
@@ -180,35 +193,39 @@ public sealed partial class CardGrid : Control
             for (var i = row * _columns; i < Math.Min(cards.Count, (row + 1) * _columns); i++)
             {
                 var card = cards[i];
+                var textWidth = card.Round ? _cardWidth - 8 : Math.Max(20, _cardWidth - CardTextPadX * 2);
                 var title = new FormattedText(card.Title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TitleFace, TitleSize, TitleBrush)
                 {
-                    MaxTextWidth = _cardWidth,
-                    MaxLineCount = 4,
+                    MaxTextWidth = textWidth,
+                    MaxLineCount = 2,
                     Trimming = TextTrimming.CharacterEllipsis,
                     TextAlignment = card.Round ? TextAlignment.Center : TextAlignment.Left,
                 };
                 var subtitle = new FormattedText(card.Subtitle, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, SubtitleFace, SubtitleSize, SubtitleBrush)
                 {
-                    MaxTextWidth = _cardWidth,
+                    MaxTextWidth = textWidth,
                     MaxLineCount = 1,
                     Trimming = TextTrimming.CharacterEllipsis,
                     TextAlignment = card.Round ? TextAlignment.Center : TextAlignment.Left,
                 };
                 _titles[i] = title;
                 _subtitles[i] = subtitle;
-                height = Math.Max(height, ImageHeight(card) + 6 + title.Height + 2 + subtitle.Height);
+                var cardHeight = card.Round
+                    ? 8 + ImageHeight(card) + 8 + title.Height + 2 + subtitle.Height + 8
+                    : ImageHeight(card) + CardTextPadTop + title.Height + 3 + subtitle.Height + CardTextPadBottom;
+                height = Math.Max(height, cardHeight);
             }
 
             y += height + Gap;
         }
 
         _rowTops[rows] = y;
-        _height = Math.Max(0, y - Gap);
+        _height = rows == 0 ? 0 : Math.Max(0, y - Gap + EdgePad);
     }
 
     private int RowAt(double y)
     {
-        if (_rowTops.Length < 2 || y < 0 || y >= _rowTops[^1])
+        if (_rowTops.Length < 2 || y < _rowTops[0] || y >= _rowTops[^1])
             return -1;
         var index = Array.BinarySearch(_rowTops, 0, _rowTops.Length - 1, y);
         return index >= 0 ? index : ~index - 1;
@@ -217,15 +234,15 @@ public sealed partial class CardGrid : Control
     private Rect CardRect(int index)
     {
         var row = index / _columns;
-        return new Rect(index % _columns * (_cardWidth + Gap), _rowTops[row], _cardWidth, _rowTops[row + 1] - _rowTops[row] - Gap);
+        return new Rect(EdgePad + index % _columns * (_cardWidth + Gap), _rowTops[row], _cardWidth, _rowTops[row + 1] - _rowTops[row] - Gap);
     }
 
     private int HitTest(Point point)
     {
-        if (Cards is not { } cards || point.X < 0)
+        if (Cards is not { } cards || point.X < EdgePad)
             return -1;
         var row = RowAt(point.Y);
-        var column = (int)(point.X / (_cardWidth + Gap));
+        var column = (int)((point.X - EdgePad) / (_cardWidth + Gap));
         var index = row * _columns + column;
         return row >= 0 && column < _columns && index < cards.Count && CardRect(index).Contains(point) ? index : -1;
     }
@@ -247,35 +264,77 @@ public sealed partial class CardGrid : Control
     private void DrawCard(DrawingContext context, BrowserSession session, Card card, int index, int decodeSize)
     {
         var rect = CardRect(index);
+        var hovered = index == _hover;
         var imageHeight = ImageHeight(card);
-        var imageRect = card.Round
-            ? new Rect(rect.X + (rect.Width - imageHeight) / 2, rect.Y, imageHeight, imageHeight)
-            : new Rect(rect.X, rect.Y, rect.Width, imageHeight);
-        // A rounded rectangle clip (a circle for avatars); geometry clips misplace what follows in RenderTargetBitmap.
-        using (context.PushClip(new RoundedRect(imageRect, card.Round ? imageRect.Width / 2 : 6)))
+
+        if (card.Round)
         {
-            if (card.Image is { } request && session.Images.Get(request, decodeSize) is { } bitmap)
+            if (hovered)
+                context.DrawRectangle(AvatarHoverBackdrop, CardHoverBorderPen, rect, 12, 12);
+
+            var imageRect = new Rect(rect.X + (rect.Width - imageHeight) / 2, rect.Y + 8, imageHeight, imageHeight);
+            using (context.PushClip(new RoundedRect(imageRect, imageRect.Width / 2)))
             {
-                var size = bitmap.Size;
-                var scale = Math.Max(imageRect.Width / size.Width, imageRect.Height / size.Height);
-                var source = new Rect((size.Width - imageRect.Width / scale) / 2, (size.Height - imageRect.Height / scale) / 2,
-                    imageRect.Width / scale, imageRect.Height / scale);
-                context.DrawImage(bitmap, source, imageRect);
-            }
-            else
-            {
-                context.FillRectangle(PlaceholderBrush, imageRect);
+                if (card.Image is { } request && session.Images.Get(request, decodeSize) is { } bitmap)
+                {
+                    var size = bitmap.Size;
+                    var scale = Math.Max(imageRect.Width / size.Width, imageRect.Height / size.Height);
+                    var source = new Rect((size.Width - imageRect.Width / scale) / 2, (size.Height - imageRect.Height / scale) / 2,
+                        imageRect.Width / scale, imageRect.Height / scale);
+                    context.DrawImage(bitmap, source, imageRect);
+                }
+                else
+                {
+                    context.FillRectangle(PlaceholderBrush, imageRect);
+                    var iconSide = Math.Min(36, imageRect.Width * 0.42);
+                    MediaGrid.DrawIcon(context, Views.Icons.People, PlaceholderIconBrush,
+                        new Rect(imageRect.Center.X - iconSide / 2, imageRect.Center.Y - iconSide / 2, iconSide, iconSide));
+                }
+
+                if (hovered)
+                    context.FillRectangle(HoverBrush, imageRect);
             }
 
-            if (index == _hover)
-                context.FillRectangle(HoverBrush, imageRect);
+            context.DrawEllipse(null, hovered ? AvatarHoverRingPen : AvatarRingPen, imageRect.Center, imageRect.Width / 2, imageRect.Height / 2);
+
+            var title = _titles[index];
+            context.DrawText(title, new Point(rect.X + 4, imageRect.Bottom + 8));
+            context.DrawText(_subtitles[index], new Point(rect.X + 4, imageRect.Bottom + 10 + title.Height));
+        }
+        else
+        {
+            context.DrawRectangle(hovered ? CardSurfaceHoverBrush : CardSurfaceBrush, hovered ? CardHoverBorderPen : CardBorderPen, rect, 10, 10);
+
+            var imageRect = new Rect(rect.X + 1, rect.Y + 1, Math.Max(1, rect.Width - 2), Math.Max(1, imageHeight - 1));
+            using (context.PushClip(new RoundedRect(imageRect, 9, 9, 0, 0)))
+            {
+                if (card.Image is { } request && session.Images.Get(request, decodeSize) is { } bitmap)
+                {
+                    var size = bitmap.Size;
+                    var scale = Math.Max(imageRect.Width / size.Width, imageRect.Height / size.Height);
+                    var source = new Rect((size.Width - imageRect.Width / scale) / 2, (size.Height - imageRect.Height / scale) / 2,
+                        imageRect.Width / scale, imageRect.Height / scale);
+                    context.DrawImage(bitmap, source, imageRect);
+                }
+                else
+                {
+                    context.FillRectangle(PlaceholderBrush, imageRect);
+                    var iconSide = Math.Min(42, imageRect.Height * 0.36);
+                    MediaGrid.DrawIcon(context, Views.Icons.Folder, PlaceholderIconBrush,
+                        new Rect(imageRect.Center.X - iconSide / 2, imageRect.Center.Y - iconSide / 2, iconSide, iconSide));
+                }
+
+                if (hovered)
+                    context.FillRectangle(HoverBrush, imageRect);
+            }
+
+            var title = _titles[index];
+            context.DrawText(title, new Point(rect.X + CardTextPadX, imageRect.Bottom + CardTextPadTop));
+            context.DrawText(_subtitles[index], new Point(rect.X + CardTextPadX, imageRect.Bottom + CardTextPadTop + title.Height + 3));
         }
 
-        var title = _titles[index];
-        context.DrawText(title, new Point(rect.X, imageRect.Bottom + 6));
-        context.DrawText(_subtitles[index], new Point(rect.X, imageRect.Bottom + 8 + title.Height));
         if (index == _cursor && IsFocused)
-            context.DrawRectangle(null, CursorPen, rect.Inflate(4), 8, 8);
+            context.DrawRectangle(null, CursorPen, rect.Inflate(3), 12, 12);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

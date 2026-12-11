@@ -87,11 +87,13 @@ public sealed class AboutWindow : Window
         _openMobileDownload = openMobileDownload;
 
         Title = $"关于 {appName}";
-        Width = 440;
+        Width = 460;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = owner is { IsVisible: true } ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
+        RequestedThemeVariant = owner?.RequestedThemeVariant;
         Icon = icon ?? owner?.Icon;
+        this.Bind(Window.BackgroundProperty, this.GetResourceObservable("SurfaceCanvasBrush"));
 
         var nameText = new TextBlock
         {
@@ -162,10 +164,11 @@ public sealed class AboutWindow : Window
         };
 
         _checkButton = new Button { Name = "CheckUpdateButton", Content = "检查更新" };
+        _checkButton.Classes.Add("primary");
         _checkButton.Click += async (_, _) => await CheckAsync();
 
         _applyButton = new Button { Name = "ApplyUpdateButton", Content = "下载并更新", IsVisible = false };
-        _applyButton.Classes.Add("accent");
+        _applyButton.Classes.Add("primary");
         _applyButton.Click += async (_, _) => await ApplyAsync();
 
         _mobileDownloadButton = new Button
@@ -196,11 +199,6 @@ public sealed class AboutWindow : Window
 
         var infoCard = new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 10),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(64, 128, 128, 128)),
-            Background = new SolidColorBrush(Color.FromArgb(24, 128, 128, 128)),
             Child = new StackPanel
             {
                 Spacing = 6,
@@ -212,6 +210,7 @@ public sealed class AboutWindow : Window
                 },
             },
         };
+        infoCard.Classes.Add("card");
 
         Content = new StackPanel
         {

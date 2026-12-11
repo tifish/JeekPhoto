@@ -5,70 +5,119 @@
              xmlns:c="using:JeekPhoto.Client.Controls"
              x:Class="JeekPhoto.Client.Views.ViewerView"
              x:DataType="vm:ViewerViewModel"
-             Background="Black"
+             Background="#090A0D"
              Focusable="True">
 
     <UserControl.Styles>
-        <!-- Toolbar buttons: one vector icon of one size each, centred (see Icons). -->
         <Style Selector="Button.Bar">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="MinWidth" Value="40" />
-            <Setter Property="Height" Value="40" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="#E5EAF3" />
+            <Setter Property="MinWidth" Value="38" />
+            <Setter Property="Height" Value="38" />
             <Setter Property="Padding" Value="8,0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.Bar:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#24FFFFFF" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Button.Bar:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#36FFFFFF" />
+        </Style>
+        <Style Selector="Button.Bar.active">
+            <Setter Property="Background" Value="#2D3B82F6" />
+            <Setter Property="BorderBrush" Value="#663B82F6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#93C5FD" />
         </Style>
         <Style Selector="Button.Bar PathIcon">
-            <Setter Property="Width" Value="20" />
-            <Setter Property="Height" Value="20" />
+            <Setter Property="Width" Value="19" />
+            <Setter Property="Height" Value="19" />
         </Style>
+
         <Style Selector="Button.Side">
-            <Setter Property="Background" Value="#33000000" />
+            <Setter Property="Background" Value="#7A12141B" />
+            <Setter Property="BorderBrush" Value="#2EFFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Foreground" Value="White" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Width" Value="56" />
-            <Setter Property="Height" Value="96" />
+            <Setter Property="Width" Value="48" />
+            <Setter Property="Height" Value="48" />
             <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="CornerRadius" Value="24" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Opacity" Value="0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Grid#Stage:pointerover Button.Side">
-            <Setter Property="Opacity" Value="0.8" />
+            <Setter Property="Opacity" Value="0.88" />
+        </Style>
+        <Style Selector="Button.Side:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#C81E2432" />
+            <Setter Property="BorderBrush" Value="#55FFFFFF" />
+        </Style>
+
+        <Style Selector="Button.PlayHero">
+            <Setter Property="Background" Value="#8A12141B" />
+            <Setter Property="BorderBrush" Value="#66FFFFFF" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="42" />
+            <Setter Property="Width" Value="84" />
+            <Setter Property="Height" Value="84" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.PlayHero:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#C42563EB" />
+            <Setter Property="BorderBrush" Value="#CCFFFFFF" />
         </Style>
     </UserControl.Styles>
 
     <Grid ColumnDefinitions="*,Auto">
-        <Grid x:Name="Stage" Background="Black">
+        <Grid x:Name="Stage" Background="#090A0D">
             <c:ZoomImage x:Name="Image" Source="{Binding Image}" ContentSize="{Binding ContentSize}" Orientation="{Binding Orientation}"
                          Turn="{Binding Turn}" IsVisible="{Binding !Playing}" />
             <!-- Over the zoom control (which keeps the mouse) for Ultra HDR photos on HDR screens. -->
             <c:HdrPhotoView x:Name="HdrView" Target="{Binding #Image}" Picture="{Binding Hdr}" IsVisible="False" />
             <c:VideoPlayer x:Name="Player" Source="{Binding Video}" IsVisible="{Binding Playing}" />
-            <Button x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#66000000" CornerRadius="48" Width="96" Height="96"
-                    ToolTip.Tip="播放（Enter）">
-                <PathIcon Data="{x:Static views:Icons.Play}" Width="52" Height="52" Foreground="White" />
+
+            <Button Classes="PlayHero" x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    ToolTip.Tip="播放（Enter 或 空格）">
+                <PathIcon Data="{x:Static views:Icons.Play}" Width="42" Height="42" Foreground="White" Margin="4,0,0,0" />
             </Button>
+
             <Border IsVisible="{Binding VideoMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#AA000000" Padding="20,12" CornerRadius="8">
-                <TextBlock x:Name="VideoMessageText" Text="{Binding VideoMessage}" Foreground="White" />
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#D6141720"
+                    BorderBrush="#33FFFFFF" BorderThickness="1" Padding="22,12" CornerRadius="10">
+                <TextBlock x:Name="VideoMessageText" Text="{Binding VideoMessage}" Foreground="White" FontSize="13.5" />
             </Border>
-            <TextBlock Text="无法显示这张照片" IsVisible="{Binding ImageFailed}" Foreground="#AAA"
+
+            <TextBlock Text="无法显示这张照片" IsVisible="{Binding ImageFailed}" Foreground="#8E97AA" FontSize="14"
                        HorizontalAlignment="Center" VerticalAlignment="Center" />
-            <ProgressBar IsIndeterminate="True" IsVisible="{Binding LoadingOriginal}" VerticalAlignment="Top" />
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding LoadingOriginal}" VerticalAlignment="Top" Height="3" />
 
-            <Button Classes="Side" x:Name="PreviousButton" HorizontalAlignment="Left" Margin="12,0,0,0"
-                    Command="{Binding PreviousCommand}" ToolTip.Tip="上一张（←）">
-                <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="36" Height="36" />
+            <Button Classes="Side" x:Name="PreviousButton" HorizontalAlignment="Left" Margin="18,0,0,0"
+                    Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip.Tip="上一张（←）">
+                <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="28" Height="28" />
             </Button>
-            <Button Classes="Side" x:Name="NextButton" HorizontalAlignment="Right" Margin="0,0,12,0"
-                    Command="{Binding NextCommand}" ToolTip.Tip="下一张（→）">
-                <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="36" Height="36" />
+            <Button Classes="Side" x:Name="NextButton" HorizontalAlignment="Right" Margin="0,0,18,0"
+                    Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip.Tip="下一张（→）">
+                <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="28" Height="28" />
             </Button>
 
-            <Border x:Name="Toolbar" VerticalAlignment="Bottom" Background="#99000000" Padding="6,4">
+            <Border x:Name="Toolbar" VerticalAlignment="Bottom" Background="#DB12151E"
+                    BorderBrush="#24FFFFFF" BorderThickness="0,1,0,0" Padding="10,6">
                 <Border.Transitions>
                     <Transitions>
                         <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
@@ -78,12 +127,18 @@
                     <Button Classes="Bar" DockPanel.Dock="Left" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）">
                         <PathIcon Data="{x:Static views:Icons.Back}" />
                     </Button>
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
-                        <Button Classes="Bar" x:Name="OriginalButton" Command="{Binding LoadOriginalCommand}"
-                                IsVisible="{Binding CanLoadOriginal}" ToolTip.Tip="加载原图（O；放大时自动加载）">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <PathIcon Data="{x:Static views:Icons.Original}" VerticalAlignment="Center" />
-                                <TextBlock Text="原图" VerticalAlignment="Center" />
+
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <Button Classes="Bar" x:Name="ZoomButton" Click="OnZoomChipClicked" IsVisible="{Binding IsPhoto}"
+                                MinWidth="54" Padding="10,0" FontSize="12.5" FontWeight="Medium"
+                                ToolTip.Tip="点击或双击切换 适应窗口 / 1:1 原比例（快捷键 0 / + / -）">
+                            <TextBlock Text="{Binding #Image.ZoomText}" VerticalAlignment="Center" />
+                        </Button>
+                        <Button Classes="Bar active" x:Name="OriginalButton" Command="{Binding LoadOriginalCommand}"
+                                IsVisible="{Binding CanLoadOriginal}" Padding="10,0" ToolTip.Tip="加载原图（O；放大时自动加载）">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <PathIcon Data="{x:Static views:Icons.Original}" Width="18" Height="18" VerticalAlignment="Center" />
+                                <TextBlock Text="原图" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Classes="Bar" x:Name="RotateLeftButton" Command="{Binding RotateLeftCommand}" IsVisible="{Binding IsPhoto}"
@@ -98,22 +153,23 @@
                             <PathIcon Data="{Binding IsFavorite, Converter={x:Static views:FavoriteIcon.Instance}}"
                                       Foreground="{Binding IsFavorite, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </Button>
-                        <Button Classes="Bar" x:Name="InfoButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="信息（I）">
+                        <Button Classes="Bar" Classes.active="{Binding InfoVisible}" x:Name="InfoButton"
+                                Command="{Binding ToggleInfoCommand}" ToolTip.Tip="照片信息（I）">
                             <PathIcon Data="{x:Static views:Icons.Info}" />
                         </Button>
-                        <Button Classes="Bar" x:Name="MoreButton" ToolTip.Tip="更多">
+                        <Button Classes="Bar" x:Name="MoreButton" ToolTip.Tip="更多操作">
                             <PathIcon Data="{x:Static views:Icons.More}" />
                             <Button.Flyout>
                                 <MenuFlyout>
                                     <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" />
                                     <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" />
                                     <Separator />
-                                    <MenuItem Header="重命名…" Command="{Binding RenameCommand}" />
+                                    <MenuItem Header="重命名… (F2)" Command="{Binding RenameCommand}" />
                                     <MenuItem Header="移动到…" Command="{Binding MoveCommand}" />
-                                    <MenuItem Header="移入回收站…" Command="{Binding DeleteCommand}" />
+                                    <MenuItem Header="移入回收站… (Del)" Command="{Binding DeleteCommand}" />
                                     <Separator IsVisible="{Binding IsLocal}" />
                                     <MenuItem Header="用默认程序打开" Command="{Binding OpenFileCommand}" IsVisible="{Binding IsLocal}" />
-                                    <MenuItem Header="在资源管理器中显示" Command="{Binding ShowInExplorerCommand}" IsVisible="{Binding IsLocal}" />
+                                    <MenuItem Header="在资源管理器中显示 (Ctrl+E)" Command="{Binding ShowInExplorerCommand}" IsVisible="{Binding IsLocal}" />
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
@@ -121,29 +177,47 @@
                             <PathIcon Data="{x:Static views:Icons.FullScreen}" />
                         </Button>
                     </StackPanel>
-                    <TextBlock x:Name="TitleText" Text="{Binding Title}" Foreground="White" VerticalAlignment="Center" Margin="6,0"
-                               TextTrimming="CharacterEllipsis" />
+
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0">
+                        <TextBlock x:Name="TitleText" Text="{Binding Title}" Foreground="#F2F4F8" FontSize="13.5" FontWeight="Medium"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border Classes="badge badgeInfo" Padding="7,1.5" IsVisible="{Binding IsHdrPhoto}">
+                            <TextBlock Text="HDR" FontSize="10.5" FontWeight="SemiBold" Foreground="#93C5FD" />
+                        </Border>
+                        <Border Classes="badge badgeSuccess" Padding="7,1.5" IsVisible="{Binding ShowingOriginal}">
+                            <TextBlock Text="原图" FontSize="10.5" FontWeight="SemiBold" Foreground="#86EFAC" />
+                        </Border>
+                    </StackPanel>
                 </DockPanel>
             </Border>
         </Grid>
 
-        <Border Grid.Column="1" x:Name="InfoPanel" Width="320" Background="#1E1E1E" IsVisible="{Binding InfoVisible}"
-                BorderBrush="#333" BorderThickness="1,0,0,0">
+        <Border Grid.Column="1" x:Name="InfoPanel" Width="336" Background="{DynamicResource SurfaceRailBrush}" IsVisible="{Binding InfoVisible}"
+                BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="1,0,0,0">
             <DockPanel>
-                <DockPanel DockPanel.Dock="Top" Margin="16,12">
-                    <Button DockPanel.Dock="Right" Classes="Icon" x:Name="InfoCloseButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="关闭（I）">
-                        <PathIcon Data="{x:Static views:Icons.Close}" />
-                    </Button>
-                    <TextBlock Text="信息" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
+                <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1" Padding="18,12">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Classes="Icon" x:Name="InfoCloseButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="关闭（I）">
+                            <PathIcon Data="{x:Static views:Icons.Close}" />
+                        </Button>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <PathIcon Data="{x:Static views:Icons.Info}" Width="18" Height="18" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="详细信息" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <ScrollViewer>
-                    <ItemsControl x:Name="InfoList" ItemsSource="{Binding Info}" Margin="16,0,16,16">
+                    <ItemsControl x:Name="InfoList" ItemsSource="{Binding Info}" Margin="16,14,16,20">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:InfoRow">
-                                <StackPanel Margin="0,0,0,12" Spacing="2">
-                                    <TextBlock Text="{Binding Label}" Foreground="#8A8A8A" FontSize="12" />
-                                    <SelectableTextBlock Text="{Binding Value}" TextWrapping="Wrap" />
-                                </StackPanel>
+                                <Border Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,8">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" FontWeight="Medium" />
+                                        <SelectableTextBlock Text="{Binding Value}" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                             FontSize="13" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

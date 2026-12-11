@@ -46,7 +46,11 @@ public partial class DownloadLinkWindow : Window
     private async void OnCopy(object? sender, RoutedEventArgs e)
     {
         if (Clipboard is { } clipboard)
+        {
             await clipboard.SetTextAsync(_url);
+            CopyButton.Content = "已复制";
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => CopyButton.Content = "复制链接", TimeSpan.FromSeconds(1.8));
+        }
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();

@@ -9,14 +9,22 @@
         <DockPanel>
             <views:SelectionBar DockPanel.Dock="Top" />
             <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
-                <c:MediaGrid x:Name="Grid" Margin="16,0,16,24" Sections="{Binding Sections}" Session="{Binding Session}"
-                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}" Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+                <c:MediaGrid x:Name="Grid" Margin="20,6,20,28" Sections="{Binding Sections}" Session="{Binding Session}"
+                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}"
+                             Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
             </ScrollViewer>
         </DockPanel>
-        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
-        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+
+        <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <PathIcon Data="{x:Static views:Icons.Timeline}" Width="40" Height="40" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460" />
+        </StackPanel>
+        <Border IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+        </Border>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" Height="3" />
     </Grid>
 </views:PageView>

@@ -19,4 +19,6 @@ public partial class SelectionBar : UserControl
     }
 
     private void OnClearClicked(object? sender, RoutedEventArgs e) => (DataContext as PageViewModel)?.ClearSelection();
+
+    private void OnSelectAllClicked(object? sender, RoutedEventArgs e) => (DataContext as PageViewModel)?.SelectAll();
 }

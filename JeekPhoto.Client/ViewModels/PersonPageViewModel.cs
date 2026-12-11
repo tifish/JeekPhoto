@@ -34,6 +34,20 @@ public sealed partial class PersonPageViewModel : PageViewModel
 
     public override bool CanSelect => IsNamed;
 
+    public override bool CanSelectAll => IsNamed && Items.Count > 0;
+
+    public override void SelectAll()
+    {
+        if (!CanSelectAll)
+            return;
+        if (Selection.Count >= Items.Count)
+        {
+            ClearSelection();
+            return;
+        }
+        SetSelection(Enumerable.Range(0, Items.Count).Select(i => Items.ItemAt(i)?.Id).Where(id => id.HasValue).Select(id => id!.Value));
+    }
+
     public override IReadOnlyList<PageAction> SelectionActions =>
     [
         new($"不是{Person.Name}", async () =>

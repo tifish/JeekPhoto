@@ -21,7 +21,23 @@ public sealed partial class FolderPageViewModel : PageViewModel
 
     public bool CanManageFolder => FolderId > 0 && Detail is not null;
 
+    public bool HasSubBar => Crumbs.Count > 0 || CanManageFolder || Browser.CanKeepOffline;
+
     public override bool CanSelect => true;
+
+    public override bool CanSelectAll => Items.Count > 0;
+
+    public override void SelectAll()
+    {
+        if (Items.Count == 0)
+            return;
+        if (Selection.Count >= Items.Count)
+        {
+            ClearSelection();
+            return;
+        }
+        SetSelection(Enumerable.Range(0, Items.Count).Select(i => Items.ItemAt(i)?.Id).Where(id => id.HasValue).Select(id => id!.Value));
+    }
 
     public override IReadOnlyList<PageAction> SelectionActions => BuildSelectionActions();
 
@@ -29,12 +45,28 @@ public sealed partial class FolderPageViewModel : PageViewModel
     {
         var list = new List<PageAction>
         {
+            new("收藏/取消收藏", ToggleFavoriteSelectedAsync),
             new("移动到…", MoveSelectedAsync),
-            new("删除", DeleteSelectedAsync),
+            new("删除", DeleteSelectedAsync, IsDanger: true),
         };
         if (Browser.CanKeepOffline)
             list.Add(new("离线保存", KeepSelectedOfflineAsync));
         return list;
+    }
+
+    private async Task ToggleFavoriteSelectedAsync()
+    {
+        var items = SelectedItems();
+        if (items.Count == 0)
+            return;
+        var target = items.Any(i => !i.Favorite);
+        foreach (var item in items)
+        {
+            if (item.Favorite != target)
+                await Browser.SetFavoriteAsync(item, target);
+        }
+        Browser.ShowToast(target ? $"已收藏 {items.Count} 项。" : $"已取消收藏 {items.Count} 项。");
+        ClearSelection();
     }
 
     private List<MediaItem> SelectedItems() =>
@@ -132,6 +164,7 @@ public sealed partial class FolderPageViewModel : PageViewModel
         Title = FolderId == 0 ? Source.Name : detail.Folder.Name;
         Subtitle = $"{detail.Folder.TotalCount:N0} 项" + (FavoritesOnly ? "收藏" : "");
         Crumbs = detail.Path;
+        OnPropertyChanged(nameof(HasSubBar));
         Cards = detail.Children.Select(child =>
         {
             var folder = Session.Updates.LatestCover(child);

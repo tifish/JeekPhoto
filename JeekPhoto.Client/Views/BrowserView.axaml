@@ -5,7 +5,7 @@
              xmlns:r="using:JeekPhoto.Client.Remote"
              x:Class="JeekPhoto.Client.Views.BrowserView"
              x:DataType="vm:BrowserViewModel"
-             Background="#1C1C1C"
+             Background="{DynamicResource SurfaceCanvasBrush}"
              Focusable="True">
 
     <UserControl.DataTemplates>
@@ -26,44 +26,55 @@
     <UserControl.Resources>
         <ControlTheme x:Key="NavTabTheme" TargetType="RadioButton">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#C8C8C8" />
+            <Setter Property="Foreground" Value="#9BA3B5" />
             <Setter Property="Padding" Value="0,10" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Margin="6,2" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" />
-                    </Border>
+                    <Grid Margin="6,2">
+                        <Border x:Name="PART_Pill" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" />
+                        </Border>
+                        <Border x:Name="PART_Indicator" Width="3" Height="22" CornerRadius="2"
+                                Background="#3B82F6" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Margin="2,0,0,0" IsVisible="False" />
+                    </Grid>
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="#2C2C2C" />
+                <Setter Property="Background" Value="#1E2330" />
+                <Setter Property="Foreground" Value="#E5EAF3" />
             </Style>
             <Style Selector="^:checked">
-                <Setter Property="Background" Value="#33507A" />
-                <Setter Property="Foreground" Value="White" />
+                <Setter Property="Background" Value="#243B82F6" />
+                <Setter Property="Foreground" Value="#FFFFFF" />
+            </Style>
+            <Style Selector="^:checked /template/ Border#PART_Indicator">
+                <Setter Property="IsVisible" Value="True" />
             </Style>
         </ControlTheme>
+
         <ControlTheme x:Key="NavActionTheme" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#C8C8C8" />
+            <Setter Property="Foreground" Value="#9BA3B5" />
             <Setter Property="Padding" Value="0,10" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Margin="6,2" Padding="{TemplateBinding Padding}">
+                    <Border Background="{TemplateBinding Background}" CornerRadius="9" Margin="6,2" Padding="{TemplateBinding Padding}">
                         <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" />
                     </Border>
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="#2C2C2C" />
+                <Setter Property="Background" Value="#1E2330" />
+                <Setter Property="Foreground" Value="#F2F4F8" />
             </Style>
             <Style Selector="^:pressed">
-                <Setter Property="Background" Value="#33507A" />
-                <Setter Property="Foreground" Value="White" />
+                <Setter Property="Background" Value="#243B82F6" />
+                <Setter Property="Foreground" Value="#FFFFFF" />
             </Style>
         </ControlTheme>
     </UserControl.Resources>
@@ -81,103 +92,175 @@
         <Style Selector="Button.NavAction StackPanel">
             <Setter Property="Spacing" Value="4" />
         </Style>
-        <!-- Icon buttons: vector icons of one size, centred in square buttons (the viewer uses them too). -->
+
+        <!-- Unified rounded icon buttons for top bar & viewer -->
         <Style Selector="Button.Icon, ToggleButton.Icon">
-            <Setter Property="Width" Value="36" />
-            <Setter Property="Height" Value="36" />
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="#CFD6E4" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.Icon:pointerover /template/ ContentPresenter#PART_ContentPresenter, ToggleButton.Icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#1EFFFFFF" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Button.Icon:pressed /template/ ContentPresenter#PART_ContentPresenter, ToggleButton.Icon:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#2EFFFFFF" />
         </Style>
         <Style Selector="Button.Icon PathIcon, ToggleButton.Icon PathIcon">
             <Setter Property="Width" Value="18" />
             <Setter Property="Height" Value="18" />
         </Style>
         <Style Selector="ToggleButton.Icon:checked /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Background" Value="#2AFBBF24" />
+            <Setter Property="BorderBrush" Value="#55FBBF24" />
         </Style>
     </UserControl.Styles>
 
     <Grid x:Name="RootGrid">
         <DockPanel>
             <!-- Navigation rail -->
-            <Border DockPanel.Dock="Left" Width="76" Background="#161616" BorderBrush="#2A2A2A" BorderThickness="0,0,1,0">
+            <Border DockPanel.Dock="Left" Width="78" Background="{DynamicResource SurfaceRailBrush}"
+                    BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,1,0">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,8" Spacing="2">
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,10" Spacing="2">
+                        <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="14,4,14,8" />
                         <Button Classes="NavAction" x:Name="SyncButton" Click="OnSyncClicked"
                                 IsVisible="{Binding SyncAction, Converter={x:Static ObjectConverters.IsNotNull}}"
                                 ToolTip.Tip="同步（手机照片同步 / 多台电脑同步）">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Sync}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="同步" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Sync}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="同步" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </Button>
                         <Button Classes="NavAction" x:Name="LocalSettingsButton" Click="OnSettingsClicked"
                                 IsVisible="{Binding SettingsAction, Converter={x:Static ObjectConverters.IsNotNull}}"
                                 ToolTip.Tip="设置（Ctrl+,）">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Settings}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="设置" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Settings}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="设置" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </Button>
                         <RadioButton Classes="Tab" x:Name="SettingsTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Settings, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Settings}">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Settings}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="设置" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Settings}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="设置" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </RadioButton>
                     </StackPanel>
-                    <StackPanel Margin="0,10,0,0" Spacing="2">
+
+                    <StackPanel Margin="0,12,0,0" Spacing="2">
                         <RadioButton Classes="Tab" x:Name="FoldersTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Folders, Mode=OneWay}"
-                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Folders}">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Folder}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="文件夹" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Folders}"
+                                     ToolTip.Tip="文件夹（Ctrl+1）">
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Folder}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="文件夹" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="TimelineTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Timeline, Mode=OneWay}"
-                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Timeline}">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Timeline}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="时间" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Timeline}"
+                                     ToolTip.Tip="时间线（Ctrl+2）">
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Timeline}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="时间" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="PeopleTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=People, Mode=OneWay}"
-                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.People}">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.People}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="人物" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.People}"
+                                     ToolTip.Tip="人物（Ctrl+3）">
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.People}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="人物" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="SearchTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Search, Mode=OneWay}"
-                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Search}">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Search}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="搜索" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Search}"
+                                     ToolTip.Tip="搜索（Ctrl+4 或 Ctrl+F）">
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Search}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="搜索" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="OfflineTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Offline, Mode=OneWay}"
-                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Offline}">
-                            <StackPanel Spacing="2"><PathIcon Data="{x:Static views:Icons.Offline}" Width="22" Height="22" HorizontalAlignment="Center" /><TextBlock Text="离线" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Offline}"
+                                     ToolTip.Tip="离线内容（Ctrl+5）">
+                            <StackPanel Spacing="3">
+                                <PathIcon Data="{x:Static views:Icons.Offline}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                <TextBlock Text="离线" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
                         </RadioButton>
                     </StackPanel>
                 </DockPanel>
             </Border>
 
             <!-- Top bar -->
-            <Border DockPanel.Dock="Top" Background="#1C1C1C" Padding="8,6" BorderBrush="#2A2A2A" BorderThickness="0,0,0,1">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceHeaderBrush}" Padding="14,9"
+                    BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1">
                 <DockPanel>
-                    <Button DockPanel.Dock="Left" Classes="Icon" x:Name="BackButton" Margin="0,0,8,0"
+                    <Button DockPanel.Dock="Left" Classes="Icon" x:Name="BackButton" Margin="0,0,10,0"
                             Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+←）">
                         <PathIcon Data="{x:Static views:Icons.Back}" />
                     </Button>
+
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#E0A040" VerticalAlignment="Center" Margin="0,0,8,0"
-                                   IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        <Button x:Name="ReconnectButton" Content="重新连接" Command="{Binding ReconnectCommand}" IsVisible="{Binding Offline}" />
-                        <Button x:Name="UpdateButton" Content="{Binding Update.Label}" Click="OnUpdateClicked" Classes="accent"
+                        <!-- Connection status pill -->
+                        <Border Classes="badge badgeWarning" Margin="0,0,6,0"
+                                IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Fill="#FBBF24" VerticalAlignment="Center" />
+                                <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#FDE68A" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="ReconnectButton" Content="重新连接" Classes="primary" Padding="10,5" FontSize="12.5" Margin="0,0,6,0"
+                                Command="{Binding ReconnectCommand}" IsVisible="{Binding Offline}" />
+                        <Button x:Name="UpdateButton" Content="{Binding Update.Label}" Click="OnUpdateClicked" Classes="primary"
+                                Padding="11,5" FontSize="12.5" Margin="0,0,6,0"
                                 IsVisible="{Binding Update, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                        <ToggleButton Classes="Icon" x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}" Command="{Binding ToggleFavoritesCommand}"
+
+                        <!-- Favorites filter -->
+                        <ToggleButton Classes="Icon" x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}"
+                                      Command="{Binding ToggleFavoritesCommand}"
                                       IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏（Ctrl+Shift+F）">
                             <PathIcon Data="{Binding FavoritesOnly, Converter={x:Static views:FavoriteIcon.Instance}}"
                                       Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </ToggleButton>
-                        <Button Classes="Icon" x:Name="SmallerButton" Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+- 或 Ctrl+滚轮）">
-                            <PathIcon Data="{x:Static views:Icons.Smaller}" />
-                        </Button>
-                        <Button Classes="Icon" x:Name="LargerButton" Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+= 或 Ctrl+滚轮）">
-                            <PathIcon Data="{x:Static views:Icons.Larger}" />
-                        </Button>
+
+                        <!-- Compact thumbnail zoom pill -->
+                        <Border Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="2" Margin="2,0"
+                                IsVisible="{Binding CanResizeGrid}">
+                            <StackPanel Orientation="Horizontal" Spacing="1">
+                                <Button Classes="Icon" x:Name="SmallerButton" Width="28" Height="28" CornerRadius="6"
+                                        Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+- 或 Ctrl+滚轮）">
+                                    <PathIcon Data="{x:Static views:Icons.Smaller}" Width="16" Height="16" />
+                                </Button>
+                                <Button Classes="Icon" x:Name="LargerButton" Width="28" Height="28" CornerRadius="6"
+                                        Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+= 或 Ctrl+滚轮）">
+                                    <PathIcon Data="{x:Static views:Icons.Larger}" Width="16" Height="16" />
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
                         <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）">
                             <PathIcon Data="{x:Static views:Icons.Refresh}" />
                         </Button>
+
+                        <Border Width="1" Height="18" Background="{DynamicResource BorderHairlineBrush}" Margin="4,0" VerticalAlignment="Center" />
+
                         <Button Classes="Icon" x:Name="MobileDownloadButton" Click="OnMobileDownloadClicked"
                                 IsVisible="{Binding MobileDownloadAction, Converter={x:Static ObjectConverters.IsNotNull}}"
                                 ToolTip.Tip="扫码下载手机端 (Android)">
@@ -192,10 +275,14 @@
                             <PathIcon Data="{x:Static views:Icons.Keyboard}" />
                         </Button>
                     </StackPanel>
-                    <StackPanel VerticalAlignment="Center" Spacing="0">
-                        <TextBlock x:Name="PageTitle" Text="{Binding Page.Title}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="PageSubtitle" Text="{Binding Page.Subtitle}" FontSize="12" Foreground="#9A9A9A" TextTrimming="CharacterEllipsis"
-                                   IsVisible="{Binding Page.Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+                        <TextBlock x:Name="PageTitle" Text="{Binding Page.Title}" FontSize="17" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border Classes="badge" IsVisible="{Binding Page.Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock x:Name="PageSubtitle" Text="{Binding Page.Subtitle}" FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                        </Border>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -208,9 +295,10 @@
         <!-- A popup is a window of its own, so it shows over the native video and HDR surfaces too. -->
         <Popup x:Name="ToastPopup" IsOpen="{Binding Toast, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                PlacementTarget="{Binding #RootGrid}" Placement="AnchorAndGravity" PlacementAnchor="Bottom" PlacementGravity="Top"
-               VerticalOffset="-90" IsLightDismissEnabled="False">
-            <Border x:Name="ToastBorder" Padding="16,10" CornerRadius="8" Background="#E6383838">
-                <TextBlock Text="{Binding Toast}" Foreground="White" TextWrapping="Wrap" MaxWidth="600" />
+               VerticalOffset="-86" IsLightDismissEnabled="False">
+            <Border x:Name="ToastBorder" Padding="18,10" CornerRadius="10"
+                    Background="#F01E2330" BorderBrush="#4482B4FF" BorderThickness="1">
+                <TextBlock Text="{Binding Toast}" Foreground="#F2F4F8" FontSize="13" TextWrapping="Wrap" MaxWidth="580" />
             </Border>
         </Popup>
     </Grid>

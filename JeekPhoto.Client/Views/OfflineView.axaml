@@ -7,14 +7,22 @@
                 x:DataType="vm:OfflineViewModel">
     <Grid>
         <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="16,8,16,24" Spacing="12">
-                <TextBlock x:Name="ActivityText" Text="{Binding Activity}" Foreground="#8AB4F8"
-                           IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <TextBlock Text="右键可以删除。删除时保留其他离线内容还在用的照片。" Foreground="#8A8A8A" IsVisible="{Binding Cards.Count}" />
-                <c:CardGrid x:Name="SetsGrid" Cards="{Binding Cards}" Session="{Binding Session}" MinCardWidth="190" />
+            <StackPanel Margin="20,16,20,28" Spacing="14">
+                <Border Classes="badge badgeInfo" HorizontalAlignment="Left" Padding="12,6"
+                        IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock x:Name="ActivityText" Text="{Binding Activity}" Foreground="{DynamicResource AccentTextBrush}" FontSize="12.5" />
+                </Border>
+                <TextBlock Text="右键离线集合可删除；删除时会自动保留其他离线集合仍在引用的照片。"
+                           Classes="muted" IsVisible="{Binding Cards.Count}" />
+                <c:CardGrid x:Name="SetsGrid" Cards="{Binding Cards}" Session="{Binding Session}" MinCardWidth="196" />
             </StackPanel>
         </ScrollViewer>
-        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" TextWrapping="Wrap" MaxWidth="520" />
+
+        <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <PathIcon Data="{x:Static views:Icons.Offline}" Width="40" Height="40" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520" />
+        </StackPanel>
     </Grid>
 </views:PageView>

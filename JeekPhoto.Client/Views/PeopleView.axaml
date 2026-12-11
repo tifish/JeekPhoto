@@ -7,19 +7,26 @@
                 x:DataType="vm:PeopleViewModel">
     <Grid>
         <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="16,8,16,24" Spacing="12">
-                <TextBlock Text="{Binding PeopleHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD"
+            <StackPanel Margin="20,16,20,28" Spacing="14">
+                <TextBlock Text="{Binding PeopleHeader}" Classes="sectionTitle" Margin="2,0,0,0"
                            IsVisible="{Binding PeopleHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <c:CardGrid x:Name="PeopleGrid" Cards="{Binding People}" Session="{Binding Session}" MinCardWidth="120" />
-                <TextBlock Text="{Binding GroupsHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD" Margin="0,12,0,0"
+                <c:CardGrid x:Name="PeopleGrid" Cards="{Binding People}" Session="{Binding Session}" MinCardWidth="128" />
+                <TextBlock Text="{Binding GroupsHeader}" Classes="sectionTitle" Margin="2,14,0,0"
                            IsVisible="{Binding GroupsHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <c:CardGrid x:Name="GroupsGrid" Cards="{Binding Groups}" Session="{Binding Session}" MinCardWidth="120" />
+                <c:CardGrid x:Name="GroupsGrid" Cards="{Binding Groups}" Session="{Binding Session}" MinCardWidth="128" />
             </StackPanel>
         </ScrollViewer>
-        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" TextWrapping="Wrap" MaxWidth="500" />
-        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+
+        <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <PathIcon Data="{x:Static views:Icons.People}" Width="40" Height="40" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="480" />
+        </StackPanel>
+        <Border IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+        </Border>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" Height="3" />
     </Grid>
 </views:PageView>

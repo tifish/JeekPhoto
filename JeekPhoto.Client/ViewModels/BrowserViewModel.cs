@@ -68,6 +68,10 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _canFilterFavorites;
 
+    /// <summary>Pages with a media thumbnail grid show the grid size controls.</summary>
+    [ObservableProperty]
+    private bool _canResizeGrid;
+
     [ObservableProperty]
     private double _cellSize;
 
@@ -213,6 +217,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         Page = Stack[^1];
         CanGoBack = Stack.Count > 1;
         CanFilterFavorites = Page is FolderPageViewModel or TimelineViewModel;
+        CanResizeGrid = Page is FolderPageViewModel or TimelineViewModel or PersonPageViewModel or SearchViewModel or OfflineSetPageViewModel;
         Page.OnShown();
     }
 

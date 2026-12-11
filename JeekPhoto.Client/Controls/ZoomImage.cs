@@ -35,6 +35,10 @@ public sealed class ZoomImage : Control
     public static readonly DirectProperty<ZoomImage, double> PixelZoomProperty =
         AvaloniaProperty.RegisterDirect<ZoomImage, double>(nameof(PixelZoom), o => o.PixelZoom);
 
+    /// <summary>Human-readable zoom badge text ("适应" or e.g. "125%").</summary>
+    public static readonly DirectProperty<ZoomImage, string> ZoomTextProperty =
+        AvaloniaProperty.RegisterDirect<ZoomImage, string>(nameof(ZoomText), o => o.ZoomText);
+
     private double _scale;
     private Vector _offset;
     private bool _fitted = true;
@@ -42,6 +46,7 @@ public sealed class ZoomImage : Control
     private Point? _dragFrom;
     private Vector _dragOffset;
     private double _pixelZoom;
+    private string _zoomText = "适应";
     private readonly DispatcherTimer _turnTimer = new() { Interval = TimeSpan.FromMilliseconds(15) };
 
     static ZoomImage()
@@ -84,6 +89,12 @@ public sealed class ZoomImage : Control
     {
         get => _pixelZoom;
         private set => SetAndRaise(PixelZoomProperty, ref _pixelZoom, value);
+    }
+
+    public string ZoomText
+    {
+        get => _zoomText;
+        private set => SetAndRaise(ZoomTextProperty, ref _zoomText, value);
     }
 
     /// <summary>Maps the pixels of <see cref="Source"/> to this control (as last drawn); the HDR view draws with it.</summary>
@@ -209,7 +220,9 @@ public sealed class ZoomImage : Control
     private void Changed()
     {
         // Before the first layout there is nothing to fit to: no zoom to report yet.
-        PixelZoom = Bounds.Width > 0 && Bounds.Height > 0 ? _scale * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) : 0;
+        var zoom = Bounds.Width > 0 && Bounds.Height > 0 ? _scale * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) : 0;
+        PixelZoom = zoom;
+        ZoomText = _fitted || zoom <= 0 ? "适应" : $"{Math.Round(zoom * 100):0}%";
         InvalidateVisual();
     }
 

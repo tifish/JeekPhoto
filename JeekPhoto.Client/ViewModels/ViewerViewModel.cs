@@ -127,6 +127,15 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private bool _isPhoto;
 
     [ObservableProperty]
+    private bool _isHdrPhoto;
+
+    [ObservableProperty]
+    private bool _canPrevious;
+
+    [ObservableProperty]
+    private bool _canNext;
+
+    [ObservableProperty]
     private bool _imageFailed;
 
     private bool WantsOriginal(MediaItem item) => item.Kind == MediaKind.Photo && Math.Max(item.Width, item.Height) > PreviewSize;
@@ -164,15 +173,19 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         var raw = List.ItemAt(Index);
         var item = raw is null ? null : Session.Updates.Latest(raw);
         Item = item;
+        CanPrevious = Index > 0;
+        CanNext = Index < List.Count - 1;
         Title = (item is null ? "" : Format.Taken(item.TakenAt) + "  ·  ") + $"{Index + 1:N0} / {List.Count:N0}";
         if (item is null)
         {
+            IsHdrPhoto = false;
             Image = null;
             return;
         }
 
         IsVideo = item.Kind == MediaKind.Video;
         IsPhoto = !IsVideo;
+        IsHdrPhoto = item.Hdr && !IsVideo;
         IsFavorite = item.Favorite;
         CanLoadOriginal = WantsOriginal(item);
         ContentSize = new Size(Math.Max(1, item.Width), Math.Max(1, item.Height));
@@ -488,9 +501,9 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             new("文件夹", d.FolderTitle),
             new("路径", d.Path),
             new("大小", $"{Format.Bytes(d.Size)}  ·  {d.Width} × {d.Height}" + (d.Kind == MediaKind.Video ? $"  ·  {Format.Duration(d.DurationMs)}" : "")),
-            new("格式", d.Format + (d.Hdr ? "  ·  Ultra HDR" : "")),
+            new("格式", FormatMediaType(d.Format) + (d.Hdr ? "  ·  Ultra HDR" : "")),
         };
-        var camera = string.Join(" ", new[] { d.Make, d.Model }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var camera = FormatCamera(d.Make, d.Model);
         if (camera.Length > 0)
             rows.Add(new("相机", camera));
         if (!string.IsNullOrWhiteSpace(d.Lens))
@@ -498,7 +511,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         var exposure = string.Join("  ", new[]
         {
             d.FNumber is { } f ? $"f/{f:0.#}" : null,
-            d.ExposureTime is { Length: > 0 } t ? t + " 秒" : null,
+            d.ExposureTime is { Length: > 0 } t ? FormatExposure(t) : null,
             d.Iso is { } iso ? $"ISO {iso}" : null,
             d.FocalLength is { } focal ? $"{focal:0.#} mm" : null,
         }.Where(s => s is not null));
@@ -508,9 +521,52 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             rows.Add(new("位置", $"{lat:F5}, {lon:F5}"));
         if (!string.IsNullOrWhiteSpace(d.RawFile))
             rows.Add(new("RAW", d.RawFile!));
-        rows.Add(new("时间来源", d.TakenSource));
+        rows.Add(new("时间来源", FormatTakenSource(d.TakenSource)));
         return rows;
     }
+
+    private static string FormatCamera(string? make, string? model)
+    {
+        var m = make?.Trim() ?? "";
+        var mod = model?.Trim() ?? "";
+        if (m.Length == 0) return mod;
+        if (mod.Length == 0) return m;
+        return mod.StartsWith(m, StringComparison.OrdinalIgnoreCase) ? mod : $"{m} {mod}";
+    }
+
+    private static string FormatExposure(string raw)
+    {
+        var trimmed = raw.Trim();
+        return trimmed.EndsWith("s", StringComparison.OrdinalIgnoreCase) || trimmed.EndsWith("秒", StringComparison.Ordinal)
+            ? trimmed
+            : trimmed + " s";
+    }
+
+    private static string FormatMediaType(string format) => format.ToLowerInvariant() switch
+    {
+        "jpeg" or "jpg" => "JPEG",
+        "heic" or "heif" => "HEIC",
+        "png" => "PNG",
+        "webp" => "WebP",
+        "gif" => "GIF",
+        "raw" => "RAW",
+        "mp4" => "MP4",
+        "mov" => "MOV",
+        "mkv" => "MKV",
+        _ => format,
+    };
+
+    private static string FormatTakenSource(string source) => source switch
+    {
+        "ExifOriginal" => "拍摄时间（EXIF）",
+        "ExifDigitized" => "数字化时间（EXIF）",
+        "ExifDateTime" => "修改时间（EXIF）",
+        "VideoCreation" => "视频创建时间",
+        "FileName" => "文件名解析",
+        "FolderName" => "文件夹名解析",
+        "FileModified" => "文件修改时间",
+        _ => source,
+    };
 
     /// <summary>Starts the video; a conversion still running on the server is polled every two seconds.</summary>
     [RelayCommand]

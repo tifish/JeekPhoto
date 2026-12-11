@@ -42,6 +42,13 @@ public partial class SearchView : PageView
             QueryBox.Focus();
     }
 
+    private void OnClearQueryClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (Page is SearchViewModel search)
+            search.Query = "";
+        QueryBox.Focus();
+    }
+
     private void OnQueryKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && Page is SearchViewModel search)

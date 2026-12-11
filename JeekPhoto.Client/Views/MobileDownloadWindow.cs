@@ -81,11 +81,13 @@ public sealed class MobileDownloadWindow : Window
         _resolver = resolver;
         _openLocalDownloadPage = openLocalDownloadPage;
         Title = "扫码下载手机端 (Android)";
-        Width = 460;
+        Width = 480;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = owner is { IsVisible: true } ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
+        RequestedThemeVariant = owner?.RequestedThemeVariant;
         Icon = icon ?? owner?.Icon;
+        this.Bind(Window.BackgroundProperty, this.GetResourceObservable("SurfaceCanvasBrush"));
 
         _headline = new TextBlock
         {
@@ -115,16 +117,9 @@ public sealed class MobileDownloadWindow : Window
             Margin = new Thickness(0, 6, 0, 4),
         };
 
-        _probeRows = new StackPanel { Name = "ProbeRows", Spacing = 4 };
-        var probeCard = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 10),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(64, 128, 128, 128)),
-            Background = new SolidColorBrush(Color.FromArgb(24, 128, 128, 128)),
-            Child = _probeRows,
-        };
+        _probeRows = new StackPanel { Name = "ProbeRows", Spacing = 5 };
+        var probeCard = new Border { Child = _probeRows };
+        probeCard.Classes.Add("card");
 
         _qrImage = new Image
         {
@@ -168,6 +163,7 @@ public sealed class MobileDownloadWindow : Window
         _reprobeButton.Click += (_, _) => StartProbe();
 
         _copyButton = new Button { Name = "CopyButton", Content = "复制链接" };
+        _copyButton.Classes.Add("primary");
         _copyButton.Click += async (_, _) => await CopyActiveUrlAsync();
 
         _openBrowserButton = new Button { Name = "OpenBrowserButton", Content = "浏览器打开" };

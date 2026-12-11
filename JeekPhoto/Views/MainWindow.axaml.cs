@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using JeekPhoto.ViewModels;
@@ -36,6 +37,18 @@ public partial class MainWindow : Window
     private void OnMobileDownloadClicked(object? sender, RoutedEventArgs e) => App.ShowMobileDownload(this);
 
     private void OnAboutClicked(object? sender, RoutedEventArgs e) => App.ShowAbout(this);
+
+    private async void OnCopyFingerprintClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { FingerprintText.Length: > 0 } vm || Clipboard is not { } clipboard)
+            return;
+        await clipboard.SetTextAsync(vm.FingerprintText);
+        if (sender is Button btn)
+        {
+            btn.Content = "已复制";
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => btn.Content = "复制指纹", TimeSpan.FromSeconds(1.5));
+        }
+    }
 
     /// <summary>Makes a new download page link and shows it as a QR code (also used by Debug MCP).</summary>
     public DownloadLinkWindow ShowDownloadLink()

@@ -7,42 +7,83 @@
                 x:DataType="vm:SearchViewModel">
     <Grid>
         <DockPanel>
-            <StackPanel DockPanel.Dock="Top" Margin="16,10,16,4" Spacing="8">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right" x:Name="SearchButton" Content="搜索" Command="{Binding SearchCommand}" Margin="8,0,0,0" />
-                    <TextBox x:Name="QueryBox" Text="{Binding Query}" PlaceholderText="文件夹、文件名、日期、相机，或描述画面：海边 2015、妈妈 生日蛋糕"
-                             KeyDown="OnQueryKeyDown" />
-                </DockPanel>
-                <ItemsControl x:Name="HistoryList" ItemsSource="{Binding History}" IsVisible="{Binding History.Count}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Button Content="{Binding}" Margin="0,0,6,6" Padding="10,3" CornerRadius="12"
-                                    Command="{Binding $parent[views:SearchView].((vm:SearchViewModel)DataContext).SearchForCommand}"
-                                    CommandParameter="{Binding}" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
+            <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceRailBrush}"
+                    BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1"
+                    Padding="20,14">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Border Grid.Column="0" Classes="searchBox">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                <PathIcon Grid.Column="0" Data="{x:Static views:Icons.Search}" Width="18" Height="18"
+                                          Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                <TextBox Grid.Column="1" x:Name="QueryBox" Classes="searchInput" Text="{Binding Query}"
+                                         PlaceholderText="搜索文件夹、文件名、日期、相机，或描述画面：海边 2015、妈妈 生日蛋糕"
+                                         KeyDown="OnQueryKeyDown" />
+                                <Button Grid.Column="2" x:Name="ClearQueryButton" Classes="Icon" Width="28" Height="28" CornerRadius="6"
+                                        Click="OnClearQueryClicked" ToolTip.Tip="清空输入"
+                                        IsVisible="{Binding Query, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                    <PathIcon Data="{x:Static views:Icons.Close}" Width="15" Height="15" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                        <Button Grid.Column="1" x:Name="SearchButton" Content="搜索" Classes="primary"
+                                Padding="20,9" Command="{Binding SearchCommand}" />
+                    </Grid>
+
+                    <StackPanel Spacing="6" IsVisible="{Binding History.Count}">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" x:Name="ClearHistoryButton" Content="清空历史" Classes="subtle"
+                                    Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Padding="6,2"
+                                    Command="{Binding ClearHistoryCommand}" />
+                            <TextBlock Text="最近搜索" Classes="caption" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ItemsControl x:Name="HistoryList" ItemsSource="{Binding History}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Content="{Binding}" Classes="pill" FontSize="12.5" Margin="0,0,6,6" Padding="11,4"
+                                            Command="{Binding $parent[views:SearchView].((vm:SearchViewModel)DataContext).SearchForCommand}"
+                                            CommandParameter="{Binding}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="16,8,16,24" Spacing="12">
-                    <TextBlock Text="{Binding PeopleHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD"
+                <StackPanel Margin="20,16,20,28" Spacing="16">
+                    <TextBlock Text="{Binding PeopleHeader}" Classes="sectionTitle"
                                IsVisible="{Binding PeopleHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <c:CardGrid x:Name="PeopleGrid" Cards="{Binding People}" Session="{Binding Session}" MinCardWidth="120" />
-                    <TextBlock Text="{Binding FoldersHeader}" FontSize="15" FontWeight="SemiBold" Foreground="#DDD"
+                    <c:CardGrid x:Name="PeopleGrid" Cards="{Binding People}" Session="{Binding Session}" MinCardWidth="128" />
+                    <TextBlock Text="{Binding FoldersHeader}" Classes="sectionTitle"
                                IsVisible="{Binding FoldersHeader, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <c:CardGrid x:Name="FoldersGrid" Cards="{Binding Folders}" Session="{Binding Session}" MinCardWidth="190" />
+                    <c:CardGrid x:Name="FoldersGrid" Cards="{Binding Folders}" Session="{Binding Session}" MinCardWidth="196" />
                     <c:MediaGrid x:Name="Grid" Sections="{Binding Sections}" Session="{Binding Session}"
                                  CellSize="{Binding Browser.CellSize}" />
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
-        <TextBlock Text="{Binding EmptyText}" IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#9A9A9A" />
-        <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E0A040" TextWrapping="Wrap" MaxWidth="500" />
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" />
+
+        <!-- Friendly initial search hint -->
+        <StackPanel IsVisible="{Binding !HasResults}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
+                    IsHitTestVisible="False">
+            <PathIcon Data="{x:Static views:Icons.Search}" Width="42" Height="42" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="输入关键词按 Enter 搜索照片库" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14.5" HorizontalAlignment="Center" />
+            <TextBlock Text="支持人名、文件夹名、年份日期、相机型号以及自然语言画面描述" Foreground="{DynamicResource TextMutedBrush}" FontSize="12.5" HorizontalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <PathIcon Data="{x:Static views:Icons.Search}" Width="40" Height="40" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14" />
+        </StackPanel>
+        <Border IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+        </Border>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Loading}" VerticalAlignment="Top" Height="3" />
     </Grid>
 </views:PageView>

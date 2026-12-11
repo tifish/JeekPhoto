@@ -120,6 +120,9 @@ public partial class BrowserView : UserControl
                 else
                     _ = vm.SettingsAction!.Run();
                 break;
+            case Key.A when ctrl && !typing && browsing && vm.Page is { CanSelectAll: true } selectablePage:
+                selectablePage.SelectAll();
+                break;
             case Key.F when ctrl && browsing:
             case Key.Oem2 when e.KeyModifiers == KeyModifiers.None && !typing && browsing:
                 ShowSearch(vm);

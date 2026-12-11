@@ -87,6 +87,12 @@ public sealed partial class SearchViewModel : PageViewModel
     }
 
     [RelayCommand]
+    private void ClearQuery()
+    {
+        Query = "";
+    }
+
+    [RelayCommand]
     private void ClearHistory()
     {
         History.Clear();

@@ -1,24 +1,56 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:r="using:JeekPhoto.Client.Remote"
+             xmlns:views="using:JeekPhoto.Client.Views"
              x:Class="JeekPhoto.Client.Views.PairView"
              x:DataType="r:PairViewModel"
-             Background="#1C1C1C">
-    <StackPanel Spacing="16" MaxWidth="560" Margin="32" HorizontalAlignment="Center" VerticalAlignment="Center">
-        <TextBlock Text="连接到家里的 JeekPhoto" FontSize="22" FontWeight="SemiBold" />
-        <TextBlock TextWrapping="Wrap" Foreground="#B0B0B0"
-                   Text="在装有 JeekPhoto 的电脑上打开管理窗口，“设备 → 配对新手机…”，点“复制配对链接”后粘贴到下面；也可以打开或粘贴二维码的截图。配对码 10 分钟内有效，只能用一次。" />
-        <DockPanel>
-            <Button DockPanel.Dock="Right" x:Name="PairButton" Content="配对" Command="{Binding PairCommand}" Margin="8,0,0,0" IsDefault="True" />
-            <TextBox x:Name="LinkBox" Text="{Binding Link}" PlaceholderText="jeekphoto://pair?…" PasswordChar="•" />
-        </DockPanel>
-        <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button x:Name="PasteButton" Content="从剪贴板粘贴（链接或截图）" Click="OnPasteClicked" IsEnabled="{Binding !Busy}" />
-            <Button x:Name="OpenPictureButton" Content="打开二维码图片…" Click="OnOpenPictureClicked" IsEnabled="{Binding !Busy}" />
+             Background="{DynamicResource SurfaceCanvasBrush}">
+    <Border Classes="card" MaxWidth="580" Padding="28" CornerRadius="14"
+            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+        <StackPanel Spacing="16">
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Border Width="42" Height="42" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}"
+                        BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1">
+                    <PathIcon Data="{x:Static views:Icons.Devices}" Width="22" Height="22" Foreground="{DynamicResource AccentTextBrush}" />
+                </Border>
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="连接到家里的 JeekPhoto" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="一次配对，随时安全访问家中的照片库" Classes="muted" />
+                </StackPanel>
+            </StackPanel>
+
+            <Border Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="14,10">
+                <TextBlock TextWrapping="Wrap" Classes="muted" LineHeight="20"
+                           Text="在装有 JeekPhoto 的电脑上打开管理窗口「设备 → 配对新设备…」，点击「复制配对链接」后粘贴到下方；也可直接粘贴或打开二维码截图。一次性配对码 10 分钟内有效。" />
+            </Border>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" x:Name="LinkBox" Text="{Binding Link}" PlaceholderText="jeekphoto://pair?…" PasswordChar="•" />
+                <Button Grid.Column="1" x:Name="PairButton" Content="配对" Classes="primary" Padding="18,8"
+                        Command="{Binding PairCommand}" IsDefault="True" />
+            </Grid>
+
+            <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
+                <Button x:Name="PasteButton" Click="OnPasteClicked" IsEnabled="{Binding !Busy}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Data="{x:Static views:Icons.Copy}" Width="15" Height="15" />
+                        <TextBlock Text="从剪贴板粘贴（链接或截图）" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="OpenPictureButton" Content="打开二维码图片…" Click="OnOpenPictureClicked" IsEnabled="{Binding !Busy}" />
+            </WrapPanel>
+
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Height="4" />
+
+            <Border Classes="badge badgeInfo" HorizontalAlignment="Stretch" Padding="12,8"
+                    IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock x:Name="StatusText" Text="{Binding Status}" Foreground="{DynamicResource AccentTextBrush}" TextWrapping="Wrap" />
+            </Border>
+            <Border Classes="badge badgeWarning" HorizontalAlignment="Stretch" Padding="12,8"
+                    IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock x:Name="ErrorText" Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+            </Border>
         </StackPanel>
-        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" />
-        <TextBlock x:Name="StatusText" Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-        <TextBlock x:Name="ErrorText" Text="{Binding Error}" Foreground="#E0A040" TextWrapping="Wrap"
-                   IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-    </StackPanel>
+    </Border>
 </UserControl>

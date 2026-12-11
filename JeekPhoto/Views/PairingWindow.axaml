@@ -3,24 +3,48 @@
         x:Class="JeekPhoto.Views.PairingWindow"
         Icon="/Assets/Icon.ico"
         Title="配对新设备"
-        Width="460" SizeToContent="Height"
+        Background="{DynamicResource SurfaceCanvasBrush}"
+        Width="480" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
-    <StackPanel Margin="20" Spacing="12">
-        <TextBlock Text="手机端：打开 JeekPhoto 点“扫码配对”扫描下方二维码；也可截图发给家人，在 App 里“从图片识别”。" TextWrapping="Wrap" />
-        <Border Background="White" Padding="12" HorizontalAlignment="Center" CornerRadius="6">
-            <Image x:Name="QrImage" Width="320" Height="320" RenderOptions.BitmapInterpolationMode="None" />
-        </Border>
-        <TextBlock x:Name="ExpiryText" HorizontalAlignment="Center" />
-        <TextBlock Text="配对信息里的本机地址（对方会依次尝试）：" Opacity="0.7" />
-        <TextBlock x:Name="HostsText" TextWrapping="Wrap" FontFamily="Consolas" />
-        <TextBlock Text="另一台电脑或查看器：点击下方“复制配对链接”，粘贴到对方电脑的“多台电脑同步”或查看器配对页即可互联。" TextWrapping="Wrap" Opacity="0.7" />
-        <TextBlock Text="一次性配对码 10 分钟内有效，用后自动失效。" TextWrapping="Wrap" Opacity="0.65" FontSize="12" />
-        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
-            <TextBlock x:Name="CopiedText" VerticalAlignment="Center" Opacity="0.7" />
-            <Button x:Name="CopyLinkButton" Content="复制配对链接" Click="OnCopyLink" />
-            <Button x:Name="RegenerateButton" Content="重新生成" Click="OnRegenerate" />
-            <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
+    <StackPanel Margin="22" Spacing="14">
+        <StackPanel Spacing="3">
+            <TextBlock Text="配对新设备" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="手机端：打开 JeekPhoto 点「扫码配对」扫描下方二维码；也可截图发给家人，在 App 里「从图片识别」。"
+                       Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
+
+        <Border Classes="card" Padding="18" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="10" HorizontalAlignment="Center">
+                <Border Background="White" Padding="14" HorizontalAlignment="Center" CornerRadius="10">
+                    <Image x:Name="QrImage" Width="280" Height="280" RenderOptions.BitmapInterpolationMode="None" />
+                </Border>
+                <Border Classes="badge badgeInfo" HorizontalAlignment="Center">
+                    <TextBlock x:Name="ExpiryText" FontSize="12" HorizontalAlignment="Center" />
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <Border Classes="card" Padding="12,10">
+            <StackPanel Spacing="4">
+                <TextBlock Text="配对信息里的本机地址（对方会依次尝试）" Classes="caption" />
+                <SelectableTextBlock x:Name="HostsText" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
+            </StackPanel>
+        </Border>
+
+        <StackPanel Spacing="3">
+            <TextBlock Text="另一台电脑或查看器：点击下方「复制配对链接」，粘贴到对方电脑的「多台电脑同步」或查看器配对页即可互联。"
+                       TextWrapping="Wrap" Classes="muted" />
+            <TextBlock Text="一次性配对码 10 分钟内有效，用后自动失效。" TextWrapping="Wrap" Classes="caption" />
+        </StackPanel>
+
+        <DockPanel Margin="0,4,0,0">
+            <TextBlock DockPanel.Dock="Left" x:Name="CopiedText" VerticalAlignment="Center" Classes="muted" />
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button x:Name="CopyLinkButton" Content="复制配对链接" Classes="primary" Click="OnCopyLink" />
+                <Button x:Name="RegenerateButton" Content="重新生成" Click="OnRegenerate" />
+                <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
+            </StackPanel>
+        </DockPanel>
     </StackPanel>
 </Window>

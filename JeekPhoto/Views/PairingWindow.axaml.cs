@@ -108,6 +108,12 @@ public partial class PairingWindow : Window
         if (_offer is null || Clipboard is not { } clipboard)
             return;
         await clipboard.SetTextAsync(_offer.Uri);
-        CopiedText.Text = "已复制";
+        CopiedText.Text = "已复制到剪贴板";
+        CopyLinkButton.Content = "已复制";
+        DispatcherTimer.RunOnce(() =>
+        {
+            CopiedText.Text = "";
+            CopyLinkButton.Content = "复制配对链接";
+        }, TimeSpan.FromSeconds(1.8));
     }
 }
