@@ -37,6 +37,22 @@ public sealed class VideoPlayer : UserControl
 
     /// <summary>Playbacks being stopped: their windows must outlive them, and closing the app waits for them.</summary>
     private static readonly List<Task> Stopping = [];
+    private static int _activePlaybacks;
+
+    /// <summary>Raised when in-app video playback transitions between active and idle.</summary>
+    public static event Action<bool>? ActivePlaybackChanged;
+
+    /// <summary>True while at least one embedded video player is actively playing.</summary>
+    public static bool HasActivePlayback => Volatile.Read(ref _activePlaybacks) > 0;
+
+    private static void TrackActivePlayback(bool active)
+    {
+        var count = active ? Interlocked.Increment(ref _activePlaybacks) : Interlocked.Decrement(ref _activePlaybacks);
+        if (active && count == 1)
+            ActivePlaybackChanged?.Invoke(true);
+        else if (!active && count == 0)
+            ActivePlaybackChanged?.Invoke(false);
+    }
 
     private readonly NativeSurface _surface = new() { Name = "VideoSurface", InitiallyHidden = true };
     private readonly Image _coverImage = new() { Name = "VideoCover", Stretch = Stretch.Uniform, IsHitTestVisible = false };
@@ -272,8 +288,15 @@ public sealed class VideoPlayer : UserControl
         }
     }
 
-    private void UpdateVolumeIcon(MediaPlayer player) =>
-        _volumeIcon.Data = player.Mute || _volume.Value <= 0 ? Views.Icons.VolumeMuted : Views.Icons.Volume;
+    private void UpdateVolumeIcon(MediaPlayer player)
+    {
+        var icon = player.Mute || _volume.Value <= 0 ? Views.Icons.VolumeMuted : Views.Icons.Volume;
+        if (!ReferenceEquals(_volumeIcon.Data, icon))
+            _volumeIcon.Data = icon;
+    }
+
+    private static readonly Lock VlcLogLock = new();
+    private static readonly Queue<string> VlcLogs = new();
 
     public readonly record struct PlaybackSnapshot(
         string State,
@@ -285,11 +308,23 @@ public sealed class VideoPlayer : UserControl
         bool HasSession,
         bool HasSurfaceHandle,
         bool SurfaceVisible,
-        string TimeText);
+        string TimeText,
+        int DecodedVideo,
+        int DisplayedPictures,
+        int LostPictures,
+        int LostAbuffers,
+        float Fps,
+        string? VideoTrack,
+        string[] RecentVlcLogs);
 
     public PlaybackSnapshot GetPlaybackSnapshot()
     {
-        var player = _session?.Player;
+        var session = _session;
+        var player = session?.Player;
+        var stats = session?.GetStatistics() ?? default;
+        string[] logs;
+        lock (VlcLogLock)
+            logs = [.. VlcLogs];
         return new PlaybackSnapshot(
             State: player?.State.ToString() ?? "None",
             IsPlaying: player?.IsPlaying ?? false,
@@ -297,10 +332,17 @@ public sealed class VideoPlayer : UserControl
             TimeMs: player?.Time ?? -1,
             LengthMs: player?.Length ?? -1,
             Position: _position.Value,
-            HasSession: _session is not null,
+            HasSession: session is not null,
             HasSurfaceHandle: _surface.Handle != IntPtr.Zero,
             SurfaceVisible: _surface.IsNativeVisible,
-            TimeText: _time.Text ?? "");
+            TimeText: _time.Text ?? "",
+            DecodedVideo: stats.DecodedVideo,
+            DisplayedPictures: stats.DisplayedPictures,
+            LostPictures: stats.LostPictures,
+            LostAbuffers: stats.LostAudioBuffers,
+            Fps: player?.Fps ?? 0,
+            VideoTrack: session?.GetVideoTrackInfo(),
+            RecentVlcLogs: logs);
     }
 
     /// <summary>Waits for every playback being stopped, e.g. before the window closes.</summary>
@@ -375,7 +417,32 @@ public sealed class VideoPlayer : UserControl
     {
         LibVLCSharp.Shared.Core.Initialize();
         // Direct3D 11 output: HDR passthrough on HDR screens, tone mapping on SDR ones.
-        return new LibVLC("--no-video-title-show", "--no-osd", "--quiet", "--vout=direct3d11,any", "--d3d11-hdr-mode=auto");
+        var libVlc = new LibVLC("--no-video-title-show", "--no-osd", "--quiet", "--vout=direct3d11,any", "--d3d11-hdr-mode=auto");
+#if DEBUG
+        libVlc.Log += (_, e) =>
+        {
+            if (e.Level is LibVLCSharp.Shared.LogLevel.Warning or LibVLCSharp.Shared.LogLevel.Error
+                || e.Module is "avcodec" or "d3d11va" or "direct3d11" or "dxva2" or "main"
+                && (e.Message.Contains("hardware", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("d3d11", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("decoder", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("late", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("drop", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("vout", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("HDR", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("swap", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("chroma", StringComparison.OrdinalIgnoreCase)))
+            {
+                lock (VlcLogLock)
+                {
+                    VlcLogs.Enqueue($"[{e.Level}] {e.Module}: {e.Message}");
+                    while (VlcLogs.Count > 60)
+                        VlcLogs.Dequeue();
+                }
+            }
+        };
+#endif
+        return libVlc;
     }
 
     private void Stop()
@@ -415,7 +482,9 @@ public sealed class VideoPlayer : UserControl
         if (fromTimeChanged && session.HasVout && !_videoRevealed)
             RevealVideo(session);
 
-        _playIcon.Data = player.IsPlaying ? Views.Icons.Pause : Views.Icons.Play;
+        var playIcon = player.IsPlaying ? Views.Icons.Pause : Views.Icons.Play;
+        if (!ReferenceEquals(_playIcon.Data, playIcon))
+            _playIcon.Data = playIcon;
         UpdateVolumeIcon(player);
         var length = player.Length;
         if (length > 0)
@@ -436,7 +505,9 @@ public sealed class VideoPlayer : UserControl
         if (player.State == VLCState.Ended && length > 0)
             time = length;
 
-        _time.Text = length > 0 ? $"{Format.Duration(time)} / {Format.Duration(length)}" : "";
+        var timeText = length > 0 ? $"{Format.Duration(time)} / {Format.Duration(length)}" : "";
+        if (!string.Equals(_time.Text, timeText, StringComparison.Ordinal))
+            _time.Text = timeText;
         if (!_seeking)
         {
             _updatingPosition = true;
@@ -450,6 +521,7 @@ public sealed class VideoPlayer : UserControl
     {
         private readonly Media _media;
         private readonly Stream? _stream;
+        private int _markedActive;
 
         public Session(VideoPlayer owner, LibVLC libVlc, VideoSource source, IntPtr window, long? startAtMs)
         {
@@ -461,7 +533,14 @@ public sealed class VideoPlayer : UserControl
             }
             else
             {
-                _media = new Media(libVlc, ((LocalVideo)source).Path, FromType.FromPath);
+                var path = ((LocalVideo)source).Path;
+                _media = new Media(libVlc, path, FromType.FromPath);
+                // LibVLC 3.0's built-in mp4 demuxer mis-paces B-frame/VFR phone videos (bursty timestamps
+                // and constant late-frame stutter); FFmpeg's avformat demuxer gives exact cadence while
+                // keeping D3D11VA hardware decoding, portrait rotation, and 10-bit HDR passthrough.
+                // (imem_access for StreamMediaInput hardcodes 300ms buffering and deadlocks with avformat.)
+                if (!path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase))
+                    _media.AddOption(":demux=avformat,any");
             }
 
             Player = new MediaPlayer(_media)
@@ -483,15 +562,36 @@ public sealed class VideoPlayer : UserControl
             });
             Player.Playing += (_, _) =>
             {
+                SetActive(true);
                 Dispatcher.UIThread.Post(owner._surface.DisableChildWindows);
                 Post();
             };
-            Player.Paused += (_, _) => Post();
-            Player.EndReached += (_, _) => Post();
+            Player.Paused += (_, _) =>
+            {
+                SetActive(false);
+                Post();
+            };
+            Player.EndReached += (_, _) =>
+            {
+                SetActive(false);
+                Post();
+            };
             Player.TimeChanged += (_, _) => Post(timeChanged: true);
             Player.LengthChanged += (_, _) => Post();
-            Player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() => owner._time.Text = "无法播放这个视频");
+            Player.EncounteredError += (_, _) =>
+            {
+                SetActive(false);
+                Dispatcher.UIThread.Post(() => owner._time.Text = "无法播放这个视频");
+            };
+            SetActive(true);
             Player.Play();
+        }
+
+        private void SetActive(bool active)
+        {
+            var desired = active ? 1 : 0;
+            if (Interlocked.Exchange(ref _markedActive, desired) != desired)
+                TrackActivePlayback(active);
         }
 
         public MediaPlayer Player { get; }
@@ -500,8 +600,29 @@ public sealed class VideoPlayer : UserControl
 
         public long? StartAtMs { get; set; }
 
+        public MediaStats GetStatistics() => _media.Statistics;
+
+        public string? GetVideoTrackInfo()
+        {
+            var tracks = _media.Tracks;
+            if (tracks is null)
+                return null;
+            foreach (var t in tracks)
+            {
+                if (t.TrackType == TrackType.Video)
+                {
+                    var v = t.Data.Video;
+                    var fps = v.FrameRateDen > 0 ? (double)v.FrameRateNum / v.FrameRateDen : 0;
+                    var codec = System.Text.Encoding.ASCII.GetString(BitConverter.GetBytes(t.Codec));
+                    return $"{codec} {v.Width}x{v.Height} @{fps:F2}fps bitrate={t.Bitrate}";
+                }
+            }
+            return null;
+        }
+
         public void Dispose()
         {
+            SetActive(false);
             try
             {
                 Player.Stop();

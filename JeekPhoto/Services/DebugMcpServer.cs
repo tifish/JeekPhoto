@@ -880,6 +880,13 @@ internal static partial class DebugMcpServer
                     ["hasSurfaceHandle"] = s.HasSurfaceHandle,
                     ["surfaceVisible"] = s.SurfaceVisible,
                     ["timeText"] = s.TimeText,
+                    ["decodedVideo"] = s.DecodedVideo,
+                    ["displayedPictures"] = s.DisplayedPictures,
+                    ["lostPictures"] = s.LostPictures,
+                    ["lostAbuffers"] = s.LostAbuffers,
+                    ["fps"] = s.Fps,
+                    ["videoTrack"] = s.VideoTrack,
+                    ["recentVlcLogs"] = new JsonArray(s.RecentVlcLogs.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
                 } : null,
             };
         });

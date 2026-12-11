@@ -1,3 +1,4 @@
+using JeekPhoto.Client.Controls;
 using JeekPhoto.Core;
 using JeekTools;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,7 @@ public sealed class AppHost
         if (IsFirstRun)
             settings.Save(Paths);
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
+        VideoPlayer.ActivePlaybackChanged += Governor.SetLocalPlaybackActive;
         Models = new ModelInstaller(Paths, Server);
         Updater = new AppUpdateService(Paths);
         Server.RefreshAppUpdateAsync = EnsureFreshCompanionApkForPhoneAsync;
@@ -131,6 +133,7 @@ public sealed class AppHost
         }
         finally
         {
+            VideoPlayer.ActivePlaybackChanged -= Governor.SetLocalPlaybackActive;
             Governor.Dispose();
         }
     }

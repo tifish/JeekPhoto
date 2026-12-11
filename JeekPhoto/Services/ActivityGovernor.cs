@@ -24,6 +24,7 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
     private ActivitySample? _lastRealSample;
     private ActivitySample? _override;
     private TimeSpan _overrideUntil;
+    private bool _localPlaybackActive;
 
     public sealed record Snapshot(ActivitySample Sample, ActivityDecision Decision, double SampledAtSeconds, string ProbeError, bool Simulated);
 
@@ -45,6 +46,22 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
         else _ownedProcesses.TryRemove(processId, out _);
     }
 
+    /// <summary>Pauses background work immediately while the app's own video player is playing.</summary>
+    public void SetLocalPlaybackActive(bool active)
+    {
+        lock (_gate)
+        {
+            if (_localPlaybackActive == active)
+                return;
+            _localPlaybackActive = active;
+            if (_override is null && _lastRealSample is { } real)
+                Publish(ApplyLocalPlayback(real), Current.ProbeError, false);
+        }
+    }
+
+    private ActivitySample ApplyLocalPlayback(ActivitySample sample) =>
+        _localPlaybackActive ? sample with { MediaPlaying = true } : sample;
+
     // Debug-only surface, with expiry so a failed test cannot leave simulated full speed on.
     internal void Simulate(string scenario, int seconds)
     {
@@ -64,7 +81,7 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
             _overrideUntil = _clock.Elapsed + TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 120));
             _policy = new();
             if (_override is { } sample) Publish(sample, "", true);
-            else if (_lastRealSample is { } real) Publish(real, Current.ProbeError, false);
+            else if (_lastRealSample is { } real) Publish(ApplyLocalPlayback(real), Current.ProbeError, false);
         }
     }
 
@@ -84,7 +101,7 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
                         _override = null;
                         _policy = new();
                     }
-                    Publish(_override ?? sample, probes.Error, _override is not null);
+                    Publish(_override ?? ApplyLocalPlayback(sample), probes.Error, _override is not null);
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token);
             }
