@@ -9,10 +9,10 @@ using JeekPhoto.Client.ViewModels;
 namespace JeekPhoto.Client.Views;
 
 /// <summary>
-/// The viewer: the photo or video over the whole window, side arrows, and a bottom bar that
+/// The viewer: the photo or video over the whole window, side arrows, and a top bar that
 /// hides after the mouse has rested for a while. Keys: ←/→ (PageUp/PageDown) move, Home/End,
 /// Esc closes, F11 full screen, I info, F favorite, R / Shift+R rotate, 0 fit, +/- zoom, arrows
-/// pan when zoomed, O original, Ctrl+E Explorer; Enter plays a video, then Space pauses,
+/// pan when zoomed, O original, Ctrl+E Explorer; Enter/Space plays a video, then Space pauses,
 /// ←/→ seek, ↑/↓ volume, M mutes. ShortcutsWindow lists them for the user.
 /// </summary>
 public partial class ViewerView : UserControl
@@ -25,7 +25,7 @@ public partial class ViewerView : UserControl
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            if (!Toolbar.IsPointerOver && !_docked)
+            if (!Toolbar.IsPointerOver && !_docked && MoreButton.Flyout?.IsOpen != true)
                 Toolbar.Opacity = 0;
         };
         Toolbar.SizeChanged += (_, _) => UpdateDocking();
@@ -65,7 +65,7 @@ public partial class ViewerView : UserControl
 
     /// <summary>
     /// Native surfaces (the video's, the HDR photo's) cover anything drawn over them, so while
-    /// one shows, the toolbar stays below it instead of floating over the picture, and the side
+    /// one shows, the top toolbar stays above it instead of floating over the picture, and the side
     /// arrows go. Ultra HDR photos get the HDR view when the window's screen is in HDR mode.
     /// </summary>
     private void UpdateDocking()
@@ -78,8 +78,8 @@ public partial class ViewerView : UserControl
         HdrView.Display = display;
         HdrView.IsVisible = display is not null;
         _docked = vm?.Playing == true || display is not null;
-        var bottom = _docked ? Toolbar.Bounds.Height : 0;
-        Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, 0, 0, bottom);
+        var topMargin = _docked ? Toolbar.Bounds.Height : 0;
+        Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, topMargin, 0, 0);
         PreviousButton.IsVisible = !_docked && vm?.CanPrevious == true;
         NextButton.IsVisible = !_docked && vm?.CanNext == true;
         if (_docked)
