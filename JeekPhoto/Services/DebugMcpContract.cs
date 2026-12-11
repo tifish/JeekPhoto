@@ -66,6 +66,15 @@ public static class DebugMcpContract
                 ["cancelWithEsc"] = Prop("boolean", "Cancel the drag with Escape instead of releasing (default false)."),
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
             }),
+        Tool("viewer_probe",
+            "Inspect or drive the desktop photo/video viewer in Browser (or RemoteBrowser): open a folder item in the viewer, start/pause playback, click nav buttons, and inspect player state, visibility, and focus.",
+            new()
+            {
+                ["action"] = Prop("string", "status (default), open_media, open_folder_media, play, click_play, next, previous, close."),
+                ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
+                ["folderId"] = Prop("integer", "Folder id for open_folder_media."),
+                ["mediaId"] = Prop("integer", "Media id for open_media or open_folder_media."),
+            }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
             "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. With picture=true it gets a " +

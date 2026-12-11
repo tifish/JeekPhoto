@@ -300,6 +300,7 @@ internal static partial class DebugMcpServer
             });
             return ToolText(result.ToJsonString(PrettyOptions));
         });
+        host.AddTool("viewer_probe", ViewerProbeAsync);
         host.AddTool("show_pairing_window", async _ =>
         {
             await OnUiAsync(() => CurrentApp.ShowPairing() is not null);
@@ -758,6 +759,135 @@ internal static partial class DebugMcpServer
     #region Avalonia tools
 
     private const int MaxVisualNodes = 2000;
+
+    private static async Task<JsonObject> ViewerProbeAsync(JsonObject args)
+    {
+        var action = args["action"]?.GetValue<string>() ?? "status";
+        var path = args["path"]?.GetValue<string>() ?? "Browser";
+        var result = await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            if (ResolveVisualRoot(path) is not BrowserWindow win)
+                throw new InvalidOperationException($"'{path}' is not a BrowserWindow.");
+            var browser = win.Browser;
+
+            switch (action)
+            {
+                case "status":
+                    break;
+                case "open_media":
+                {
+                    var mediaId = args["mediaId"]?.GetValue<long>() ?? throw new ArgumentException("mediaId is required.");
+                    await browser.OpenMediaAsync(mediaId);
+                    break;
+                }
+                case "open_folder_media":
+                {
+                    var folderId = args["folderId"]?.GetValue<long>() ?? throw new ArgumentException("folderId is required.");
+                    var mediaId = args["mediaId"]?.GetValue<long>() ?? throw new ArgumentException("mediaId is required.");
+                    var items = await browser.Session.Source.GetFolderMediaAsync(folderId, recursive: false, favorites: false)
+                        ?? throw new InvalidOperationException($"Folder {folderId} returned no media.");
+                    var index = -1;
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i].Id == mediaId)
+                        {
+                            index = i;
+                            break;
+                        }
+                    }
+                    if (index < 0)
+                        throw new InvalidOperationException($"Media {mediaId} not found in folder {folderId}.");
+                    browser.OpenViewer(new JeekPhoto.Client.Models.FixedMediaList(items), index);
+                    break;
+                }
+                case "play":
+                {
+                    var vm = browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.");
+                    await vm.PlayCommand.ExecuteAsync(null);
+                    break;
+                }
+                case "click_play":
+                {
+                    var btn = FindDescendantByName(win, "PlayButton") as Button
+                        ?? throw new InvalidOperationException("PlayButton not found.");
+                    btn.Focus();
+                    if (btn.Command?.CanExecute(btn.CommandParameter) == true)
+                        btn.Command.Execute(btn.CommandParameter);
+                    break;
+                }
+                case "next":
+                    (browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.")).Next();
+                    break;
+                case "previous":
+                    (browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.")).Previous();
+                    break;
+                case "close":
+                    browser.CloseViewer();
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown action '{action}'.");
+            }
+
+            var viewer = browser.Viewer;
+            var view = win.GetVisualDescendants().OfType<ViewerView>().FirstOrDefault();
+            var player = view?.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.VideoPlayer>().FirstOrDefault();
+            var image = FindDescendantByName(win, "Image") as Control;
+            var prevBtn = FindDescendantByName(win, "PreviousButton") as Control;
+            var nextBtn = FindDescendantByName(win, "NextButton") as Control;
+            var toolbarPrevBtn = FindDescendantByName(win, "ToolbarPreviousButton") as Control;
+            var toolbarNextBtn = FindDescendantByName(win, "ToolbarNextButton") as Control;
+            var playBtn = FindDescendantByName(win, "PlayButton") as Control;
+            var videoCover = FindDescendantByName(win, "VideoCover") as Control;
+            var focused = win.FocusManager?.GetFocusedElement();
+            var win32Focus = GetWin32Focus();
+            var rootHwnd = win.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+            var snapshot = player?.GetPlaybackSnapshot();
+
+            return new JsonObject
+            {
+                ["viewerOpen"] = viewer is not null,
+                ["index"] = viewer?.Index,
+                ["count"] = viewer?.List.Count,
+                ["itemId"] = viewer?.Item?.Id,
+                ["kind"] = viewer?.Item?.Kind.ToString(),
+                ["isVideo"] = viewer?.IsVideo,
+                ["playing"] = viewer?.Playing,
+                ["showPlayButton"] = viewer?.ShowPlayButton,
+                ["videoMessage"] = viewer?.VideoMessage,
+                ["canPrevious"] = viewer?.CanPrevious,
+                ["canNext"] = viewer?.CanNext,
+                ["imageVisible"] = image?.IsVisible,
+                ["playerVisible"] = player?.IsVisible,
+                ["videoCoverVisible"] = videoCover?.IsVisible,
+                ["playButtonVisible"] = playBtn?.IsVisible,
+                ["previousButtonVisible"] = prevBtn?.IsVisible,
+                ["nextButtonVisible"] = nextBtn?.IsVisible,
+                ["toolbarPreviousButtonVisible"] = toolbarPrevBtn?.IsVisible,
+                ["toolbarNextButtonVisible"] = toolbarNextBtn?.IsVisible,
+                ["focusedElement"] = focused is Control fc ? $"{fc.GetType().Name}#{fc.Name}" : focused?.GetType().Name,
+                ["win32FocusHex"] = $"0x{win32Focus.ToInt64():X}",
+                ["rootHwndHex"] = $"0x{rootHwnd.ToInt64():X}",
+                ["win32FocusIsRoot"] = win32Focus == rootHwnd,
+                ["playback"] = snapshot is { } s ? new JsonObject
+                {
+                    ["state"] = s.State,
+                    ["isPlaying"] = s.IsPlaying,
+                    ["isSeekable"] = s.IsSeekable,
+                    ["timeMs"] = s.TimeMs,
+                    ["lengthMs"] = s.LengthMs,
+                    ["position"] = s.Position,
+                    ["hasSession"] = s.HasSession,
+                    ["hasSurfaceHandle"] = s.HasSurfaceHandle,
+                    ["surfaceVisible"] = s.SurfaceVisible,
+                    ["timeText"] = s.TimeText,
+                } : null,
+            };
+        });
+        return ToolText(result.ToJsonString(PrettyOptions));
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetFocus")]
+    private static extern IntPtr GetWin32Focus();
 
     private static async Task<JsonObject> VisualTreeAsync(JsonObject args)
     {

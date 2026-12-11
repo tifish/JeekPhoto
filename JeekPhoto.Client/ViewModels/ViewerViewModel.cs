@@ -112,8 +112,12 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(ShowPlayButton))]
     private string? _videoMessage;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPlayButton))]
+    private bool _openingVideo;
+
     /// <summary>A video not started yet: its preview with a play button over it.</summary>
-    public bool ShowPlayButton => IsVideo && Video is null && VideoMessage is null;
+    public bool ShowPlayButton => IsVideo && Video is null && VideoMessage is null && !OpeningVideo;
 
     public bool Playing => Video is LocalVideo or StreamedVideo;
 
@@ -166,6 +170,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         var token = _itemCancellation.Token;
         Video = null;
         VideoMessage = null;
+        OpeningVideo = false;
         ShowingOriginal = false;
         LoadingOriginal = false;
         ImageFailed = false;
@@ -184,6 +189,8 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         }
 
         IsVideo = item.Kind == MediaKind.Video;
+        if (IsVideo)
+            VideoPlayer.WarmUp();
         IsPhoto = !IsVideo;
         IsHdrPhoto = item.Hdr && !IsVideo;
         IsFavorite = item.Favorite;
@@ -572,15 +579,29 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task PlayAsync()
     {
-        if (Item is not { Kind: MediaKind.Video } item)
+        if (Item is not { Kind: MediaKind.Video } item || OpeningVideo || Playing)
             return;
         var token = _itemCancellation.Token;
-        VideoMessage = "正在打开…";
+        OpeningVideo = true;
+        // Avoid flashing "正在打开…" for local/fast videos; only show it if opening takes a noticeable moment.
+        using var slowOpen = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _ = Task.Delay(250, slowOpen.Token).ContinueWith(t =>
+        {
+            if (!t.IsCanceled)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!slowOpen.IsCancellationRequested && OpeningVideo && VideoMessage is null && Video is null)
+                        VideoMessage = "正在打开…";
+                });
+            }
+        }, TaskScheduler.Default);
         try
         {
             while (!token.IsCancellationRequested)
             {
                 var video = await Session.Source.GetVideoAsync(item, token);
+                slowOpen.Cancel();
                 if (video is PendingVideo pending)
                 {
                     VideoMessage = pending.State.Status.StartsWith("failed", StringComparison.Ordinal)
@@ -603,6 +624,12 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             VideoMessage = $"视频打开失败：{ex.Message}";
+        }
+        finally
+        {
+            slowOpen.Cancel();
+            if (!token.IsCancellationRequested)
+                OpeningVideo = false;
         }
     }
 

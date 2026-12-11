@@ -28,6 +28,10 @@
         <Style Selector="Button.Bar:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="#36FFFFFF" />
         </Style>
+        <Style Selector="Button.Bar:disabled">
+            <Setter Property="Opacity" Value="0.32" />
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
         <Style Selector="Button.Bar.active">
             <Setter Property="Background" Value="#2D3B82F6" />
             <Setter Property="BorderBrush" Value="#663B82F6" />
@@ -89,7 +93,7 @@
                          Turn="{Binding Turn}" IsVisible="{Binding !Playing}" />
             <!-- Over the zoom control (which keeps the mouse) for Ultra HDR photos on HDR screens. -->
             <c:HdrPhotoView x:Name="HdrView" Target="{Binding #Image}" Picture="{Binding Hdr}" IsVisible="False" />
-            <c:VideoPlayer x:Name="Player" Source="{Binding Video}" IsVisible="{Binding Playing}" />
+            <c:VideoPlayer x:Name="Player" Source="{Binding Video}" Cover="{Binding Image}" IsVisible="{Binding Playing}" />
 
             <Button Classes="PlayHero" x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -123,9 +127,20 @@
                     </Transitions>
                 </Border.Transitions>
                 <DockPanel>
-                    <Button Classes="Bar" DockPanel.Dock="Left" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）">
-                        <PathIcon Data="{x:Static views:Icons.Back}" />
-                    </Button>
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="Bar" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）">
+                            <PathIcon Data="{x:Static views:Icons.Back}" />
+                        </Button>
+                        <Border x:Name="ToolbarNavSeparator" Width="1" Height="18" Background="#28FFFFFF" Margin="4,0" VerticalAlignment="Center" IsVisible="False" />
+                        <Button Classes="Bar" x:Name="ToolbarPreviousButton" Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}"
+                                IsVisible="False" ToolTip.Tip="上一项（PageUp / Ctrl+←）">
+                            <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="22" Height="22" />
+                        </Button>
+                        <Button Classes="Bar" x:Name="ToolbarNextButton" Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}"
+                                IsVisible="False" ToolTip.Tip="下一项（PageDown / Ctrl+→）">
+                            <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="22" Height="22" />
+                        </Button>
+                    </StackPanel>
 
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                         <Button Classes="Bar" x:Name="ZoomButton" Click="OnZoomChipClicked" IsVisible="{Binding IsPhoto}"

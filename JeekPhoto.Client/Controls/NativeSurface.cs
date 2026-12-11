@@ -18,15 +18,32 @@ public sealed class NativeSurface : NativeControlHost
     private const string ClassName = "JeekPhotoNativeSurface";
     private const uint WsChild = 0x40000000, WsVisible = 0x10000000, WsClipChildren = 0x02000000, WsClipSiblings = 0x04000000;
     private const uint WsExNoActivate = 0x08000000;
+    private const uint WmSetFocus = 0x0007, WmKeyDown = 0x0100, WmKeyUp = 0x0101, WmSysKeyDown = 0x0104, WmSysKeyUp = 0x0105;
     private const uint WmMouseFirst = 0x0200, WmMouseLast = 0x020E, WmMouseWheel = 0x020A, WmMouseHWheel = 0x020E;
     private const uint GaRoot = 2;
+    private const int SwHide = 0, SwShowNa = 8;
 
     private static readonly WndProc Procedure = WindowProcedure;
     private static bool _registered;
+    private bool _nativeVisible = true;
 
     public NativeSurface()
     {
         IsHitTestVisible = false;
+    }
+
+    /// <summary>When true, the child window starts hidden until <see cref="SetNativeVisible"/> reveals it.</summary>
+    public bool InitiallyHidden { get; set; }
+
+    /// <summary>Whether the native child window is currently shown.</summary>
+    public bool IsNativeVisible => _nativeVisible;
+
+    /// <summary>Shows or hides the native child window without stealing focus or destroying the HWND.</summary>
+    public void SetNativeVisible(bool visible)
+    {
+        _nativeVisible = visible;
+        if (Handle != IntPtr.Zero)
+            ShowWindow(Handle, visible ? SwShowNa : SwHide);
     }
 
     /// <summary>The child window, while it exists.</summary>
@@ -38,7 +55,9 @@ public sealed class NativeSurface : NativeControlHost
     protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
     {
         Register();
-        Handle = CreateWindowEx(WsExNoActivate, ClassName, "", WsChild | WsVisible | WsClipChildren | WsClipSiblings,
+        _nativeVisible = !InitiallyHidden;
+        var style = WsChild | WsClipChildren | WsClipSiblings | (_nativeVisible ? WsVisible : 0);
+        Handle = CreateWindowEx(WsExNoActivate, ClassName, "", style,
             0, 0, 1, 1, parent.Handle, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
         HandleChanged?.Invoke(Handle);
         return new PlatformHandle(Handle, "HWND");
@@ -100,6 +119,21 @@ public sealed class NativeSurface : NativeControlHost
 
     private static IntPtr WindowProcedure(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
+        if (message == WmSetFocus)
+        {
+            var rootWindow = GetAncestor(hwnd, GaRoot);
+            if (rootWindow != IntPtr.Zero)
+                SetFocus(rootWindow);
+            return IntPtr.Zero;
+        }
+
+        if (message is WmKeyDown or WmKeyUp or WmSysKeyDown or WmSysKeyUp)
+        {
+            var rootWindow = GetAncestor(hwnd, GaRoot);
+            if (rootWindow != IntPtr.Zero)
+                return SendMessage(rootWindow, message, wParam, lParam);
+        }
+
         if (message is < WmMouseFirst or > WmMouseLast)
             return DefWindowProc(hwnd, message, wParam, lParam);
         // To the Avalonia window, in its coordinates (wheel messages carry screen coordinates already).
@@ -160,6 +194,9 @@ public sealed class NativeSurface : NativeControlHost
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hwnd);
 
     private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
 

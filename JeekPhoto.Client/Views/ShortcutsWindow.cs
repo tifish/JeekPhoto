@@ -54,6 +54,7 @@ public static class ShortcutsWindow
         [
             ("Enter 或 空格", "开始播放 / 暂停与继续"),
             ("← / →", "后退、前进 5 秒（按住 Shift 为 30 秒）"),
+            ("Ctrl+← / Ctrl+→", "播放时切换上一项、下一项（也可用 PageUp / PageDown）"),
             ("↑ / ↓", "调节音量"),
             ("M", "静音 / 取消静音"),
         ]),

@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using JeekPhoto.Client.Models;
 using JeekTools;
@@ -29,12 +30,16 @@ public sealed class VideoPlayer : UserControl
     public static readonly StyledProperty<VideoSource?> SourceProperty =
         AvaloniaProperty.Register<VideoPlayer, VideoSource?>(nameof(Source));
 
-    private static LibVLC? _libVlc;
+    public static readonly StyledProperty<Bitmap?> CoverProperty =
+        AvaloniaProperty.Register<VideoPlayer, Bitmap?>(nameof(Cover));
+
+    private static Task<LibVLC>? _libVlcTask;
 
     /// <summary>Playbacks being stopped: their windows must outlive them, and closing the app waits for them.</summary>
     private static readonly List<Task> Stopping = [];
 
-    private readonly NativeSurface _surface = new() { Name = "VideoSurface" };
+    private readonly NativeSurface _surface = new() { Name = "VideoSurface", InitiallyHidden = true };
+    private readonly Image _coverImage = new() { Name = "VideoCover", Stretch = Stretch.Uniform, IsHitTestVisible = false };
     private readonly PathIcon _playIcon = new() { Data = Views.Icons.Pause, Width = 20, Height = 20 };
     private readonly PathIcon _volumeIcon = new() { Data = Views.Icons.Volume, Width = 19, Height = 19 };
     private readonly Button _playButton = new()
@@ -66,6 +71,10 @@ public sealed class VideoPlayer : UserControl
     private int _generation;
     private bool _seeking;
     private bool _updatingPosition;
+    private bool _videoRevealed;
+    private long? _pendingSeekMs;
+    private long _pendingSeekTick;
+    private long _lastKnownLengthMs;
 
     public VideoPlayer()
     {
@@ -88,11 +97,33 @@ public sealed class VideoPlayer : UserControl
         };
         _position.PropertyChanged += (_, e) =>
         {
-            if (e.Property == RangeBase.ValueProperty && !_updatingPosition && _session is { } session && session.Player.IsSeekable)
-                session.Player.Position = (float)_position.Value;
+            if (e.Property == RangeBase.ValueProperty && !_updatingPosition && _session is { } session)
+            {
+                var pos = (float)Math.Clamp(_position.Value, 0, 1);
+                var length = session.Player.Length > 0 ? session.Player.Length : _lastKnownLengthMs;
+                if (session.Player.State == VLCState.Ended)
+                {
+                    if (length > 0)
+                        Restart((long)(pos * length));
+                    return;
+                }
+
+                if (session.Player.IsSeekable)
+                {
+                    session.Player.Position = pos;
+                    if (length > 0)
+                    {
+                        var targetMs = (long)(pos * length);
+                        _pendingSeekMs = targetMs;
+                        _pendingSeekTick = Environment.TickCount64;
+                        _time.Text = $"{Format.Duration(targetMs)} / {Format.Duration(length)}";
+                    }
+                }
+            }
         };
         _position.AddHandler(PointerPressedEvent, (_, _) => _seeking = true, RoutingStrategies.Tunnel);
         _position.AddHandler(PointerReleasedEvent, (_, _) => _seeking = false, RoutingStrategies.Tunnel);
+        _position.AddHandler(PointerCaptureLostEvent, (_, _) => _seeking = false, RoutingStrategies.Tunnel);
         _volume.Margin = new Thickness(4, 0, 4, 0);
         var bar = new Border
         {
@@ -114,7 +145,7 @@ public sealed class VideoPlayer : UserControl
         };
         Grid.SetRow(bar, 1);
         // The surface lets clicks through to this area beneath it.
-        var clickArea = new Border { Background = Brushes.Black };
+        var clickArea = new Border { Background = new SolidColorBrush(Color.FromRgb(0x09, 0x0A, 0x0D)) };
         clickArea.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(clickArea).Properties.IsLeftButtonPressed)
@@ -123,7 +154,7 @@ public sealed class VideoPlayer : UserControl
         Content = new Grid
         {
             RowDefinitions = new RowDefinitions("*,Auto"),
-            Children = { clickArea, _surface, bar },
+            Children = { clickArea, _coverImage, _surface, bar },
         };
         _surface.HandleChanged += _ => Restart();
     }
@@ -140,11 +171,22 @@ public sealed class VideoPlayer : UserControl
         set => SetValue(SourceProperty, value);
     }
 
+    public Bitmap? Cover
+    {
+        get => GetValue(CoverProperty);
+        set => SetValue(CoverProperty, value);
+    }
+
+    /// <summary>Starts initializing LibVLC in the background so clicking Play does not stall the UI.</summary>
+    public static void WarmUp() => _ = GetLibVlcAsync();
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == SourceProperty)
             Restart();
+        else if (change.Property == CoverProperty)
+            _coverImage.Source = Cover;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -181,9 +223,41 @@ public sealed class VideoPlayer : UserControl
     /// <summary>Jumps forward (or back, negative) by this many milliseconds.</summary>
     public void SeekBy(long milliseconds)
     {
-        if (_session?.Player is not { IsSeekable: true } player || player.Length <= 0)
+        if (_session?.Player is not { } player)
             return;
-        player.Time = Math.Clamp(player.Time + milliseconds, 0, player.Length - 500);
+        var length = player.Length > 0 ? player.Length : _lastKnownLengthMs;
+        if (length <= 0)
+            return;
+        // On short clips (< 10s), cap the default 5s step so one press does not overshoot the whole video.
+        var step = milliseconds;
+        if (Math.Abs(milliseconds) == 5_000 && length < 10_000)
+            step = Math.Sign(milliseconds) * Math.Max(1_000, length / 5);
+        var maxTime = Math.Max(0, length - 200);
+        if (player.State == VLCState.Ended)
+        {
+            if (step < 0)
+                Restart(Math.Clamp(length + step, 0, maxTime));
+            return;
+        }
+
+        if (!player.IsSeekable)
+            return;
+        var now = Environment.TickCount64;
+        var baseTime = _pendingSeekMs is { } pending && now - _pendingSeekTick < 500
+            ? pending
+            : Math.Max(0, player.Time);
+        var target = Math.Clamp(baseTime + step, 0, maxTime);
+        _pendingSeekMs = target;
+        _pendingSeekTick = now;
+        player.Time = target;
+        // Reflect the new timestamp immediately (LibVLC does not emit TimeChanged while paused).
+        _time.Text = $"{Format.Duration(target)} / {Format.Duration(length)}";
+        if (!_seeking)
+        {
+            _updatingPosition = true;
+            _position.Value = Math.Clamp((double)target / length, 0, 1);
+            _updatingPosition = false;
+        }
     }
 
     /// <summary>Volume up or down, in percent.</summary>
@@ -201,6 +275,34 @@ public sealed class VideoPlayer : UserControl
     private void UpdateVolumeIcon(MediaPlayer player) =>
         _volumeIcon.Data = player.Mute || _volume.Value <= 0 ? Views.Icons.VolumeMuted : Views.Icons.Volume;
 
+    public readonly record struct PlaybackSnapshot(
+        string State,
+        bool IsPlaying,
+        bool IsSeekable,
+        long TimeMs,
+        long LengthMs,
+        double Position,
+        bool HasSession,
+        bool HasSurfaceHandle,
+        bool SurfaceVisible,
+        string TimeText);
+
+    public PlaybackSnapshot GetPlaybackSnapshot()
+    {
+        var player = _session?.Player;
+        return new PlaybackSnapshot(
+            State: player?.State.ToString() ?? "None",
+            IsPlaying: player?.IsPlaying ?? false,
+            IsSeekable: player?.IsSeekable ?? false,
+            TimeMs: player?.Time ?? -1,
+            LengthMs: player?.Length ?? -1,
+            Position: _position.Value,
+            HasSession: _session is not null,
+            HasSurfaceHandle: _surface.Handle != IntPtr.Zero,
+            SurfaceVisible: _surface.IsNativeVisible,
+            TimeText: _time.Text ?? "");
+    }
+
     /// <summary>Waits for every playback being stopped, e.g. before the window closes.</summary>
     public static Task StopAllAsync()
     {
@@ -208,9 +310,37 @@ public sealed class VideoPlayer : UserControl
             return Task.WhenAll(Stopping.ToList());
     }
 
-    private async void Restart()
+    private static Task<LibVLC> GetLibVlcAsync() => _libVlcTask ??= Task.Run(CreateLibVlc);
+
+    private void ResetPlaybackUi()
+    {
+        _pendingSeekMs = null;
+        _lastKnownLengthMs = 0;
+        _seeking = false;
+        _videoRevealed = false;
+        _coverImage.IsVisible = true;
+        _surface.SetNativeVisible(false);
+        _playIcon.Data = Views.Icons.Pause;
+        _time.Text = "";
+        _updatingPosition = true;
+        _position.Value = 0;
+        _updatingPosition = false;
+    }
+
+    private void RevealVideo(Session session)
+    {
+        if (session != _session || _videoRevealed)
+            return;
+        _videoRevealed = true;
+        _surface.DisableChildWindows();
+        _surface.SetNativeVisible(true);
+        _coverImage.IsVisible = false;
+    }
+
+    private async void Restart(long? startAtMs = null)
     {
         Stop();
+        ResetPlaybackUi();
         var generation = ++_generation;
         // The window is reused: the previous playback lets go of it first.
         await _stopped;
@@ -222,8 +352,17 @@ public sealed class VideoPlayer : UserControl
 
         try
         {
-            _libVlc ??= CreateLibVlc();
-            _session = new Session(this, _libVlc, source, _surface.Handle);
+            var libVlc = await GetLibVlcAsync();
+            if (generation != _generation || VisualRoot is null || _surface.Handle == IntPtr.Zero
+                || !ReferenceEquals(Source, source))
+            {
+                return;
+            }
+
+            var session = new Session(this, libVlc, source, _surface.Handle, startAtMs);
+            _session = session;
+            // Fallback reveal for audio-only or unusual streams that never emit Vout + TimeChanged.
+            DispatcherTimer.RunOnce(() => RevealVideo(session), TimeSpan.FromMilliseconds(800));
         }
         catch (Exception ex)
         {
@@ -244,6 +383,7 @@ public sealed class VideoPlayer : UserControl
         if (_session is not { } session)
             return;
         _session = null;
+        _surface.SetNativeVisible(false);
         // Stopping waits for LibVLC's threads, which talk to this thread's windows: never on this thread.
         // The surface's window stays until it is done.
         var task = Task.Run(session.Dispose);
@@ -258,19 +398,49 @@ public sealed class VideoPlayer : UserControl
         }, TaskScheduler.Default);
     }
 
-    private void OnStateChanged(Session session)
+    private void OnStateChanged(Session session, bool fromTimeChanged = false)
     {
         if (session != _session)
             return;
         var player = session.Player;
+        if (session.StartAtMs is { } startAt && player.IsSeekable && player.Length > 0)
+        {
+            session.StartAtMs = null;
+            var target = Math.Clamp(startAt, 0, Math.Max(0, player.Length - 200));
+            _pendingSeekMs = target;
+            _pendingSeekTick = Environment.TickCount64;
+            player.Time = target;
+        }
+
+        if (fromTimeChanged && session.HasVout && !_videoRevealed)
+            RevealVideo(session);
+
         _playIcon.Data = player.IsPlaying ? Views.Icons.Pause : Views.Icons.Play;
         UpdateVolumeIcon(player);
         var length = player.Length;
-        _time.Text = length > 0 ? $"{Format.Duration(Math.Max(0, player.Time))} / {Format.Duration(length)}" : "";
+        if (length > 0)
+            _lastKnownLengthMs = length;
+        else
+            length = _lastKnownLengthMs;
+
+        var time = Math.Max(0, player.Time);
+        if (_pendingSeekMs is { } pending)
+        {
+            var elapsed = Environment.TickCount64 - _pendingSeekTick;
+            if (Math.Abs(time - pending) <= 1500 || elapsed >= 450)
+                _pendingSeekMs = null;
+            else
+                time = pending;
+        }
+
+        if (player.State == VLCState.Ended && length > 0)
+            time = length;
+
+        _time.Text = length > 0 ? $"{Format.Duration(time)} / {Format.Duration(length)}" : "";
         if (!_seeking)
         {
             _updatingPosition = true;
-            _position.Value = Math.Clamp(player.Position, 0, 1);
+            _position.Value = length > 0 ? Math.Clamp((double)time / length, 0, 1) : Math.Clamp(player.Position, 0, 1);
             _updatingPosition = false;
         }
     }
@@ -281,8 +451,9 @@ public sealed class VideoPlayer : UserControl
         private readonly Media _media;
         private readonly Stream? _stream;
 
-        public Session(VideoPlayer owner, LibVLC libVlc, VideoSource source, IntPtr window)
+        public Session(VideoPlayer owner, LibVLC libVlc, VideoSource source, IntPtr window, long? startAtMs)
         {
+            StartAtMs = startAtMs;
             if (source is StreamedVideo streamed)
             {
                 _stream = streamed.Open();
@@ -301,19 +472,33 @@ public sealed class VideoPlayer : UserControl
                 EnableMouseInput = false,
                 EnableKeyInput = false,
             };
-            void Post() => Dispatcher.UIThread.Post(() => owner.OnStateChanged(this));
+            void Post(bool timeChanged = false) => Dispatcher.UIThread.Post(() => owner.OnStateChanged(this, timeChanged));
             // LibVLC's window exists once the video is out: disabled, its clicks go to the viewer.
-            Player.Vout += (_, _) => Dispatcher.UIThread.Post(owner._surface.DisableChildWindows);
-            Player.Playing += (_, _) => Post();
+            Player.Vout += (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                HasVout = true;
+                owner._surface.DisableChildWindows();
+                if (Player.Time > 0)
+                    owner.RevealVideo(this);
+            });
+            Player.Playing += (_, _) =>
+            {
+                Dispatcher.UIThread.Post(owner._surface.DisableChildWindows);
+                Post();
+            };
             Player.Paused += (_, _) => Post();
             Player.EndReached += (_, _) => Post();
-            Player.TimeChanged += (_, _) => Post();
+            Player.TimeChanged += (_, _) => Post(timeChanged: true);
             Player.LengthChanged += (_, _) => Post();
             Player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() => owner._time.Text = "无法播放这个视频");
             Player.Play();
         }
 
         public MediaPlayer Player { get; }
+
+        public bool HasVout { get; set; }
+
+        public long? StartAtMs { get; set; }
 
         public void Dispose()
         {

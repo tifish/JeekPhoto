@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.ViewModels;
 
@@ -60,13 +61,16 @@ public partial class ViewerView : UserControl
             or nameof(ViewerViewModel.CanPrevious) or nameof(ViewerViewModel.CanNext))
         {
             UpdateDocking();
+            if (e.PropertyName == nameof(ViewerViewModel.Playing) && Vm?.Playing == true)
+                Dispatcher.UIThread.Post(() => Focus(), DispatcherPriority.Input);
         }
     }
 
     /// <summary>
     /// Native surfaces (the video's, the HDR photo's) cover anything drawn over them, so while
-    /// one shows, the top toolbar stays above it instead of floating over the picture, and the side
-    /// arrows go. Ultra HDR photos get the HDR view when the window's screen is in HDR mode.
+    /// one shows, the top toolbar stays above it instead of floating over the picture, and the
+    /// side arrows move into the top toolbar. Ultra HDR photos get the HDR view when the window's
+    /// screen is in HDR mode.
     /// </summary>
     private void UpdateDocking()
     {
@@ -82,6 +86,10 @@ public partial class ViewerView : UserControl
         Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, topMargin, 0, 0);
         PreviousButton.IsVisible = !_docked && vm?.CanPrevious == true;
         NextButton.IsVisible = !_docked && vm?.CanNext == true;
+        var showToolbarNav = _docked && vm is not null && (vm.CanPrevious || vm.CanNext);
+        ToolbarNavSeparator.IsVisible = showToolbarNav;
+        ToolbarPreviousButton.IsVisible = showToolbarNav;
+        ToolbarNextButton.IsVisible = showToolbarNav;
         if (_docked)
             Toolbar.Opacity = 1;
     }
@@ -93,6 +101,7 @@ public partial class ViewerView : UserControl
         _window = TopLevel.GetTopLevel(this);
         _window?.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
         ShowToolbar();
+        Focus();
         Dispatcher.UIThread.Post(() => Focus(), DispatcherPriority.Loaded);
     }
 
@@ -122,45 +131,61 @@ public partial class ViewerView : UserControl
 
     private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
     {
-        if (Vm is not { } vm || e.Source is TextBox)
+        if (Vm is not { } vm)
+            return;
+        // Ignore a TextBox only if it actually lives inside the viewer; a hidden search box behind
+        // the viewer must not block viewer shortcuts.
+        if (e.Source is TextBox textBox && this.IsVisualAncestorOf(textBox))
             return;
         var handled = true;
-        // While a video plays, ←/→ seek and ↑/↓ change the volume; zoomed in, the arrows move the photo.
+        // While a video plays, ←/→ seek and ↑/↓ change the volume (Ctrl+←/→ or PageUp/PageDown
+        // still switch items); zoomed in, the arrows move the photo.
         var seek = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 30_000 : 5_000;
         const double PanStep = 120;
         switch (e.Key)
         {
-            case Key.Left when vm.Playing:
-                Player.SeekBy(-seek);
-                break;
-            case Key.Right when vm.Playing:
-                Player.SeekBy(seek);
-                break;
-            case Key.Up when vm.Playing:
-                Player.ChangeVolume(10);
-                break;
-            case Key.Down when vm.Playing:
-                Player.ChangeVolume(-10);
-                break;
-            case Key.M when vm.Playing:
-                Player.ToggleMute();
-                break;
-            case Key.Left when Image.IsZoomed:
-                Image.PanBy(PanStep, 0);
-                break;
-            case Key.Right when Image.IsZoomed:
-                Image.PanBy(-PanStep, 0);
-                break;
-            case Key.Up when Image.IsZoomed:
-                Image.PanBy(0, PanStep);
-                break;
-            case Key.Down when Image.IsZoomed:
-                Image.PanBy(0, -PanStep);
-                break;
-            case Key.Left or Key.PageUp:
+            case Key.Left when e.KeyModifiers == KeyModifiers.Control:
                 vm.Previous();
                 break;
-            case Key.Right or Key.PageDown:
+            case Key.Right when e.KeyModifiers == KeyModifiers.Control:
+                vm.Next();
+                break;
+            case Key.Left when e.KeyModifiers == KeyModifiers.Alt:
+                handled = false;
+                break;
+            case Key.Left when vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
+                Player.SeekBy(-seek);
+                break;
+            case Key.Right when vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
+                Player.SeekBy(seek);
+                break;
+            case Key.Up when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+                Player.ChangeVolume(10);
+                break;
+            case Key.Down when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+                Player.ChangeVolume(-10);
+                break;
+            case Key.M when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+                Player.ToggleMute();
+                break;
+            case Key.Left when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+                Image.PanBy(PanStep, 0);
+                break;
+            case Key.Right when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+                Image.PanBy(-PanStep, 0);
+                break;
+            case Key.Up when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+                Image.PanBy(0, PanStep);
+                break;
+            case Key.Down when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+                Image.PanBy(0, -PanStep);
+                break;
+            case Key.PageUp:
+            case Key.Left when e.KeyModifiers == KeyModifiers.None:
+                vm.Previous();
+                break;
+            case Key.PageDown:
+            case Key.Right when e.KeyModifiers == KeyModifiers.None:
                 vm.Next();
                 break;
             case Key.O when vm.CanLoadOriginal:
