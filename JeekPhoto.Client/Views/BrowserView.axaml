@@ -141,7 +141,7 @@
                         </Button>
                         <Button Classes="NavAction" x:Name="LocalSettingsButton" Click="OnSettingsClicked"
                                 IsVisible="{Binding SettingsAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="设置（Ctrl+,）">
+                                ToolTip.Tip="设置（Ctrl+, 或 Ctrl+S）">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Settings}" Width="21" Height="21" HorizontalAlignment="Center" />
                                 <TextBlock Text="设置" FontSize="11.5" HorizontalAlignment="Center" />
@@ -212,7 +212,7 @@
                     BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1">
                 <DockPanel>
                     <Button DockPanel.Dock="Left" Classes="Icon" x:Name="BackButton" Margin="0,0,10,0"
-                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+←）">
+                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+← 或 Alt+A）">
                         <PathIcon Data="{x:Static views:Icons.Back}" />
                     </Button>
 
@@ -245,17 +245,17 @@
                                 IsVisible="{Binding CanResizeGrid}">
                             <StackPanel Orientation="Horizontal" Spacing="1">
                                 <Button Classes="Icon" x:Name="SmallerButton" Width="28" Height="28" CornerRadius="6"
-                                        Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+- 或 Ctrl+滚轮）">
+                                        Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+-、Z 或 Ctrl+滚轮）">
                                     <PathIcon Data="{x:Static views:Icons.Smaller}" Width="16" Height="16" />
                                 </Button>
                                 <Button Classes="Icon" x:Name="LargerButton" Width="28" Height="28" CornerRadius="6"
-                                        Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+= 或 Ctrl+滚轮）">
+                                        Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+=、X 或 Ctrl+滚轮）">
                                     <PathIcon Data="{x:Static views:Icons.Larger}" Width="16" Height="16" />
                                 </Button>
                             </StackPanel>
                         </Border>
 
-                        <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5）">
+                        <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5 或 Ctrl+R）">
                             <PathIcon Data="{x:Static views:Icons.Refresh}" />
                         </Button>
 

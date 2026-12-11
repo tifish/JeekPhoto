@@ -6,9 +6,9 @@ using Avalonia.Media;
 namespace JeekPhoto.Client.Controls;
 
 /// <summary>
-/// The keyboard cursor of the cards: arrows, Home/End, PageUp/PageDown move it, Enter opens, the
-/// menu key or Shift+F10 shows the card's menu. Past the first or last row the focus moves on
-/// (<see cref="CursorExit"/>), e.g. from the albums down into the photos of the folder.
+/// The keyboard cursor of the cards: arrows/WASD, Home/End (Shift+Q/E), PageUp/PageDown (Q/E) move it,
+/// Enter/F/Space opens, the menu key, Shift+F10 or C shows the card's menu. Past the first or last row
+/// the focus moves on (<see cref="CursorExit"/>), e.g. from the albums down into the photos of the folder.
 /// </summary>
 public sealed partial class CardGrid
 {
@@ -52,45 +52,52 @@ public sealed partial class CardGrid
         if (_cursor < 0)
             _cursor = 0;
         var visibleRows = Math.Max(1, (int)((_viewport.Height > 0 ? _viewport.Height : Bounds.Height) / RowHeight) - 1);
-        var next = e.Key switch
+        var nav = LeftHandKeys.MapGridNavigation(e.Key, e.KeyModifiers);
+        if (nav != Key.None)
         {
-            Key.Left => _cursor - 1,
-            Key.Right => _cursor + 1,
-            Key.Up => _cursor - _columns,
-            Key.Down => _cursor + _columns,
-            Key.PageUp => Math.Max(_cursor % _columns, _cursor - visibleRows * _columns),
-            Key.PageDown => Math.Min(cards.Count - 1, _cursor + visibleRows * _columns),
-            Key.Home => 0,
-            Key.End => cards.Count - 1,
-            _ => _cursor,
-        };
-        switch (e.Key)
+            var next = nav switch
+            {
+                Key.Left => _cursor - 1,
+                Key.Right => _cursor + 1,
+                Key.Up => _cursor - _columns,
+                Key.Down => _cursor + _columns,
+                Key.PageUp => Math.Max(_cursor % _columns, _cursor - visibleRows * _columns),
+                Key.PageDown => Math.Min(cards.Count - 1, _cursor + visibleRows * _columns),
+                Key.Home => 0,
+                Key.End => cards.Count - 1,
+                _ => _cursor,
+            };
+            switch (nav)
+            {
+                case Key.Left or Key.Right or Key.PageUp or Key.PageDown or Key.Home or Key.End:
+                    _cursor = Math.Clamp(next, 0, cards.Count - 1);
+                    break;
+                case Key.Up when next < 0:
+                    CursorExit?.Invoke(-1);
+                    break;
+                case Key.Down when next >= cards.Count:
+                    // A shorter last row: down from above it goes to its last card first.
+                    if (_cursor / _columns < (cards.Count - 1) / _columns)
+                        _cursor = cards.Count - 1;
+                    else
+                        CursorExit?.Invoke(1);
+                    break;
+                case Key.Up or Key.Down:
+                    _cursor = next;
+                    break;
+            }
+        }
+        else if (LeftHandKeys.IsGridOpen(e.Key, e.KeyModifiers, spaceOpens: true))
         {
-            case Key.Left or Key.Right or Key.PageUp or Key.PageDown or Key.Home or Key.End:
-                _cursor = Math.Clamp(next, 0, cards.Count - 1);
-                break;
-            case Key.Up when next < 0:
-                CursorExit?.Invoke(-1);
-                break;
-            case Key.Down when next >= cards.Count:
-                // A shorter last row: down from above it goes to its last card first.
-                if (_cursor / _columns < (cards.Count - 1) / _columns)
-                    _cursor = cards.Count - 1;
-                else
-                    CursorExit?.Invoke(1);
-                break;
-            case Key.Up or Key.Down:
-                _cursor = next;
-                break;
-            case Key.Enter:
-                CardInvoked?.Invoke(this, new CardEventArgs(cards[_cursor], CardRect(_cursor).Center) { FromKeyboard = true });
-                break;
-            case Key.Apps:
-            case Key.F10 when e.KeyModifiers == KeyModifiers.Shift:
-                CardContextRequested?.Invoke(this, new CardEventArgs(cards[_cursor], CardRect(_cursor).Center) { FromKeyboard = true });
-                break;
-            default:
-                return;
+            CardInvoked?.Invoke(this, new CardEventArgs(cards[_cursor], CardRect(_cursor).Center) { FromKeyboard = true });
+        }
+        else if (LeftHandKeys.IsContextMenu(e.Key, e.KeyModifiers))
+        {
+            CardContextRequested?.Invoke(this, new CardEventArgs(cards[_cursor], CardRect(_cursor).Center) { FromKeyboard = true });
+        }
+        else
+        {
+            return;
         }
 
         e.Handled = true;

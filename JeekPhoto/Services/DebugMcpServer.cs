@@ -831,7 +831,8 @@ internal static partial class DebugMcpServer
             var viewer = browser.Viewer;
             var view = win.GetVisualDescendants().OfType<ViewerView>().FirstOrDefault();
             var player = view?.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.VideoPlayer>().FirstOrDefault();
-            var image = FindDescendantByName(win, "Image") as Control;
+            var zoomImage = FindDescendantByName(win, "Image") as JeekPhoto.Client.Controls.ZoomImage;
+            var image = zoomImage as Control;
             var prevBtn = FindDescendantByName(win, "PreviousButton") as Control;
             var nextBtn = FindDescendantByName(win, "NextButton") as Control;
             var toolbarPrevBtn = FindDescendantByName(win, "ToolbarPreviousButton") as Control;
@@ -845,6 +846,12 @@ internal static partial class DebugMcpServer
 
             return new JsonObject
             {
+                ["tab"] = browser.Tab.ToString(),
+                ["pageTitle"] = browser.Page?.Title,
+                ["canGoBack"] = browser.CanGoBack,
+                ["cellSize"] = browser.CellSize,
+                ["selectionCount"] = browser.Page?.Selection.Count ?? 0,
+                ["windowState"] = win.WindowState.ToString(),
                 ["viewerOpen"] = viewer is not null,
                 ["index"] = viewer?.Index,
                 ["count"] = viewer?.List.Count,
@@ -856,6 +863,10 @@ internal static partial class DebugMcpServer
                 ["videoMessage"] = viewer?.VideoMessage,
                 ["canPrevious"] = viewer?.CanPrevious,
                 ["canNext"] = viewer?.CanNext,
+                ["infoVisible"] = viewer?.InfoVisible,
+                ["isFavorite"] = viewer?.IsFavorite,
+                ["isZoomed"] = zoomImage?.IsZoomed,
+                ["zoomText"] = zoomImage?.ZoomText,
                 ["imageVisible"] = image?.IsVisible,
                 ["playerVisible"] = player?.IsVisible,
                 ["videoCoverVisible"] = videoCover?.IsVisible,
@@ -876,6 +887,8 @@ internal static partial class DebugMcpServer
                     ["timeMs"] = s.TimeMs,
                     ["lengthMs"] = s.LengthMs,
                     ["position"] = s.Position,
+                    ["volume"] = s.Volume,
+                    ["muted"] = s.Muted,
                     ["hasSession"] = s.HasSession,
                     ["hasSurfaceHandle"] = s.HasSurfaceHandle,
                     ["surfaceVisible"] = s.SurfaceVisible,

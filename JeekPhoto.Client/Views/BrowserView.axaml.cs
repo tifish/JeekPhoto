@@ -85,7 +85,7 @@ public partial class BrowserView : UserControl
             case Key.OemQuestion when e.KeyModifiers == KeyModifiers.Shift && !typing:
                 ShortcutsWindow.Show(this);
                 break;
-            case Key.Left when e.KeyModifiers == KeyModifiers.Alt:
+            case Key.Left or Key.A when e.KeyModifiers == KeyModifiers.Alt:
             case Key.BrowserBack:
             case Key.Back when !typing && browsing:
                 vm.GoBack();
@@ -97,6 +97,7 @@ public partial class BrowserView : UserControl
                 vm.GoBack();
                 break;
             case Key.F5 when browsing:
+            case Key.R when ctrl && browsing:
                 vm.RefreshCommand.Execute(null);
                 break;
             case Key.D1 or Key.NumPad1 when ctrl && browsing:
@@ -114,7 +115,7 @@ public partial class BrowserView : UserControl
             case Key.D5 or Key.NumPad5 when ctrl && browsing && vm.IsRemote:
                 vm.SelectTab(BrowserTab.Offline);
                 break;
-            case Key.OemComma when ctrl && browsing && (vm.IsRemote || vm.SettingsAction is not null):
+            case Key.OemComma or Key.S when ctrl && browsing && (vm.IsRemote || vm.SettingsAction is not null):
                 if (vm.IsRemote)
                     vm.SelectTab(BrowserTab.Settings);
                 else
@@ -128,9 +129,11 @@ public partial class BrowserView : UserControl
                 ShowSearch(vm);
                 break;
             case Key.OemPlus or Key.Add when ctrl && browsing:
+            case Key.X when e.KeyModifiers == KeyModifiers.None && !typing && browsing && vm.CanResizeGrid:
                 vm.ChangeCellSize(1);
                 break;
             case Key.OemMinus or Key.Subtract when ctrl && browsing:
+            case Key.Z when e.KeyModifiers == KeyModifiers.None && !typing && browsing && vm.CanResizeGrid:
                 vm.ChangeCellSize(-1);
                 break;
             case Key.F when e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && browsing && vm.CanFilterFavorites:

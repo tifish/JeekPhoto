@@ -11,10 +11,11 @@ namespace JeekPhoto.Client.Views;
 
 /// <summary>
 /// The viewer: the photo or video over the whole window, side arrows, and a top bar that
-/// hides after the mouse has rested for a while. Keys: ←/→ (PageUp/PageDown) move, Home/End,
-/// Esc closes, F11 full screen, I info, F favorite, R / Shift+R rotate, 0 fit, +/- zoom, arrows
-/// pan when zoomed, O original, Ctrl+E Explorer; Enter/Space plays a video, then Space pauses,
-/// ←/→ seek, ↑/↓ volume, M mutes. ShortcutsWindow lists them for the user.
+/// hides after the mouse has rested for a while. Keys: ←/→ or A/D (PageUp/PageDown or Q/E) move,
+/// Home/End (Shift+Q/E), Esc closes, F11/T full screen, I/V info, F favorite, R / Shift+R rotate,
+/// 0/C fit, +/- or X/Z zoom, arrows/WASD pan when zoomed, O/G original, F2 rename, Del/Ctrl+X delete,
+/// Ctrl+E Explorer; Enter/Space plays a video, then Space pauses, ←/→ or A/D seek, ↑/↓ or W/S volume,
+/// M/B mutes. ShortcutsWindow lists them for the user.
 /// </summary>
 public partial class ViewerView : UserControl
 {
@@ -138,66 +139,68 @@ public partial class ViewerView : UserControl
         if (e.Source is TextBox textBox && this.IsVisualAncestorOf(textBox))
             return;
         var handled = true;
-        // While a video plays, ←/→ seek and ↑/↓ change the volume (Ctrl+←/→ or PageUp/PageDown
-        // still switch items); zoomed in, the arrows move the photo.
+        // While a video plays, ←/→ (A/D) seek and ↑/↓ (W/S) change the volume (Ctrl+←/→, Ctrl+A/D,
+        // PageUp/PageDown or Q/E still switch items); zoomed in, arrows/WASD move the photo.
         var seek = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 30_000 : 5_000;
         const double PanStep = 120;
         switch (e.Key)
         {
-            case Key.Left when e.KeyModifiers == KeyModifiers.Control:
+            case Key.Left or Key.A when e.KeyModifiers == KeyModifiers.Control:
                 vm.Previous();
                 break;
-            case Key.Right when e.KeyModifiers == KeyModifiers.Control:
+            case Key.Right or Key.D when e.KeyModifiers == KeyModifiers.Control:
                 vm.Next();
                 break;
-            case Key.Left when e.KeyModifiers == KeyModifiers.Alt:
+            case Key.Left or Key.A when e.KeyModifiers == KeyModifiers.Alt:
                 handled = false;
                 break;
-            case Key.Left when vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
+            case Key.Left or Key.A when vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
                 Player.SeekBy(-seek);
                 break;
-            case Key.Right when vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
+            case Key.Right or Key.D when vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
                 Player.SeekBy(seek);
                 break;
-            case Key.Up when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.Up or Key.W when vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Player.ChangeVolume(10);
                 break;
-            case Key.Down when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.Down or Key.S when vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Player.ChangeVolume(-10);
                 break;
-            case Key.M when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.M or Key.B when vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Player.ToggleMute();
                 break;
-            case Key.Left when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+            case Key.Left or Key.A when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
                 Image.PanBy(PanStep, 0);
                 break;
-            case Key.Right when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+            case Key.Right or Key.D when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
                 Image.PanBy(-PanStep, 0);
                 break;
-            case Key.Up when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+            case Key.Up or Key.W when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
                 Image.PanBy(0, PanStep);
                 break;
-            case Key.Down when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
+            case Key.Down or Key.S when Image.IsZoomed && e.KeyModifiers == KeyModifiers.None:
                 Image.PanBy(0, -PanStep);
                 break;
-            case Key.PageUp:
-            case Key.Left when e.KeyModifiers == KeyModifiers.None:
+            case Key.PageUp or Key.Q when e.KeyModifiers == KeyModifiers.None:
+            case Key.Left or Key.A when e.KeyModifiers == KeyModifiers.None:
                 vm.Previous();
                 break;
-            case Key.PageDown:
-            case Key.Right when e.KeyModifiers == KeyModifiers.None:
+            case Key.PageDown or Key.E when e.KeyModifiers == KeyModifiers.None:
+            case Key.Right or Key.D when e.KeyModifiers == KeyModifiers.None:
                 vm.Next();
                 break;
-            case Key.O when vm.CanLoadOriginal:
+            case Key.O or Key.G when e.KeyModifiers == KeyModifiers.None && vm.CanLoadOriginal:
                 vm.LoadOriginalCommand.Execute(null);
                 break;
             case Key.E when e.KeyModifiers == KeyModifiers.Control && vm.IsLocal:
                 vm.ShowInExplorerCommand.Execute(null);
                 break;
-            case Key.Home:
+            case Key.Home when e.KeyModifiers == KeyModifiers.None:
+            case Key.Q when e.KeyModifiers == KeyModifiers.Shift:
                 vm.First();
                 break;
-            case Key.End:
+            case Key.End when e.KeyModifiers == KeyModifiers.None:
+            case Key.E when e.KeyModifiers == KeyModifiers.Shift:
                 vm.Last();
                 break;
             case Key.Escape:
@@ -206,35 +209,36 @@ public partial class ViewerView : UserControl
                 else
                     vm.CloseCommand.Execute(null);
                 break;
-            case Key.F11:
+            case Key.F11 or Key.T when e.KeyModifiers == KeyModifiers.None:
                 ToggleFullScreen();
                 break;
-            case Key.I:
+            case Key.I or Key.V when e.KeyModifiers == KeyModifiers.None:
                 vm.ToggleInfoCommand.Execute(null);
                 break;
-            case Key.F:
+            case Key.F when e.KeyModifiers == KeyModifiers.None:
                 vm.ToggleFavoriteCommand.Execute(null);
                 break;
-            case Key.R:
+            case Key.R when e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
                 (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? vm.RotateLeftCommand : vm.RotateRightCommand).Execute(null);
                 break;
-            case Key.D0 or Key.NumPad0:
+            case Key.D0 or Key.NumPad0 or Key.C when !vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Image.Fit();
                 break;
-            case Key.OemPlus or Key.Add:
+            case Key.OemPlus or Key.Add when !vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
+            case Key.X when !vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Image.ZoomBy(1.25);
                 break;
-            case Key.OemMinus or Key.Subtract:
+            case Key.OemMinus or Key.Subtract or Key.Z when !vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Image.ZoomBy(0.8);
                 break;
-            case Key.Enter when vm.ShowPlayButton:
-            case Key.Space when vm.ShowPlayButton:
+            case Key.Enter or Key.Space when vm.ShowPlayButton && e.KeyModifiers == KeyModifiers.None:
                 vm.PlayCommand.Execute(null);
                 break;
-            case Key.Space when vm.Playing:
+            case Key.Space when vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Player.TogglePause();
                 break;
             case Key.Delete when e.KeyModifiers == KeyModifiers.None:
+            case Key.X when e.KeyModifiers == KeyModifiers.Control:
                 vm.DeleteCommand.Execute(null);
                 break;
             case Key.F2 when e.KeyModifiers == KeyModifiers.None:

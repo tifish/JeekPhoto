@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
@@ -67,6 +68,7 @@ internal static class GridActions
     /// <summary>Opens a menu at the pointer, or at a point of the target when it came from the keyboard.</summary>
     public static void Open(ContextMenu menu, Control target, Avalonia.Point? at)
     {
+        menu.AddHandler(InputElement.KeyDownEvent, OnContextMenuKeyDown, RoutingStrategies.Tunnel);
         if (at is { } point)
         {
             menu.Placement = PlacementMode.Bottom;
@@ -78,6 +80,24 @@ internal static class GridActions
         }
 
         menu.Open(target);
+    }
+
+    private static void OnContextMenuKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || sender is not ContextMenu menu)
+            return;
+        var mapped = LeftHandKeys.MapMenuNavigation(e.Key, e.KeyModifiers);
+        if (mapped == Key.None)
+            return;
+        e.Handled = true;
+        var target = e.Source as Interactive ?? menu;
+        target.RaiseEvent(new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = mapped,
+            KeyModifiers = KeyModifiers.None,
+            Source = target,
+        });
     }
 
     private static MenuItem MenuItem(string header, Action action)

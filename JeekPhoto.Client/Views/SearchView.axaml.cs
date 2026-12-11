@@ -57,7 +57,7 @@ public partial class SearchView : PageView
             ScrollerControl.Offset = default;
             e.Handled = true;
         }
-        else if (e.Key == Key.Down)
+        else if (e.Key == Key.Down || (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Alt))
         {
             // From the box down into the results.
             FocusContent();

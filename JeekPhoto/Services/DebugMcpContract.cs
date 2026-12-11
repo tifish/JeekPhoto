@@ -67,7 +67,7 @@ public static class DebugMcpContract
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
             }),
         Tool("viewer_probe",
-            "Inspect or drive the desktop photo/video viewer in Browser (or RemoteBrowser): open a folder item in the viewer, start/pause playback, click nav buttons, and inspect player state, visibility, and focus.",
+            "Inspect or drive the desktop browser and photo/video viewer in Browser (or RemoteBrowser): browser tab/page/grid size/window state, open a folder item in the viewer, start/pause playback, inspect zoom/info/favorite/volume/mute, visibility, and focus.",
             new()
             {
                 ["action"] = Prop("string", "status (default), open_media, open_folder_media, play, click_play, next, previous, close."),

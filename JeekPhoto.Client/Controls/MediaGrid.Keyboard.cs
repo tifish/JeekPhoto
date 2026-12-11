@@ -7,9 +7,10 @@ using JeekPhoto.Client.Models;
 namespace JeekPhoto.Client.Controls;
 
 /// <summary>
-/// The keyboard cursor of the grid: arrows, Home/End and PageUp/PageDown move it across rows and
-/// day sections; Enter opens, Space selects (like Ctrl+click), the menu key or Shift+F10 shows
-/// the context menu. Moving past the first or last row hands the focus on (<see cref="CursorExit"/>).
+/// The keyboard cursor of the grid: arrows/WASD, Home/End (Shift+Q/E) and PageUp/PageDown (Q/E)
+/// move it across rows and day sections; Enter/F opens, Space selects (like Ctrl+click), the menu
+/// key, Shift+F10 or C shows the context menu. Moving past the first or last row hands the focus on
+/// (<see cref="CursorExit"/>).
 /// </summary>
 public sealed partial class MediaGrid
 {
@@ -150,53 +151,56 @@ public sealed partial class MediaGrid
         if (e.Handled || Sections is not { Count: > 0 } sections || (_cursor ??= FirstVisibleCell(sections)) is not { } cursor)
             return;
         var pageRows = Math.Max(1, (int)((_viewport.Height > 0 ? _viewport.Height : Bounds.Height) / Pitch) - 1);
-        (int Section, int Index)? next = e.Key switch
+        var nav = LeftHandKeys.MapGridNavigation(e.Key, e.KeyModifiers);
+        if (nav != Key.None)
         {
-            Key.Left => Step(cursor, -1, sections),
-            Key.Right => Step(cursor, 1, sections),
-            Key.Up => Row(cursor, -1, sections),
-            Key.Down => Row(cursor, 1, sections),
-            Key.PageUp => Repeat(cursor, -1, pageRows, sections),
-            Key.PageDown => Repeat(cursor, 1, pageRows, sections),
-            Key.Home => FirstCell(sections),
-            Key.End => LastCell(sections),
-            _ => cursor,
-        };
+            (int Section, int Index)? next = nav switch
+            {
+                Key.Left => Step(cursor, -1, sections),
+                Key.Right => Step(cursor, 1, sections),
+                Key.Up => Row(cursor, -1, sections),
+                Key.Down => Row(cursor, 1, sections),
+                Key.PageUp => Repeat(cursor, -1, pageRows, sections),
+                Key.PageDown => Repeat(cursor, 1, pageRows, sections),
+                Key.Home => FirstCell(sections),
+                Key.End => LastCell(sections),
+                _ => cursor,
+            };
+            if (next is { } moved)
+            {
+                _cursor = moved;
+                ScrollToCursor();
+                InvalidateVisual();
+            }
+            else if (nav is Key.Up or Key.Down)
+            {
+                CursorExit?.Invoke(nav == Key.Up ? -1 : 1);
+            }
 
-        switch (e.Key)
+            e.Handled = true;
+            return;
+        }
+
+        if (LeftHandKeys.IsGridOpen(e.Key, e.KeyModifiers))
         {
-            case Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End:
-                if (next is { } moved)
-                {
-                    _cursor = moved;
-                    ScrollToCursor();
-                    InvalidateVisual();
-                }
-                else if (e.Key is Key.Up or Key.Down)
-                {
-                    CursorExit?.Invoke(e.Key == Key.Up ? -1 : 1);
-                }
-
-                e.Handled = true;
-                break;
-            case Key.Enter:
-                Raise(ItemInvoked, cursor, e.KeyModifiers);
-                e.Handled = true;
-                break;
-            case Key.Space:
-                // Like Ctrl+click: selects where the page can, opens otherwise.
-                Raise(ItemInvoked, cursor, KeyModifiers.Control);
-                e.Handled = true;
-                break;
-            case Key.Apps:
-            case Key.F10 when e.KeyModifiers == KeyModifiers.Shift:
-                Raise(ItemContextRequested, cursor, KeyModifiers.None);
-                e.Handled = true;
-                break;
-            case Key.Escape when _dragging:
-                CancelDrag();
-                e.Handled = true;
-                break;
+            Raise(ItemInvoked, cursor, e.Key == Key.Enter ? e.KeyModifiers : KeyModifiers.None);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None)
+        {
+            // Like Ctrl+click: selects where the page can, opens otherwise.
+            Raise(ItemInvoked, cursor, KeyModifiers.Control);
+            e.Handled = true;
+        }
+        else if (LeftHandKeys.IsContextMenu(e.Key, e.KeyModifiers))
+        {
+            Raise(ItemContextRequested, cursor, KeyModifiers.None);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && _dragging)
+        {
+            CancelDrag();
+            e.Handled = true;
         }
     }
 

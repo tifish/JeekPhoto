@@ -99,7 +99,7 @@ public sealed class VideoPlayer : UserControl
         ToolTip.SetTip(_playButton, "播放 / 暂停（空格）");
         _playButton.Click += (_, _) => TogglePause();
         _muteButton.Content = _volumeIcon;
-        ToolTip.SetTip(_muteButton, "静音（M）");
+        ToolTip.SetTip(_muteButton, "静音（M 或 B）");
         _muteButton.Click += (_, _) => ToggleMute();
         _volume.PropertyChanged += (_, e) =>
         {
@@ -315,7 +315,9 @@ public sealed class VideoPlayer : UserControl
         int LostAbuffers,
         float Fps,
         string? VideoTrack,
-        string[] RecentVlcLogs);
+        string[] RecentVlcLogs,
+        double Volume = 0,
+        bool Muted = false);
 
     public PlaybackSnapshot GetPlaybackSnapshot()
     {
@@ -342,7 +344,9 @@ public sealed class VideoPlayer : UserControl
             LostAbuffers: stats.LostAudioBuffers,
             Fps: player?.Fps ?? 0,
             VideoTrack: session?.GetVideoTrackInfo(),
-            RecentVlcLogs: logs);
+            RecentVlcLogs: logs,
+            Volume: _volume.Value,
+            Muted: player?.Mute ?? false);
     }
 
     /// <summary>Waits for every playback being stopped, e.g. before the window closes.</summary>
