@@ -408,12 +408,16 @@ internal static class SyncApi
         context.Response.Headers.CacheControl = "no-cache";
         context.Response.Headers["X-Accel-Buffering"] = "no";
 
-        var channel = Channel.CreateBounded<(SyncCategory Category, SyncDirectoryChange Change)>(new BoundedChannelOptions(32)
+        var channel = Channel.CreateBounded<SseItem>(new BoundedChannelOptions(32)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
             SingleWriter = false,
         });
+        using var deviceClosed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var currentDevice = device;
+        var lastSyncEnabled = device.SyncEnabled;
+        var lastDeviceName = device.Name;
 
         void OnDirectoryChanged(SyncDirectoryChange change)
         {
@@ -421,47 +425,62 @@ internal static class SyncApi
             if (string.Equals(change.OriginDeviceId, device.Id, StringComparison.Ordinal))
                 return;
 
+            var snapshot = Volatile.Read(ref currentDevice);
             foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
             {
-                var dir = server.Sync.ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: false);
+                var dir = server.Sync.ResolveDirectory(snapshot.Id, snapshot.Name, category, createFallbackIfRootExists: false);
                 if (dir is not null && string.Equals(SyncPathGuard.NormalizeDirectory(dir), change.NormalizedDirectory, StringComparison.OrdinalIgnoreCase))
                 {
-                    channel.Writer.TryWrite((category, change));
+                    channel.Writer.TryWrite(new SseItem(category, change, null));
                 }
             }
         }
 
+        void OnDevicesChanged()
+        {
+            if (string.Equals(device.Id, "ephemeral", StringComparison.Ordinal))
+                return;
+            var latest = server.Devices.List().FirstOrDefault(d => string.Equals(d.Id, device.Id, StringComparison.Ordinal));
+            if (latest is null)
+            {
+                deviceClosed.Cancel();
+                return;
+            }
+
+            Volatile.Write(ref currentDevice, latest);
+            if (latest.SyncEnabled != lastSyncEnabled || !string.Equals(latest.Name, lastDeviceName, StringComparison.Ordinal))
+            {
+                lastSyncEnabled = latest.SyncEnabled;
+                lastDeviceName = latest.Name;
+                channel.Writer.TryWrite(new SseItem(null, null, server.Sync.GetConfig(latest)));
+            }
+        }
+
         server.Sync.DirectoryChanged += OnDirectoryChanged;
+        server.Devices.Changed += OnDevicesChanged;
         try
         {
-            var initial = server.Sync.GetConfig(device);
-            var initialCategories = new System.Text.Json.Nodes.JsonArray();
-            foreach (var c in initial.Categories)
-            {
-                initialCategories.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
-                {
-                    ["category"] = c.Category.ToString(),
-                    ["directoryKey"] = c.DirectoryKey,
-                    ["revision"] = c.Revision,
-                    ["configured"] = c.Configured,
-                    ["directoryExists"] = c.DirectoryExists,
-                    ["markerValid"] = c.MarkerValid,
-                });
-            }
-            var initialPayload = new System.Text.Json.Nodes.JsonObject
-            {
-                ["categories"] = initialCategories,
-            }.ToJsonString();
-            await context.Response.WriteAsync($"event: init\ndata: {initialPayload}\n\n", cancellationToken);
-            await context.Response.Body.FlushAsync(cancellationToken);
+            var initial = server.Sync.GetConfig(currentDevice);
+            await context.Response.WriteAsync($"event: init\ndata: {SerializeSyncConfigEvent(initial)}\n\n", deviceClosed.Token);
+            await context.Response.Body.FlushAsync(deviceClosed.Token);
 
-            while (!cancellationToken.IsCancellationRequested)
+            while (!deviceClosed.IsCancellationRequested)
             {
-                using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(deviceClosed.Token);
                 heartbeat.CancelAfter(TimeSpan.FromSeconds(60));
                 try
                 {
-                    var (category, change) = await channel.Reader.ReadAsync(heartbeat.Token);
+                    var item = await channel.Reader.ReadAsync(heartbeat.Token);
+                    if (item.Config is { } config)
+                    {
+                        await context.Response.WriteAsync($"event: config\ndata: {SerializeSyncConfigEvent(config)}\n\n", deviceClosed.Token);
+                        await context.Response.Body.FlushAsync(deviceClosed.Token);
+                        continue;
+                    }
+
+                    if (item is not { Category: { } category, Change: { } change })
+                        continue;
+
                     System.Text.Json.Nodes.JsonArray? upserted = null;
                     System.Text.Json.Nodes.JsonArray? deleted = null;
                     if (change.HasInlineDelta)
@@ -489,23 +508,49 @@ internal static class SyncApi
                         ["upserted"] = upserted,
                         ["deleted"] = deleted,
                     }.ToJsonString();
-                    await context.Response.WriteAsync($"event: change\ndata: {payload}\n\n", cancellationToken);
-                    await context.Response.Body.FlushAsync(cancellationToken);
+                    await context.Response.WriteAsync($"event: change\ndata: {payload}\n\n", deviceClosed.Token);
+                    await context.Response.Body.FlushAsync(deviceClosed.Token);
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (!deviceClosed.IsCancellationRequested)
                 {
-                    await context.Response.WriteAsync(": keepalive\n\n", cancellationToken);
-                    await context.Response.Body.FlushAsync(cancellationToken);
+                    await context.Response.WriteAsync(": keepalive\n\n", deviceClosed.Token);
+                    await context.Response.Body.FlushAsync(deviceClosed.Token);
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            // Normal client disconnect.
+            // Normal client disconnect or device revocation.
         }
         finally
         {
             server.Sync.DirectoryChanged -= OnDirectoryChanged;
+            server.Devices.Changed -= OnDevicesChanged;
         }
+    }
+
+    private sealed record SseItem(SyncCategory? Category, SyncDirectoryChange? Change, SyncConfigResponse? Config);
+
+    private static string SerializeSyncConfigEvent(SyncConfigResponse config)
+    {
+        var categories = new System.Text.Json.Nodes.JsonArray();
+        foreach (var c in config.Categories)
+        {
+            categories.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["category"] = c.Category.ToString(),
+                ["directoryKey"] = c.DirectoryKey,
+                ["revision"] = c.Revision,
+                ["configured"] = c.Configured,
+                ["directoryExists"] = c.DirectoryExists,
+                ["markerValid"] = c.MarkerValid,
+            });
+        }
+
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["syncEnabled"] = config.SyncEnabled,
+            ["categories"] = categories,
+        }.ToJsonString();
     }
 }

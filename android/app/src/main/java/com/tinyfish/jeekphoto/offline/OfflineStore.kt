@@ -20,7 +20,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-enum class OfflineKind { FOLDER, MONTH, DAY, SELECTION }
+enum class OfflineKind { FOLDER, DAY, SELECTION }
 
 @Serializable
 data class OfflineEntry(
@@ -209,6 +209,15 @@ class OfflineStore(private val context: Context) {
             val updated = set.copy(entries = set.entries.map { if (it.id in mediaIds) it.copy(done = true) else it })
             save(updated)
             _sets.value = _sets.value.map { if (it.id == setId) updated else it }
+        }
+    }
+
+    fun clearAll() {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        synchronized(lock) {
+            setsDir.listFiles()?.forEach { it.delete() }
+            mediaDir.listFiles()?.forEach { it.delete() }
+            _sets.value = emptyList()
         }
     }
 

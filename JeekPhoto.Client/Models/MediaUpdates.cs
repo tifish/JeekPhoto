@@ -24,14 +24,32 @@ public sealed class MediaUpdates
         Changed?.Invoke();
     }
 
+    public void Clear()
+    {
+        if (_items.Count == 0)
+            return;
+        _items.Clear();
+        Changed?.Invoke();
+    }
+
     /// <summary>The newer of the given item and the one changed in this run.</summary>
-    public MediaItem Latest(MediaItem item) =>
-        _items.TryGetValue(item.Id, out var newer) && newer.Version >= item.Version ? newer : item;
+    public MediaItem Latest(MediaItem item)
+    {
+        if (!_items.TryGetValue(item.Id, out var newer))
+            return item;
+        if (newer.Version > item.Version)
+            return newer;
+        if (newer.Version < item.Version)
+            return item;
+        return newer.ImageRev >= item.ImageRev ? newer : item;
+    }
 
     public FolderSummary LatestCover(FolderSummary folder)
     {
-        if (folder.CoverId is not { } id || !_items.TryGetValue(id, out var newer) || newer.Version <= folder.CoverVersion
-            && newer.ImageRev == folder.CoverImageRev)
+        if (folder.CoverId is not { } id || !_items.TryGetValue(id, out var newer))
+            return folder;
+        if (newer.Version < folder.CoverVersion
+            || (newer.Version == folder.CoverVersion && newer.ImageRev <= folder.CoverImageRev))
         {
             return folder;
         }

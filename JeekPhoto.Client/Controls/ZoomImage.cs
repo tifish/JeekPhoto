@@ -31,6 +31,10 @@ public sealed class ZoomImage : Control
     public static readonly StyledProperty<int> TurnProperty =
         AvaloniaProperty.Register<ZoomImage, int>(nameof(Turn));
 
+    /// <summary>When true, keeps hit-testing and ViewMatrix updates but skips bitmap drawing (e.g. while an opaque HDR overlay draws on top).</summary>
+    public static readonly StyledProperty<bool> SuppressDrawProperty =
+        AvaloniaProperty.Register<ZoomImage, bool>(nameof(SuppressDraw));
+
     /// <summary>Device pixels per content pixel: above what the preview holds, the original is worth loading.</summary>
     public static readonly DirectProperty<ZoomImage, double> PixelZoomProperty =
         AvaloniaProperty.RegisterDirect<ZoomImage, double>(nameof(PixelZoom), o => o.PixelZoom);
@@ -51,7 +55,7 @@ public sealed class ZoomImage : Control
 
     static ZoomImage()
     {
-        AffectsRender<ZoomImage>(SourceProperty, OrientationProperty);
+        AffectsRender<ZoomImage>(SourceProperty, OrientationProperty, SuppressDrawProperty);
         FocusableProperty.OverrideDefaultValue<ZoomImage>(true);
         ClipToBoundsProperty.OverrideDefaultValue<ZoomImage>(true);
     }
@@ -83,6 +87,12 @@ public sealed class ZoomImage : Control
     {
         get => GetValue(TurnProperty);
         set => SetValue(TurnProperty, value);
+    }
+
+    public bool SuppressDraw
+    {
+        get => GetValue(SuppressDrawProperty);
+        set => SetValue(SuppressDrawProperty, value);
     }
 
     public double PixelZoom
@@ -262,9 +272,12 @@ public sealed class ZoomImage : Control
                      * Matrix.CreateScale(_scale, _scale)
                      * Matrix.CreateRotation(_shownTurn * Math.PI / 180)
                      * Matrix.CreateTranslation(Bounds.Width / 2 + _offset.X, Bounds.Height / 2 + _offset.Y);
-        using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
-        using (context.PushTransform(matrix))
-            context.DrawImage(bitmap, new Rect(pixels));
+        if (!SuppressDraw)
+        {
+            using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
+            using (context.PushTransform(matrix))
+                context.DrawImage(bitmap, new Rect(pixels));
+        }
         ViewMatrix = matrix;
         ViewChanged?.Invoke();
     }

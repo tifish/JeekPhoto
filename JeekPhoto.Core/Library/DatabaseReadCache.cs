@@ -21,7 +21,9 @@ internal sealed class DatabaseReadCache(Func<SqliteConnection> open) : IDisposab
         lock (_gate)
         {
             var found = _values.TryGetValue(key, out var cached);
-            if (!allowRefresh || _disposed)
+            if (_disposed)
+                return found ? (T)cached.Value! : throw new ObjectDisposedException(nameof(DatabaseReadCache));
+            if (!allowRefresh)
                 return found ? (T)cached.Value! : default!;
             _connection ??= open();
             var version = _connection.ExecuteScalar<long>("PRAGMA data_version");

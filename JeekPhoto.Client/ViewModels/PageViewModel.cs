@@ -70,6 +70,19 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
     /// <summary>Where the page was scrolled to, put back when it is shown again.</summary>
     public Avalonia.Vector ScrollOffset { get; set; }
 
+    private bool _dirty;
+
+    /// <summary>Marks an inactive cached page for lazy silent reload the next time it is shown.</summary>
+    public void MarkDirty() => _dirty = true;
+
+    public bool ConsumeDirty()
+    {
+        if (!_dirty)
+            return false;
+        _dirty = false;
+        return true;
+    }
+
     public void ToggleSelection(MediaItem item)
     {
         if (!Selection.Remove(item.Id))

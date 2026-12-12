@@ -831,8 +831,48 @@ private suspend fun writeViaMediaStore(
         else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
 
-    if (replaceExisting != null && canDeleteSilently(context, mediaStore = true, albumId = "")) {
-        deleteLocalPhotoSilent(context, Uri.parse(replaceExisting.uri), mediaStore = true)
+    if (replaceExisting != null) {
+        val existingUri = Uri.parse(replaceExisting.uri)
+        val deleted = canDeleteSilently(context, mediaStore = true, albumId = "") &&
+            deleteLocalPhotoSilent(context, existingUri, mediaStore = true) == SilentDeleteOutcome.DELETED
+        if (!deleted) {
+            // Avoid inserting a duplicate "name (1).ext": try in-place overwrite (works for app-owned items),
+            // and fail clearly when MediaStore forbids modifying another app's file without MANAGE_MEDIA/all-files.
+            val stream = try {
+                resolver.openOutputStream(existingUri, "wt")
+            } catch (e: SecurityException) {
+                throw IOException("无法覆盖已有文件 $fileName：请授予“所有文件访问”或“管理媒体”权限后再同步", e)
+            } ?: throw IOException("无法覆盖已有文件 $fileName：无法打开写入流")
+
+            var written = 0L
+            stream.use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                    written += read
+                }
+                output.flush()
+            }
+            if (written <= 0L || (expectedBytes > 0L && written != expectedBytes)) {
+                throw IOException("下载文件不完整：$fileName")
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DATE_MODIFIED, remoteMtimeMs / 1000L)
+                }
+                runCatching { resolver.update(existingUri, doneValues, null, null) }
+            }
+            val actualMeta = readLocalFileSyncMeta(context, existingUri, fileName)
+            return DownloadedLocalFile(
+                uri = existingUri.toString(),
+                size = actualMeta?.size ?: written,
+                actualLocalMtimeMs = actualMeta?.lastModifiedMs ?: System.currentTimeMillis(),
+                remoteMtimeMs = remoteMtimeMs,
+            )
+        }
     }
 
     val relPath = when (category) {

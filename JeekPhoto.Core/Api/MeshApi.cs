@@ -29,23 +29,23 @@ internal static class MeshApi
                 MeshChallengeRequest request,
                 HttpContext context) =>
             {
+                var address = Address(context);
+                if (!server.Guard.TryAllowMeshChallenge(address))
+                    return TypedResults.StatusCode(StatusCodes.Status429TooManyRequests);
+
                 var deviceId = request.DeviceId?.Trim() ?? "";
                 if (!MeshTrust.IsValidDeviceId(deviceId) || server.Mesh.IsRevoked(deviceId))
                 {
-                    server.Guard.PairingFailed(Address(context));
+                    server.Guard.PairingFailed(address);
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
                 }
 
                 var nonce = server.MeshSync.Challenges.Issue(deviceId);
-                return TypedResults.Ok(new MeshChallengeResponse(
-                    Nonce: nonce,
-                    ServerDeviceId: server.Mesh.DeviceId,
-                    ServerName: server.Settings.ServerName,
-                    Fingerprint: server.CertificateFingerprint,
-                    MeshId: server.Mesh.MeshId));
+                return TypedResults.Ok(new MeshChallengeResponse(Nonce: nonce));
             })
             .WithName("meshChallenge")
             .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status429TooManyRequests)
             .WithSummary("Issues a short-lived single-use challenge nonce for decentralized mesh authentication.");
 
         group.MapPost("/auth", Results<Ok<MeshAuthResponse>, StatusCodeHttpResult> (
@@ -137,6 +137,9 @@ internal static class MeshApi
                 if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
                     return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
 
+                if (!string.Equals(request.MeshId?.Trim(), server.Mesh.MeshId, StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+
                 var introducer = string.IsNullOrWhiteSpace(request.SenderName) ? device.Name : request.SenderName.Trim();
                 var (_, newlyRevoked) = server.Mesh.MergeGossip(request.Directory, request.Revoked, introducer);
                 server.MeshSync.ApplyRemoteRevocations(newlyRevoked);
@@ -150,6 +153,7 @@ internal static class MeshApi
                     Revoked: server.Mesh.GetRevokedSnapshot()));
             })
             .WithName("meshGossip")
+            .Produces(StatusCodes.Status403Forbidden)
             .WithSummary("Exchanges peer directory entries and revocation tombstones across the mesh.");
 
         group.MapPost("/sync", Results<Ok<MeshMetadataState>, StatusCodeHttpResult> (

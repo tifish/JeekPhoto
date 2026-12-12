@@ -211,7 +211,7 @@ public sealed class PhotoSyncService : IDisposable
         var categories = new List<SyncCategoryConfig>(2);
         foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
         {
-            var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
+            var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: device.SyncEnabled);
             if (dir is null)
             {
                 categories.Add(new SyncCategoryConfig(category, Configured: false, DirectoryKey: "", DirectoryExists: false, Revision: 0, MarkerValid: false));

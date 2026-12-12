@@ -71,10 +71,55 @@ jobs:
           echo "VERSION=$count" >> "$GITHUB_ENV"
           echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
 
+      - name: Check desktop changes
+        if: env.PUBLISH == 'true' && github.event_name != 'workflow_dispatch'
+        run: |
+          last=$(python JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+            --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
+            --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
+          echo "LAST_RELEASE_COMMIT=$last" >> "$GITHUB_ENV"
+          if [ -n "$last" ] && git cat-file -e "${last}^{commit}" 2>/dev/null; then
+            if [ -z "$(git diff --name-only "$last" HEAD -- ':(top)JeekPhoto' ':(top)JeekPhoto.Core' ':(top)JeekPhoto.Client' ':(top)JeekPhoto.Contracts' ':(top)JeekPhotoViewer' ':(top)Tools/JeekPhotoMcp' ':(top)bin/Scripts' ':(top)LibVlc.props' ':(top)JeekPhoto.slnx' ':(top)JeekTools.NET' ':(top).github/workflows/desktop.yml')" ]; then
+              echo "自 $last 以来桌面端发布产物没有变化，仅运行测试不发布"
+              echo "PUBLISH=false" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Validate install.cmd
+        if: env.PUBLISH == 'true'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          data = Path("install.cmd").read_bytes()
+          assert not data.startswith(b"\xef\xbb\xbf"), "install.cmd must not have a UTF-8 BOM"
+          assert b"\r\n" in data, "install.cmd must use CRLF line endings"
+          assert b"\n" not in data.replace(b"\r\n", b""), "install.cmd contains bare LF line endings"
+
+          text = data.decode("utf-8")
+          marker = "# --- JEEK_INSTALL_PS1 ---"
+          idx = text.index(marker)
+          header = text[:idx]
+          assert header.isascii(), "Batch header before PowerShell payload must be pure ASCII"
+          Path("jeek-install-check.ps1").write_text(text[idx:], encoding="utf-8")
+          print("Batch header, encoding, and CRLF checks passed.")
+          PY
+          pwsh -NoProfile -Command '
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile("jeek-install-check.ps1", [ref]$null, [ref]$errors)
+            Remove-Item -Force "jeek-install-check.ps1" -ErrorAction SilentlyContinue
+            if ($errors -and $errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.ToString() }
+              exit 1
+            }
+            Write-Host "PowerShell AST syntax check passed."
+          '
+
       - name: Test
         run: dotnet test Tests/JeekPhoto.Tests/JeekPhoto.Tests.csproj -c Release -p:PublishAot=false
 
       - name: Publish JeekPhoto & JeekPhotoViewer
+        if: env.PUBLISH == 'true' || github.event_name == 'pull_request'
         run: |
           dotnet publish JeekPhoto/JeekPhoto.csproj -c Release -r win-x64 -p:PublishAot=true \
             -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhoto
@@ -87,6 +132,7 @@ jobs:
           find publish/JeekPhotoViewer \( -name "*.pdb" -o -name "*.lib" \) -delete
 
       - name: Package
+        if: env.PUBLISH == 'true' || github.event_name == 'pull_request'
         run: |
           cd publish/JeekPhoto
           7z a -tzip "../../JeekPhoto-desktop-win-x64.zip" . > /dev/null
@@ -96,6 +142,7 @@ jobs:
           ls -lh JeekPhoto-desktop-win-x64.zip JeekPhotoViewer-win-x64.zip
 
       - uses: actions/upload-artifact@v7
+        if: env.PUBLISH == 'true' || github.event_name == 'pull_request'
         with:
           name: JeekPhoto-desktop
           path: |
@@ -105,9 +152,12 @@ jobs:
       - name: Release notes and manifests
         if: env.PUBLISH == 'true'
         run: |
-          last=$(python JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
-            --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
-            --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
+          last="${LAST_RELEASE_COMMIT:-}"
+          if [ -z "$last" ]; then
+            last=$(python JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+              --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
+              --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
+          fi
           if [ -z "$last" ] || ! git cat-file -e "${last}^{commit}" 2>/dev/null; then
             range="-20"
           elif [ "$last" != "${{ github.sha }}" ]; then

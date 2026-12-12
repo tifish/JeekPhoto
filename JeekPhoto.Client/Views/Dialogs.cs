@@ -192,7 +192,7 @@ public static class Dialogs
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
         var box = input is null ? null : new TextBox { Text = input, Name = "PromptBox" };
         var ok = new Button { Content = okText, Name = "DialogOkButton", IsDefault = true };
-        var isDanger = okText.Contains("删除") || okText.Contains("忘记") || okText.Contains("重新配对") || okText.Contains("吊销");
+        var isDanger = okText.Contains("删除") || okText.Contains("忘记") || okText.Contains("重新配对") || okText.Contains("吊销") || okText.Contains("断开");
         ok.Classes.Add(isDanger ? "danger" : "primary");
         var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
         ok.Click += (_, _) =>

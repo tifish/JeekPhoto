@@ -20,13 +20,13 @@ namespace JeekPhotoViewer;
 /// </summary>
 internal sealed class ViewerUpdater
 {
-    public const string GitHubRepo = "tifish/JeekPhoto";
-    public const string CnbRepo = "tifish-dev/JeekPhoto";
-    public const string ReleaseTag = "latest";
-    public const string ViewerManifestFile = "viewer-latest.json";
-    public const string ViewerPackageFile = "JeekPhotoViewer-win-x64.zip";
-    public const string AndroidManifestFile = "android-latest.json";
-    public const string AndroidPackageFile = "JeekPhoto-android.apk";
+    public const string GitHubRepo = UpdateChannels.GitHubRepo;
+    public const string CnbRepo = UpdateChannels.CnbRepo;
+    public const string ReleaseTag = UpdateChannels.ReleaseTag;
+    public const string ViewerManifestFile = UpdateChannels.ViewerManifestFile;
+    public const string ViewerPackageFile = UpdateChannels.ViewerPackageFile;
+    public const string AndroidManifestFile = UpdateChannels.AndroidManifestFile;
+    public const string AndroidPackageFile = UpdateChannels.AndroidPackageFile;
 
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(ViewerUpdater));
 

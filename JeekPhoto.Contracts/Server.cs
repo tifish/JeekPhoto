@@ -56,12 +56,7 @@ namespace JeekPhoto.Core.Api
 
     public sealed record MeshChallengeRequest(string DeviceId);
 
-    public sealed record MeshChallengeResponse(
-        string Nonce,
-        string ServerDeviceId,
-        string ServerName,
-        string Fingerprint,
-        string MeshId);
+    public sealed record MeshChallengeResponse(string Nonce);
 
     public sealed record MeshAuthRequest(
         string DeviceId,

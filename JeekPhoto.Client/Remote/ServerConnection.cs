@@ -442,14 +442,48 @@ public sealed class ServerConnection : IDisposable
             throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
         }
         var host = _host ?? await SelectHostAsync(force: false, cancellationToken);
+        var (response, retryable) = await TrySendToAsync(host, build, completion, cancellationToken);
+        if (response is not null)
+            return response;
+        if (!retryable)
+        {
+            Reconnect();
+            throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
+        }
+
+        var next = await SelectHostAsync(force: true, cancellationToken);
+        return await SendToAsync(next, build, completion, cancellationToken);
+    }
+
+    private static bool IsIdempotent(HttpMethod method) =>
+        method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Put || method == HttpMethod.Options;
+
+    private async Task<(HttpResponseMessage? Response, bool Retryable)> TrySendToAsync(
+        string host,
+        Func<string, HttpRequestMessage> build,
+        HttpCompletionOption completion,
+        CancellationToken cancellationToken)
+    {
+        using var request = build($"https://{host}");
+        var retryable = IsIdempotent(request.Method);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
         try
         {
-            return await SendToAsync(host, build, completion, cancellationToken);
+            var response = await Client.SendAsync(request, completion, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                response.Dispose();
+                throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
+            }
+
+            return (response, retryable);
         }
         catch (HttpRequestException) when (!cancellationToken.IsCancellationRequested)
         {
-            var next = await SelectHostAsync(force: true, cancellationToken);
-            return await SendToAsync(next, build, completion, cancellationToken);
+            if (retryable)
+                return (null, true);
+            Reconnect();
+            throw;
         }
     }
 

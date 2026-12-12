@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using JeekPhoto.Client.Views;
 using JeekPhoto.ViewModels;
 using JeekTools;
 using Microsoft.Extensions.Logging;
@@ -98,7 +99,7 @@ public partial class MainWindow : Window
         {
             if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
                 return;
-            if (await ConfirmDialog.ShowAsync(this, "吊销设备", $"吊销“{device.Name}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？", "吊销"))
+            if (await Dialogs.ConfirmAsync(this, "吊销设备", $"吊销“{device.Name}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？", "吊销"))
                 App.Host.Server.RevokeDevice(id);
         }
         catch (Exception ex)
@@ -144,7 +145,7 @@ public partial class MainWindow : Window
         {
             if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
                 return;
-            if (await ConfirmDialog.ShowAsync(this, "吊销授权", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？", "吊销"))
+            if (await Dialogs.ConfirmAsync(this, "吊销授权", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？", "吊销"))
                 App.Host.Server.RevokeDevice(id);
         }
         catch (Exception ex)

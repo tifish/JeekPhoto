@@ -34,4 +34,27 @@ public class PathTests
             directory.Delete(true);
         }
     }
+
+    [Fact]
+    public void Keeps_second_raw_file_visible_when_two_raws_share_jpeg_stem()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            foreach (var name in new[] { "IMG_001.JPG", "IMG_001.ARW", "IMG_001.DNG" })
+                File.WriteAllText(Path.Combine(directory.FullName, name), "");
+            var files = directory.GetFiles()
+                .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(f => (f, MediaTypes.TryGetFormat(f.Name, out var format) ? format : MediaFormat.Jpeg))
+                .ToList();
+
+            var items = PhotoLibrary.PairRawWithJpeg(files).Select(i => (i.File.Name, i.Companion)).OrderBy(i => i.Name).ToList();
+
+            Assert.Equal([("IMG_001.DNG", null), ("IMG_001.JPG", "IMG_001.ARW")], items);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
 }

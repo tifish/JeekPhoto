@@ -221,6 +221,83 @@ public class LosslessRotationTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Preserves_ultra_hdr_mpf_gain_map_when_growing_jpeg_exif(bool mpfBeforeExif)
+    {
+        // Build a real JPEG with an Exif segment that lacks an Orientation tag, plus an MPF segment + appended gain map.
+        using var magick = new MagickImage(MagickColors.Gray, 40, 20);
+        var exif = new ExifProfile();
+        exif.SetValue(ExifTag.Make, "TestMake");
+        magick.SetProfile(exif);
+        magick.Format = MagickFormat.Jpeg;
+        var baseJpeg = magick.ToByteArray();
+
+        // Split baseJpeg into SOI, its first APP1 Exif segment, and the rest.
+        Assert.Equal(0xFF, baseJpeg[0]);
+        Assert.Equal(0xD8, baseJpeg[1]);
+        var pos = 2;
+        int exifStart = -1, exifEnd = -1;
+        while (pos + 4 <= baseJpeg.Length && baseJpeg[pos] == 0xFF)
+        {
+            var marker = baseJpeg[pos + 1];
+            if (marker is 0xDA or 0xD9)
+                break;
+            var segLen = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(baseJpeg.AsSpan(pos + 2));
+            if (marker == 0xE1 && baseJpeg.AsSpan(pos + 4, 6).SequenceEqual("Exif\0\0"u8))
+            {
+                exifStart = pos;
+                exifEnd = pos + 2 + segLen;
+                break;
+            }
+
+            pos += 2 + segLen;
+        }
+
+        Assert.True(exifStart >= 2);
+        var gainMapXmp = Segment(0xE1, [.. "http://ns.adobe.com/xap/1.0/\0"u8,
+            .. Encoding.UTF8.GetBytes("<x:xmpmeta><rdf:RDF><rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\" hdrgm:GainMapMax=\"2.0\" hdrgm:HDRCapacityMax=\"2.0\"/></rdf:RDF></x:xmpmeta>")]);
+        byte[] gainMap = [0xFF, 0xD8, .. gainMapXmp, 0xFF, 0xDA, 0, 2, 0xFF, 0xD9];
+
+        // MPF APP2 payload with 2 entries: entry 0 (primary size), entry 1 (gain map size + offset relative to MPF TIFF).
+        var mpfBody = new byte[4 + 8 + 2 + 12 + 4 + 32];
+        "MPF\0"u8.CopyTo(mpfBody);
+        const int tiff = 4;
+        "MM"u8.CopyTo(mpfBody.AsSpan(tiff));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(mpfBody.AsSpan(tiff + 2), 42);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(mpfBody.AsSpan(tiff + 4), 8);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(mpfBody.AsSpan(tiff + 8), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(mpfBody.AsSpan(tiff + 10), 0xB002);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(mpfBody.AsSpan(tiff + 12), 7);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(mpfBody.AsSpan(tiff + 14), 32);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(mpfBody.AsSpan(tiff + 18), 8 + 2 + 12 + 4);
+        var entriesOffset = tiff + 8 + 2 + 12 + 4;
+        var mpfSeg = Segment(0xE2, mpfBody);
+
+        var insertMpfAt = mpfBeforeExif ? exifStart : exifEnd;
+        byte[] primary = [.. baseJpeg.AsSpan(0, insertMpfAt), .. mpfSeg, .. baseJpeg.AsSpan(insertMpfAt)];
+        var mpfTiffPos = insertMpfAt + 4 + tiff;
+        var entriesPos = insertMpfAt + 4 + entriesOffset;
+        // Entry 0 size = primary.Length; Entry 1 size = gainMap.Length, offset = primary.Length - mpfTiffPos.
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(primary.AsSpan(entriesPos + 4), (uint)primary.Length);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(primary.AsSpan(entriesPos + 16 + 4), (uint)gainMap.Length);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(primary.AsSpan(entriesPos + 16 + 8), (uint)(primary.Length - mpfTiffPos));
+
+        var ultraHdr = (byte[])[.. primary, .. gainMap];
+        Assert.NotNull(JeekPhoto.Client.Imaging.UltraHdr.Parse(ultraHdr));
+
+        var path = Write(mpfBeforeExif ? "uhdr_mpf_first.jpg" : "uhdr_exif_first.jpg", ultraHdr);
+        Assert.Equal(6, LosslessRotation.RotateFile(path, MediaFormat.Jpeg, 90));
+
+        var rotated = File.ReadAllBytes(path);
+        Assert.Equal(6, Orientation(path));
+        var parsed = JeekPhoto.Client.Imaging.UltraHdr.Parse(rotated);
+        Assert.NotNull(parsed);
+        Assert.Equal(gainMap, parsed.GainMapJpeg);
+        Assert.Equal([2.0f, 2.0f, 2.0f], parsed.Params.Max);
+    }
+
     private static byte[] Jpeg(int orientation = 0, NetVips.Enums.ForeignKeep keep = NetVips.Enums.ForeignKeep.All)
     {
         using var black = Image.Black(40, 20);

@@ -17,6 +17,18 @@ public class SecurityTests
     }
 
     [Fact]
+    public void Rate_limits_mesh_challenges_for_non_loopback_ips()
+    {
+        var guard = new AccessGuard();
+        for (var i = 0; i < AccessGuard.MaxMeshChallengesPerMinute; i++)
+            Assert.True(guard.TryAllowMeshChallenge("203.0.113.9"));
+        Assert.False(guard.TryAllowMeshChallenge("203.0.113.9"));
+        Assert.True(guard.TryAllowMeshChallenge("203.0.113.10"));
+        for (var i = 0; i < AccessGuard.MaxMeshChallengesPerMinute + 5; i++)
+            Assert.True(guard.TryAllowMeshChallenge("127.0.0.1"));
+    }
+
+    [Fact]
     public void Never_bans_loopback()
     {
         var guard = new AccessGuard();
@@ -164,43 +176,67 @@ public class SecurityTests
     }
 
     [Fact]
-    public async Task Proxy_protocol_v2_middleware_auto_detects_from_any_source_ip()
+    public async Task Proxy_protocol_v2_middleware_only_accepts_loopback_peers()
     {
         var tlsClientHello = new byte[] { 0x16, 0x03, 0x01, 0x00, 0x04, 0xDE, 0xAD };
         var header = ProxyProtocolV2.BuildHeader(
             System.Net.IPAddress.Parse("203.0.113.77"), 45678,
-            System.Net.IPAddress.Parse("192.168.1.7"), 52187);
+            System.Net.IPAddress.Parse("127.0.0.1"), 52187);
 
-        // Public source IP with PROXY v2 header is parsed and marked proxied.
-        var proxiedCtx = new FakeConnectionContext(
-            new System.Net.IPEndPoint(System.Net.IPAddress.Parse("198.51.100.9"), 12345),
-            header.Concat(tlsClientHello).ToArray());
-        var proxiedPayload = Array.Empty<byte>();
-        await ProxyProtocolV2.HandleConnectionAsync(proxiedCtx, async ctx =>
+        // Loopback source IP (local frp) with PROXY v2 header is parsed and marked proxied.
+        foreach (var loopback in new[]
         {
-            var res = await ctx.Transport.Input.ReadAsync();
-            proxiedPayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
-            ctx.Transport.Input.AdvanceTo(res.Buffer.End);
-        });
-        Assert.Equal("203.0.113.77", ((System.Net.IPEndPoint)proxiedCtx.RemoteEndPoint!).Address.ToString());
-        Assert.Equal(45678, ((System.Net.IPEndPoint)proxiedCtx.RemoteEndPoint!).Port);
-        Assert.Equal(true, proxiedCtx.Items[ProxyProtocolV2.ProxiedItemKey]);
-        Assert.Equal(tlsClientHello, proxiedPayload);
+            System.Net.IPAddress.Loopback,
+            System.Net.IPAddress.IPv6Loopback,
+            System.Net.IPAddress.Loopback.MapToIPv6(),
+        })
+        {
+            var proxiedCtx = new FakeConnectionContext(
+                new System.Net.IPEndPoint(loopback, 12345),
+                header.Concat(tlsClientHello).ToArray());
+            var proxiedPayload = Array.Empty<byte>();
+            await ProxyProtocolV2.HandleConnectionAsync(proxiedCtx, async ctx =>
+            {
+                var res = await ctx.Transport.Input.ReadAsync();
+                proxiedPayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
+                ctx.Transport.Input.AdvanceTo(res.Buffer.End);
+            });
+            Assert.Equal("203.0.113.77", ((System.Net.IPEndPoint)proxiedCtx.RemoteEndPoint!).Address.ToString());
+            Assert.Equal(45678, ((System.Net.IPEndPoint)proxiedCtx.RemoteEndPoint!).Port);
+            Assert.Equal(true, proxiedCtx.Items[ProxyProtocolV2.ProxiedItemKey]);
+            Assert.Equal(tlsClientHello, proxiedPayload);
+        }
 
-        // Public source IP with plain TLS (no PROXY v2 header) passes through untouched.
-        var directCtx = new FakeConnectionContext(
-            new System.Net.IPEndPoint(System.Net.IPAddress.Parse("198.51.100.9"), 12345),
+        // Loopback with plain TLS passes through untouched.
+        var directLoopbackCtx = new FakeConnectionContext(
+            new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 12345),
             tlsClientHello);
-        var directPayload = Array.Empty<byte>();
-        await ProxyProtocolV2.HandleConnectionAsync(directCtx, async ctx =>
+        var directLoopbackPayload = Array.Empty<byte>();
+        await ProxyProtocolV2.HandleConnectionAsync(directLoopbackCtx, async ctx =>
         {
             var res = await ctx.Transport.Input.ReadAsync();
-            directPayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
+            directLoopbackPayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
             ctx.Transport.Input.AdvanceTo(res.Buffer.End);
         });
-        Assert.Equal("198.51.100.9", ((System.Net.IPEndPoint)directCtx.RemoteEndPoint!).Address.ToString());
-        Assert.False(directCtx.Items.ContainsKey(ProxyProtocolV2.ProxiedItemKey));
-        Assert.Equal(tlsClientHello, directPayload);
+        Assert.Equal("127.0.0.1", ((System.Net.IPEndPoint)directLoopbackCtx.RemoteEndPoint!).Address.ToString());
+        Assert.False(directLoopbackCtx.Items.ContainsKey(ProxyProtocolV2.ProxiedItemKey));
+        Assert.Equal(tlsClientHello, directLoopbackPayload);
+
+        // Non-loopback source IP sending a forged PROXY v2 header is NOT parsed or trusted.
+        var forgedBytes = header.Concat(tlsClientHello).ToArray();
+        var remoteCtx = new FakeConnectionContext(
+            new System.Net.IPEndPoint(System.Net.IPAddress.Parse("198.51.100.9"), 12345),
+            forgedBytes);
+        var remotePayload = Array.Empty<byte>();
+        await ProxyProtocolV2.HandleConnectionAsync(remoteCtx, async ctx =>
+        {
+            var res = await ctx.Transport.Input.ReadAsync();
+            remotePayload = System.Buffers.BuffersExtensions.ToArray(res.Buffer);
+            ctx.Transport.Input.AdvanceTo(res.Buffer.End);
+        });
+        Assert.Equal("198.51.100.9", ((System.Net.IPEndPoint)remoteCtx.RemoteEndPoint!).Address.ToString());
+        Assert.False(remoteCtx.Items.ContainsKey(ProxyProtocolV2.ProxiedItemKey));
+        Assert.Equal(forgedBytes, remotePayload);
     }
 
     private sealed class FakeConnectionContext : Microsoft.AspNetCore.Connections.ConnectionContext

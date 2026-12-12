@@ -35,7 +35,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import retrofit2.converter.scalars.ScalarsConverterFactory
 
 /** Connection state shown in the UI. */
 sealed interface ConnectionState {
@@ -97,7 +96,6 @@ class ServerConnection(
     private val retrofit: Retrofit = Retrofit.Builder()
         .baseUrl(BASE_URL)
         .client(client)
-        .addConverterFactory(ScalarsConverterFactory.create())
         .addConverterFactory(Serializer.kotlinxSerializationJson.asConverterFactory("application/json".toMediaType()))
         .build()
 
@@ -163,9 +161,20 @@ class ServerConnection(
         }
     }
 
-    /** Stops retrying; the connection is being replaced. */
+    /** Stops retrying and releases OkHttp pools/executors; the connection is being replaced. */
     fun close() {
         loop?.cancel()
+        shutdownClient(lanProbeClient)
+        shutdownClient(probeClient)
+        shutdownClient(client)
+    }
+
+    private fun shutdownClient(okHttp: OkHttpClient) {
+        runCatching {
+            okHttp.dispatcher.cancelAll()
+            okHttp.connectionPool.evictAll()
+            okHttp.dispatcher.executorService.shutdown()
+        }
     }
 
     /** Re-races the addresses, e.g. after the network changed. */
@@ -383,64 +392,71 @@ object PairingClient {
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
-        val body = Serializer.kotlinxSerializationJson.encodeToString(
-            com.tinyfish.jeekphoto.api.models.PairRequest.serializer(),
-            com.tinyfish.jeekphoto.api.models.PairRequest(
-                code = uri.code,
-                deviceName = deviceName,
-                platform = "android",
-                role = "phone",
-            ),
-        )
-        var lastError: Exception? = null
-        // Try LAN addresses first so pairing on the same LAN connects directly without hitting the WAN.
-        val orderedHosts = orderPairingHosts(uri.hosts)
-        for (host in orderedHosts) {
-            try {
-                val request = Request.Builder()
-                    .url("https://$host/api/v1/pair")
-                    .post(body.toRequestBody("application/json".toMediaType()))
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    when {
-                        response.isSuccessful -> {
-                            val paired = Serializer.kotlinxSerializationJson.decodeFromString(
-                                com.tinyfish.jeekphoto.api.models.PairResponse.serializer(),
-                                response.body.string(),
-                            )
-                            val lanHosts = paired.lanHosts?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
-                                ?: orderedHosts.filter(::isLanHost)
-                            val publicHost = paired.publicHost?.trim().orEmpty().ifEmpty {
-                                orderedHosts.firstOrNull { !isLanHost(it) }.orEmpty()
+        try {
+            val body = Serializer.kotlinxSerializationJson.encodeToString(
+                com.tinyfish.jeekphoto.api.models.PairRequest.serializer(),
+                com.tinyfish.jeekphoto.api.models.PairRequest(
+                    code = uri.code,
+                    deviceName = deviceName,
+                    platform = "android",
+                    role = "phone",
+                ),
+            )
+            var lastError: Exception? = null
+            // Try LAN addresses first so pairing on the same LAN connects directly without hitting the WAN.
+            val orderedHosts = orderPairingHosts(uri.hosts)
+            for (host in orderedHosts) {
+                try {
+                    val request = Request.Builder()
+                        .url("https://$host/api/v1/pair")
+                        .post(body.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        when {
+                            response.isSuccessful -> {
+                                val paired = Serializer.kotlinxSerializationJson.decodeFromString(
+                                    com.tinyfish.jeekphoto.api.models.PairResponse.serializer(),
+                                    response.body.string(),
+                                )
+                                val lanHosts = paired.lanHosts?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
+                                    ?: orderedHosts.filter(::isLanHost)
+                                val publicHost = paired.publicHost?.trim().orEmpty().ifEmpty {
+                                    orderedHosts.firstOrNull { !isLanHost(it) }.orEmpty()
+                                }
+                                return@withContext PairingOutcome(
+                                    config = PairingConfig(
+                                        serverName = paired.serverName.ifBlank { uri.serverName },
+                                        hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
+                                        fingerprint = uri.fingerprint,
+                                        token = paired.token,
+                                        deviceId = paired.deviceId,
+                                        lanHosts = lanHosts,
+                                        publicHost = publicHost,
+                                        serverDeviceId = paired.serverDeviceId.orEmpty(),
+                                        meshId = paired.meshId.orEmpty(),
+                                        meshKey = paired.meshKey.orEmpty(),
+                                    ),
+                                    meshDirectory = paired.meshDirectory.orEmpty(),
+                                    meshRevoked = paired.meshRevoked.orEmpty(),
+                                )
                             }
-                            return@withContext PairingOutcome(
-                                config = PairingConfig(
-                                    serverName = paired.serverName.ifBlank { uri.serverName },
-                                    hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
-                                    fingerprint = uri.fingerprint,
-                                    token = paired.token,
-                                    deviceId = paired.deviceId,
-                                    lanHosts = lanHosts,
-                                    publicHost = publicHost,
-                                    serverDeviceId = paired.serverDeviceId.orEmpty(),
-                                    meshId = paired.meshId.orEmpty(),
-                                    meshKey = paired.meshKey.orEmpty(),
-                                ),
-                                meshDirectory = paired.meshDirectory.orEmpty(),
-                                meshRevoked = paired.meshRevoked.orEmpty(),
-                            )
+                            response.code == 403 -> throw PairingException("二维码已失效或已被使用，请在电脑上重新生成。")
+                            else -> lastError = IOException("HTTP ${response.code} from $host")
                         }
-                        response.code == 403 -> throw PairingException("二维码已失效或已被使用，请在电脑上重新生成。")
-                        else -> lastError = IOException("HTTP ${response.code} from $host")
                     }
+                } catch (e: PairingException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
                 }
-            } catch (e: PairingException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
+            }
+            throw PairingException("连接不上服务器（${uri.hosts.joinToString()}）：${lastError?.message ?: "未知错误"}")
+        } finally {
+            runCatching {
+                client.connectionPool.evictAll()
+                client.dispatcher.executorService.shutdown()
             }
         }
-        throw PairingException("连接不上服务器（${uri.hosts.joinToString()}）：${lastError?.message ?: "未知错误"}")
     }
 
     /**
@@ -464,91 +480,98 @@ object PairingClient {
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
 
-        var lastError: Exception? = null
-        val orderedHosts = target.allHosts
-        for (host in orderedHosts) {
-            try {
-                val challengeBody = Serializer.kotlinxSerializationJson.encodeToString(
-                    com.tinyfish.jeekphoto.api.models.MeshChallengeRequest.serializer(),
-                    com.tinyfish.jeekphoto.api.models.MeshChallengeRequest(deviceId = deviceId),
-                )
-                val challengeReq = Request.Builder()
-                    .url("https://$host/api/v1/mesh/challenge")
-                    .post(challengeBody.toRequestBody("application/json".toMediaType()))
-                    .build()
-                val challenge = client.newCall(challengeReq).execute().use { resp ->
-                    when {
-                        resp.isSuccessful -> Serializer.kotlinxSerializationJson.decodeFromString(
-                            com.tinyfish.jeekphoto.api.models.MeshChallengeResponse.serializer(),
-                            resp.body.string(),
-                        )
-                        resp.code == 403 -> throw PairingException("目标服务器已吊销本机访问权限。")
-                        else -> {
-                            lastError = IOException("Challenge HTTP ${resp.code} from $host")
-                            null
-                        }
-                    }
-                } ?: continue
-
-                val proof = MeshTrust.computeAuthProof(
-                    meshKeyHex = current.meshKey,
-                    nonce = challenge.nonce,
-                    clientDeviceId = deviceId,
-                    serverPin = target.fingerprint,
-                    service = "jeekphoto",
-                )
-                val authBody = Serializer.kotlinxSerializationJson.encodeToString(
-                    com.tinyfish.jeekphoto.api.models.MeshAuthRequest.serializer(),
-                    com.tinyfish.jeekphoto.api.models.MeshAuthRequest(
-                        deviceId = deviceId,
-                        deviceName = deviceName,
-                        nonce = challenge.nonce,
-                        proof = proof,
-                        platform = "android",
-                        role = "phone",
-                    ),
-                )
-                val authReq = Request.Builder()
-                    .url("https://$host/api/v1/mesh/auth")
-                    .post(authBody.toRequestBody("application/json".toMediaType()))
-                    .build()
-                client.newCall(authReq).execute().use { resp ->
-                    when {
-                        resp.isSuccessful -> {
-                            val authed = Serializer.kotlinxSerializationJson.decodeFromString(
-                                com.tinyfish.jeekphoto.api.models.MeshAuthResponse.serializer(),
+        try {
+            var lastError: Exception? = null
+            val orderedHosts = target.allHosts
+            for (host in orderedHosts) {
+                try {
+                    val challengeBody = Serializer.kotlinxSerializationJson.encodeToString(
+                        com.tinyfish.jeekphoto.api.models.MeshChallengeRequest.serializer(),
+                        com.tinyfish.jeekphoto.api.models.MeshChallengeRequest(deviceId = deviceId),
+                    )
+                    val challengeReq = Request.Builder()
+                        .url("https://$host/api/v1/mesh/challenge")
+                        .post(challengeBody.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    val challenge = client.newCall(challengeReq).execute().use { resp ->
+                        when {
+                            resp.isSuccessful -> Serializer.kotlinxSerializationJson.decodeFromString(
+                                com.tinyfish.jeekphoto.api.models.MeshChallengeResponse.serializer(),
                                 resp.body.string(),
                             )
-                            val lanHosts = authed.lanHosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-                            val pub = authed.publicHost?.trim().orEmpty()
-                            return@withContext PairingOutcome(
-                                config = PairingConfig(
-                                    serverName = authed.serverName.ifBlank { target.name },
-                                    hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
-                                    fingerprint = target.fingerprint.uppercase(),
-                                    token = authed.token,
-                                    deviceId = authed.deviceId,
-                                    lanHosts = lanHosts,
-                                    publicHost = pub,
-                                    serverDeviceId = authed.serverDeviceId,
-                                    meshId = authed.meshId.ifBlank { current.meshId },
-                                    meshKey = current.meshKey,
-                                ),
-                                meshDirectory = authed.meshDirectory,
-                                meshRevoked = authed.meshRevoked,
-                            )
+                            resp.code == 403 -> throw PairingException("目标服务器已吊销本机访问权限。")
+                            else -> {
+                                lastError = IOException("Challenge HTTP ${resp.code} from $host")
+                                null
+                            }
                         }
-                        resp.code == 403 -> throw PairingException("网内自动授权被拒绝，请确认两台设备属于同一网络。")
-                        else -> lastError = IOException("MeshAuth HTTP ${resp.code} from $host")
+                    } ?: continue
+
+                    val proof = MeshTrust.computeAuthProof(
+                        meshKeyHex = current.meshKey,
+                        nonce = challenge.nonce,
+                        clientDeviceId = deviceId,
+                        serverPin = target.fingerprint,
+                        service = "jeekphoto",
+                    )
+                    val authBody = Serializer.kotlinxSerializationJson.encodeToString(
+                        com.tinyfish.jeekphoto.api.models.MeshAuthRequest.serializer(),
+                        com.tinyfish.jeekphoto.api.models.MeshAuthRequest(
+                            deviceId = deviceId,
+                            deviceName = deviceName,
+                            nonce = challenge.nonce,
+                            proof = proof,
+                            platform = "android",
+                            role = "phone",
+                        ),
+                    )
+                    val authReq = Request.Builder()
+                        .url("https://$host/api/v1/mesh/auth")
+                        .post(authBody.toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(authReq).execute().use { resp ->
+                        when {
+                            resp.isSuccessful -> {
+                                val authed = Serializer.kotlinxSerializationJson.decodeFromString(
+                                    com.tinyfish.jeekphoto.api.models.MeshAuthResponse.serializer(),
+                                    resp.body.string(),
+                                )
+                                val lanHosts = authed.lanHosts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                                val pub = authed.publicHost?.trim().orEmpty()
+                                return@withContext PairingOutcome(
+                                    config = PairingConfig(
+                                        serverName = authed.serverName.ifBlank { target.name },
+                                        hosts = orderPairingHosts(lanHosts + listOf(host) + orderedHosts),
+                                        fingerprint = target.fingerprint.uppercase(),
+                                        token = authed.token,
+                                        deviceId = authed.deviceId,
+                                        lanHosts = lanHosts,
+                                        publicHost = pub,
+                                        serverDeviceId = authed.serverDeviceId,
+                                        meshId = authed.meshId.ifBlank { current.meshId },
+                                        meshKey = current.meshKey,
+                                    ),
+                                    meshDirectory = authed.meshDirectory,
+                                    meshRevoked = authed.meshRevoked,
+                                )
+                            }
+                            resp.code == 403 -> throw PairingException("网内自动授权被拒绝，请确认两台设备属于同一网络。")
+                            else -> lastError = IOException("MeshAuth HTTP ${resp.code} from $host")
+                        }
                     }
+                } catch (e: PairingException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
                 }
-            } catch (e: PairingException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
+            }
+            throw PairingException("无法连接 ${target.name}：${lastError?.message ?: "未知错误"}")
+        } finally {
+            runCatching {
+                client.connectionPool.evictAll()
+                client.dispatcher.executorService.shutdown()
             }
         }
-        throw PairingException("无法连接 ${target.name}：${lastError?.message ?: "未知错误"}")
     }
 }
 

@@ -35,8 +35,6 @@ namespace JeekPhoto.Core.Api;
 [JsonSerializable(typeof(RotateRequest))]
 [JsonSerializable(typeof(FavoriteRequest))]
 [JsonSerializable(typeof(MediaListResponse))]
-[JsonSerializable(typeof(MonthBucket))]
-[JsonSerializable(typeof(MonthListResponse))]
 [JsonSerializable(typeof(DayBucket))]
 [JsonSerializable(typeof(DayListResponse))]
 [JsonSerializable(typeof(MediaDetail))]

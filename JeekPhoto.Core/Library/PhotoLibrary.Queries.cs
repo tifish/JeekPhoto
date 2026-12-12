@@ -135,14 +135,6 @@ public sealed partial class PhotoLibrary
             new { id, prefix }).Select(r => r.ToMediaItem()).ToList();
     }
 
-    /// <summary>Number of items per month, newest month first.</summary>
-    public IReadOnlyList<MonthBucket> GetMonths(bool favoritesOnly = false)
-    {
-        using var connection = Database.Open();
-        return connection.Query<MonthBucket>(
-            $"SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").AsList();
-    }
-
     /// <summary>Number of items per day, newest day first.</summary>
     public IReadOnlyList<DayBucket> GetDays(bool favoritesOnly = false)
     {

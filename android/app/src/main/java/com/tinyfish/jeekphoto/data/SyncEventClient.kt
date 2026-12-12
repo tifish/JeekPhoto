@@ -34,7 +34,7 @@ data class RemoteSyncChangeEvent(
  */
 class SyncEventClient(
     private val scope: CoroutineScope,
-    private val onInit: (categories: List<LiveRemoteCategory>) -> Unit,
+    private val onInit: (categories: List<LiveRemoteCategory>, syncEnabled: Boolean) -> Unit,
     private val onRemoteChange: (event: RemoteSyncChangeEvent) -> Unit,
     private val onDisconnect: () -> Unit,
 ) {
@@ -151,7 +151,8 @@ class SyncEventClient(
                         ),
                     )
                 }
-                "init" -> {
+                "init", "config" -> {
+                    val syncEnabled = obj.optBoolean("syncEnabled", true)
                     val categories = obj.optJSONArray("categories") ?: return
                     val list = ArrayList<LiveRemoteCategory>(categories.length())
                     for (i in 0 until categories.length()) {
@@ -166,7 +167,7 @@ class SyncEventClient(
                             markerValid = item.optBoolean("markerValid", true),
                         )
                     }
-                    onInit(list)
+                    onInit(list, syncEnabled)
                 }
             }
         }

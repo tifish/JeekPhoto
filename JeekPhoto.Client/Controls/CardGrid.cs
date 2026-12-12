@@ -64,8 +64,8 @@ public sealed partial class CardGrid : Control
     private double _cardWidth = 1;
     private double _width;
     private double[] _rowTops = [];
-    private FormattedText[] _titles = [];
-    private FormattedText[] _subtitles = [];
+    private FormattedText?[] _titles = [];
+    private FormattedText?[] _subtitles = [];
     private double _height;
     private Rect _viewport;
     private int _hover = -1;
@@ -182,10 +182,22 @@ public sealed partial class CardGrid : Control
         var innerWidth = Math.Max(1, _width - EdgePad * 2);
         _columns = Math.Max(1, (int)((innerWidth + Gap) / (MinCardWidth + Gap)));
         _cardWidth = Math.Max(1, (innerWidth - (_columns - 1) * Gap) / _columns);
-        _titles = new FormattedText[cards.Count];
-        _subtitles = new FormattedText[cards.Count];
+        _titles = new FormattedText?[cards.Count];
+        _subtitles = new FormattedText?[cards.Count];
         var rows = (cards.Count + _columns - 1) / _columns;
         _rowTops = new double[rows + 1];
+        if (cards.Count == 0)
+        {
+            _rowTops[0] = EdgePad;
+            _height = 0;
+            return;
+        }
+
+        // Measure representative line heights once instead of shaping every offscreen card during layout.
+        var titleLineHeight = new FormattedText("Ag中", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TitleFace, TitleSize, TitleBrush).Height;
+        var subtitleHeight = new FormattedText("Ag中", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, SubtitleFace, SubtitleSize, SubtitleBrush).Height;
+        var titleTwoLineHeight = titleLineHeight * 2;
+
         double y = EdgePad;
         for (var row = 0; row < rows; row++)
         {
@@ -194,26 +206,10 @@ public sealed partial class CardGrid : Control
             for (var i = row * _columns; i < Math.Min(cards.Count, (row + 1) * _columns); i++)
             {
                 var card = cards[i];
-                var textWidth = card.Round ? _cardWidth - 8 : Math.Max(20, _cardWidth - CardTextPadX * 2);
-                var title = new FormattedText(card.Title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TitleFace, TitleSize, TitleBrush)
-                {
-                    MaxTextWidth = textWidth,
-                    MaxLineCount = 2,
-                    Trimming = TextTrimming.CharacterEllipsis,
-                    TextAlignment = card.Round ? TextAlignment.Center : TextAlignment.Left,
-                };
-                var subtitle = new FormattedText(card.Subtitle, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, SubtitleFace, SubtitleSize, SubtitleBrush)
-                {
-                    MaxTextWidth = textWidth,
-                    MaxLineCount = 1,
-                    Trimming = TextTrimming.CharacterEllipsis,
-                    TextAlignment = card.Round ? TextAlignment.Center : TextAlignment.Left,
-                };
-                _titles[i] = title;
-                _subtitles[i] = subtitle;
+                var titleHeight = card.Round ? titleLineHeight : titleTwoLineHeight;
                 var cardHeight = card.Round
-                    ? 8 + ImageHeight(card) + 8 + title.Height + 2 + subtitle.Height + 8
-                    : ImageHeight(card) + CardTextPadTop + title.Height + 3 + subtitle.Height + CardTextPadBottom;
+                    ? 8 + ImageHeight(card) + 8 + titleHeight + 2 + subtitleHeight + 8
+                    : ImageHeight(card) + CardTextPadTop + titleHeight + 3 + subtitleHeight + CardTextPadBottom;
                 height = Math.Max(height, cardHeight);
             }
 
@@ -222,6 +218,33 @@ public sealed partial class CardGrid : Control
 
         _rowTops[rows] = y;
         _height = rows == 0 ? 0 : Math.Max(0, y - Gap + EdgePad);
+    }
+
+    private (FormattedText Title, FormattedText Subtitle) GetCardText(Card card, int index)
+    {
+        var title = _titles[index];
+        var subtitle = _subtitles[index];
+        if (title is not null && subtitle is not null)
+            return (title, subtitle);
+
+        var textWidth = card.Round ? Math.Max(20, _cardWidth - 8) : Math.Max(20, _cardWidth - CardTextPadX * 2);
+        title = new FormattedText(card.Title, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TitleFace, TitleSize, TitleBrush)
+        {
+            MaxTextWidth = textWidth,
+            MaxLineCount = card.Round ? 1 : 2,
+            Trimming = TextTrimming.CharacterEllipsis,
+            TextAlignment = card.Round ? TextAlignment.Center : TextAlignment.Left,
+        };
+        subtitle = new FormattedText(card.Subtitle, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, SubtitleFace, SubtitleSize, SubtitleBrush)
+        {
+            MaxTextWidth = textWidth,
+            MaxLineCount = 1,
+            Trimming = TextTrimming.CharacterEllipsis,
+            TextAlignment = card.Round ? TextAlignment.Center : TextAlignment.Left,
+        };
+        _titles[index] = title;
+        _subtitles[index] = subtitle;
+        return (title, subtitle);
     }
 
     private int RowAt(double y)
@@ -298,9 +321,9 @@ public sealed partial class CardGrid : Control
 
             context.DrawEllipse(null, hovered ? AvatarHoverRingPen : AvatarRingPen, imageRect.Center, imageRect.Width / 2, imageRect.Height / 2);
 
-            var title = _titles[index];
+            var (title, subtitle) = GetCardText(card, index);
             context.DrawText(title, new Point(rect.X + 4, imageRect.Bottom + 8));
-            context.DrawText(_subtitles[index], new Point(rect.X + 4, imageRect.Bottom + 10 + title.Height));
+            context.DrawText(subtitle, new Point(rect.X + 4, imageRect.Bottom + 10 + title.Height));
         }
         else
         {
@@ -329,9 +352,9 @@ public sealed partial class CardGrid : Control
                     context.FillRectangle(HoverBrush, imageRect);
             }
 
-            var title = _titles[index];
+            var (title, subtitle) = GetCardText(card, index);
             context.DrawText(title, new Point(rect.X + CardTextPadX, imageRect.Bottom + CardTextPadTop));
-            context.DrawText(_subtitles[index], new Point(rect.X + CardTextPadX, imageRect.Bottom + CardTextPadTop + title.Height + 3));
+            context.DrawText(subtitle, new Point(rect.X + CardTextPadX, imageRect.Bottom + CardTextPadTop + title.Height + 3));
         }
 
         if (index == _cursor && IsFocused)

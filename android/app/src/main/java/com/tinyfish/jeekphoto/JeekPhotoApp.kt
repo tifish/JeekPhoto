@@ -80,7 +80,7 @@ class JeekPhotoApp : Application() {
     private val syncEvents by lazy {
         SyncEventClient(
             scope = scope,
-            onInit = { categories -> onRemoteSyncInit(categories) },
+            onInit = { categories, syncEnabled -> onRemoteSyncInit(categories, syncEnabled) },
             onRemoteChange = { event -> onRemoteSyncEvent(event) },
             onDisconnect = { photoSync.clearLiveRemoteCategories() },
         )
@@ -165,6 +165,9 @@ class JeekPhotoApp : Application() {
         PhotoSyncStore.cancelAllWork(this)
         settings.clearPairing()
         withContext(Dispatchers.IO) {
+            moveQueue.clearAll()
+            photoSync.clearAll()
+            offline.clearAll()
             apiCache.clear()
             _imageLoader.value?.let { loaders ->
                 loaders.thumbs.diskCache?.clear()
@@ -377,8 +380,9 @@ class JeekPhotoApp : Application() {
 
     private val remoteSyncDebounceJob = AtomicReference<Job?>(null)
 
-    private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>) {
-        photoSync.setLiveRemoteCategories(categories)
+    private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>, syncEnabled: Boolean) {
+        photoSync.setLiveRemoteCategories(categories, syncEnabled)
+        if (!syncEnabled) return
         scope.launch {
             val conn = _connection.value ?: return@launch
             val deviceId = conn.config.deviceId.ifBlank { "default" }
@@ -403,6 +407,7 @@ class JeekPhotoApp : Application() {
 
     private fun onRemoteSyncEvent(event: com.tinyfish.jeekphoto.data.RemoteSyncChangeEvent) {
         val conn = _connection.value ?: return
+        if (photoSync.isLiveRemoteSyncEnabled() == false) return
         val deviceId = conn.config.deviceId.ifBlank { "default" }
         if (!photoSync.stageInlineRemoteDelta(deviceId, event)) {
             photoSync.bumpLiveRemoteRevision(event.category, event.revision)

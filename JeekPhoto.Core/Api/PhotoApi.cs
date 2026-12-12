@@ -50,9 +50,6 @@ internal static class PhotoApi
             .WithSummary("Moves a folder and its contents to the Windows Recycle Bin and removes them from the index.");
 
         var timeline = api.MapGroup("/timeline").WithTags("Timeline");
-        timeline.MapGet("/months", (bool? favorites) => TypedResults.Ok(new MonthListResponse(service.GetMonths(favorites ?? false))))
-            .WithName("getMonths")
-            .WithSummary("Item count per month, newest first; favorites=true counts only favorites.");
         timeline.MapGet("/days", (bool? favorites) => TypedResults.Ok(new DayListResponse(service.GetDays(favorites ?? false))))
             .WithName("getDays")
             .WithSummary("Item count per day, newest first; the timeline is laid out from it and filled month by month. " +

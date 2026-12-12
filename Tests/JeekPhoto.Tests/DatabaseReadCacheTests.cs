@@ -15,6 +15,14 @@ public class DatabaseReadCacheTests
     }
 
     [Fact]
+    public void Disposed_cache_miss_throws_ObjectDisposedException()
+    {
+        var cache = new DatabaseReadCache(() => throw new Exception("Must not open"));
+        cache.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => cache.Read("missing", _ => new List<int>()));
+    }
+
+    [Fact]
     public async Task Committed_changes_invalidate_results_but_paused_reads_keep_snapshot()
     {
         var directory = Directory.CreateTempSubdirectory();

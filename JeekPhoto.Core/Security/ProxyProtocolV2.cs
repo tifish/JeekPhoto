@@ -11,9 +11,9 @@ namespace JeekPhoto.Core.Security;
 
 /// <summary>
 /// Single-port Kestrel connection middleware that auto-detects an optional HAProxy PROXY protocol v2
-/// header regardless of source IP.
-/// Connections beginning with a PROXY v2 header have their RemoteEndPoint updated and are marked proxied;
-/// direct TLS connections begin with 0x16 (not 0x0D) and pass through immediately with zero bytes consumed.
+/// header on loopback connections (such as local frp).
+/// Non-loopback connections never consume PROXY headers so remote clients cannot spoof RemoteEndPoint.
+/// Direct TLS connections begin with 0x16 (not 0x0D) and pass through immediately with zero bytes consumed.
 /// </summary>
 public static class ProxyProtocolV2
 {
@@ -25,8 +25,23 @@ public static class ProxyProtocolV2
         context.Features.Get<IConnectionItemsFeature>()?.Items.TryGetValue(ProxiedItemKey, out var flag) == true
         && flag is true;
 
+    internal static bool IsLoopback(EndPoint? endPoint)
+    {
+        if (endPoint is not IPEndPoint { Address: var ip })
+            return false;
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        return IPAddress.IsLoopback(ip);
+    }
+
     public static async Task HandleConnectionAsync(ConnectionContext context, ConnectionDelegate next)
     {
+        if (!IsLoopback(context.RemoteEndPoint))
+        {
+            await next(context);
+            return;
+        }
+
         var status = await TryConsumeHeaderAsync(context);
         if (status == ParseStatus.Invalid)
         {

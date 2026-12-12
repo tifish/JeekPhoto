@@ -123,6 +123,7 @@ public sealed class HdrPhotoView : UserControl
             Log.ZLogWarning(ex, $"HDR rendering failed; showing SDR");
             _failed = true;
             IsVisible = false;
+            target.SuppressDraw = false;
             _renderer?.Dispose();
             _renderer = null;
         }
@@ -280,7 +281,8 @@ public sealed class HdrPhotoView : UserControl
                 _context.Draw(3, 0);
             }
 
-            _swapChain.Present(1, PresentFlags.None);
+            // Non-blocking present: under DWM FlipDiscard, sync interval 0 avoids stalling the UI thread on VSync.
+            _swapChain.Present(0, PresentFlags.None);
         }
 
         /// <summary>The bitmap as a mipmapped texture, uploaded once while it stays the same.</summary>

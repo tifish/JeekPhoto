@@ -144,23 +144,21 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
                     // Prefer live category metadata already pushed over SSE; only call GET /sync/config if missing or manual.
                     val liveRemote = store.liveRemoteSnapshot()
+                    val liveSyncEnabled = store.isLiveRemoteSyncEnabled()
                     val configByCategory: Map<SyncCategory, LiveRemoteCategory> =
-                        if (!isManual && enabledCategories.all { it in liveRemote }) {
+                        if (!isManual && liveSyncEnabled != null && enabledCategories.all { it in liveRemote }) {
+                            if (!liveSyncEnabled) {
+                                store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = false)
+                                return@withContext Result.success()
+                            }
                             liveRemote
                         } else {
                             val configResponse = connection.sync.getSyncConfig()
                             if (!configResponse.isSuccessful || configResponse.body() == null) {
                                 throw IOException("获取电脑同步配置失败（HTTP ${configResponse.code()}）")
                             }
-                            if (!configResponse.body()!!.syncEnabled) {
-                                store.finishRun(
-                                    0, 0, 0, 0,
-                                    error = if (isManual) "电脑端已暂停此手机的同步，请在电脑“同步”页开启“允许同步”" else null,
-                                    showBannerIfIdle = isManual,
-                                )
-                                return@withContext Result.success()
-                            }
-                            val fetched = configResponse.body()!!.categories.map {
+                            val body = configResponse.body()!!
+                            val fetched = body.categories.map {
                                 LiveRemoteCategory(
                                     category = it.category,
                                     configured = it.configured,
@@ -170,7 +168,15 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                     markerValid = it.markerValid,
                                 )
                             }
-                            store.setLiveRemoteCategories(fetched)
+                            store.setLiveRemoteCategories(fetched, syncEnabled = body.syncEnabled)
+                            if (!body.syncEnabled) {
+                                store.finishRun(
+                                    0, 0, 0, 0,
+                                    error = if (isManual) "电脑端已暂停此手机的同步，请在电脑“同步”页开启“允许同步”" else null,
+                                    showBannerIfIdle = isManual,
+                                )
+                                return@withContext Result.success()
+                            }
                             fetched.associateBy { it.category }
                         }
 

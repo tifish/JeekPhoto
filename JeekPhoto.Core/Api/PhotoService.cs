@@ -32,8 +32,6 @@ public sealed class PhotoService(PhotoServer server)
 
     public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive, bool favorites) => Library?.GetFolderMedia(id, recursive, favorites);
 
-    public IReadOnlyList<MonthBucket> GetMonths(bool favorites) => Library?.GetMonths(favorites) ?? [];
-
     public IReadOnlyList<DayBucket> GetDays(bool favorites) => Library?.GetDays(favorites) ?? [];
 
     public IReadOnlyList<MediaItem> GetMonthMedia(string month, bool favorites) => Library?.GetMonthMedia(month, favorites) ?? [];
@@ -140,6 +138,20 @@ public sealed class PhotoService(PhotoServer server)
         if (server.People?.FindFace(faceId) is not { } face || Library?.GetMediaRecord(face.MediaId) is not { Width: > 0 } media
             || server.Images is not { } images)
             return null;
+
+        var cachePath = FaceThumbCachePath(faceId, media.Version, media.ImageRev);
+        if (File.Exists(cachePath))
+        {
+            try
+            {
+                return (await File.ReadAllBytesAsync(cachePath, cancellationToken), media);
+            }
+            catch (IOException)
+            {
+                // Fall through to re-render if another request raced or the cached file was removed.
+            }
+        }
+
         var path = await images.GetImageAsync(media, ImageVariant.Preview, cancellationToken);
         if (path is null)
             return null;
@@ -157,7 +169,42 @@ public sealed class PhotoService(PhotoServer server)
             using var thumb = crop.ThumbnailImage(FaceThumbSize, height: FaceThumbSize, size: Enums.Size.Force);
             return thumb.WebpsaveBuffer(q: 82, effort: 2);
         }, cancellationToken);
+
+        TryWriteFaceThumbCache(cachePath, bytes);
         return (bytes, media);
+    }
+
+    private string FaceThumbCachePath(long faceId, long version, int imageRev)
+    {
+        var bucket = ((faceId % 1000) + 1000) % 1000;
+        return Path.Combine(server.CacheDirectory, "Faces", bucket.ToString("D3"), $"{faceId}_{version}_{imageRev}.webp");
+    }
+
+    private static void TryWriteFaceThumbCache(string cachePath, byte[] bytes)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(cachePath)!;
+            Directory.CreateDirectory(dir);
+            var temp = Path.Combine(dir, $".{Path.GetFileName(cachePath)}.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                File.WriteAllBytes(temp, bytes);
+                File.Move(temp, cachePath, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                    File.Delete(temp);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cache write; concurrent requests can still serve the rendered bytes.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>A thumbnail or preview, generated first when needed. HDR thumbnails fall back to the plain one for SDR photos.</summary>

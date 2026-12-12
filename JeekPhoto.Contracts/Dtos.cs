@@ -93,16 +93,6 @@ public sealed record FavoriteRequest(bool Favorite);
 
 public sealed record MediaListResponse(IReadOnlyList<MediaItem> Items);
 
-public sealed class MonthBucket
-{
-    /// <summary>"yyyy-MM".</summary>
-    public string Month { get; init; } = "";
-
-    public int Count { get; init; }
-}
-
-public sealed record MonthListResponse(IReadOnlyList<MonthBucket> Months);
-
 public sealed class DayBucket
 {
     /// <summary>"yyyy-MM-dd".</summary>

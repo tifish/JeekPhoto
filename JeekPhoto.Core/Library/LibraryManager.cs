@@ -88,29 +88,51 @@ public sealed class LibraryManager(
 
             var (oldThm, newThm) = ResolveAviThumbnailPair(media, oldFull, Path.GetDirectoryName(oldFull)!, finalName);
 
-            MoveFileOnDisk(oldFull, newFull, caseOnly);
-            if (oldCompanionFull is not null && newCompanionFull is not null)
-                MoveFileOnDisk(oldCompanionFull, newCompanionFull, string.Equals(oldCompanionFull, newCompanionFull, StringComparison.OrdinalIgnoreCase));
-            if (oldThm is not null && newThm is not null && !File.Exists(newThm))
-                MoveFileOnDisk(oldThm, newThm, string.Equals(oldThm, newThm, StringComparison.OrdinalIgnoreCase));
-
-            var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [media.RelPath] = newRelPath };
-            using (var connection = library.Database.Open())
+            var movedOnDisk = new List<(string From, string To, bool CaseOnly)>();
+            try
             {
-                using var tx = connection.BeginTransaction();
-                connection.Execute(
-                    "UPDATE media SET rel_path = @newRelPath, file_name = @finalName, companion = @newCompanion WHERE id = @id",
-                    new { id, newRelPath, finalName, newCompanion }, tx);
-                RewriteFavoritesInDb(connection, tx, renames);
-                tx.Commit();
-            }
+                MoveFileOnDisk(oldFull, newFull, caseOnly);
+                movedOnDisk.Add((oldFull, newFull, caseOnly));
+                if (oldCompanionFull is not null && newCompanionFull is not null)
+                {
+                    var compCaseOnly = string.Equals(oldCompanionFull, newCompanionFull, StringComparison.OrdinalIgnoreCase);
+                    MoveFileOnDisk(oldCompanionFull, newCompanionFull, compCaseOnly);
+                    movedOnDisk.Add((oldCompanionFull, newCompanionFull, compCaseOnly));
+                }
 
-            favorites?.RenamePaths(renames);
-            peopleStore?.RenamePaths(renames);
-            peopleService?.Invoke()?.OnPathsRenamed(new Dictionary<long, string> { [id] = newRelPath });
-            library.Database.Reads.Invalidate();
-            library.NotifyChanged();
-            Log.ZLogInformation($"Renamed media {id}: {media.RelPath} -> {newRelPath}");
+                if (oldThm is not null && newThm is not null)
+                {
+                    var thmCaseOnly = string.Equals(oldThm, newThm, StringComparison.OrdinalIgnoreCase);
+                    if (thmCaseOnly || !File.Exists(newThm))
+                    {
+                        MoveFileOnDisk(oldThm, newThm, thmCaseOnly);
+                        movedOnDisk.Add((oldThm, newThm, thmCaseOnly));
+                    }
+                }
+
+                var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [media.RelPath] = newRelPath };
+                using (var connection = library.Database.Open())
+                {
+                    using var tx = connection.BeginTransaction();
+                    connection.Execute(
+                        "UPDATE media SET rel_path = @newRelPath, file_name = @finalName, companion = @newCompanion WHERE id = @id",
+                        new { id, newRelPath, finalName, newCompanion }, tx);
+                    RewriteFavoritesInDb(connection, tx, renames);
+                    tx.Commit();
+                }
+
+                favorites?.RenamePaths(renames);
+                peopleStore?.RenamePaths(renames);
+                peopleService?.Invoke()?.OnPathsRenamed(new Dictionary<long, string> { [id] = newRelPath });
+                library.Database.Reads.Invalidate();
+                library.NotifyChanged();
+                Log.ZLogInformation($"Renamed media {id}: {media.RelPath} -> {newRelPath}");
+            }
+            catch
+            {
+                RollbackMovedFiles(movedOnDisk);
+                throw;
+            }
 
             var item = library.GetMediaItems([id]).First();
             var detail = library.GetMediaDetail(id)!;
@@ -184,28 +206,46 @@ public sealed class LibraryManager(
             {
                 var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var idToNewPath = new Dictionary<long, string>();
-                foreach (var p in planned)
-                {
-                    File.Move(p.OldFull, p.NewFull);
-                    if (p.OldComp is not null && p.NewComp is not null)
-                        File.Move(p.OldComp, p.NewComp);
-                    if (p.OldThm is not null && p.NewThm is not null && !File.Exists(p.NewThm))
-                        File.Move(p.OldThm, p.NewThm);
-                    renames[p.Media.RelPath] = p.NewRel;
-                    idToNewPath[p.Media.Id] = p.NewRel;
-                }
-
-                using (var tx = connection.BeginTransaction())
+                var movedOnDisk = new List<(string From, string To, bool CaseOnly)>();
+                try
                 {
                     foreach (var p in planned)
                     {
-                        connection.Execute(
-                            "UPDATE media SET folder_id = @folderId, rel_path = @newRel WHERE id = @id",
-                            new { folderId = target.Id, newRel = p.NewRel, id = p.Media.Id }, tx);
+                        File.Move(p.OldFull, p.NewFull);
+                        movedOnDisk.Add((p.OldFull, p.NewFull, false));
+                        if (p.OldComp is not null && p.NewComp is not null)
+                        {
+                            File.Move(p.OldComp, p.NewComp);
+                            movedOnDisk.Add((p.OldComp, p.NewComp, false));
+                        }
+
+                        if (p.OldThm is not null && p.NewThm is not null && !File.Exists(p.NewThm))
+                        {
+                            File.Move(p.OldThm, p.NewThm);
+                            movedOnDisk.Add((p.OldThm, p.NewThm, false));
+                        }
+
+                        renames[p.Media.RelPath] = p.NewRel;
+                        idToNewPath[p.Media.Id] = p.NewRel;
                     }
 
-                    RewriteFavoritesInDb(connection, tx, renames);
-                    tx.Commit();
+                    using (var tx = connection.BeginTransaction())
+                    {
+                        foreach (var p in planned)
+                        {
+                            connection.Execute(
+                                "UPDATE media SET folder_id = @folderId, rel_path = @newRel WHERE id = @id",
+                                new { folderId = target.Id, newRel = p.NewRel, id = p.Media.Id }, tx);
+                        }
+
+                        RewriteFavoritesInDb(connection, tx, renames);
+                        tx.Commit();
+                    }
+                }
+                catch
+                {
+                    RollbackMovedFiles(movedOnDisk);
+                    throw;
                 }
 
                 PhotoLibrary.RefreshFolderStatistics(connection);
@@ -564,6 +604,23 @@ public sealed class LibraryManager(
             return (null, null);
         var newThm = Path.Combine(destDir, Path.GetFileNameWithoutExtension(newFileName) + ".thm");
         return (oldThm, newThm);
+    }
+
+    private static void RollbackMovedFiles(List<(string From, string To, bool CaseOnly)> moved)
+    {
+        for (var i = moved.Count - 1; i >= 0; i--)
+        {
+            var (from, to, caseOnly) = moved[i];
+            try
+            {
+                if (File.Exists(to) && (caseOnly || !File.Exists(from)))
+                    MoveFileOnDisk(to, from, caseOnly);
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning($"Failed to roll back moved file {to} -> {from}: {ex.Message}");
+            }
+        }
     }
 
     private static void MoveFileOnDisk(string oldFull, string newFull, bool caseOnly)

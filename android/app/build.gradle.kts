@@ -101,7 +101,6 @@ tasks.named("preBuild") {
 }
 
 dependencies {
-    implementation(project(":jeektools-update"))
     implementation(project(":jeektools-sync"))
     implementation(libs.core.ktx)
     implementation(libs.exifinterface)
@@ -113,7 +112,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.ui)
     implementation(libs.ui.graphics)
-    implementation(libs.ui.tooling.preview)
     implementation(libs.material3)
     implementation(libs.material.icons.extended)
     implementation(libs.datastore.preferences)
@@ -121,7 +119,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.retrofit)
     implementation(libs.retrofit.kotlinx.serialization)
-    implementation(libs.retrofit.scalars)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.telephoto.zoomable.image.coil3)
@@ -130,6 +127,5 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.zxing.android.embedded)
     implementation(libs.work.runtime.ktx)
-    debugImplementation(libs.ui.tooling)
     testImplementation(libs.junit)
 }

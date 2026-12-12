@@ -247,15 +247,20 @@ public sealed partial class PhotoLibrary : IDisposable
             .GroupBy(f => Path.GetFileNameWithoutExtension(f.File.Name), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().File.Name, StringComparer.OrdinalIgnoreCase);
         var companions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pairedRaws = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (file, format) in files)
         {
-            if (format == MediaFormat.Raw && jpegs.TryGetValue(Path.GetFileNameWithoutExtension(file.Name), out var jpeg))
-                companions.TryAdd(jpeg, file.Name);
+            if (format == MediaFormat.Raw
+                && jpegs.TryGetValue(Path.GetFileNameWithoutExtension(file.Name), out var jpeg)
+                && companions.TryAdd(jpeg, file.Name))
+            {
+                pairedRaws.Add(file.Name);
+            }
         }
 
         foreach (var (file, format) in files)
         {
-            if (format == MediaFormat.Raw && jpegs.ContainsKey(Path.GetFileNameWithoutExtension(file.Name)))
+            if (format == MediaFormat.Raw && pairedRaws.Contains(file.Name))
                 continue;
             yield return (file, format, companions.GetValueOrDefault(file.Name));
         }
@@ -427,12 +432,12 @@ public sealed partial class PhotoLibrary : IDisposable
         var direct = connection.Query<(long FolderId, long Count, string? First, string? Last)>(
                 "SELECT folder_id, COUNT(*), MIN(taken_at), MAX(taken_at) FROM media WHERE width > 0 GROUP BY folder_id")
             .ToDictionary(r => r.FolderId);
-        // SQLite returns the bare column from the row holding the MIN().
+        // SQLite returns the bare column from the row holding the MAX() (newest photo, matching favorites mode).
         var covers = connection.Query<(long FolderId, long MediaId, string Taken)>(
-                "SELECT folder_id, id, MIN(taken_at) FROM media WHERE kind = 0 AND width > 0 GROUP BY folder_id")
+                "SELECT folder_id, id, MAX(taken_at) FROM media WHERE kind = 0 AND width > 0 GROUP BY folder_id")
             .ToDictionary(r => r.FolderId);
         var videoCovers = connection.Query<(long FolderId, long MediaId, string Taken)>(
-                "SELECT folder_id, id, MIN(taken_at) FROM media WHERE kind = 1 AND width > 0 GROUP BY folder_id")
+                "SELECT folder_id, id, MAX(taken_at) FROM media WHERE kind = 1 AND width > 0 GROUP BY folder_id")
             .ToDictionary(r => r.FolderId);
 
         var children = folders.Values.Where(f => f.ParentId is not null).ToLookup(f => f.ParentId!.Value, f => f.Id);

@@ -683,18 +683,57 @@ private const val MinCustomMb = 100
  */
 @Composable
 private fun ManualHostDialog(current: String, defaultPort: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var host by remember { mutableStateOf(current.substringBeforeLast(':', current)) }
-    var port by remember { mutableStateOf(if (current.isBlank()) defaultPort else current.substringAfterLast(':', "")) }
-    // "name:port" typed or pasted into the host field is split into the two fields.
-    val hostHasPort = host.trim().count { it == ':' } == 1
-    val hostPart = host.trim().let { if (hostHasPort) it.substringBefore(':') else it }
-    val portText = if (hostHasPort) host.trim().substringAfter(':') else port.trim()
+    val (initialHost, initialPort) = remember(current, defaultPort) {
+        val trimmed = current.trim()
+        when {
+            trimmed.isEmpty() -> "" to defaultPort
+            trimmed.startsWith("[") -> {
+                val close = trimmed.indexOf(']')
+                if (close > 1) {
+                    val h = trimmed.substring(1, close)
+                    val rest = trimmed.substring(close + 1)
+                    val p = if (rest.startsWith(":")) rest.drop(1) else defaultPort
+                    h to p
+                } else {
+                    trimmed to defaultPort
+                }
+            }
+            trimmed.count { it == ':' } == 1 -> trimmed.substringBefore(':') to trimmed.substringAfter(':')
+            else -> trimmed to defaultPort
+        }
+    }
+    var host by remember { mutableStateOf(initialHost) }
+    var port by remember { mutableStateOf(initialPort) }
+    // Supports "name:port", "[ipv6]:port", "[ipv6]", bare IPv6, or hostname/IPv4 + separate port field.
+    val trimmedHost = host.trim()
+    val bracketedWithPort = trimmedHost.startsWith("[") && trimmedHost.contains("]:")
+    val singleColonPort = !trimmedHost.startsWith("[") && trimmedHost.count { it == ':' } == 1
+    val hostHasPort = bracketedWithPort || singleColonPort
+    val hostPart = when {
+        bracketedWithPort -> trimmedHost.substring(1, trimmedHost.indexOf("]:"))
+        trimmedHost.startsWith("[") && trimmedHost.endsWith("]") && trimmedHost.length > 2 ->
+            trimmedHost.substring(1, trimmedHost.length - 1)
+        singleColonPort -> trimmedHost.substringBefore(':')
+        else -> trimmedHost
+    }
+    val portText = when {
+        bracketedWithPort -> trimmedHost.substringAfter("]:")
+        singleColonPort -> trimmedHost.substringAfter(':')
+        else -> port.trim()
+    }
+    val isIpv6 = hostPart.contains(':')
     val portNumber = portText.toIntOrNull()
     val error = when {
         hostPart.isEmpty() -> null
-        !Regex("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$").matches(hostPart) -> "域名或 IP 只能包含字母、数字、点和横线"
+        isIpv6 && !isValidIpv6Literal(hostPart) -> "请输入有效的 IPv6 地址"
+        !isIpv6 && !Regex("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$").matches(hostPart) -> "域名或 IP 只能包含字母、数字、点和横线"
         portNumber == null || portNumber !in 1..65535 -> "端口是 1～65535 的数字"
         else -> null
+    }
+    val formattedTarget = when {
+        hostPart.isEmpty() -> ""
+        isIpv6 -> "[${hostPart.lowercase()}]:$portNumber"
+        else -> "${hostPart.lowercase()}:$portNumber"
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -702,7 +741,7 @@ private fun ManualHostDialog(current: String, defaultPort: String, onDismiss: ()
         text = {
             Column {
                 Text(
-                    "在外面通过这个地址连接电脑，例如动态域名和路由器映射的外网端口。会和配对时的地址一起尝试，哪个先连上用哪个。留空则删除。",
+                    "在外面通过这个地址连接电脑，例如动态域名和路由器映射的外网端口（支持 IPv6）。会和配对时的地址一起尝试，哪个先连上用哪个。留空则删除。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -727,7 +766,7 @@ private fun ManualHostDialog(current: String, defaultPort: String, onDismiss: ()
                     when {
                         error != null -> error
                         hostPart.isEmpty() -> "将删除手动地址"
-                        else -> "将连接 ${hostPart.lowercase()}:$portNumber"
+                        else -> "将连接 $formattedTarget"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -737,12 +776,28 @@ private fun ManualHostDialog(current: String, defaultPort: String, onDismiss: ()
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(if (hostPart.isEmpty()) "" else "${hostPart.lowercase()}:$portNumber") },
+                onClick = { onConfirm(formattedTarget) },
                 enabled = error == null,
             ) { Text("确定") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+private fun isValidIpv6Literal(host: String): Boolean {
+    if (host.length < 2 || host.length > 45) return false
+    if (!Regex("^[0-9A-Fa-f:.]+$").matches(host)) return false
+    if (host.contains(":::")) return false
+    val doubleColonCount = Regex("::").findAll(host).count()
+    if (doubleColonCount > 1) return false
+    val parts = host.split(':')
+    if (doubleColonCount == 0 && parts.size != 8) return false
+    if (doubleColonCount == 1 && parts.size > 8) return false
+    return parts.all { part ->
+        part.isEmpty() ||
+            Regex("^[0-9A-Fa-f]{1,4}$").matches(part) ||
+            Regex("^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$").matches(part)
+    }
 }
 
 private fun hasLocalNetworkPermission(context: Context): Boolean =

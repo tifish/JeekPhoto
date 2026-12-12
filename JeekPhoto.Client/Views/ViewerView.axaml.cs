@@ -82,6 +82,7 @@ public partial class ViewerView : UserControl
             : null;
         HdrView.IsVisible = display is not null;
         HdrView.Display = display;
+        Image.SuppressDraw = display is not null && HdrView.IsVisible;
         _docked = vm?.Playing == true || display is not null;
         var topMargin = _docked ? Toolbar.Bounds.Height : 0;
         Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, topMargin, 0, 0);

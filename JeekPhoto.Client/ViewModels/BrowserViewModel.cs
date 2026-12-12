@@ -227,6 +227,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         CanFilterFavorites = Page is FolderPageViewModel or TimelineViewModel;
         CanResizeGrid = Page is FolderPageViewModel or TimelineViewModel or PersonPageViewModel or SearchViewModel or OfflineSetPageViewModel;
         Page.OnShown();
+        if (Page.ConsumeDirty())
+            _ = Page.LoadAsync(silent: true);
     }
 
     public void Push(PageViewModel page)
@@ -591,17 +593,21 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             ShowTop();
         }
 
-        // Reload active page immediately; other cached pages reload lazily or in background.
+        // Reload only the active page immediately; mark other cached pages dirty so they reload lazily when shown.
         if (Page is { } current)
+        {
+            current.ConsumeDirty();
             await current.LoadAsync(silent: true);
+        }
+
         foreach (var page in _folders.Values.Cast<PageViewModel>().Concat(_timelines.Values))
         {
             if (!ReferenceEquals(page, Page))
-                _ = page.LoadAsync(silent: true);
+                page.MarkDirty();
         }
 
         if (_people is not null && !ReferenceEquals(_people, Page))
-            _ = _people.LoadAsync(silent: true);
+            _people.MarkDirty();
     }
 
     private static MediaItem Copy(MediaItem item, bool favorite) => new()
@@ -621,7 +627,12 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     /// <summary>Loads the shown page again.</summary>
     [RelayCommand]
-    private Task RefreshAsync() => Page?.LoadAsync(silent: false) ?? Task.CompletedTask;
+    private Task RefreshAsync()
+    {
+        Session.Updates.Clear();
+        Page?.ConsumeDirty();
+        return Page?.LoadAsync(silent: false) ?? Task.CompletedTask;
+    }
 
     public void Dispose()
     {

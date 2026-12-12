@@ -374,19 +374,13 @@ public sealed class PhotoServer : IAsyncDisposable
             People?.Groups.Count ?? 0,
             People?.Grouping ?? false,
             People?.Device ?? "",
-            OfferedAppVersion(allowRefresh),
+            OfferedAppVersion(),
             addresses.LanHosts,
             addresses.PublicHost,
             Settings.ServerEnabled);
     }
 
-    private string? _offeredAppVersion;
-    private string? OfferedAppVersion(bool allowRefresh)
-    {
-        if (allowRefresh)
-            _offeredAppVersion = AppUpdates.Current()?.Release.VersionCode.ToString();
-        return _offeredAppVersion;
-    }
+    private string? OfferedAppVersion() => AppUpdates.Current()?.Release.VersionCode.ToString();
 
     private void StartLibrary()
     {

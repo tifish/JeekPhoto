@@ -19,6 +19,7 @@ public static class LosslessRotation
     private const int MaxSegmentLength = 0xFFFF;
 
     private static readonly byte[] ExifSignature = "Exif\0\0"u8.ToArray();
+    private static readonly byte[] MpfSignature = "MPF\0"u8.ToArray();
     private static readonly byte[] XmpSignature = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray();
     private static readonly byte[] XmpOrientation = "tiff:Orientation"u8.ToArray();
 
@@ -180,7 +181,9 @@ public static class LosslessRotation
         if (exifSegment < 0)
         {
             var segment = NewExifSegment(orientation);
-            return [.. data.AsSpan(0, insertAt), .. segment, .. data.AsSpan(insertAt)];
+            byte[] grown = [.. data.AsSpan(0, insertAt), .. segment, .. data.AsSpan(insertAt)];
+            AdjustMpfAfterGrowth(grown, insertAt, segment.Length);
+            return grown;
         }
 
         var segmentLength = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(exifSegment + 2));
@@ -253,7 +256,96 @@ public static class LosslessRotation
         data.AsSpan(segmentEnd).CopyTo(result.AsSpan(segmentEnd + growth));
         BinaryPrimitives.WriteUInt16BigEndian(result.AsSpan(segment + 2), (ushort)segmentLength);
         new Tiff(result, tiffStart, tiffLength + growth).WriteU32(4, (uint)(tiffLength + padding));
+        AdjustMpfAfterGrowth(result, segmentEnd, growth);
         return result;
+    }
+
+    /// <summary>
+    /// Keeps an Ultra HDR / Multi-Picture Format (APP2 "MPF\0") index consistent when the primary
+    /// JPEG grows by <paramref name="growth"/> bytes at <paramref name="growthAt"/>: Entry 0's
+    /// primary-image size always grows, and secondary image offsets relative to the MPF TIFF header
+    /// grow whenever MPF sits before the insertion point.
+    /// </summary>
+    private static void AdjustMpfAfterGrowth(byte[] jpeg, int growthAt, int growth)
+    {
+        if (growth <= 0 || jpeg.Length < 4)
+            return;
+
+        var position = 2;
+        while (position + 4 <= jpeg.Length && jpeg[position] == 0xFF)
+        {
+            var marker = jpeg[position + 1];
+            if (marker == 0xFF)
+            {
+                position++;
+                continue;
+            }
+
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7))
+            {
+                position += 2;
+                continue;
+            }
+
+            if (marker is 0xDA or 0xD9)
+                break;
+
+            var length = BinaryPrimitives.ReadUInt16BigEndian(jpeg.AsSpan(position + 2));
+            if (length < 2 || position + 2 + length > jpeg.Length)
+                break;
+
+            var payloadStart = position + 4;
+            var payloadLen = length - 2;
+            if (marker == 0xE2 && payloadLen > MpfSignature.Length + 8
+                && jpeg.AsSpan(payloadStart, MpfSignature.Length).SequenceEqual(MpfSignature))
+            {
+                PatchMpfSegment(jpeg, payloadStart + MpfSignature.Length, payloadLen - MpfSignature.Length, growthAt, growth);
+            }
+
+            position += 2 + length;
+        }
+    }
+
+    private static void PatchMpfSegment(byte[] jpeg, int mpfTiffStart, int mpfTiffLength, int growthAt, int growth)
+    {
+        try
+        {
+            var tiff = new Tiff(jpeg, mpfTiffStart, mpfTiffLength);
+            foreach (var entry in tiff.Ifd0Entries())
+            {
+                if (tiff.U16(entry) != 0xB002) // MP Entry
+                    continue;
+                var countBytes = (int)Math.Min(tiff.U32(entry + 4), int.MaxValue);
+                var entriesOffset = (int)Math.Min(tiff.U32(entry + 8), int.MaxValue);
+                var imageCount = countBytes / 16;
+                if (imageCount <= 0 || entriesOffset < 0 || entriesOffset + imageCount * 16 > mpfTiffLength)
+                    return;
+
+                // Entry 0 is the primary image: update its byte size if populated.
+                var primarySize = tiff.U32(entriesOffset + 4);
+                if (primarySize > 0)
+                    tiff.WriteU32(entriesOffset + 4, primarySize + (uint)growth);
+
+                // Secondary image offsets are relative to the MPF TIFF header; if MPF sits before
+                // the growth point, the secondary images moved further away from MPF by growth.
+                if (mpfTiffStart < growthAt)
+                {
+                    for (var i = 1; i < imageCount; i++)
+                    {
+                        var offsetField = entriesOffset + i * 16 + 8;
+                        var offset = tiff.U32(offsetField);
+                        if (offset > 0)
+                            tiff.WriteU32(offsetField, offset + (uint)growth);
+                    }
+                }
+
+                return;
+            }
+        }
+        catch (InvalidDataException)
+        {
+            // Malformed MPF should not block lossless rotation of the primary image.
+        }
     }
 
     private static byte[] OrientationEntry(bool littleEndian, int orientation) =>

@@ -36,7 +36,10 @@ public sealed partial class ContentSearch : IDisposable
     private readonly ImageService _images;
     private readonly IWorkloadGovernor _governor;
     private readonly ClipModel? _model;
-    private readonly Dictionary<long, Half[]> _vectors = [];
+    private Half[] _flatVectors = [];
+    private long[] _ids = [];
+    private int _count;
+    private readonly Dictionary<long, int> _indexById = [];
     private readonly Lock _vectorsLock = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
@@ -71,7 +74,7 @@ public sealed partial class ContentSearch : IDisposable
         get
         {
             lock (_vectorsLock)
-                return _vectors.Count;
+                return _count;
         }
     }
 
@@ -127,11 +130,16 @@ public sealed partial class ContentSearch : IDisposable
         var watch = Stopwatch.StartNew();
         using var connection = _library.Database.Open();
         connection.Execute("DELETE FROM content_vectors WHERE media_id NOT IN (SELECT id FROM media)");
-        var rows = connection.Query<(long Id, byte[] Vector)>("SELECT media_id, vector FROM content_vectors WHERE length(vector) > 0");
+        var rows = connection.Query<(long Id, byte[] Vector)>("SELECT media_id, vector FROM content_vectors WHERE length(vector) > 0").AsList();
         lock (_vectorsLock)
         {
+            EnsureCapacityLocked(rows.Count);
             foreach (var (id, vector) in rows)
-                _vectors[id] = MemoryMarshal.Cast<byte, Half>(vector).ToArray();
+            {
+                var halfSpan = MemoryMarshal.Cast<byte, Half>(vector);
+                if (halfSpan.Length == ClipModel.Dimensions)
+                    UpsertVectorLocked(id, halfSpan);
+            }
         }
 
         Log.ZLogInformation($"Loaded {IndexedCount} content vectors in {watch.ElapsedMilliseconds} ms");
@@ -233,9 +241,9 @@ public sealed partial class ContentSearch : IDisposable
             for (var i = 0; i < batch.Length; i++)
             {
                 if (vectors[i] is { } vector)
-                    _vectors[batch[i].Id] = vector;
+                    UpsertVectorLocked(batch[i].Id, vector);
                 else
-                    _vectors.Remove(batch[i].Id);
+                    RemoveVectorLocked(batch[i].Id);
             }
         }
     }
@@ -265,28 +273,62 @@ public sealed partial class ContentSearch : IDisposable
             allowed = connection.Query<long>($"SELECT id FROM media WHERE {where}", parameters).ToHashSet();
         }
 
-        KeyValuePair<long, Half[]>[] candidates;
+        long[] candidateIds;
+        Half[] candidateVectors;
+        int candidateCount;
         lock (_vectorsLock)
         {
-            candidates = _vectors.Where(v => (allowed is null || allowed.Contains(v.Key)) && (within is null || within.Contains(v.Key))).ToArray();
+            if (allowed is null && within is null)
+            {
+                candidateCount = _count;
+                candidateIds = new long[candidateCount];
+                candidateVectors = new Half[candidateCount * ClipModel.Dimensions];
+                if (candidateCount > 0)
+                {
+                    Array.Copy(_ids, candidateIds, candidateCount);
+                    Array.Copy(_flatVectors, candidateVectors, candidateCount * ClipModel.Dimensions);
+                }
+            }
+            else
+            {
+                var matchedIndices = new List<int>();
+                for (var i = 0; i < _count; i++)
+                {
+                    var id = _ids[i];
+                    if ((allowed is null || allowed.Contains(id)) && (within is null || within.Contains(id)))
+                        matchedIndices.Add(i);
+                }
+
+                candidateCount = matchedIndices.Count;
+                candidateIds = new long[candidateCount];
+                candidateVectors = new Half[candidateCount * ClipModel.Dimensions];
+                for (var i = 0; i < candidateCount; i++)
+                {
+                    var slot = matchedIndices[i];
+                    candidateIds[i] = _ids[slot];
+                    _flatVectors.AsSpan(slot * ClipModel.Dimensions, ClipModel.Dimensions)
+                        .CopyTo(candidateVectors.AsSpan(i * ClipModel.Dimensions, ClipModel.Dimensions));
+                }
+            }
         }
 
-        var scores = new float[candidates.Length];
+        if (candidateCount == 0)
+            return [];
+
+        var scores = new float[candidateCount];
         Span<float> vector = stackalloc float[ClipModel.Dimensions];
-        for (var i = 0; i < candidates.Length; i++)
+        for (var i = 0; i < candidateCount; i++)
         {
-            TensorPrimitives.ConvertToSingle(candidates[i].Value, vector);
+            TensorPrimitives.ConvertToSingle(candidateVectors.AsSpan(i * ClipModel.Dimensions, ClipModel.Dimensions), vector);
             scores[i] = TensorPrimitives.Dot(vector, target);
         }
 
-        if (scores.Length == 0)
-            return [];
         var threshold = Math.Max(MinScore, TensorPrimitives.Max(scores) - ScoreWindow);
         return Enumerable.Range(0, scores.Length)
             .Where(i => scores[i] >= threshold)
             .OrderByDescending(i => scores[i])
             .Take(MaxResults)
-            .Select(i => new ContentMatch(candidates[i].Key, scores[i]))
+            .Select(i => new ContentMatch(candidateIds[i], scores[i]))
             .ToList();
     }
 
@@ -315,7 +357,7 @@ public sealed partial class ContentSearch : IDisposable
         lock (_vectorsLock)
         {
             foreach (var id in ids)
-                _vectors.Remove(id);
+                RemoveVectorLocked(id);
         }
 
         using var connection = _library.Database.Open();
@@ -323,6 +365,43 @@ public sealed partial class ContentSearch : IDisposable
         foreach (var chunk in ids.Chunk(500))
             connection.Execute($"DELETE FROM content_vectors WHERE media_id IN ({string.Join(',', chunk)})", transaction: transaction);
         transaction.Commit();
+    }
+
+    private void EnsureCapacityLocked(int required)
+    {
+        if (required <= _ids.Length)
+            return;
+        var next = Math.Max(required, Math.Max(256, _ids.Length * 2));
+        Array.Resize(ref _ids, next);
+        Array.Resize(ref _flatVectors, next * ClipModel.Dimensions);
+    }
+
+    private void UpsertVectorLocked(long id, ReadOnlySpan<Half> vector)
+    {
+        if (!_indexById.TryGetValue(id, out var slot))
+        {
+            EnsureCapacityLocked(_count + 1);
+            slot = _count++;
+            _ids[slot] = id;
+            _indexById[id] = slot;
+        }
+
+        vector.CopyTo(_flatVectors.AsSpan(slot * ClipModel.Dimensions, ClipModel.Dimensions));
+    }
+
+    private void RemoveVectorLocked(long id)
+    {
+        if (!_indexById.Remove(id, out var slot))
+            return;
+        var last = --_count;
+        if (slot < last)
+        {
+            var movedId = _ids[last];
+            _ids[slot] = movedId;
+            _indexById[movedId] = slot;
+            _flatVectors.AsSpan(last * ClipModel.Dimensions, ClipModel.Dimensions)
+                .CopyTo(_flatVectors.AsSpan(slot * ClipModel.Dimensions, ClipModel.Dimensions));
+        }
     }
 
     private void UnloadIdleText()

@@ -105,6 +105,9 @@
           },
           "403": {
             "description": "Forbidden"
+          },
+          "429": {
+            "description": "Too Many Requests"
           }
         }
       }
@@ -170,6 +173,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Forbidden"
           }
         }
       }
@@ -900,36 +906,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/timeline/months": {
-      "get": {
-        "tags": [
-          "Timeline"
-        ],
-        "summary": "Item count per month, newest first; favorites=true counts only favorites.",
-        "operationId": "getMonths",
-        "parameters": [
-          {
-            "name": "favorites",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MonthListResponse"
                 }
               }
             }
@@ -3248,27 +3224,11 @@
       },
       "MeshChallengeResponse": {
         "required": [
-          "nonce",
-          "serverDeviceId",
-          "serverName",
-          "fingerprint",
-          "meshId"
+          "nonce"
         ],
         "type": "object",
         "properties": {
           "nonce": {
-            "type": "string"
-          },
-          "serverDeviceId": {
-            "type": "string"
-          },
-          "serverName": {
-            "type": "string"
-          },
-          "fingerprint": {
-            "type": "string"
-          },
-          "meshId": {
             "type": "string"
           }
         }
@@ -3510,36 +3470,6 @@
           "revokedAtMs": {
             "type": "integer",
             "format": "int64"
-          }
-        }
-      },
-      "MonthBucket": {
-        "required": [
-          "month",
-          "count"
-        ],
-        "type": "object",
-        "properties": {
-          "month": {
-            "type": "string"
-          },
-          "count": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "MonthListResponse": {
-        "required": [
-          "months"
-        ],
-        "type": "object",
-        "properties": {
-          "months": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MonthBucket"
-            }
           }
         }
       },
