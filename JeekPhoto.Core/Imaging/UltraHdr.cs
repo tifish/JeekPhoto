@@ -18,22 +18,34 @@ public static class UltraHdr
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
-            Span<byte> header = stackalloc byte[4];
-            if (stream.Read(header[..2]) != 2 || header[0] != 0xFF || header[1] != 0xD8)
+            Span<byte> two = stackalloc byte[2];
+            if (!TryReadExact(stream, two) || two[0] != 0xFF || two[1] != 0xD8)
                 return false;
 
-            while (stream.Read(header) == 4 && header[0] == 0xFF)
+            while (TryReadExact(stream, two[..1]) && two[0] == 0xFF)
             {
-                var marker = header[1];
+                int markerByte;
+                do
+                {
+                    markerByte = stream.ReadByte();
+                    if (markerByte < 0)
+                        return false;
+                } while (markerByte == 0xFF);
+
+                var marker = (byte)markerByte;
                 if (marker is 0xDA or 0xD9)
                     return false;
-                var length = BinaryPrimitives.ReadUInt16BigEndian(header[2..]) - 2;
+                if (marker is 0x01 or (>= 0xD0 and <= 0xD7))
+                    continue;
+                if (!TryReadExact(stream, two))
+                    return false;
+                var length = BinaryPrimitives.ReadUInt16BigEndian(two) - 2;
                 if (length < 0)
                     return false;
                 if (marker == 0xE1 && length > XmpSignature.Length)
                 {
                     var payload = new byte[length];
-                    if (stream.Read(payload) != length)
+                    if (!TryReadExact(stream, payload))
                         return false;
                     if (payload.AsSpan().StartsWith(XmpSignature) && payload.AsSpan().IndexOf(GainMapNamespace) >= 0)
                         return true;
@@ -48,6 +60,20 @@ public static class UltraHdr
         }
 
         return false;
+    }
+
+    private static bool TryReadExact(Stream stream, Span<byte> buffer)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = stream.Read(buffer[total..]);
+            if (read == 0)
+                return false;
+            total += read;
+        }
+
+        return true;
     }
 
     /// <summary>Text form, for tests.</summary>

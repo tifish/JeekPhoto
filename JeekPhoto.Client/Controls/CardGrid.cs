@@ -123,6 +123,7 @@ public sealed partial class CardGrid : Control
         else if (change.Property == CardsProperty)
         {
             _hover = -1;
+            _pressed = null;
             if (_cursor >= (Cards?.Count ?? 0))
                 _cursor = (Cards?.Count ?? 0) - 1;
         }

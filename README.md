@@ -24,7 +24,7 @@ A **self-hosted home photo & video server for Windows** with native **Android** 
 
 ### Private Direct HTTPS, Multi-Client & Zero Cloud Account
 - **Self-Signed TLS with Certificate Pinning**: Pair phones or standalone `JeekPhotoViewer` PCs (`install.cmd -Viewer`) via one-time QR codes (or QR screenshots); each device gets its own revocable token.
-- **Self-Contained Native AOT & In-App Updates**: Windows server and viewer ship as Native AOT binaries with no .NET installation required; paired Android phones automatically receive updates from your PC or dual mirrors.
+- **Self-Contained Native AOT & In-App Updates**: Windows server and viewer ship as Native AOT binaries with no .NET installation required and self-update across dual mirrors; paired Android phones automatically receive updates from your PC server (which syncs the latest APK from mirrors).
 
 ## Development
 

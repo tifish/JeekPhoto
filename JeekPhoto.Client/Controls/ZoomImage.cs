@@ -118,6 +118,7 @@ public sealed class ZoomImage : Control
             // Back to 0 means the rotated photo itself took over: no animation.
             if (Turn == 0)
             {
+                _turnTimer.Stop();
                 _shownTurn = 0;
                 Fit();
             }
@@ -166,6 +167,8 @@ public sealed class ZoomImage : Control
     public void ZoomBy(double factor, Point? at = null)
     {
         var fit = FitScale(_shownTurn);
+        if (_scale <= 0)
+            _scale = fit;
         var max = Math.Max(fit * 2, 8.0 / Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1));
         var scale = Math.Clamp(_scale * factor, fit, max);
         if (scale <= fit * 1.001)
@@ -309,6 +312,8 @@ public sealed class ZoomImage : Control
         e.Pointer.Capture(this);
     }
 
+    private static readonly Cursor PanCursor = new(StandardCursorType.SizeAll);
+
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
@@ -317,7 +322,7 @@ public sealed class ZoomImage : Control
         _offset = _dragOffset + (e.GetPosition(this) - from);
         ClampOffset();
         InvalidateVisual();
-        Cursor = new Cursor(StandardCursorType.SizeAll);
+        Cursor = PanCursor;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -326,6 +331,13 @@ public sealed class ZoomImage : Control
         _dragFrom = null;
         Cursor = Cursor.Default;
         e.Pointer.Capture(null);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        _dragFrom = null;
+        Cursor = Cursor.Default;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

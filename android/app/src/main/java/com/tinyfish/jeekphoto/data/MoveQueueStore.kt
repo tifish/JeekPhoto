@@ -66,8 +66,6 @@ data class MoveJob(
     val totalCount: Int get() = entries.size
     val uploadedCount: Int get() = entries.count { it.state != MovePhotoState.PENDING }
     val deletedCount: Int get() = entries.count { it.state == MovePhotoState.DELETED }
-    val duplicateCount: Int get() = entries.count { it.serverStatus == "DUPLICATE" }
-    val renamedCount: Int get() = entries.count { it.serverStatus == "RENAMED" }
     val fromSyncCount: Int get() = entries.count { it.fromSync }
 
     val isActive: Boolean
@@ -230,25 +228,27 @@ class MoveQueueStore(
     }
 
     fun markPhotosDeleted(jobId: String, uris: Set<String>) {
-        if (uris.isEmpty()) return
+        var changed = false
         updateJob(jobId) { job ->
-            val entries = job.entries.map { entry ->
+            val entries = if (uris.isEmpty()) job.entries else job.entries.map { entry ->
                 if (entry.uri in uris) entry.copy(state = MovePhotoState.DELETED) else entry
             }
             val allDeleted = entries.all { it.state == MovePhotoState.DELETED }
-            if (allDeleted) {
+            val next = if (allDeleted) {
                 job.copy(
                     entries = entries,
                     status = MoveJobStatus.COMPLETED,
                     currentFile = "",
                     error = null,
-                    completedAt = System.currentTimeMillis(),
+                    completedAt = job.completedAt ?: System.currentTimeMillis(),
                 )
             } else {
                 job.copy(entries = entries)
             }
+            if (next != job) changed = true
+            next
         }
-        _localUpdates.value++
+        if (changed) _localUpdates.value++
     }
 
     fun markAwaitingDelete(jobId: String, message: String? = null) = updateJob(jobId) { job ->
@@ -297,26 +297,6 @@ class MoveQueueStore(
             persist(next, paused = false)
         }
         schedulePendingWork()
-    }
-
-    /** Starts all Wi-Fi-waiting jobs immediately. */
-    fun startAllWaitingNow() {
-        var changed = false
-        synchronized(lock) {
-            val next = _jobs.value.map { job ->
-                if (job.status == MoveJobStatus.WAITING_WIFI) {
-                    changed = true
-                    job.copy(wifiOnly = false, status = MoveJobStatus.QUEUED, error = null)
-                } else job
-            }
-            if (changed || _paused.value) {
-                _paused.value = false
-                persist(next, paused = false)
-                _jobs.value = next
-                changed = true
-            }
-        }
-        if (changed) schedulePendingWork()
     }
 
     fun retryJob(jobId: String, wifiOnly: Boolean? = null) {

@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Web;
 using JeekPhoto.Core.Api;
-using JeekPhoto.Core.Library;
 using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekTools;
@@ -34,14 +33,17 @@ public sealed class MeshSyncService : IDisposable
     public const string ServiceName = "jeekphoto";
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(MeshSyncService));
 
+    private sealed class MeshRevokedException(string message) : InvalidOperationException(message);
+
     private readonly PhotoServer _server;
     private readonly string _journalPath;
-    private readonly object _journalGate = new();
+    private readonly Lock _journalGate = new();
+    private readonly Lock _loopGate = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly MeshJournalData _journal;
     private CancellationTokenSource? _loopCts;
     private Task _loopTask = Task.CompletedTask;
-    private volatile bool _suppressStoreEvents;
+    private readonly AsyncLocal<bool> _suppressStoreEvents = new();
 
     public MeshSyncService(PhotoServer server, string journalPath)
     {
@@ -62,44 +64,77 @@ public sealed class MeshSyncService : IDisposable
 
     public void StartBackgroundLoop()
     {
-        if (_loopCts is not null)
-            return;
-        _loopCts = new CancellationTokenSource();
-        var token = _loopCts.Token;
-        _loopTask = Task.Run(async () =>
+        lock (_loopGate)
         {
-            while (!token.IsCancellationRequested)
+            if (_loopCts is not null)
+                return;
+            _loopCts = new CancellationTokenSource();
+            var token = _loopCts.Token;
+            _loopTask = Task.Run(async () =>
             {
-                try
+                while (!token.IsCancellationRequested)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(60), token);
-                    await SyncAllPeersAsync(waitIfBusy: false, token);
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(60), token);
+                        await SyncAllPeersAsync(waitIfBusy: false, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.ZLogWarning(ex, $"Background mesh sync cycle failed");
+                    }
                 }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    Log.ZLogWarning(ex, $"Background mesh sync cycle failed");
-                }
-            }
-        }, token);
+            }, token);
+        }
     }
 
     public void StopBackgroundLoop()
     {
-        _loopCts?.Cancel();
-        _loopCts?.Dispose();
-        _loopCts = null;
+        CancellationTokenSource? cts;
+        lock (_loopGate)
+        {
+            cts = _loopCts;
+            _loopCts = null;
+        }
+
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
     }
 
     public void Dispose()
     {
-        StopBackgroundLoop();
+        Task loopTask;
+        CancellationTokenSource? cts;
+        lock (_loopGate)
+        {
+            cts = _loopCts;
+            _loopCts = null;
+            loopTask = _loopTask;
+        }
+
+        cts?.Cancel();
+        var stopped = false;
+        try
+        {
+            stopped = loopTask.Wait(TimeSpan.FromSeconds(5));
+        }
+        catch (AggregateException)
+        {
+            stopped = true;
+        }
+
+        cts?.Dispose();
         _server.Favorites.FavoriteChanged -= OnLocalFavoriteChanged;
         _server.PeopleStore.Changed -= OnLocalPeopleChanged;
-        _syncGate.Dispose();
+        if (stopped)
+            _syncGate.Dispose();
     }
 
     public MeshPeerDto BuildSelfEntry()
@@ -151,6 +186,7 @@ public sealed class MeshSyncService : IDisposable
 
         using var client = CreatePinnedClient(link.Fingerprint, TimeSpan.FromSeconds(15));
         var orderedHosts = OrderCandidateHosts(link.Hosts, null);
+        string? pairedDeviceId = null;
         Exception? lastError = null;
         foreach (var host in orderedHosts)
         {
@@ -202,9 +238,8 @@ public sealed class MeshSyncService : IDisposable
                 var (_, newlyRevoked) = _server.Mesh.MergeGossip(paired.MeshDirectory, paired.MeshRevoked, peerDto.Name);
                 ApplyRemoteRevocations(newlyRevoked);
 
-                // Push back our merged directory and sync metadata immediately.
-                await SyncPeerAsync(peerDeviceId, waitIfBusy: true, cancellationToken);
-                return _server.Mesh.GetPeer(peerDeviceId) ?? throw new InvalidOperationException("配对后未找到节点记录。");
+                pairedDeviceId = peerDeviceId;
+                break;
             }
             catch (InvalidOperationException)
             {
@@ -216,7 +251,20 @@ public sealed class MeshSyncService : IDisposable
             }
         }
 
-        throw new InvalidOperationException($"连接不上对方电脑（{string.Join("、", link.Hosts)}）：{lastError?.Message ?? "未知错误"}");
+        if (pairedDeviceId is null)
+            throw new InvalidOperationException($"连接不上对方电脑（{string.Join("、", link.Hosts)}）：{lastError?.Message ?? "未知错误"}");
+
+        // Push back our merged directory and sync metadata immediately; pairing itself already succeeded.
+        try
+        {
+            await SyncPeerAsync(pairedDeviceId, waitIfBusy: true, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.ZLogWarning(ex, $"Initial sync after pairing with {pairedDeviceId} failed");
+        }
+
+        return _server.Mesh.GetPeer(pairedDeviceId) ?? throw new InvalidOperationException("配对后未找到节点记录。");
     }
 
     public async Task<(int SyncedPeers, int FailedPeers)> SyncAllPeersAsync(bool waitIfBusy = true, CancellationToken cancellationToken = default)
@@ -369,6 +417,10 @@ public sealed class MeshSyncService : IDisposable
                     return (body, host, token);
                 lastError = new HttpRequestException($"HTTP {(int)status} from {host}");
             }
+            catch (MeshRevokedException)
+            {
+                throw;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 lastError = ex;
@@ -402,7 +454,7 @@ public sealed class MeshSyncService : IDisposable
                         ApiJsonContext.Default.MeshChallengeRequest,
                         cancellationToken);
                     if (challengeResp.StatusCode == HttpStatusCode.Forbidden)
-                        throw new InvalidOperationException("该节点已吊销本机访问权限。");
+                        throw new MeshRevokedException("该节点已吊销本机访问权限。");
                     if (!challengeResp.IsSuccessStatusCode)
                     {
                         lastError = new HttpRequestException($"Challenge HTTP {(int)challengeResp.StatusCode}");
@@ -455,7 +507,7 @@ public sealed class MeshSyncService : IDisposable
                     ApplyRemoteRevocations(newlyRevoked);
                     return (authed.Token, host);
                 }
-                catch (InvalidOperationException ex) when (ex.Message.Contains("吊销"))
+                catch (MeshRevokedException)
                 {
                     throw;
                 }
@@ -528,13 +580,12 @@ public sealed class MeshSyncService : IDisposable
 
         if (favChanges > 0 || peopleChanges > 0)
         {
-            _suppressStoreEvents = true;
+            _suppressStoreEvents.Value = true;
             try
             {
                 if (favChanges > 0)
                 {
-                    foreach (var fav in favSnapshot)
-                        _server.Favorites.Set(fav.Path, fav.Favorite);
+                    _server.Favorites.SetBatch(favSnapshot.Select(fav => (fav.Path, fav.Favorite)));
                     _server.Library?.ReloadFavorites();
                 }
 
@@ -555,8 +606,8 @@ public sealed class MeshSyncService : IDisposable
                                 {
                                     Id = rec.Id,
                                     Name = rec.Name,
-                                    Faces = rec.Faces.Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
-                                    NotFaces = rec.NotFaces.Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                                    Faces = (rec.Faces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                                    NotFaces = (rec.NotFaces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
                                 };
                             }
                         }
@@ -568,7 +619,7 @@ public sealed class MeshSyncService : IDisposable
             }
             finally
             {
-                _suppressStoreEvents = false;
+                _suppressStoreEvents.Value = false;
             }
         }
 
@@ -583,7 +634,7 @@ public sealed class MeshSyncService : IDisposable
 
     private void OnLocalFavoriteChanged(string relPath, bool favorite)
     {
-        if (_suppressStoreEvents) return;
+        if (_suppressStoreEvents.Value) return;
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         lock (_journalGate)
         {
@@ -595,30 +646,49 @@ public sealed class MeshSyncService : IDisposable
 
     private void OnLocalPeopleChanged()
     {
-        if (_suppressStoreEvents) return;
+        if (_suppressStoreEvents.Value) return;
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var current = _server.PeopleStore.Snapshot();
         lock (_journalGate)
         {
             var currentIds = new HashSet<string>(current.Select(p => p.Id), StringComparer.Ordinal);
             var existingById = _journal.People.ToDictionary(p => p.Id, StringComparer.Ordinal);
+            var changed = false;
             foreach (var p in current)
             {
+                var faces = p.Faces.Select(f => new MeshFaceRefDto(f.Path, f.X, f.Y, f.W, f.H)).ToList();
+                var notFaces = p.NotFaces.Select(f => new MeshFaceRefDto(f.Path, f.X, f.Y, f.W, f.H)).ToList();
+                if (existingById.TryGetValue(p.Id, out var prev)
+                    && !prev.Deleted
+                    && string.Equals(prev.Name, p.Name, StringComparison.Ordinal)
+                    && (prev.Faces ?? []).SequenceEqual(faces)
+                    && (prev.NotFaces ?? []).SequenceEqual(notFaces))
+                {
+                    continue;
+                }
+
                 existingById[p.Id] = new MeshPersonRecord(
                     p.Id,
                     p.Name,
-                    p.Faces.Select(f => new MeshFaceRefDto(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
-                    p.NotFaces.Select(f => new MeshFaceRefDto(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                    faces,
+                    notFaces,
                     Deleted: false,
                     UpdatedAtMs: nowMs);
+                changed = true;
             }
             foreach (var id in existingById.Keys.ToArray())
             {
                 if (!currentIds.Contains(id) && !existingById[id].Deleted)
+                {
                     existingById[id] = existingById[id] with { Deleted = true, UpdatedAtMs = nowMs };
+                    changed = true;
+                }
             }
-            _journal.People = existingById.Values.ToList();
-            SaveJournalLocked();
+            if (changed)
+            {
+                _journal.People = existingById.Values.ToList();
+                SaveJournalLocked();
+            }
         }
     }
 

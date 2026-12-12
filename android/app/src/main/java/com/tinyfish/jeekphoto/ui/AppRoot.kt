@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,6 +22,7 @@ import androidx.navigation.navArgument
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.PairingUri
 import com.tinyfish.jeekphoto.net.PairingClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -65,6 +67,8 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
             try {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                 app.pairWith(PairingClient.pair(uri, deviceName))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 pairError = e.message ?: e.toString()
             } finally {
@@ -100,89 +104,91 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
         LocalThumbLoader provides loader.thumbs,
         LocalHdrThumbs provides hdrThumbs,
     ) {
-        val navController = rememberNavController()
+        key(current) {
+            val navController = rememberNavController()
 
-        // While a screen animates in or out it still takes taps: tapping a folder right after going
-        // back would hit the departing screen and open one of its subfolders, and a quick second
-        // back would pop twice. Only the screen that is fully shown (resumed) may navigate.
-        fun NavBackStackEntry.go(route: String) {
-            if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.navigate(route)
-        }
-        fun NavBackStackEntry.back() {
-            if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.popBackStack()
-        }
+            // While a screen animates in or out it still takes taps: tapping a folder right after going
+            // back would hit the departing screen and open one of its subfolders, and a quick second
+            // back would pop twice. Only the screen that is fully shown (resumed) may navigate.
+            fun NavBackStackEntry.go(route: String) {
+                if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.navigate(route)
+            }
+            fun NavBackStackEntry.back() {
+                if (lifecycle.currentState == Lifecycle.State.RESUMED) navController.popBackStack()
+            }
 
-        val jump: (com.tinyfish.jeekphoto.api.models.MediaItem, JumpTarget) -> Unit = { item, target ->
-            PhotoJump.start(
-                item, target, current,
-                openFolder = { navController.currentBackStackEntry?.go(Routes.folder(it)) },
-                goHome = { navController.popBackStack(Routes.HOME, inclusive = false) },
-            )
-        }
+            val jump: (com.tinyfish.jeekphoto.api.models.MediaItem, JumpTarget) -> Unit = { item, target ->
+                PhotoJump.start(
+                    item, target, current,
+                    openFolder = { navController.currentBackStackEntry?.go(Routes.folder(it)) },
+                    goHome = { navController.popBackStack(Routes.HOME, inclusive = false) },
+                )
+            }
 
-        CompositionLocalProvider(LocalPhotoJump provides jump) {
-            NavHost(navController, startDestination = Routes.HOME) {
-                composable(Routes.HOME) { entry ->
-                    HomeScreen(
-                        onOpenFolder = { entry.go(Routes.folder(it)) },
-                        onOpenViewer = { entry.go(Routes.VIEWER) },
-                        onOpenSettings = { entry.go(Routes.SETTINGS) },
-                        onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
-                        onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
-                    )
-                }
-                composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    FolderScreen(
-                        folderId = entry.arguments?.getLong("id") ?: 0,
-                        onOpenFolder = { entry.go(Routes.folder(it)) },
-                        onOpenViewer = { entry.go(Routes.VIEWER) },
-                        onBack = { entry.back() },
-                    )
-                }
-                composable(Routes.VIEWER) { entry ->
-                    ViewerScreen(onClose = { entry.back() })
-                }
-                composable(Routes.OFFLINE_MANAGER) { entry ->
-                    OfflineManagerScreen(
-                        onOpenSet = { entry.go(Routes.offlineSet(it)) },
-                        onBack = { entry.back() },
-                    )
-                }
-                composable(Routes.OFFLINE_SET) { entry ->
-                    OfflineSetScreen(
-                        setId = entry.arguments?.getString("id") ?: "",
-                        onOpenViewer = { entry.go(Routes.VIEWER) },
-                        onBack = { entry.back() },
-                    )
-                }
-                composable(
-                    Routes.PERSON,
-                    arguments = listOf(navArgument("key") { type = NavType.StringType }, navArgument("name") { type = NavType.StringType; defaultValue = "" }),
-                ) { entry ->
-                    PersonScreen(
-                        key = entry.arguments?.getString("key") ?: "",
-                        initialName = entry.arguments?.getString("name") ?: "",
-                        onOpenViewer = { entry.go(Routes.VIEWER) },
-                        onBack = { entry.back() },
-                    )
-                }
-                composable(Routes.SETTINGS) { entry ->
-                    SettingsScreen(
-                        onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
-                        onOpenOfflineManager = { entry.go(Routes.OFFLINE_MANAGER) },
-                        onBack = { entry.back() },
-                    )
-                }
-                composable(Routes.SYNC_SETTINGS) { entry ->
-                    SyncSettingsScreen(onBack = { entry.back() })
-                }
-                // Accept navigation state saved by versions that opened local photos as a separate screen.
-                composable(Routes.LOCAL_PHOTOS) { entry ->
-                    LocalPhotosScreen(
-                        onBack = { entry.back() },
-                        onOpenSettings = { entry.go(Routes.SETTINGS) },
-                        onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
-                    )
+            CompositionLocalProvider(LocalPhotoJump provides jump) {
+                NavHost(navController, startDestination = Routes.HOME) {
+                    composable(Routes.HOME) { entry ->
+                        HomeScreen(
+                            onOpenFolder = { entry.go(Routes.folder(it)) },
+                            onOpenViewer = { entry.go(Routes.VIEWER) },
+                            onOpenSettings = { entry.go(Routes.SETTINGS) },
+                            onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
+                            onOpenPerson = { key, name -> entry.go(Routes.person(key, name)) },
+                        )
+                    }
+                    composable(Routes.FOLDER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        FolderScreen(
+                            folderId = entry.arguments?.getLong("id") ?: 0,
+                            onOpenFolder = { entry.go(Routes.folder(it)) },
+                            onOpenViewer = { entry.go(Routes.VIEWER) },
+                            onBack = { entry.back() },
+                        )
+                    }
+                    composable(Routes.VIEWER) { entry ->
+                        ViewerScreen(onClose = { entry.back() })
+                    }
+                    composable(Routes.OFFLINE_MANAGER) { entry ->
+                        OfflineManagerScreen(
+                            onOpenSet = { entry.go(Routes.offlineSet(it)) },
+                            onBack = { entry.back() },
+                        )
+                    }
+                    composable(Routes.OFFLINE_SET) { entry ->
+                        OfflineSetScreen(
+                            setId = entry.arguments?.getString("id") ?: "",
+                            onOpenViewer = { entry.go(Routes.VIEWER) },
+                            onBack = { entry.back() },
+                        )
+                    }
+                    composable(
+                        Routes.PERSON,
+                        arguments = listOf(navArgument("key") { type = NavType.StringType }, navArgument("name") { type = NavType.StringType; defaultValue = "" }),
+                    ) { entry ->
+                        PersonScreen(
+                            key = entry.arguments?.getString("key") ?: "",
+                            initialName = entry.arguments?.getString("name") ?: "",
+                            onOpenViewer = { entry.go(Routes.VIEWER) },
+                            onBack = { entry.back() },
+                        )
+                    }
+                    composable(Routes.SETTINGS) { entry ->
+                        SettingsScreen(
+                            onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
+                            onOpenOfflineManager = { entry.go(Routes.OFFLINE_MANAGER) },
+                            onBack = { entry.back() },
+                        )
+                    }
+                    composable(Routes.SYNC_SETTINGS) { entry ->
+                        SyncSettingsScreen(onBack = { entry.back() })
+                    }
+                    // Accept navigation state saved by versions that opened local photos as a separate screen.
+                    composable(Routes.LOCAL_PHOTOS) { entry ->
+                        LocalPhotosScreen(
+                            onBack = { entry.back() },
+                            onOpenSettings = { entry.go(Routes.SETTINGS) },
+                            onOpenSyncSettings = { entry.go(Routes.SYNC_SETTINGS) },
+                        )
+                    }
                 }
             }
         }

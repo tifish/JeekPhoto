@@ -50,11 +50,9 @@ public sealed class AppHost
 
         try
         {
-            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            waitCts.CancelAfter(CompanionRefreshWaitLimit);
-            await Task.WhenAny(syncTask, Task.Delay(Timeout.Infinite, waitCts.Token));
+            await syncTask.WaitAsync(CompanionRefreshWaitLimit, ct);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (TimeoutException)
         {
             // Keep downloading in the background while returning the cached release promptly.
         }

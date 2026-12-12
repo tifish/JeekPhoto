@@ -86,10 +86,10 @@ public abstract class PageView : UserControl
     }
 
     /// <summary>Gives the keyboard to the page's first grid with something in it (unless a text box has it).</summary>
-    public void FocusContent()
+    public void FocusContent(bool force = false)
     {
         // A text box of this page (the search box) keeps the keyboard; one left behind on another page does not.
-        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox box && this.IsVisualAncestorOf(box))
+        if (!force && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox box && this.IsVisualAncestorOf(box))
             return;
         var target = _chain.FirstOrDefault(HasItems) ?? _chain.FirstOrDefault(g => g.IsEffectivelyVisible);
         target?.Focus(NavigationMethod.Directional);
@@ -124,10 +124,25 @@ public abstract class PageView : UserControl
         }, DispatcherPriority.Loaded);
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_page is null && DataContext is PageViewModel page)
+        {
+            _page = page;
+            page.PropertyChanged += OnPagePropertyChanged;
+        }
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        if (_page is { } page && Scroller is { } scroller)
-            page.ScrollOffset = scroller.Offset;
+        if (_page is { } page)
+        {
+            page.PropertyChanged -= OnPagePropertyChanged;
+            if (Scroller is { } scroller)
+                page.ScrollOffset = scroller.Offset;
+            _page = null;
+        }
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -157,35 +172,48 @@ public abstract class PageView : UserControl
             FocusContent();
     }
 
+    private int _pendingGeneration;
+
     /// <summary>
     /// Goes to the pending item once the page can find it: "show in folder" scrolls it into the
     /// middle and outlines it; returning from the viewer just moves the cursor there.
     /// </summary>
     private async void ApplyPending()
     {
-        if (Page is not { } page || MainGrid is not { } grid || !CanLocate)
-            return;
-        var jump = page.PendingJump is not null;
-        if ((page.PendingJump ?? page.PendingFocus) is not { } item)
-            return;
-        var found = await LocateAsync(item);
-        if (jump ? page.PendingJump != item : page.PendingFocus != item)
-            return;
-        if (jump)
-            page.PendingJump = null;
-        else
-            page.PendingFocus = null;
-        if (found is not { } at)
-            return;
-        // After the layout pass that measures the new sections.
-        Dispatcher.UIThread.Post(() =>
+        try
         {
+            if (Page is not { } page || MainGrid is not { } grid || !CanLocate)
+                return;
+            var jump = page.PendingJump is not null;
+            if ((page.PendingJump ?? page.PendingFocus) is not { } item)
+                return;
+            var generation = ++_pendingGeneration;
+            var found = await LocateAsync(item);
+            if (generation != _pendingGeneration || !ReferenceEquals(Page, page))
+                return;
+            if (jump ? page.PendingJump != item : page.PendingFocus != item)
+                return;
             if (jump)
-                grid.ScrollToItem(at.Section, at.Index, highlight: true);
-            grid.MoveCursorTo(at.Section, at.Index);
-            if (page.Browser.Viewer is null)
-                grid.Focus(NavigationMethod.Directional);
-        }, DispatcherPriority.Loaded);
+                page.PendingJump = null;
+            else
+                page.PendingFocus = null;
+            if (found is not { } at)
+                return;
+            // After the layout pass that measures the new sections.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(Page, page))
+                    return;
+                grid.MoveCursorTo(at.Section, at.Index);
+                if (jump)
+                    grid.ScrollToItem(at.Section, at.Index, highlight: true);
+                if (page.Browser.Viewer is null)
+                    grid.Focus(NavigationMethod.Directional);
+            }, DispatcherPriority.Loaded);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     /// <summary>The page is shown and scrolled back to where it was.</summary>

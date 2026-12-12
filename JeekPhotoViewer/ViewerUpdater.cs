@@ -87,11 +87,11 @@ internal sealed class ViewerUpdater
         {
             try
             {
-                using var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows"));
+                using var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows"), cancellationToken: cancellationToken);
                 if (response.IsSuccessStatusCode)
                 {
                     var candidate = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.AppRelease, cancellationToken);
-                    if (candidate is not null && candidate.VersionCode > CurrentVersion)
+                    if (candidate is not null && (manual || !IsDev) && candidate.VersionCode > CurrentVersion)
                         serverRelease = candidate;
                 }
             }
@@ -116,7 +116,7 @@ internal sealed class ViewerUpdater
             Available = serverRelease;
             AvailableOnline = null;
             if (_browser is not null)
-                _browser.Update = new PageAction($"更新到 v{serverRelease.VersionCode}", () => InstallFromServerAsync(serverRelease));
+                _browser.Update = new PageAction($"更新到 v{serverRelease.VersionCode}", () => InstallFromServerAsync(serverRelease, progress: null));
             return serverRelease;
         }
 
@@ -136,7 +136,7 @@ internal sealed class ViewerUpdater
     public Task InstallAvailableAsync(IProgress<UpdateDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         if (Available is { } serverRelease)
-            return InstallFromServerAsync(serverRelease, cancellationToken);
+            return InstallFromServerAsync(serverRelease, progress, cancellationToken);
         if (AvailableOnline is { } onlineRelease)
             return InstallFromOnlineAsync(onlineRelease, progress, cancellationToken);
         return Task.CompletedTask;
@@ -150,8 +150,9 @@ internal sealed class ViewerUpdater
         var target = AppContext.BaseDirectory;
         if (!SelfUpdateApplier.IsDirectoryWritable(target))
         {
-            _browser?.ShowToast($"不能写入 {target}，请手动下载最新版本覆盖安装。");
-            return;
+            var msg = $"不能写入 {target}，请手动下载最新版本覆盖安装。";
+            _browser?.ShowToast(msg);
+            throw new InvalidOperationException(msg);
         }
 
         try
@@ -159,6 +160,7 @@ internal sealed class ViewerUpdater
             _browser?.ShowToast($"正在下载 {check.Manifest.DisplayVersion}…");
             var (stagedExe, winner) = await _onlineClient.DownloadAndStageAsync(check, progress, cancellationToken);
             Log.ZLogInformation($"Updating JeekPhotoViewer to v{check.Manifest.Version} from {winner.Name}; exiting");
+            await PrepareForExitAsync();
             _onlineClient.LaunchApplyUpdate(stagedExe, target);
             Environment.Exit(0);
         }
@@ -170,16 +172,17 @@ internal sealed class ViewerUpdater
         }
     }
 
-    private async Task InstallFromServerAsync(AppRelease release, CancellationToken cancellationToken = default)
+    private async Task InstallFromServerAsync(AppRelease release, IProgress<UpdateDownloadProgress>? progress, CancellationToken cancellationToken = default)
     {
         if (_source is null)
-            return;
+            throw new InvalidOperationException("未连接服务器。");
 
         var target = AppContext.BaseDirectory;
         if (!SelfUpdateApplier.IsDirectoryWritable(target))
         {
-            _browser?.ShowToast($"不能写入 {target}，请在浏览器里从服务器的下载页下载新版本。");
-            return;
+            var msg = $"不能写入 {target}，请在浏览器里从服务器的下载页下载新版本。";
+            _browser?.ShowToast(msg);
+            throw new InvalidOperationException(msg);
         }
 
         var work = Path.Combine(Program.DataDirectory, "update");
@@ -191,11 +194,23 @@ internal sealed class ViewerUpdater
             var zip = Path.Combine(work, "JeekPhotoViewer.zip");
             _browser?.ShowToast($"正在下载 {release.Size / 1024.0 / 1024:0} MB…");
             using (var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows/zip"),
-                       HttpCompletionOption.ResponseHeadersRead))
+                       HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
                 response.EnsureSuccessStatusCode();
+                var totalBytes = response.Content.Headers.ContentLength ?? (release.Size > 0 ? release.Size : (long?)null);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                await using var input = await response.Content.ReadAsStreamAsync(cancellationToken);
                 await using var file = File.Create(zip);
-                await response.Content.CopyToAsync(file, cancellationToken);
+                var buffer = new byte[81920];
+                long received = 0;
+                int read;
+                while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
+                {
+                    await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                    received += read;
+                    var elapsed = sw.Elapsed.TotalSeconds;
+                    progress?.Report(new UpdateDownloadProgress("已配对服务器", 1, 1, received, totalBytes, elapsed > 0.05 ? received / elapsed : 0));
+                }
             }
 
             string sha256;
@@ -203,8 +218,9 @@ internal sealed class ViewerUpdater
                 sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
             if (!sha256.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                _browser?.ShowToast("下载的文件校验失败，请稍后再试。");
-                return;
+                const string msg = "下载的文件校验失败，请稍后再试。";
+                _browser?.ShowToast(msg);
+                throw new InvalidOperationException(msg);
             }
 
             var unpacked = Path.Combine(work, "extracted");
@@ -212,11 +228,13 @@ internal sealed class ViewerUpdater
             var stagedExe = Directory.EnumerateFiles(unpacked, "JeekPhotoViewer.exe", SearchOption.AllDirectories).FirstOrDefault();
             if (stagedExe is null)
             {
-                _browser?.ShowToast("安装包不完整。");
-                return;
+                const string msg = "安装包不完整。";
+                _browser?.ShowToast(msg);
+                throw new InvalidOperationException(msg);
             }
 
             Log.ZLogInformation($"Updating JeekPhotoViewer to v{release.VersionCode} from paired server; exiting");
+            await PrepareForExitAsync();
             SelfUpdateApplier.LaunchApplyUpdate(stagedExe, target);
             Environment.Exit(0);
         }
@@ -224,6 +242,23 @@ internal sealed class ViewerUpdater
         {
             Log.ZLogWarning(ex, $"Update failed");
             _browser?.ShowToast($"更新失败：{ex.Message}");
+            throw;
+        }
+    }
+
+    private async Task PrepareForExitAsync()
+    {
+        try
+        {
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _browser?.CloseViewer();
+            });
+            await JeekPhoto.Client.Controls.VideoPlayer.StopAllAsync();
+            _source?.Dispose();
+        }
+        catch (Exception)
+        {
         }
     }
 }

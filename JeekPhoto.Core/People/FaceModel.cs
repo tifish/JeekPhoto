@@ -28,7 +28,7 @@ public sealed class DetectedFace
 }
 
 /// <summary>
-/// InsightFace buffalo_l, downloaded by Tools\Faces\Download.py: SCRFD-10G finds faces and five
+/// InsightFace buffalo_l, downloaded by bin\Scripts\Faces.py: SCRFD-10G finds faces and five
 /// keypoints, ArcFace R50 turns each aligned 112x112 face into a normalized 512-dimensional vector
 /// (same person: cosine similarity around 0.6 and above). Both run on DirectML, falling back to the CPU.
 /// </summary>
@@ -66,14 +66,33 @@ public sealed class FaceModel : IDisposable
     {
         using var file = Image.NewFromFile(previewPath, access: Enums.Access.Sequential);
         var image = file;
-        if (image.HasAlpha())
-            image = image.Flatten();
-        if (image.Bands == 1)
-            image = image.Bandjoin(image, image);
-        int width = image.Width, height = image.Height;
-        var rgb = image.WriteToMemory<byte>();
-        if (!ReferenceEquals(image, file))
-            image.Dispose();
+        int width, height;
+        byte[] rgb;
+        try
+        {
+            if (image.HasAlpha())
+            {
+                var next = image.Flatten();
+                if (!ReferenceEquals(image, file))
+                    image.Dispose();
+                image = next;
+            }
+            if (image.Bands == 1)
+            {
+                var next = image.Bandjoin(image, image);
+                if (!ReferenceEquals(image, file))
+                    image.Dispose();
+                image = next;
+            }
+            width = image.Width;
+            height = image.Height;
+            rgb = image.WriteToMemory<byte>();
+        }
+        finally
+        {
+            if (!ReferenceEquals(image, file))
+                image.Dispose();
+        }
 
         var scale = Math.Min((double)DetectorSize / width, (double)DetectorSize / height);
         using var full = Image.NewFromMemory(rgb, width, height, 3, Enums.BandFormat.Uchar);
@@ -166,6 +185,8 @@ public sealed class FaceModel : IDisposable
     /// <summary>Normalized vectors of up to <see cref="RecognitionBatch"/> aligned faces (from <see cref="Align"/>).</summary>
     public float[][] Embed(IReadOnlyList<byte[]> alignedFaces)
     {
+        if (alignedFaces.Count > RecognitionBatch)
+            throw new ArgumentOutOfRangeException(nameof(alignedFaces), $"At most {RecognitionBatch} faces can be embedded at once.");
         Load();
         const int plane = FaceSize * FaceSize;
         var tensor = new DenseTensor<float>([RecognitionBatch, 3, FaceSize, FaceSize]);
@@ -185,7 +206,9 @@ public sealed class FaceModel : IDisposable
         return Enumerable.Range(0, alignedFaces.Count).Select(i =>
         {
             var vector = output.AsSpan(i * Dimensions, Dimensions).ToArray();
-            TensorPrimitives.Divide(vector, TensorPrimitives.Norm(vector), vector);
+            var norm = TensorPrimitives.Norm(vector);
+            if (norm > 0f && float.IsFinite(norm))
+                TensorPrimitives.Divide(vector, norm, vector);
             return vector;
         }).ToArray();
     }
@@ -217,14 +240,18 @@ public sealed class FaceModel : IDisposable
         }
 
         // template = [c -s; s c] * keypoint + t; sample the preview through the inverse.
+        var output = new byte[FaceSize * FaceSize * 3];
+        if (norm <= 1e-12)
+            return output;
         var c = a / norm;
         var s = b / norm;
         var tx = mdx - (c * msx - s * msy);
         var ty = mdy - (s * msx + c * msy);
         var det = c * c + s * s;
+        if (det <= 1e-12)
+            return output;
         int width = preview.Width, height = preview.Height;
         var rgb = preview.Rgb;
-        var output = new byte[FaceSize * FaceSize * 3];
         for (var v = 0; v < FaceSize; v++)
         {
             for (var u = 0; u < FaceSize; u++)
@@ -264,16 +291,24 @@ public sealed class FaceModel : IDisposable
         catch (Exception ex)
         {
             Log.ZLogWarning($"DirectML is unavailable, detecting faces on the CPU: {ex.Message}");
-            _detector?.Dispose();
-            _detector = Open("detection.onnx", gpu: false);
-            _recognizer = Open("recognition.onnx", gpu: false);
-            Device = "CPU";
+            Unload();
+            try
+            {
+                _detector = Open("detection.onnx", gpu: false);
+                _recognizer = Open("recognition.onnx", gpu: false);
+                Device = "CPU";
+            }
+            catch
+            {
+                Unload();
+                throw;
+            }
         }
     }
 
     private InferenceSession Open(string name, bool gpu)
     {
-        var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+        using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
         if (gpu)
         {
             // DirectML requires both.
@@ -290,7 +325,8 @@ public sealed class FaceModel : IDisposable
         var w = Math.Max(0, Math.Min(a[2], b[2]) - Math.Max(a[0], b[0]));
         var h = Math.Max(0, Math.Min(a[3], b[3]) - Math.Max(a[1], b[1]));
         var intersection = w * h;
-        return intersection / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - intersection);
+        var union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - intersection;
+        return union > 0f ? intersection / union : 0f;
     }
 
     /// <summary>Frees both models (and their video memory) until faces need detecting again.</summary>

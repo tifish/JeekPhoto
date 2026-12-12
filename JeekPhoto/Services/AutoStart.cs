@@ -45,7 +45,7 @@ public static class AutoStart
         {
             try
             {
-                var error = enabled ? IsEnabled() ? null : Enable() : IsEnabled() ? Disable() : null;
+                var error = enabled ? Enable() : IsEnabled() ? Disable() : null;
                 if (error is not null)
                     return error;
                 SharedDataFile.WriteAllTextAtomic(
@@ -144,8 +144,18 @@ public static class AutoStart
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
-        output = (process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd()).Trim();
-        process.WaitForExit();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(15_000))
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            try { stdoutTask.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            try { stderrTask.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            output = "schtasks timed out.";
+            return -1;
+        }
+
+        output = (stdoutTask.Result + stderrTask.Result).Trim();
         return process.ExitCode;
     }
 }

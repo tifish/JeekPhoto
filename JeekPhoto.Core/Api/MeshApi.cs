@@ -1,4 +1,3 @@
-using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
@@ -18,11 +17,9 @@ internal static class MeshApi
 {
     public const string ChallengePath = "/api/v1/mesh/challenge";
     public const string AuthPath = "/api/v1/mesh/auth";
-    public const string GossipPath = "/api/v1/mesh/gossip";
-    public const string SyncPath = "/api/v1/mesh/sync";
 
     public static bool IsPublicMeshPath(PathString path) =>
-        path.StartsWithSegments(ChallengePath) || path.StartsWithSegments(AuthPath);
+        path.Equals(ChallengePath, StringComparison.OrdinalIgnoreCase) || path.Equals(AuthPath, StringComparison.OrdinalIgnoreCase);
 
     public static void Map(IEndpointRouteBuilder app, PhotoServer server)
     {

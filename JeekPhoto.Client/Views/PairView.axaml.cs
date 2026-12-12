@@ -20,17 +20,24 @@ public partial class PairView : UserControl
     {
         if (Vm is not { } vm || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
             return;
-        using var data = await clipboard.TryGetDataAsync();
-        if (data is null)
-            return;
-        if (await data.TryGetBitmapAsync() is { } bitmap)
+        try
         {
-            using (bitmap)
-                await vm.PairWithPictureAsync(bitmap);
+            using var data = await clipboard.TryGetDataAsync();
+            if (data is null)
+                return;
+            if (await data.TryGetBitmapAsync() is { } bitmap)
+            {
+                using (bitmap)
+                    await vm.PairWithPictureAsync(bitmap);
+            }
+            else if (await data.TryGetTextAsync() is { } text)
+            {
+                await vm.PairWithAsync(text);
+            }
         }
-        else if (await data.TryGetTextAsync() is { } text)
+        catch (Exception ex)
         {
-            await vm.PairWithAsync(text);
+            vm.Error = $"读取剪贴板失败：{ex.Message}";
         }
     }
 
@@ -38,16 +45,23 @@ public partial class PairView : UserControl
     {
         if (Vm is not { } vm || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
             return;
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            Title = "选择二维码图片",
-            AllowMultiple = false,
-            FileTypeFilter = [FilePickerFileTypes.ImageAll],
-        });
-        if (files.Count == 0)
-            return;
-        await using var stream = await files[0].OpenReadAsync();
-        using var bitmap = new Bitmap(stream);
-        await vm.PairWithPictureAsync(bitmap);
+            var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "选择二维码图片",
+                AllowMultiple = false,
+                FileTypeFilter = [FilePickerFileTypes.ImageAll],
+            });
+            if (files.Count == 0)
+                return;
+            await using var stream = await files[0].OpenReadAsync();
+            using var bitmap = new Bitmap(stream);
+            await vm.PairWithPictureAsync(bitmap);
+        }
+        catch (Exception ex)
+        {
+            vm.Error = $"无法读取二维码图片：{ex.Message}";
+        }
     }
 }

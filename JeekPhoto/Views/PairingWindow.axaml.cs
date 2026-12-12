@@ -15,6 +15,7 @@ public partial class PairingWindow : Window
     private readonly PhotoServer? _server;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private PairingOffer? _offer;
+    private Bitmap? _qrBitmap;
     private int _pairedCountAtStart;
 
     public PairingWindow()
@@ -34,6 +35,9 @@ public partial class PairingWindow : Window
         Closed += (_, _) =>
         {
             _timer.Stop();
+            QrImage.Source = null;
+            _qrBitmap?.Dispose();
+            _qrBitmap = null;
             server.Pairing.Cancel();
         };
     }
@@ -49,9 +53,13 @@ public partial class PairingWindow : Window
         _pairedCountAtStart = _server.Devices.List().Count;
         using var generator = new QRCodeGenerator();
         using var data = generator.CreateQrCode(_offer.Uri, QRCodeGenerator.ECCLevel.M);
-        var png = new PngByteQRCode(data).GetGraphic(8);
+        using var qr = new PngByteQRCode(data);
+        var png = qr.GetGraphic(8);
         using var stream = new MemoryStream(png);
-        QrImage.Source = new Bitmap(stream);
+        var oldBitmap = _qrBitmap;
+        _qrBitmap = new Bitmap(stream);
+        QrImage.Source = _qrBitmap;
+        oldBitmap?.Dispose();
         var hostLines = new List<string>();
         if (_offer.LanHosts is { Count: > 0 } lan)
             hostLines.Add($"内网：{string.Join("，", lan)}");
@@ -74,9 +82,15 @@ public partial class PairingWindow : Window
         }
 
         var left = _offer.ExpiresAt - DateTimeOffset.Now;
-        ExpiryText.Text = left > TimeSpan.Zero && _server.Pairing.HasActiveCode
-            ? $"剩余有效时间 {left:mm\\:ss}"
-            : "二维码已失效，请重新生成";
+        if (left > TimeSpan.Zero && _server.Pairing.HasActiveCode)
+        {
+            ExpiryText.Text = $"剩余有效时间 {left:mm\\:ss}";
+        }
+        else
+        {
+            ExpiryText.Text = "二维码已失效，请重新生成";
+            _timer.Stop();
+        }
     }
 
     /// <summary>Shows a fresh code when the current one has expired or a phone already used it.</summary>
@@ -107,13 +121,19 @@ public partial class PairingWindow : Window
         RenewIfUnusable();
         if (_offer is null || Clipboard is not { } clipboard)
             return;
-        await clipboard.SetTextAsync(_offer.Uri);
-        CopiedText.Text = "已复制到剪贴板";
-        CopyLinkButton.Content = "已复制";
-        DispatcherTimer.RunOnce(() =>
+        try
         {
-            CopiedText.Text = "";
-            CopyLinkButton.Content = "复制配对链接";
-        }, TimeSpan.FromSeconds(1.8));
+            await clipboard.SetTextAsync(_offer.Uri);
+            CopiedText.Text = "已复制到剪贴板";
+            CopyLinkButton.Content = "已复制";
+            DispatcherTimer.RunOnce(() =>
+            {
+                CopiedText.Text = "";
+                CopyLinkButton.Content = "复制配对链接";
+            }, TimeSpan.FromSeconds(1.8));
+        }
+        catch (Exception)
+        {
+        }
     }
 }

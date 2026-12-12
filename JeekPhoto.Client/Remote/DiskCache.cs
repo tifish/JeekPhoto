@@ -20,8 +20,6 @@ public sealed class DiskCache
         _ = Task.Run(Trim);
     }
 
-    public string Root => _directory;
-
     private string PathOf(string key) => Path.Combine(_directory, key);
 
     /// <summary>The cached file opened for reading, or null; a hit counts as a use.</summary>
@@ -46,8 +44,6 @@ public sealed class DiskCache
             return null;
         }
     }
-
-    public bool Contains(string key) => File.Exists(PathOf(key));
 
     /// <summary>The cached file's path, or null.</summary>
     public string? FileOf(string key) => File.Exists(PathOf(key)) ? PathOf(key) : null;
@@ -74,15 +70,42 @@ public sealed class DiskCache
         return Open(key);
     }
 
-    public void Delete(string key) => TryDelete(PathOf(key));
-
     /// <summary>Total size of the cached files.</summary>
-    public long Size() => new DirectoryInfo(_directory).EnumerateFiles().Sum(f => f.Length);
+    public long Size()
+    {
+        long total = 0;
+        try
+        {
+            foreach (var file in new DirectoryInfo(_directory).EnumerateFiles())
+            {
+                if (file.Name.EndsWith(".tmp", StringComparison.Ordinal))
+                    continue;
+                try
+                {
+                    total += file.Length;
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        return total;
+    }
 
     public void Clear()
     {
-        foreach (var file in new DirectoryInfo(_directory).EnumerateFiles())
-            TryDelete(file.FullName);
+        try
+        {
+            foreach (var file in new DirectoryInfo(_directory).EnumerateFiles())
+                TryDelete(file.FullName);
+        }
+        catch (IOException)
+        {
+        }
     }
 
     /// <summary>Deletes the least recently used files until the cache fits its limit, and leftover temporary files.</summary>
@@ -92,20 +115,39 @@ public sealed class DiskCache
             return;
         try
         {
-            var files = new DirectoryInfo(_directory).EnumerateFiles().ToList();
-            foreach (var temp in files.Where(f => f.Name.EndsWith(".tmp", StringComparison.Ordinal) && f.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-1)))
-                TryDelete(temp.FullName);
-            var total = files.Sum(f => f.Length);
+            var cutoff = DateTime.UtcNow.AddHours(-1);
+            var cached = new List<(string Path, long Length, DateTime LastAccess)>();
+            long total = 0;
+            foreach (var file in new DirectoryInfo(_directory).EnumerateFiles())
+            {
+                try
+                {
+                    if (file.Name.EndsWith(".tmp", StringComparison.Ordinal))
+                    {
+                        if (file.LastWriteTimeUtc < cutoff)
+                            TryDelete(file.FullName);
+                        continue;
+                    }
+
+                    var len = file.Length;
+                    total += len;
+                    cached.Add((file.FullName, len, file.LastAccessTimeUtc));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
             var limit = _limit();
-            foreach (var file in files.OrderBy(f => f.LastAccessTimeUtc))
+            foreach (var entry in cached.OrderBy(f => f.LastAccess))
             {
                 if (total <= limit)
                     break;
-                total -= file.Length;
-                TryDelete(file.FullName);
+                total -= entry.Length;
+                TryDelete(entry.Path);
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
         finally

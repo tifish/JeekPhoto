@@ -435,7 +435,8 @@ private suspend fun uploadSyncFileResumable(
     val mediaType = "application/octet-stream".toMediaType()
     val chunkBuffer = ByteArray(SYNC_UPLOAD_CHUNK_BYTES)
 
-    openSyncInputStream(context, item).use { input ->
+    var input = openSyncInputStream(context, item)
+    try {
         if (offset > 0L) {
             var remainingToSkip = offset
             while (remainingToSkip > 0L) {
@@ -447,6 +448,8 @@ private suspend fun uploadSyncFileResumable(
                     val discard = input.read(chunkBuffer, 0, remainingToSkip.coerceAtMost(chunkBuffer.size.toLong()).toInt())
                     if (discard < 0) {
                         offset = 0L
+                        input.close()
+                        input = openSyncInputStream(context, item)
                         break
                     }
                     remainingToSkip -= discard
@@ -499,11 +502,16 @@ private suspend fun uploadSyncFileResumable(
                 Serializer.kotlinxSerializationJson.decodeFromString(SyncUploadChunkResponse.serializer(), text)
             }
 
-            offset = chunkResult.receivedBytes
             if (chunkResult.completed && chunkResult.committed != null) {
                 return chunkResult.committed
             }
+            if (chunkResult.receivedBytes <= offset) {
+                throw IOException("分片上传进度未前进（${chunkResult.receivedBytes} <= $offset）：${item.fileName}")
+            }
+            offset = chunkResult.receivedBytes
         }
+    } finally {
+        runCatching { input.close() }
     }
 
     throw IOException("分片上传未完成提交：${item.fileName}")
@@ -678,8 +686,10 @@ internal suspend fun renameLocalSyncFile(
             if (!dst.exists() && src.renameTo(dst)) {
                 dst.setLastModified(remoteMtimeMs)
                 val newUri = scanFileIntoMediaStore(context, dst)
-                // Remove stale old MediaStore row if needed.
-                runCatching { context.contentResolver.delete(Uri.parse(fromLocal.uri), null, null) }
+                // Remove stale old MediaStore row only when a distinct new URI was indexed.
+                if (newUri != null && newUri.toString() != fromLocal.uri) {
+                    runCatching { context.contentResolver.delete(Uri.parse(fromLocal.uri), null, null) }
+                }
                 val actualMtime = dst.lastModified().takeIf { it > 0L } ?: remoteMtimeMs
                 return@withContext LocalSyncItem(
                     uri = newUri?.toString() ?: fromLocal.uri,

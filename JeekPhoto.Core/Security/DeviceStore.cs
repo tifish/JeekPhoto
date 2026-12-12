@@ -64,10 +64,6 @@ public sealed class DeviceStore
             return _devices.Select(Copy).ToList();
     }
 
-    /// <summary>Creates a device and returns its token, the only time the token exists in clear.</summary>
-    public (PairedDevice Device, string Token) Add(string name) =>
-        AddOrAuthorize(requestedDeviceId: null, name: name, source: "direct", role: "phone", introducedBy: "", defaultSyncEnabled: true);
-
     /// <summary>
     /// Creates or re-authorizes a device (preserving a valid requested ID for mesh peers) and returns a fresh 256-bit token.
     /// </summary>
@@ -182,12 +178,16 @@ public sealed class DeviceStore
 
     public bool Rename(string id, string name)
     {
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+        var trimmed = name.Trim();
+        var cleanName = trimmed[..Math.Min(trimmed.Length, 60)];
         lock (_gate)
         {
             var device = _devices.FirstOrDefault(d => d.Id == id);
-            if (device is null || string.IsNullOrWhiteSpace(name))
+            if (device is null)
                 return false;
-            device.Name = name.Trim();
+            device.Name = cleanName;
             Save();
         }
 
@@ -202,18 +202,18 @@ public sealed class DeviceStore
             return null;
 
         var now = DateTimeOffset.Now;
-        device.LastSeenAt = now;
-        device.LastAddress = address;
-        if (device.Id != "ephemeral" && now - _lastPersist > SeenPersistInterval)
+        lock (_gate)
         {
-            lock (_gate)
+            device.LastSeenAt = now;
+            device.LastAddress = address;
+            if (device.Id != "ephemeral" && now - _lastPersist > SeenPersistInterval)
             {
                 _lastPersist = now;
                 Save();
             }
-        }
 
-        return device;
+            return Copy(device);
+        }
     }
 
     internal static string Hash(string token) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));

@@ -144,6 +144,7 @@ public sealed partial class PhotoLibrary : IDisposable
         var folders = connection.Query<FolderRow>("SELECT id, parent_id AS ParentId, rel_path AS RelPath FROM folders")
             .ToDictionary(f => f.RelPath, StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var failedDirs = new List<string>();
 
         foreach (var start in NormalizeStarts(relativeDirectories))
         {
@@ -152,11 +153,13 @@ public sealed partial class PhotoLibrary : IDisposable
             if (System.IO.Directory.Exists(fullStart))
             {
                 EnsureFolder(connection, folders, start, plan);
-                Walk(connection, folders, start, visited, plan, paused, cancellationToken);
+                Walk(connection, folders, start, visited, failedDirs, plan, paused, cancellationToken);
             }
 
-            // Folders below the start that no longer exist on disk.
-            foreach (var folder in folders.Values.Where(f => IsSameOrBelow(f.RelPath, start) && !visited.Contains(f.RelPath)).ToList())
+            // Folders below the start that no longer exist on disk (skip subtrees whose parent failed to list).
+            foreach (var folder in folders.Values.Where(f => IsSameOrBelow(f.RelPath, start)
+                                                             && !visited.Contains(f.RelPath)
+                                                             && !failedDirs.Any(failed => IsSameOrBelow(f.RelPath, failed))).ToList())
             {
                 plan.RemovedFolders.Add(folder.Id);
                 plan.RemovedMedia.AddRange(connection.Query<long>("SELECT id FROM media WHERE folder_id = @id", new { id = folder.Id }));
@@ -172,6 +175,7 @@ public sealed partial class PhotoLibrary : IDisposable
         Dictionary<string, FolderRow> folders,
         string start,
         HashSet<string> visited,
+        List<string> failedDirs,
         ReconcilePlan plan,
         Func<bool> paused,
         CancellationToken cancellationToken)
@@ -193,6 +197,7 @@ public sealed partial class PhotoLibrary : IDisposable
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
             {
                 Log.ZLogWarning($"Cannot list {relDir}: {ex.Message}");
+                failedDirs.Add(relDir);
                 continue;
             }
 
@@ -417,7 +422,7 @@ public sealed partial class PhotoLibrary : IDisposable
 
     private static void UpdateFolderStatistics(SqliteConnection connection)
     {
-        var folders = connection.Query<(long Id, long? ParentId, string Date)>("SELECT id, parent_id, date FROM folders")
+        var folders = connection.Query<(long Id, long? ParentId)>("SELECT id, parent_id FROM folders")
             .ToDictionary(f => f.Id);
         var direct = connection.Query<(long FolderId, long Count, string? First, string? Last)>(
                 "SELECT folder_id, COUNT(*), MIN(taken_at), MAX(taken_at) FROM media WHERE width > 0 GROUP BY folder_id")

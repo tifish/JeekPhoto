@@ -17,6 +17,7 @@ import com.tinyfish.jeekphoto.net.ServerConnection
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -299,28 +300,28 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         )
 
                         val workActions = ArrayList<SyncAction>()
+                        val baselinePuts = ArrayList<SyncBaselineEntry>()
+                        val baselineRemoves = ArrayList<String>()
                         val now = System.currentTimeMillis()
                         for (action in allActions) {
                             when (action) {
                                 is SyncAction.RecordBaselineOnly -> {
-                                    store.putBaselineEntry(
-                                        deviceId,
-                                        category,
-                                        catCfg.directoryKey,
-                                        SyncBaselineEntry(
-                                            fileName = action.fileName,
-                                            size = action.size,
-                                            localMtimeMs = action.localMtimeMs,
-                                            remoteMtimeMs = action.remoteMtimeMs,
-                                            syncedAtMs = now,
-                                        ),
+                                    baselinePuts += SyncBaselineEntry(
+                                        fileName = action.fileName,
+                                        size = action.size,
+                                        localMtimeMs = action.localMtimeMs,
+                                        remoteMtimeMs = action.remoteMtimeMs,
+                                        syncedAtMs = now,
                                     )
                                 }
                                 is SyncAction.PruneBaseline -> {
-                                    store.removeBaselineEntry(deviceId, category, action.fileName)
+                                    baselineRemoves += action.fileName
                                 }
                                 else -> workActions += action
                             }
+                        }
+                        if (baselinePuts.isNotEmpty() || baselineRemoves.isNotEmpty()) {
+                            store.updateBaselineBatch(deviceId, category, catCfg.directoryKey, baselinePuts, baselineRemoves)
                         }
 
                         if (workActions.isEmpty()) {
@@ -422,7 +423,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 categoryCompleted = false
                                 return false
                             }
-                            if (wifiOnly && !allowMeteredOnce && !app.isUnmetered()) {
+                            if (currentNetworkBlock() != SyncNetworkBlock.None) {
                                 categoryCompleted = false
                                 return false
                             }
@@ -840,9 +841,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     Result.success()
                 }
             } finally {
-                val stillEnabled = app.settings.syncPhotosNow() || app.settings.syncScreenshotsNow()
-                if (stillEnabled && app.connection.value != null) {
-                    PhotoSyncStore.armMediaWatchWork(app, app.settings.syncWifiOnlyNow())
+                withContext(NonCancellable) {
+                    val stillEnabled = app.settings.syncPhotosNow() || app.settings.syncScreenshotsNow()
+                    if (stillEnabled && app.connection.value != null) {
+                        PhotoSyncStore.armMediaWatchWork(app, app.settings.syncWifiOnlyNow())
+                    }
                 }
             }
         }

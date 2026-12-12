@@ -29,6 +29,8 @@ on:
       - "JeekPhoto.Contracts/**"
       - "JeekPhotoViewer/**"
       - "Tests/**"
+      - "Tools/**"
+      - "bin/Scripts/**"
       - "LibVlc.props"
       - "JeekPhoto.slnx"
       - "JeekTools.NET"

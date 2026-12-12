@@ -299,6 +299,8 @@ public sealed class AboutWindow : Window
 
         var progress = new Progress<UpdateDownloadProgress>(p => Dispatcher.UIThread.Post(() =>
         {
+            if (token.IsCancellationRequested)
+                return;
             var sourceLabel = CompanionDownloadResolver.SourceDisplayName(p.SourceName);
             if (p.TotalBytes is > 0)
             {
@@ -319,13 +321,17 @@ public sealed class AboutWindow : Window
         }
         catch (OperationCanceledException)
         {
+            _statusText.Text = "已取消更新。";
         }
         catch (Exception ex)
         {
-            _progressBar.IsVisible = false;
             _statusText.Text = $"更新失败：{ex.Message}";
+        }
+        finally
+        {
+            _progressBar.IsVisible = false;
             _checkButton.IsEnabled = true;
-            _applyButton.IsEnabled = true;
+            _applyButton.IsEnabled = _pendingApply is not null;
         }
     }
 

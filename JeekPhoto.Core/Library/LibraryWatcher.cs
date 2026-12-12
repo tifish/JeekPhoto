@@ -19,11 +19,12 @@ internal sealed class LibraryWatcher : IDisposable
     private readonly Func<IReadOnlyCollection<string>?, Task> _reconcile;
     private readonly FileSystemWatcher _watcher;
     private readonly Timer _timer;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private HashSet<string>? _pending;
     private bool _fullRequested;
     private DateTime _firstEvent;
     private bool _running;
+    private bool _disposed;
 
     public LibraryWatcher(string root, Func<IReadOnlyCollection<string>?, Task> reconcile)
     {
@@ -49,6 +50,8 @@ internal sealed class LibraryWatcher : IDisposable
             Log.ZLogWarning($"File watcher error, scheduling a full reconcile: {e.GetException().Message}");
             lock (_gate)
             {
+                if (_disposed)
+                    return;
                 _fullRequested = true;
                 Schedule();
             }
@@ -59,7 +62,20 @@ internal sealed class LibraryWatcher : IDisposable
     private void OnPath(string fullPath)
     {
         var name = Path.GetFileName(fullPath);
-        if (MediaTypes.IsIgnoredFile(name) && !Directory.Exists(fullPath))
+        if (Directory.Exists(fullPath))
+        {
+            if (MediaTypes.IsIgnoredDirectory(name))
+                return;
+        }
+        else if (MediaTypes.IsIgnoredFile(name))
+        {
+            return;
+        }
+
+        var fullRelative = Path.GetRelativePath(_root, fullPath);
+        if (fullRelative.StartsWith("..", StringComparison.Ordinal))
+            return;
+        if (fullRelative != "." && fullRelative.Split('\\').Any(segment => segment.Length > 0 && MediaTypes.IsIgnoredDirectory(segment)))
             return;
 
         // Reconciling the parent covers both a changed file and an added or removed subfolder.
@@ -69,11 +85,11 @@ internal sealed class LibraryWatcher : IDisposable
             relative = "";
         if (relative.StartsWith("..", StringComparison.Ordinal))
             return;
-        if (relative.Split('\\').Any(segment => segment.Length > 0 && MediaTypes.IsIgnoredDirectory(segment)))
-            return;
 
         lock (_gate)
         {
+            if (_disposed)
+                return;
             (_pending ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(relative);
             Schedule();
         }
@@ -81,6 +97,8 @@ internal sealed class LibraryWatcher : IDisposable
 
     private void Schedule()
     {
+        if (_disposed)
+            return;
         var now = DateTime.UtcNow;
         if (_firstEvent == default)
             _firstEvent = now;
@@ -93,6 +111,8 @@ internal sealed class LibraryWatcher : IDisposable
         IReadOnlyCollection<string>? directories;
         lock (_gate)
         {
+            if (_disposed)
+                return;
             if (_running)
             {
                 _timer.Change(QuietPeriod, Timeout.InfiniteTimeSpan);
@@ -130,6 +150,12 @@ internal sealed class LibraryWatcher : IDisposable
     {
         _watcher.EnableRaisingEvents = false;
         _watcher.Dispose();
-        _timer.Dispose();
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _timer.Dispose();
+        }
     }
 }

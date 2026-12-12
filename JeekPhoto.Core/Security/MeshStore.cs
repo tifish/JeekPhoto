@@ -179,6 +179,7 @@ public sealed class MeshStore
         if (normKey.Length == 0)
             return;
 
+        var changed = false;
         lock (_gate)
         {
             var currentPrimary = MeshTrust.NormalizeHex64(UnprotectSecret(_data.ProtectedMeshKey));
@@ -191,27 +192,40 @@ public sealed class MeshStore
 
             if (adoptAsPrimary)
             {
-                if (normId.Length == 32)
+                if (normId.Length == 32 && !string.Equals(_data.MeshId, normId, StringComparison.Ordinal))
+                {
                     _data.MeshId = normId;
-                if (currentPrimary.Length == 64 && currentPrimary != normKey && !accepted.Contains(currentPrimary, StringComparer.Ordinal))
-                    accepted.Insert(0, currentPrimary);
-                accepted.RemoveAll(k => k == normKey);
-                _data.ProtectedMeshKey = ProtectSecret(normKey);
+                    changed = true;
+                }
+                if (currentPrimary != normKey)
+                {
+                    if (currentPrimary.Length == 64 && !accepted.Contains(currentPrimary, StringComparer.Ordinal))
+                        accepted.Insert(0, currentPrimary);
+                    accepted.RemoveAll(k => k == normKey);
+                    _data.ProtectedMeshKey = ProtectSecret(normKey);
+                    _data.ProtectedAcceptedKeys = accepted
+                        .Take(MeshTrust.MaxAcceptedKeys)
+                        .Select(ProtectSecret)
+                        .ToList();
+                    changed = true;
+                }
             }
-            else
+            else if (normKey != currentPrimary && !accepted.Contains(normKey, StringComparer.Ordinal))
             {
-                if (normKey != currentPrimary && !accepted.Contains(normKey, StringComparer.Ordinal))
-                    accepted.Insert(0, normKey);
+                accepted.Insert(0, normKey);
+                _data.ProtectedAcceptedKeys = accepted
+                    .Take(MeshTrust.MaxAcceptedKeys)
+                    .Select(ProtectSecret)
+                    .ToList();
+                changed = true;
             }
 
-            _data.ProtectedAcceptedKeys = accepted
-                .Take(MeshTrust.MaxAcceptedKeys)
-                .Select(ProtectSecret)
-                .ToList();
-            SaveLocked();
+            if (changed)
+                SaveLocked();
         }
 
-        Changed?.Invoke();
+        if (changed)
+            Changed?.Invoke();
     }
 
     public IReadOnlyList<MeshPeerDto> GetDirectorySnapshot(MeshPeerDto selfEntry)
@@ -351,6 +365,8 @@ public sealed class MeshStore
                 _data.DeviceId,
                 introducerName);
 
+            var prevJson = JsonSerializer.Serialize(_data, CoreJsonContext.Default.MeshStoreData);
+
             _data.Directory = merged.Directory.Values
                 .Where(e => !string.Equals(e.DeviceId, _data.DeviceId, StringComparison.Ordinal))
                 .Select(ToDto)
@@ -404,7 +420,12 @@ public sealed class MeshStore
                 }
             }
 
-            SaveLocked();
+            var nextJson = JsonSerializer.Serialize(_data, CoreJsonContext.Default.MeshStoreData);
+            if (!string.Equals(prevJson, nextJson, StringComparison.Ordinal))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                SharedDataFile.WriteAllTextAtomic(_path, nextJson);
+            }
         }
 
         if (merged.DiscoveredConnectablePeers.Count > 0 || merged.NewlyRevokedDeviceIds.Count > 0)
@@ -462,26 +483,6 @@ public sealed class MeshStore
         }
 
         Changed?.Invoke();
-    }
-
-    public bool RemovePeer(string deviceId, bool recordRevocation = false)
-    {
-        if (recordRevocation)
-        {
-            RecordRevocation(deviceId);
-            return true;
-        }
-
-        var removed = false;
-        lock (_gate)
-        {
-            removed = _data.Peers.RemoveAll(p => string.Equals(p.DeviceId, deviceId, StringComparison.Ordinal)) > 0;
-            if (removed)
-                SaveLocked();
-        }
-        if (removed)
-            Changed?.Invoke();
-        return removed;
     }
 
     private bool EnsureInitializedLocked()

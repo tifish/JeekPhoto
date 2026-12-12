@@ -10,16 +10,13 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.tinyfish.jeekphoto.api.infrastructure.Serializer
-import com.tinyfish.jeekphoto.api.models.ImportFinishRequest
 import com.tinyfish.jeekphoto.api.models.ImportPhotoResponse
-import com.tinyfish.jeekphoto.api.models.ImportPhotoStatus
 import com.tinyfish.jeekphoto.net.ServerConnection
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -40,17 +37,6 @@ internal data class MoveFolderDefaults(
 internal data class PhotoLocationSample(
     val coordinates: PhotoCoordinates?,
     val permissionNeeded: Boolean,
-)
-
-internal data class MoveUploadFailure(val photo: LocalPhoto, val reason: String)
-
-internal data class MoveUploadResult(
-    val uploaded: List<LocalPhoto>,
-    val savedCount: Int,
-    val duplicateCount: Int,
-    val renamedCount: Int,
-    val failed: List<MoveUploadFailure>,
-    val targetPath: String,
 )
 
 private val invalidPathChars = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
@@ -318,60 +304,6 @@ private fun openOriginalInputStream(resolver: ContentResolver, uri: Uri, useOrig
         }
     }
     return resolver.openInputStream(uri)
-}
-
-/**
- * Streams each selected photo to the PC server with SHA-256 verification and reconciles the
- * destination folder once at the end. Does not delete any local files; the caller deletes only
- * after verifying the batch succeeded.
- */
-internal suspend fun uploadPhotosToPc(
-    context: Context,
-    connection: ServerConnection,
-    photos: List<LocalPhoto>,
-    year: String,
-    folderName: String,
-    onProgress: (done: Int, total: Int, currentName: String) -> Unit,
-): MoveUploadResult {
-    val validYear = year.trim()
-    val validFolder = folderName.trim()
-    val targetPath = "$validYear/$validFolder"
-    val resolver = context.contentResolver
-    val useOriginal = !needsMediaLocationPermission(context, photos)
-    val uploaded = mutableListOf<LocalPhoto>()
-    val failed = mutableListOf<MoveUploadFailure>()
-    var savedCount = 0
-    var duplicateCount = 0
-    var renamedCount = 0
-
-    for ((index, photo) in photos.withIndex()) {
-        currentCoroutineContext().ensureActive()
-        onProgress(index, photos.size, photo.name)
-        try {
-            val response = withContext(Dispatchers.IO) {
-                uploadSinglePhoto(resolver, connection, photo, validYear, validFolder, useOriginal)
-            }
-            uploaded += photo
-            when (response.status) {
-                ImportPhotoStatus.SAVED -> savedCount++
-                ImportPhotoStatus.DUPLICATE -> duplicateCount++
-                ImportPhotoStatus.RENAMED -> renamedCount++
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failed += MoveUploadFailure(photo, e.message?.takeIf { it.isNotBlank() } ?: "上传失败")
-        }
-    }
-    onProgress(photos.size, photos.size, "")
-
-    if (uploaded.isNotEmpty()) {
-        runCatching {
-            connection.imports.finishImport(ImportFinishRequest(year = validYear, folderName = validFolder))
-        }
-    }
-
-    return MoveUploadResult(uploaded, savedCount, duplicateCount, renamedCount, failed, targetPath)
 }
 
 internal fun uploadSinglePhoto(

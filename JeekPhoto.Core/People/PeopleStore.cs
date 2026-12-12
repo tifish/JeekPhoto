@@ -1,5 +1,5 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using JeekTools;
 
 namespace JeekPhoto.Core.People;
 
@@ -35,13 +35,12 @@ public sealed class PersonRecord
 /// </summary>
 public sealed class PeopleStore(string file)
 {
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly CoreJsonContext RelaxedJson = new(new JsonSerializerOptions(CoreJsonContext.Default.Options)
     {
-        WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        PropertyNameCaseInsensitive = true,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
+    });
 
     private readonly Lock _lock = new();
     private List<PersonRecord>? _people;
@@ -76,10 +75,10 @@ public sealed class PeopleStore(string file)
     {
         if (renames.Count == 0)
             return false;
+        var changed = false;
         lock (_lock)
         {
             var people = Load();
-            var changed = false;
             foreach (var person in people)
             {
                 changed |= RewriteRefs(person.Faces, renames);
@@ -88,8 +87,11 @@ public sealed class PeopleStore(string file)
 
             if (changed)
                 Save(people);
-            return changed;
         }
+
+        if (changed)
+            Changed?.Invoke();
+        return changed;
     }
 
     /// <summary>Drops face references for deleted media paths.</summary>
@@ -97,10 +99,10 @@ public sealed class PeopleStore(string file)
     {
         if (removed.Count == 0)
             return false;
+        var changed = false;
         lock (_lock)
         {
             var people = Load();
-            var changed = false;
             foreach (var person in people)
             {
                 if (person.Faces.RemoveAll(f => removed.Contains(f.Path)) > 0)
@@ -111,8 +113,11 @@ public sealed class PeopleStore(string file)
 
             if (changed)
                 Save(people);
-            return changed;
         }
+
+        if (changed)
+            Changed?.Invoke();
+        return changed;
     }
 
     private static bool RewriteRefs(List<FaceRef> refs, IReadOnlyDictionary<string, string> renames)
@@ -144,22 +149,21 @@ public sealed class PeopleStore(string file)
         {
             // Keep the unreadable file: the next save would overwrite it.
             if (ex is JsonException)
-                File.Copy(file, file + ".bad", overwrite: true);
+            {
+                try
+                {
+                    File.Copy(file, file + ".bad", overwrite: true);
+                }
+                catch (IOException)
+                {
+                }
+            }
             _people = [];
         }
 
         return _people;
     }
 
-    private void Save(List<PersonRecord> people)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var temp = file + ".tmp";
-        var relaxedContext = new CoreJsonContext(new JsonSerializerOptions(CoreJsonContext.Default.Options)
-        {
-            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        });
-        File.WriteAllText(temp, JsonSerializer.Serialize(people, relaxedContext.ListPersonRecord));
-        File.Move(temp, file, overwrite: true);
-    }
+    private void Save(List<PersonRecord> people) =>
+        SharedDataFile.WriteAllTextAtomic(file, JsonSerializer.Serialize(people, RelaxedJson.ListPersonRecord));
 }

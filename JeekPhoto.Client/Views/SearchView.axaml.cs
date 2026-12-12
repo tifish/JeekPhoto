@@ -60,7 +60,7 @@ public partial class SearchView : PageView
         else if (e.Key == Key.Down || (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Alt))
         {
             // From the box down into the results.
-            FocusContent();
+            FocusContent(force: true);
             e.Handled = true;
         }
     }

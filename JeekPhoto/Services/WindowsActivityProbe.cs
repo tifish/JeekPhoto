@@ -59,6 +59,8 @@ internal sealed class WindowsActivityProbe : IDisposable
         return first || elapsed == 0 ? null : Math.Clamp(100.0 * ((double)elapsed - idleElapsed - ownedTicks) / elapsed, 0, 100);
     }
 
+    private static readonly int CounterItemSize = Marshal.SizeOf<CounterItem>();
+
     private (double? Gpu, double? Decode) ReadGpu(IReadOnlySet<int> owned)
     {
         if (_query == 0)
@@ -73,7 +75,14 @@ internal sealed class WindowsActivityProbe : IDisposable
                 return (null, null);
             }
         }
-        if (PdhCollectQueryData(_query) != 0) return (null, null);
+        if (PdhCollectQueryData(_query) != 0)
+        {
+            PdhCloseQuery(_query);
+            _query = 0;
+            _gpu = 0;
+            _gpuPrimed = false;
+            return (null, null);
+        }
         if (!_gpuPrimed) { _gpuPrimed = true; return (null, null); }
         uint bytes = 0;
         const uint moreData = 0x800007D2, format = 0x200;
@@ -86,7 +95,7 @@ internal sealed class WindowsActivityProbe : IDisposable
             var engines = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < count; i++)
             {
-                var item = Marshal.PtrToStructure<CounterItem>(buffer + i * Marshal.SizeOf<CounterItem>());
+                var item = Marshal.PtrToStructure<CounterItem>(buffer + i * CounterItemSize);
                 if (item.Status > 1 || !double.IsFinite(item.Value)) continue;
                 var name = Marshal.PtrToStringUni(item.Name) ?? "";
                 if (!name.StartsWith("pid_", StringComparison.Ordinal)) continue;
@@ -110,8 +119,13 @@ internal sealed class WindowsActivityProbe : IDisposable
             if (_media is null && DateTime.UtcNow >= _retryMedia)
                 _media = GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask();
             if (_media is { IsCompletedSuccessfully: true })
-                return _media.Result.GetSessions().Any(session => session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
+                return _media.Result.GetSessions().Any(session => session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
             if (_media is { IsFaulted: true }) throw _media.Exception!;
+            if (_media is { IsCanceled: true })
+            {
+                _media = null;
+                _retryMedia = DateTime.UtcNow.AddMinutes(1);
+            }
             errors.Add("Media sessions unavailable or warming up");
         }
         catch (Exception ex)
@@ -138,7 +152,15 @@ internal sealed class WindowsActivityProbe : IDisposable
             && bounds.Right >= monitor.Monitor.Right && bounds.Bottom >= monitor.Monitor.Bottom;
     }
 
-    public void Dispose() { if (_query != 0) PdhCloseQuery(_query); }
+    public void Dispose()
+    {
+        if (_query != 0)
+        {
+            PdhCloseQuery(_query);
+            _query = 0;
+            _gpu = 0;
+        }
+    }
 
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     private struct CounterItem

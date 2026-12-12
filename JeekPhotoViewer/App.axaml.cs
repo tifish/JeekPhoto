@@ -26,7 +26,10 @@ public partial class App : Application
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
-    private IClassicDesktopStyleApplicationLifetime Desktop => (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
+    private IClassicDesktopStyleApplicationLifetime Desktop =>
+        ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop
+            : throw new InvalidOperationException("Desktop application lifetime is not available.");
 
     /// <summary>The browser window, while paired.</summary>
     public BrowserWindow? Browser { get; private set; }
@@ -36,14 +39,25 @@ public partial class App : Application
 
     public PairViewModel? Pair { get; private set; }
 
-    /// <summary>Self-update of the paired browser (Debug MCP: App.Updater.CheckAsync()).</summary>
+    /// <summary>Self-update of the paired browser.</summary>
     internal ViewerUpdater? Updater { get; private set; }
 
     public RemotePhotoSource? Source => Browser?.Browser.Session.Source as RemotePhotoSource;
 
     private static string ConfigPath => RemotePhotoSource.ConfigPath(Program.DataDirectory);
 
-    private static WindowIcon Icon => new(AssetLoader.Open(new Uri("avares://JeekPhotoViewer/Assets/Icon.ico")));
+    private static WindowIcon? _cachedIcon;
+
+    private static WindowIcon Icon
+    {
+        get
+        {
+            if (_cachedIcon is not null)
+                return _cachedIcon;
+            using var stream = AssetLoader.Open(new Uri("avares://JeekPhotoViewer/Assets/Icon.ico"));
+            return _cachedIcon = new WindowIcon(stream);
+        }
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -95,7 +109,14 @@ public partial class App : Application
         }
         finally
         {
-            File.Delete(path);
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 
@@ -170,19 +191,33 @@ public partial class App : Application
         Desktop.MainWindow = window;
     }
 
-    private Task OnPairedAsync(RemoteConfig config)
+    private async Task OnPairedAsync(RemoteConfig config)
     {
         Log.ZLogInformation($"Paired with {config.ServerName} as device {config.DeviceId}");
         // Pairing anew replaces the old server: its cached pictures belong to another library.
         var old = RemoteConfig.Load(ConfigPath);
-        Browser?.Close();
-        if (old is not null && old.Fingerprint != config.Fingerprint)
-            DeleteCache();
-        config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
-        config.Save(ConfigPath);
-        ShowBrowser(config);
-        PairWindow?.Close();
-        return Task.CompletedTask;
+        Desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        try
+        {
+            if (Browser is { } oldBrowser)
+            {
+                var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                oldBrowser.Closed += (_, _) => closed.TrySetResult();
+                oldBrowser.Close();
+                await closed.Task;
+            }
+
+            if (old is not null && old.Fingerprint != config.Fingerprint)
+                DeleteCache();
+            config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
+            config.Save(ConfigPath);
+            ShowBrowser(config);
+            PairWindow?.Close();
+        }
+        finally
+        {
+            Desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+        }
     }
 
     private void ShowAbout(Window owner, ViewerUpdater updater) =>

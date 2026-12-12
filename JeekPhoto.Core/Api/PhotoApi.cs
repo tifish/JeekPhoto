@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -74,7 +75,7 @@ internal static class PhotoApi
             .WithSummary("Current state (version, render count) of the given items, so phones can refresh downloaded copies; " +
                          "items that no longer exist are left out.");
 
-        api.MapPost("/media/{id:long}/rotate", (long id, RotateRequest request) => RotateAsync(service, id, request))
+        api.MapPost("/media/{id:long}/rotate", (long id, RotateRequest request, CancellationToken ct) => RotateAsync(service, id, request, ct))
             .WithName("rotateMedia").WithTags("Media")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -115,11 +116,11 @@ internal static class PhotoApi
                          "items whose picture matches the words (date terms narrow it down by shooting date).");
     }
 
-    private static async Task<Results<Ok<MediaItem>, NotFound, ProblemHttpResult>> RotateAsync(PhotoService service, long id, RotateRequest request)
+    private static async Task<Results<Ok<MediaItem>, NotFound, ProblemHttpResult>> RotateAsync(PhotoService service, long id, RotateRequest request, CancellationToken ct)
     {
         try
         {
-            return await service.RotateAsync(id, request.Degrees) is { } item ? TypedResults.Ok(item) : TypedResults.NotFound();
+            return await service.RotateAsync(id, request.Degrees, ct) is { } item ? TypedResults.Ok(item) : TypedResults.NotFound();
         }
         catch (ArgumentException ex)
         {
@@ -250,5 +251,8 @@ internal static class PhotoApi
     }
 
     private static bool IsMonth(string month) =>
-        month.Length == 7 && month[4] == '-' && int.TryParse(month[..4], out _) && int.TryParse(month[5..], out var m) && m is >= 1 and <= 12;
+        month.Length == 7 && month[4] == '-'
+        && int.TryParse(month.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out _)
+        && int.TryParse(month.AsSpan(5, 2), NumberStyles.None, CultureInfo.InvariantCulture, out var m)
+        && m is >= 1 and <= 12;
 }

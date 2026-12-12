@@ -55,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.SearchResult
 import com.tinyfish.jeekphoto.net.ServerConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -69,12 +70,16 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
     var error by mutableStateOf<String?>(null)
         private set
     private var job: Job? = null
+    private var searchToken = 0
 
     fun onQueryChange(text: String) {
         query = text
         job?.cancel()
+        searchToken++
         if (text.isBlank()) {
+            searching = false
             result = null
+            error = null
             return
         }
         job = viewModelScope.launch {
@@ -86,6 +91,13 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
     fun submit(text: String = query) {
         query = text
         job?.cancel()
+        searchToken++
+        if (text.isBlank()) {
+            searching = false
+            result = null
+            error = null
+            return
+        }
         job = viewModelScope.launch {
             search(text)
             JeekPhotoApp.instance.settings.addRecentSearch(text)
@@ -93,19 +105,23 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
     }
 
     private suspend fun search(text: String) {
+        val token = ++searchToken
         searching = true
         try {
             val response = connection.search.search(text.trim())
+            if (token != searchToken) return
             if (response.isSuccessful) {
                 result = response.body()
                 error = null
             } else {
                 error = "搜索失败（HTTP ${response.code()}）"
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e !is kotlinx.coroutines.CancellationException) error = "无法连接服务器 ${connection.config.serverName}。"
+            if (token == searchToken) error = "无法连接服务器 ${connection.config.serverName}。"
         } finally {
-            searching = false
+            if (token == searchToken) searching = false
         }
     }
 }

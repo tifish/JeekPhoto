@@ -75,7 +75,9 @@ public partial class App : Application
     }
 
     private IClassicDesktopStyleApplicationLifetime Desktop =>
-        (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
+        ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop
+            : throw new InvalidOperationException("Desktop application lifetime is not available.");
 
     private bool _creatingWindow;
 
@@ -145,11 +147,10 @@ public partial class App : Application
             : status.LastScanError is { Length: > 0 } error ? $"{brand} · 扫描出错：{error}"
             : activityPaused ? $"{brand} · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
             : status.Scanning ? $"{brand} · 正在扫描照片"
-            : status.GenerationPaused && status.ImagesPending > 0 ? $"{brand} · 已暂停，缩略图剩余 {status.ImagesPending:N0}"
             : status.ImagesPending > 0 ? $"{brand} · 生成缩略图，剩余 {status.ImagesPending:N0}"
             : status.VideosPending > 0 ? $"{brand} · 转换视频，剩余 {status.VideosPending:N0}"
-            : status.ContentPending > 0 && !status.GenerationPaused ? $"{brand} · 识别画面，剩余 {status.ContentPending:N0}"
-            : status.FacesPending > 0 && !status.GenerationPaused ? $"{brand} · 识别人脸，剩余 {status.FacesPending:N0}"
+            : status.ContentPending > 0 ? $"{brand} · 识别画面，剩余 {status.ContentPending:N0}"
+            : status.FacesPending > 0 ? $"{brand} · 识别人脸，剩余 {status.FacesPending:N0}"
             : status.FacesGrouping ? $"{brand} · 正在给人脸分组"
             : $"{brand} · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}";
         if (phoneActive)
@@ -165,10 +166,14 @@ public partial class App : Application
         _exiting = true;
         Log.ZLogInformation($"Exit requested");
         _statusTimer.Stop();
+        _companionSyncTimer.Stop();
         SleepGuard.Update(false);
         DebugMcpServer.Stop();
+        AboutWindow.Current?.Close();
+        ServerMobileDownloadWindow.Current?.Close();
         Desktop.MainWindow?.Close();
         Browser?.Close();
+        await JeekPhoto.Client.Controls.VideoPlayer.StopAllAsync();
         await Host.StopAsync();
         Desktop.Shutdown();
     }
@@ -194,7 +199,18 @@ public partial class App : Application
         (Desktop.MainWindow as MainWindow)?.ShowSettings();
     }
 
-    private WindowIcon AppWindowIcon => new(AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico")));
+    private WindowIcon? _appWindowIcon;
+
+    internal WindowIcon AppWindowIcon
+    {
+        get
+        {
+            if (_appWindowIcon is not null)
+                return _appWindowIcon;
+            using var stream = AssetLoader.Open(new Uri("avares://JeekPhoto/Assets/Icon.ico"));
+            return _appWindowIcon = new WindowIcon(stream);
+        }
+    }
 
     /// <summary>Opens the PC-hosted companion Android QR download dialog.</summary>
     public ServerMobileDownloadWindow ShowMobileDownload(Window? owner = null) =>
@@ -334,14 +350,15 @@ public partial class App : Application
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             _statusTimer.Stop();
+            _companionSyncTimer.Stop();
             SleepGuard.Update(false);
             DebugMcpServer.Stop();
             AboutWindow.Current?.Close();
             ServerMobileDownloadWindow.Current?.Close();
-            MobileDownloadWindow.Current?.Close();
             Desktop.MainWindow?.Close();
             Browser?.Close();
         });
+        await JeekPhoto.Client.Controls.VideoPlayer.StopAllAsync();
         await Host.StopAsync();
     }
 

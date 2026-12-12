@@ -13,13 +13,14 @@ namespace JeekPhoto.Client.ViewModels;
 public sealed partial class TimelineViewModel : PageViewModel, IMediaList
 {
     private readonly Dictionary<string, List<MediaItem>> _days = [];
-    private readonly HashSet<string> _loadedMonths = [];
+    private readonly Dictionary<string, int> _loadedMonthGenerations = [];
     private readonly HashSet<string> _requested = [];
     private IReadOnlyList<DayBucket> _dayList = [];
     private int[] _starts = [];
     private int _count;
     private int _loadedChanges = -1;
     private int _generation;
+    private int _loadVersion;
 
     public TimelineViewModel(BrowserViewModel browser, bool favoritesOnly) : base(browser)
     {
@@ -52,13 +53,22 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         if (items.Count == 0)
             return;
         var target = items.Any(i => !i.Favorite);
+        var succeeded = 0;
+        var attempted = 0;
         foreach (var item in items)
         {
             if (item.Favorite != target)
-                await Browser.SetFavoriteAsync(item, target);
+            {
+                attempted++;
+                if (await Browser.SetFavoriteAsync(item, target))
+                    succeeded++;
+            }
         }
-        Browser.ShowToast(target ? $"已收藏 {items.Count} 项。" : $"已取消收藏 {items.Count} 项。");
-        ClearSelection();
+
+        if (succeeded > 0 || attempted == 0)
+            Browser.ShowToast(target ? $"已收藏 {(attempted == 0 ? items.Count : succeeded)} 项。" : $"已取消收藏 {(attempted == 0 ? items.Count : succeeded)} 项。");
+        if (succeeded == attempted)
+            ClearSelection();
     }
 
     private async Task MoveSelectionAsync()
@@ -82,7 +92,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         var items = SelectedItems();
         if (items.Count == 0)
             return;
-        var days = items.Select(i => i.TakenAt[..10]).Distinct().Order().ToList();
+        var days = items.Select(i => i.TakenAt.Length >= 10 ? i.TakenAt[..10] : i.TakenAt).Distinct().Order().ToList();
         var range = days.Count == 1 ? Format.Day(days[0]) : $"{Format.Day(days[0])} ~ {Format.Day(days[^1])}";
         await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, $"选中的 {items.Count} 项", range, items);
         ClearSelection();
@@ -106,11 +116,14 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
 
     public override async Task LoadAsync(bool silent)
     {
+        var version = ++_loadVersion;
         Loading = !silent || _dayList.Count == 0;
         var changes = Session.Updates.FavoriteChanges;
         try
         {
             var days = await Source.GetDaysAsync(FavoritesOnly);
+            if (version != _loadVersion)
+                return;
             if (!days.SequenceEqual(_dayList, DayComparer.Instance))
                 ShowDays(days);
             // Loaded months stay on screen and are replaced in place when they come again.
@@ -123,12 +136,13 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         }
         catch (Exception ex)
         {
-            if (_dayList.Count == 0)
+            if (version == _loadVersion && _dayList.Count == 0)
                 Error = Describe(ex);
         }
         finally
         {
-            Loading = false;
+            if (version == _loadVersion)
+                Loading = false;
         }
     }
 
@@ -145,7 +159,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
             sections.Add(new MediaSection($"{Format.Day(day.Day)}  {day.Count} 项", this, total, day.Count)
             {
                 Tag = day.Day,
-                ScrollLabel = Format.Month(day.Day[..7]),
+                ScrollLabel = Format.Month(MonthOf(day.Day)),
             });
             total += day.Count;
         }
@@ -167,37 +181,30 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         return items is not null && index - _starts[dayIndex] < items.Count ? items[index - _starts[dayIndex]] : null;
     }
 
+    private static string MonthOf(string day) => day.Length >= 7 ? day[..7] : day;
+
     /// <summary>A day's items, or null while its month is loading (asking starts it).</summary>
     public IReadOnlyList<MediaItem>? ItemsOf(string day)
     {
-        var month = day[..7];
+        var month = MonthOf(day);
         Request(month);
-        if (!_loadedMonths.Contains(month))
+        if (!_loadedMonthGenerations.ContainsKey(month))
             return null;
         return _days.TryGetValue(day, out var items) ? items : [];
-    }
-
-    /// <summary>Position of a day's first item in the whole timeline.</summary>
-    public int StartOf(string day)
-    {
-        for (var i = 0; i < _dayList.Count; i++)
-        {
-            if (_dayList[i].Day == day)
-                return _starts[i];
-        }
-
-        return -1;
     }
 
     /// <summary>All of a month's items, fetched when needed.</summary>
     public async Task<IReadOnlyList<MediaItem>?> LoadDayAsync(string day)
     {
-        if (ItemsOf(day) is { } items)
-            return items;
+        var month = MonthOf(day);
+        if (_loadedMonthGenerations.TryGetValue(month, out var loadedGen) && loadedGen == _generation)
+            return _days.TryGetValue(day, out var items) ? items : [];
+        var generation = _generation;
         try
         {
-            var media = await Source.GetMonthMediaAsync(day[..7], FavoritesOnly);
-            ShowMonth(day[..7], media);
+            var media = await Source.GetMonthMediaAsync(month, FavoritesOnly);
+            if (generation == _generation)
+                ShowMonth(month, media, generation);
             return _days.TryGetValue(day, out var loaded) ? loaded : [];
         }
         catch (Exception)
@@ -219,25 +226,29 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (generation == _generation)
-                        ShowMonth(month, items);
+                        ShowMonth(month, items, generation);
                 });
             }
             catch (Exception)
             {
                 // Asked again the next time a cell of the month is drawn.
-                Dispatcher.UIThread.Post(() => _requested.Remove(month));
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (generation == _generation)
+                        _requested.Remove(month);
+                });
             }
         });
     }
 
-    private void ShowMonth(string month, IReadOnlyList<MediaItem> items)
+    private void ShowMonth(string month, IReadOnlyList<MediaItem> items, int generation)
     {
         foreach (var day in _days.Keys.Where(d => d.StartsWith(month, StringComparison.Ordinal)).ToList())
             _days.Remove(day);
         // Newest first within the month, so each day's slice keeps the timeline order.
         foreach (var group in items.GroupBy(i => i.TakenAt.Length >= 10 ? i.TakenAt[..10] : i.TakenAt))
             _days[group.Key] = group.ToList();
-        _loadedMonths.Add(month);
+        _loadedMonthGenerations[month] = generation;
         ItemsChanged?.Invoke();
     }
 

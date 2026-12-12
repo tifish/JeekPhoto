@@ -8,7 +8,9 @@ rem Stop only the copy built by this worktree; Debug instances of other worktree
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Launch.ps1" -StopOnly
 
 echo Building (%CONFIG%)...
-dotnet build "%~dp0JeekPhoto\JeekPhoto.csproj" -c %CONFIG%
+set "EXTRA="
+if /i "%CONFIG%"=="Release" set "EXTRA=-p:PublishAot=false"
+dotnet build "%~dp0JeekPhoto\JeekPhoto.csproj" -c %CONFIG% %EXTRA%
 if errorlevel 1 (
     echo.
     echo Build FAILED.

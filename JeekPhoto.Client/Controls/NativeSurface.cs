@@ -84,7 +84,7 @@ public sealed class NativeSurface : NativeControlHost
     /// Keeps the window until the task is done, even after the control left the screen: LibVLC
     /// stops on another thread and still draws into it meanwhile.
     /// </summary>
-    public void KeepAlive(Task task) => _keepAlive = Task.WhenAll(_keepAlive, task);
+    public void KeepAlive(Task task) => _keepAlive = _keepAlive.IsCompleted ? task : Task.WhenAll(_keepAlive, task);
 
     protected override void DestroyNativeControlCore(IPlatformHandle control)
     {
@@ -138,6 +138,8 @@ public sealed class NativeSurface : NativeControlHost
             return DefWindowProc(hwnd, message, wParam, lParam);
         // To the Avalonia window, in its coordinates (wheel messages carry screen coordinates already).
         var root = GetAncestor(hwnd, GaRoot);
+        if (root == IntPtr.Zero)
+            return DefWindowProc(hwnd, message, wParam, lParam);
         if (message is not (WmMouseWheel or WmMouseHWheel))
         {
             var point = new Point { X = (short)(lParam.ToInt64() & 0xFFFF), Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF) };

@@ -25,16 +25,15 @@ public sealed class LibraryDatabase : IDisposable
             Cache = SqliteCacheMode.Private,
             Pooling = true,
         }.ToString();
-        FilePath = path;
         Reads = new DatabaseReadCache(Open);
         Migrate();
         // Not part of the schema version: favorites are copied in from the data directory on
         // every start (see FavoriteStore), so the table survives a rebuild of the others.
         using var connection = Open();
-        connection.Execute("CREATE TABLE IF NOT EXISTS favorites(rel_path TEXT PRIMARY KEY COLLATE NOCASE) WITHOUT ROWID");
+        connection.Execute("CREATE TABLE IF NOT EXISTS favorites(rel_path TEXT PRIMARY KEY COLLATE NOCASE) WITHOUT ROWID;");
+        if (connection.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='face_scans'") > 0)
+            connection.Execute("CREATE INDEX IF NOT EXISTS face_scans_stamp ON face_scans(media_id, thumb_stamp, image_rev);");
     }
-
-    public string FilePath { get; }
 
     public void Dispose() => Reads.Dispose();
 
@@ -87,6 +86,7 @@ public sealed class LibraryDatabase : IDisposable
             image_rev INTEGER NOT NULL,
             face_count INTEGER NOT NULL
         );
+        CREATE INDEX face_scans_stamp ON face_scans(media_id, thumb_stamp, image_rev);
 
         """;
 
@@ -128,58 +128,72 @@ public sealed class LibraryDatabase : IDisposable
         if (version == 5)
         {
             // HDR photos get an Ultra HDR thumbnail too: render their images again.
+            using var upgrade = connection.BeginTransaction();
             connection.Execute("""
                 UPDATE media SET thumb_stamp = 0 WHERE hdr = 1;
                 PRAGMA user_version = 6;
-                """);
+                """, transaction: upgrade);
+            upgrade.Commit();
             version = 6;
         }
 
         if (version == 6)
         {
             // How often an item's images were rendered again; part of their URLs.
+            using var upgrade = connection.BeginTransaction();
             connection.Execute("""
                 ALTER TABLE media ADD COLUMN image_rev INTEGER NOT NULL DEFAULT 0;
                 PRAGMA user_version = 7;
-                """);
+                """, transaction: upgrade);
+            upgrade.Commit();
             version = 7;
         }
 
         if (version == 7)
         {
             // How often the file was rotated in place; part of its version, as its time stays.
+            using var upgrade = connection.BeginTransaction();
             connection.Execute("""
                 ALTER TABLE media ADD COLUMN edit_count INTEGER NOT NULL DEFAULT 0;
                 PRAGMA user_version = 8;
-                """);
+                """, transaction: upgrade);
+            upgrade.Commit();
             version = 8;
         }
 
         if (version == 8)
         {
             // HEIC orientation comes from irot, and its size was swapped a second time: inspect again.
+            using var upgrade = connection.BeginTransaction();
             connection.Execute("""
                 UPDATE media SET mtime = 0 WHERE format = 5;
                 PRAGMA user_version = 9;
-                """);
+                """, transaction: upgrade);
+            upgrade.Commit();
             version = 9;
         }
 
         if (version == 9)
         {
-            connection.Execute(ContentVectorsTable + "PRAGMA user_version = 10;");
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute(ContentVectorsTable + "PRAGMA user_version = 10;", transaction: upgrade);
+            upgrade.Commit();
             version = 10;
         }
 
         if (version == 10)
         {
-            connection.Execute(FaceTables + "PRAGMA user_version = 11;");
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute(FaceTables + "PRAGMA user_version = 11;", transaction: upgrade);
+            upgrade.Commit();
             version = 11;
         }
 
         if (version == 11)
         {
-            connection.Execute("CREATE INDEX IF NOT EXISTS content_vectors_stamp ON content_vectors(media_id, thumb_stamp, image_rev); PRAGMA user_version = 12;");
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute("CREATE INDEX IF NOT EXISTS content_vectors_stamp ON content_vectors(media_id, thumb_stamp, image_rev); PRAGMA user_version = 12;", transaction: upgrade);
+            upgrade.Commit();
             return;
         }
 

@@ -266,7 +266,17 @@ public sealed class ServerMobileDownloadWindow : Window
     public string? ActiveUrl => _activeUrl;
     public bool QrVisible => _qrSection.IsVisible;
 
-    private void OnCompanionStateChanged() => Dispatcher.UIThread.Post(() => RefreshView(regenerateLinks: false));
+    private bool? _lastSyncing;
+
+    private void OnCompanionStateChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        var syncing = _host.Updater.CompanionApk.IsSyncing;
+        // Avoid clobbering the per-chunk download progress text on every StateChanged tick.
+        if (_lastSyncing == true && syncing)
+            return;
+        _lastSyncing = syncing;
+        RefreshView(regenerateLinks: false);
+    });
 
     private void InitializeView()
     {
@@ -379,10 +389,19 @@ public sealed class ServerMobileDownloadWindow : Window
         {
             _startServiceButton.IsEnabled = false;
             _startServiceButton.Content = "正在开启…";
-            await Task.Run(() => _host.SetServerEnabledAsync(true));
-            RefreshView(regenerateLinks: true);
-            if (_host.Server.IsRunning && _host.Server.AppUpdates.Current() is null)
-                StartSync(forceShowProgress: true);
+            try
+            {
+                await Task.Run(() => _host.SetServerEnabledAsync(true));
+                RefreshView(regenerateLinks: true);
+                if (_host.Server.IsRunning && _host.Server.AppUpdates.Current() is null)
+                    StartSync(forceShowProgress: true);
+            }
+            catch (Exception ex)
+            {
+                _statusNote.Text = $"开启 PC 服务端口失败：{ex.Message}";
+                _startServiceButton.IsEnabled = true;
+                _startServiceButton.Content = "开启 PC 服务端口";
+            }
         }
         else
         {

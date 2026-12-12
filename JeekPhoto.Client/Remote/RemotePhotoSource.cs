@@ -91,7 +91,14 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
             response.EnsureSuccessStatusCode();
             var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
             var value = JsonSerializer.Deserialize(bytes, typeInfo);
-            (await _lists.StoreAsync(key, new MemoryStream(bytes), CancellationToken.None))?.Dispose();
+            try
+            {
+                using var copyStream = new MemoryStream(bytes, writable: false);
+                (await _lists.StoreAsync(key, copyStream, CancellationToken.None))?.Dispose();
+            }
+            catch (IOException)
+            {
+            }
             return value;
         }
         catch (Exception ex) when (IsUnreachable(ex, cancellationToken))
@@ -110,17 +117,18 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         string path,
         TBody body,
         System.Text.Json.Serialization.Metadata.JsonTypeInfo<TBody> bodyTypeInfo,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultTypeInfo) where TResult : class
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResult> resultTypeInfo,
+        CancellationToken cancellationToken = default) where TResult : class
     {
         using var response = await Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Post, host + path)
         {
             Content = JsonContent.Create(body, bodyTypeInfo),
-        });
+        }, cancellationToken: cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (!response.IsSuccessStatusCode)
             throw new PhotoSourceException(await ReadErrorMessageAsync(response));
-        return await response.Content.ReadFromJsonAsync(resultTypeInfo);
+        return await response.Content.ReadFromJsonAsync(resultTypeInfo, cancellationToken);
     }
 
     private static async Task<string> ReadErrorMessageAsync(HttpResponseMessage response)
@@ -171,7 +179,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         GetAsync($"/api/v1/media/{id}", ApiJsonContext.Default.MediaDetail, cancellationToken);
 
     public async Task<IReadOnlyList<MediaItem>> LookupMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
-        (await PostAsync("/api/v1/media/lookup", new MediaLookupRequest(ids), ApiJsonContext.Default.MediaLookupRequest, ApiJsonContext.Default.MediaListResponse))?.Items ?? [];
+        (await PostAsync("/api/v1/media/lookup", new MediaLookupRequest(ids), ApiJsonContext.Default.MediaLookupRequest, ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items ?? [];
 
     public async Task<SearchResult> SearchAsync(string query, CancellationToken cancellationToken = default) =>
         await GetAsync($"/api/v1/search?q={Uri.EscapeDataString(query)}", ApiJsonContext.Default.SearchResult, cancellationToken) ?? new SearchResult([], [], 0);
@@ -312,5 +320,9 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
 
     internal void RequestUnpair() => UnpairRequested?.Invoke();
 
-    public void Dispose() => Connection.Dispose();
+    public void Dispose()
+    {
+        Offline.Dispose();
+        Connection.Dispose();
+    }
 }

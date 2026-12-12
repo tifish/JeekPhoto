@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Connections;
@@ -52,11 +53,21 @@ public static class ProxyProtocolV2
 
         while (true)
         {
-            var result = await input.ReadAsync(linked.Token);
+            ReadResult result;
+            try
+            {
+                result = await input.ReadAsync(linked.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return ParseStatus.Invalid;
+            }
+
             var buffer = result.Buffer;
 
             if (buffer.IsEmpty)
             {
+                input.AdvanceTo(buffer.Start);
                 if (result.IsCompleted)
                     return ParseStatus.NotProxy;
                 continue;

@@ -10,7 +10,7 @@ using ZLogger;
 namespace JeekPhoto.Core.Content;
 
 /// <summary>
-/// Chinese-CLIP ViT-L/14@336 exported by Tools\ChineseClip\Export.py: images and text map to
+/// Chinese-CLIP ViT-L/14@336 exported by bin\Scripts\ChineseClip.py: images and text map to
 /// normalized 768-dimensional vectors whose dot product is their similarity. The image encoder
 /// runs on the GPU through DirectML (falling back to the CPU); the text encoder runs on the CPU.
 /// </summary>
@@ -48,23 +48,39 @@ public sealed class ClipModel : IDisposable
     {
         using var thumb = Image.Thumbnail(thumbnailPath, ImageSize, height: ImageSize, size: Enums.Size.Force);
         var image = thumb;
-        if (image.HasAlpha())
-            image = image.Flatten(background: [255, 255, 255]);
-        if (image.Bands == 1)
-            image = image.Bandjoin(image, image);
-        var bytes = image.WriteToMemory<byte>();
-        if (!ReferenceEquals(image, thumb))
-            image.Dispose();
-
-        const int plane = ImageSize * ImageSize;
-        var pixels = new float[3 * plane];
-        for (var i = 0; i < plane; i++)
+        try
         {
-            for (var c = 0; c < 3; c++)
-                pixels[c * plane + i] = (bytes[i * 3 + c] / 255f - Mean[c]) / Std[c];
-        }
+            if (image.HasAlpha())
+            {
+                var next = image.Flatten(background: [255, 255, 255]);
+                if (!ReferenceEquals(image, thumb))
+                    image.Dispose();
+                image = next;
+            }
+            if (image.Bands == 1)
+            {
+                var next = image.Bandjoin(image, image);
+                if (!ReferenceEquals(image, thumb))
+                    image.Dispose();
+                image = next;
+            }
+            var bytes = image.WriteToMemory<byte>();
 
-        return pixels;
+            const int plane = ImageSize * ImageSize;
+            var pixels = new float[3 * plane];
+            for (var i = 0; i < plane; i++)
+            {
+                for (var c = 0; c < 3; c++)
+                    pixels[c * plane + i] = (bytes[i * 3 + c] / 255f - Mean[c]) / Std[c];
+            }
+
+            return pixels;
+        }
+        finally
+        {
+            if (!ReferenceEquals(image, thumb))
+                image.Dispose();
+        }
     }
 
     /// <summary>Vectors of preprocessed images; loads the image encoder on first use.</summary>
@@ -93,7 +109,11 @@ public sealed class ClipModel : IDisposable
         lock (_textLock)
         {
             _tokenizer ??= BertTokenizer.Create(Path.Combine(_directory, "vocab.txt"), new BertOptions { LowerCaseBeforeTokenization = true });
-            _text ??= new InferenceSession(Path.Combine(_directory, "textual.onnx"), new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL });
+            if (_text is null)
+            {
+                using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+                _text = new InferenceSession(Path.Combine(_directory, "textual.onnx"), options);
+            }
             TextLastUsed = DateTime.UtcNow;
 
             var ids = _tokenizer.EncodeToIds(text, addSpecialTokens: true).Select(i => (long)i).ToList();
@@ -123,7 +143,7 @@ public sealed class ClipModel : IDisposable
         var path = Path.Combine(_directory, "visual.onnx");
         try
         {
-            var options = new SessionOptions
+            using var options = new SessionOptions
             {
                 GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
                 // DirectML requires both.
@@ -138,7 +158,8 @@ public sealed class ClipModel : IDisposable
         catch (Exception ex)
         {
             Log.ZLogWarning($"DirectML is unavailable, recognizing images on the CPU: {ex.Message}");
-            var session = new InferenceSession(path, new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL });
+            using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
+            var session = new InferenceSession(path, options);
             ImageDevice = "CPU";
             return session;
         }
@@ -147,7 +168,9 @@ public sealed class ClipModel : IDisposable
     private static float[] Normalize(ReadOnlySpan<float> vector)
     {
         var result = vector.ToArray();
-        TensorPrimitives.Divide(result, TensorPrimitives.Norm(result), result);
+        var norm = TensorPrimitives.Norm(result);
+        if (norm > 0f && float.IsFinite(norm))
+            TensorPrimitives.Divide(result, norm, result);
         return result;
     }
 

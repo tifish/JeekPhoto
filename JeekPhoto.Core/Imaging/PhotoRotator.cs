@@ -17,18 +17,17 @@ public sealed class PhotoRotator(PhotoLibrary library, ImageService images)
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(PhotoRotator));
 
-    private readonly SemaphoreSlim _gate = new(1, 1);
-
     /// <summary>Turns an item <paramref name="clockwiseDegrees"/> (a multiple of 90); returns it as it is now, or null when there is no such item.</summary>
     /// <exception cref="NotSupportedException">Not a photo, or a format that cannot be rotated losslessly.</exception>
     /// <exception cref="IOException">The file changed since it was indexed, or could not be written.</exception>
-    public async Task<MediaItem?> RotateAsync(long id, int clockwiseDegrees)
+    public async Task<MediaItem?> RotateAsync(long id, int clockwiseDegrees, CancellationToken cancellationToken = default)
     {
         if (clockwiseDegrees % 90 != 0)
             throw new ArgumentOutOfRangeException(nameof(clockwiseDegrees), "Rotation must be a multiple of 90 degrees.");
         var turns = (clockwiseDegrees / 90 % 4 + 4) % 4;
 
-        await _gate.WaitAsync();
+        await library.AcquireWriteLockAsync(cancellationToken);
+        var updated = false;
         try
         {
             if (library.GetMediaRecord(id) is not { Width: > 0 } media)
@@ -44,9 +43,9 @@ public sealed class PhotoRotator(PhotoLibrary library, ImageService images)
             if (!file.Exists || file.Length != media.Size || file.LastWriteTimeUtc.Ticks != media.Mtime)
                 throw new IOException("The file changed since it was indexed.");
 
-            var orientation = await Task.Run(() => LosslessRotation.RotateFile(path, media.MediaFormat, turns * 90));
+            var orientation = await Task.Run(() => LosslessRotation.RotateFile(path, media.MediaFormat, turns * 90), cancellationToken);
             if (media.Companion is { } companion)
-                await Task.Run(() => RotateCompanion(Path.Combine(Path.GetDirectoryName(path)!, companion), turns * 90));
+                await Task.Run(() => RotateCompanion(Path.Combine(Path.GetDirectoryName(path)!, companion), turns * 90), cancellationToken);
 
             var swap = turns % 2 == 1;
             using (var connection = library.Database.Open())
@@ -69,11 +68,14 @@ public sealed class PhotoRotator(PhotoLibrary library, ImageService images)
             images.ForgetConvertedOriginal(id);
             Log.ZLogInformation($"Rotated {media.RelPath} by {turns * 90} degrees to orientation {orientation}");
             await images.RerenderAsync(id);
+            updated = true;
             return library.GetMediaItems([id]).FirstOrDefault();
         }
         finally
         {
-            _gate.Release();
+            library.ReleaseWriteLock();
+            if (updated)
+                library.NotifyChanged();
         }
     }
 

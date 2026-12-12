@@ -22,6 +22,7 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         _browser = browser;
         _manualHost = source.Config.ManualHost;
         _cacheLimitGb = source.Config.CacheLimitGb.ToString("0.#");
+        _source.StatusChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(Refresh);
         Refresh();
     }
 
@@ -36,7 +37,10 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     public bool HasOtherMeshServers => MeshServers.Any(s => !s.IsCurrent);
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSwitchServer))]
     private bool _switchingServer;
+
+    public bool CanSwitchServer => !SwitchingServer;
 
     public string VersionText { get; } = $"当前版本：{UpdateVersion.FormatVersionDisplay(
         UpdateVersion.ReadEntryAssemblyMajor(),
@@ -92,9 +96,9 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
             return;
         }
 
-        if (!double.TryParse(CacheLimitGb, out var limit) || limit < 0.1)
+        if (!double.TryParse(CacheLimitGb, out var limit) || !double.IsFinite(limit) || limit < 0.1 || limit > 10240)
         {
-            Message = "缓存上限至少 0.1 GB。";
+            Message = "缓存上限须在 0.1 到 10240 GB 之间。";
             return;
         }
 
@@ -108,9 +112,10 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ClearCache()
+    private async Task ClearCacheAsync()
     {
-        _source.ClearCache();
+        Message = "正在清空缓存…";
+        await Task.Run(_source.ClearCache);
         _browser.Session.Images.RetryFailed();
         Message = "已清空缓存。";
         Refresh();

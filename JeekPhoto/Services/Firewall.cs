@@ -21,7 +21,6 @@ public sealed class Firewall
     private bool _running;
     private int _requestedPort;
     public FirewallStatus Status => Volatile.Read(ref _status);
-    public Task Operation { get; private set; } = Task.CompletedTask;
     public Func<Task>? BeforeElevation { get; set; }
 
     public static string RuleName => DebugInstanceContext.IsDebugBuild
@@ -45,7 +44,7 @@ public sealed class Firewall
             if (_running) return;
             _running = true;
             SetStatus(new("checking", port));
-            Operation = Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 while (true)
                 {

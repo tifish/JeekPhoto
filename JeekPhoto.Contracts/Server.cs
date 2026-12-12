@@ -1,6 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
 namespace JeekPhoto.Core.Library
 {
     public enum MediaKind
@@ -117,12 +114,6 @@ namespace JeekPhoto.Core.Api
     public sealed record MeshMetadataState(
         IReadOnlyList<MeshFavoriteRecord> Favorites,
         IReadOnlyList<MeshPersonRecord> People);
-
-    /// <summary>JSON as the API writes it: camelCase names, enums as their names.</summary>
-    public static class ApiJson
-    {
-        public static JsonSerializerOptions Options { get; } = ApiJsonContext.Default.Options;
-    }
 }
 
 namespace JeekPhoto.Core

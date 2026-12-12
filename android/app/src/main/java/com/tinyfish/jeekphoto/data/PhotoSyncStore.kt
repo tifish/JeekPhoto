@@ -279,6 +279,34 @@ class PhotoSyncStore(
         }
     }
 
+    fun updateBaselineBatch(
+        deviceId: String,
+        category: SyncCategory,
+        directoryKey: String,
+        toPut: List<SyncBaselineEntry>,
+        toRemove: List<String>,
+    ) {
+        if (toPut.isEmpty() && toRemove.isEmpty()) return
+        synchronized(lock) {
+            val key = baselineKey(deviceId, category)
+            val current = snapshot.categories[key] ?: CategorySyncBaseline(directoryKey = directoryKey)
+            val nextEntries = current.entries.toMutableMap()
+            var changed = false
+            for (name in toRemove) {
+                if (nextEntries.remove(syncKeyOf(name)) != null) changed = true
+            }
+            for (entry in toPut) {
+                nextEntries[syncKeyOf(entry.fileName)] = entry
+                changed = true
+            }
+            if (!changed && current.directoryKey == directoryKey) return
+            val nextCategories = snapshot.categories.toMutableMap()
+            nextCategories[key] = current.copy(directoryKey = directoryKey, entries = nextEntries)
+            snapshot = snapshot.copy(categories = nextCategories)
+            persist(snapshot)
+        }
+    }
+
     fun putBaselineEntry(deviceId: String, category: SyncCategory, directoryKey: String, entry: SyncBaselineEntry) {
         synchronized(lock) {
             val key = baselineKey(deviceId, category)
@@ -341,16 +369,6 @@ class PhotoSyncStore(
             updatePendingDeletesInStatus()
         }
         _localUpdates.value++
-    }
-
-    fun dismissPendingLocalDelete(uri: String) {
-        synchronized(lock) {
-            val remaining = snapshot.pendingLocalDeletes.filterNot { it.uri == uri }
-            if (remaining.size == snapshot.pendingLocalDeletes.size) return
-            snapshot = snapshot.copy(pendingLocalDeletes = remaining)
-            persist(snapshot)
-            updatePendingDeletesInStatus()
-        }
     }
 
     fun beginRun(category: SyncCategory?, phase: String) {

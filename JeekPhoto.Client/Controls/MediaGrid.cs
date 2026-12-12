@@ -354,10 +354,14 @@ public sealed partial class MediaGrid : Control
 
     private double Pitch => _cell + Gap;
 
+    private static readonly IPen CheckSelectedPen = new Pen(Brushes.White, 1.5);
+
     /// <summary>Area of one cell, relative to the grid.</summary>
     public Rect CellRect(int section, int index)
     {
         var sections = Sections!;
+        if (_tops.Length != sections.Count + 1 || section < 0 || section >= sections.Count)
+            return default;
         var top = _tops[section] + (sections[section].Header is null ? 0 : HeaderHeight);
         return new Rect(index % _columns * Pitch, top + index / _columns * Pitch, _cell, _cell);
     }
@@ -412,7 +416,7 @@ public sealed partial class MediaGrid : Control
 
     public override void Render(DrawingContext context)
     {
-        if (Sections is not { Count: > 0 } sections || Session is not { } session)
+        if (Sections is not { Count: > 0 } sections || Session is not { } session || _tops.Length != sections.Count + 1)
             return;
         var view = _viewport.Width > 0 && _viewport.Height > 0 ? _viewport.Intersect(new Rect(0, 0, _width, _height)) : new Rect(0, 0, _width, _height);
         if (view.Height <= 0)
@@ -570,7 +574,7 @@ public sealed partial class MediaGrid : Control
             var center = CheckBadgeCenter(rect);
             if (selected)
             {
-                context.DrawEllipse(AccentBrush, new Pen(Brushes.White, 1.5), center, 10, 10);
+                context.DrawEllipse(AccentBrush, CheckSelectedPen, center, 10, 10);
                 DrawIcon(context, Views.Icons.Check, Brushes.White, new Rect(center.X - 7, center.Y - 7, 14, 14));
             }
             else

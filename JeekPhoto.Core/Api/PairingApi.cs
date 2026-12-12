@@ -91,7 +91,7 @@ internal static class PairingApi
     /// Everything except pairing and the download page needs "Authorization: Bearer &lt;token&gt;". Failures get a bare
     /// 401 and count towards a temporary ban of the address.
     /// </summary>
-    public static void UseTokenCheck(WebApplication web, PhotoServer server)
+    public static void UseTokenCheck(WebApplication web, PhotoServer server, bool exposeOpenApi = false)
     {
         web.Use(async (context, next) =>
         {
@@ -101,9 +101,9 @@ internal static class PairingApi
 
             var address = Address(context);
             var path = context.Request.Path;
-            var isPublicOrPage = path.StartsWithSegments(PairPath)
+            var isPublicOrPage = path.Equals(PairPath, StringComparison.OrdinalIgnoreCase)
                 || MeshApi.IsPublicMeshPath(path)
-                || path.StartsWithSegments("/openapi")
+                || (exposeOpenApi && path.StartsWithSegments("/openapi"))
                 || DownloadPageApi.IsPagePath(path);
 
             // Already-paired devices presenting a valid 256-bit Bearer token are never locked out

@@ -68,7 +68,7 @@
         </DockPanel>
 
         <!-- Friendly initial search hint -->
-        <StackPanel IsVisible="{Binding !HasResults}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
+        <StackPanel IsVisible="{Binding ShowInitialHint}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
                     IsHitTestVisible="False">
             <PathIcon Data="{x:Static views:Icons.Search}" Width="42" Height="42" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
             <TextBlock Text="输入关键词按 Enter 搜索照片库" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14.5" HorizontalAlignment="Center" />

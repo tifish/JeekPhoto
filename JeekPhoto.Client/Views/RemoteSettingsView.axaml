@@ -78,7 +78,9 @@
                                             <TextBlock Text="{Binding SourceText}" Classes="caption" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Content="切换连接" Classes="primary" Tag="{Binding DeviceId}"
-                                                IsVisible="{Binding !IsCurrent}" Click="OnSwitchMeshServerClicked"
+                                                IsVisible="{Binding !IsCurrent}"
+                                                IsEnabled="{Binding $parent[UserControl].((r:RemoteSettingsViewModel)DataContext).CanSwitchServer}"
+                                                Click="OnSwitchMeshServerClicked"
                                                 VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>

@@ -29,17 +29,25 @@ public sealed partial class PeopleViewModel : PageViewModel
     [ObservableProperty]
     private string? _progress;
 
+    private int _loadVersion;
+
     public override async Task LoadAsync(bool silent)
     {
+        var version = ++_loadVersion;
         Loading = !silent || People.Count + Groups.Count == 0;
         try
         {
             var overview = await Source.GetPeopleAsync();
+            if (version != _loadVersion)
+                return;
             if (!overview.Available)
             {
                 People = [];
                 Groups = [];
                 PeopleHeader = GroupsHeader = null;
+                Progress = null;
+                Subtitle = "";
+                Error = null;
                 EmptyText = "服务器上没有安装人脸模型。在电脑的管理窗口里点“安装模型”。";
                 return;
             }
@@ -56,12 +64,13 @@ public sealed partial class PeopleViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            if (People.Count + Groups.Count == 0)
+            if (version == _loadVersion && People.Count + Groups.Count == 0)
                 Error = Describe(ex);
         }
         finally
         {
-            Loading = false;
+            if (version == _loadVersion)
+                Loading = false;
         }
     }
 

@@ -3,11 +3,16 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using JeekPhoto.ViewModels;
+using JeekTools;
+using Microsoft.Extensions.Logging;
+using ZLogger;
 
 namespace JeekPhoto.Views;
 
 public partial class MainWindow : Window
 {
+    private static readonly ILogger Log = LogManager.CreateLogger(nameof(MainWindow));
+
     public MainWindow()
     {
         InitializeComponent();
@@ -40,13 +45,20 @@ public partial class MainWindow : Window
 
     private async void OnCopyFingerprintClicked(object? sender, RoutedEventArgs e)
     {
-        if (Vm is not { FingerprintText.Length: > 0 } vm || Clipboard is not { } clipboard)
-            return;
-        await clipboard.SetTextAsync(vm.FingerprintText);
-        if (sender is Button btn)
+        try
         {
-            btn.Content = "已复制";
-            Avalonia.Threading.DispatcherTimer.RunOnce(() => btn.Content = "复制指纹", TimeSpan.FromSeconds(1.5));
+            if (Vm is not { FingerprintText.Length: > 0 } vm || Clipboard is not { } clipboard)
+                return;
+            await clipboard.SetTextAsync(vm.FingerprintText);
+            if (sender is Button btn)
+            {
+                btn.Content = "已复制";
+                Avalonia.Threading.DispatcherTimer.RunOnce(() => btn.Content = "复制指纹", TimeSpan.FromSeconds(1.5));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Copy fingerprint failed");
         }
     }
 
@@ -82,35 +94,63 @@ public partial class MainWindow : Window
 
     private async void OnRevokeClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
-            return;
-        if (await ConfirmDialog.ShowAsync(this, "吊销设备", $"吊销“{device.Name}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？", "吊销"))
-            App.Host.Server.RevokeDevice(id);
+        try
+        {
+            if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
+                return;
+            if (await ConfirmDialog.ShowAsync(this, "吊销设备", $"吊销“{device.Name}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？", "吊销"))
+                App.Host.Server.RevokeDevice(id);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Revoke device failed");
+        }
     }
 
     private async void OnMeshPeerSyncToggleChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is ToggleSwitch { Tag: MeshPeerRow peer } sw && Vm is { } vm)
+        try
         {
-            var next = sw.IsChecked == true;
-            if (next == peer.SyncEnabled)
-                return;
-            await vm.SetMeshPeerSyncEnabledAsync(peer.DeviceId, next);
+            if (sender is ToggleSwitch { Tag: MeshPeerRow peer } sw && Vm is { } vm)
+            {
+                var next = sw.IsChecked == true;
+                if (next == peer.SyncEnabled)
+                    return;
+                await vm.SetMeshPeerSyncEnabledAsync(peer.DeviceId, next);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Toggle mesh peer sync failed");
         }
     }
 
     private async void OnSyncMeshPeerClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string id } && Vm is { } vm)
-            await vm.SyncSingleMeshPeerAsync(id);
+        try
+        {
+            if (sender is Button { Tag: string id } && Vm is { } vm)
+                await vm.SyncSingleMeshPeerAsync(id);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Sync mesh peer failed");
+        }
     }
 
     private async void OnRevokeMeshPeerClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
-            return;
-        if (await ConfirmDialog.ShowAsync(this, "吊销授权", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？", "吊销"))
-            App.Host.Server.RevokeDevice(id);
+        try
+        {
+            if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
+                return;
+            if (await ConfirmDialog.ShowAsync(this, "吊销授权", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？", "吊销"))
+                App.Host.Server.RevokeDevice(id);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Revoke mesh peer failed");
+        }
     }
 
     private void OnDeviceSyncToggleChanged(object? sender, RoutedEventArgs e)
@@ -137,8 +177,15 @@ public partial class MainWindow : Window
 
     private async void OnResetDeviceSyncToDefaultClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
-            await vm.ResetDeviceSyncToDefaultAsync(row);
+        try
+        {
+            if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
+                await vm.ResetDeviceSyncToDefaultAsync(row);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Reset device sync directory failed");
+        }
     }
 
     private void OnCancelEditDeviceSyncClicked(object? sender, RoutedEventArgs e)
@@ -151,47 +198,75 @@ public partial class MainWindow : Window
 
     private async void OnBrowsePhotoRoot(object? sender, RoutedEventArgs e)
     {
-        if (Vm is { } vm && await PickFolderAsync("选择照片目录", vm.PhotoRoot) is { } path)
-            vm.PhotoRoot = path;
+        try
+        {
+            if (Vm is { } vm && await PickFolderAsync("选择照片目录", vm.PhotoRoot) is { } path)
+                vm.PhotoRoot = path;
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick photo root failed"); }
     }
 
     private async void OnBrowseCacheDirectory(object? sender, RoutedEventArgs e)
     {
-        if (Vm is { } vm && await PickFolderAsync("选择缓存目录", vm.CacheDirectory) is { } path)
-            vm.CacheDirectory = path;
+        try
+        {
+            if (Vm is { } vm && await PickFolderAsync("选择缓存目录", vm.CacheDirectory) is { } path)
+                vm.CacheDirectory = path;
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick cache directory failed"); }
     }
 
     private async void OnBrowseDefaultSyncDirectory(object? sender, RoutedEventArgs e)
     {
-        if (Vm is { } vm && await PickFolderAsync("选择默认同步根目录", vm.SyncDirectory) is { } path)
-            vm.SyncDirectory = path;
+        try
+        {
+            if (Vm is { } vm && await PickFolderAsync("选择默认同步根目录", vm.SyncDirectory) is { } path)
+                vm.SyncDirectory = path;
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick default sync directory failed"); }
     }
 
     private async void OnBrowseDevicePhotosDirectory(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的照片同步目录", row.PhotosDirectory) is { } path)
-            row.PhotosDirectory = path;
+        try
+        {
+            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的照片同步目录", row.PhotosDirectory) is { } path)
+                row.PhotosDirectory = path;
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device photos directory failed"); }
     }
 
     private async void OnBrowseDeviceScreenshotsDirectory(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的截图同步目录", row.ScreenshotsDirectory) is { } path)
-            row.ScreenshotsDirectory = path;
+        try
+        {
+            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的截图同步目录", row.ScreenshotsDirectory) is { } path)
+                row.ScreenshotsDirectory = path;
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device screenshots directory failed"); }
     }
 
     private async void OnBrowseDeviceParentSyncDirectory(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的同步根目录", row.PhotosDirectory) is { } path)
+        try
         {
-            row.PhotosDirectory = Path.Combine(path, "Camera");
-            row.ScreenshotsDirectory = Path.Combine(path, "Screenshots");
+            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的同步根目录", row.PhotosDirectory) is { } path)
+            {
+                row.PhotosDirectory = Path.Combine(path, "Camera");
+                row.ScreenshotsDirectory = Path.Combine(path, "Screenshots");
+            }
         }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device parent sync directory failed"); }
     }
 
     private async void OnSaveDeviceSyncClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
-            await vm.SaveDeviceSyncAsync(row);
+        try
+        {
+            if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
+                await vm.SaveDeviceSyncAsync(row);
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Save device sync failed"); }
     }
 
     private async Task<string?> PickFolderAsync(string title, string current)

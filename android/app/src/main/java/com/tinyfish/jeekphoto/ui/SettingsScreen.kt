@@ -195,8 +195,9 @@ fun SettingsScreen(
     val (syncPillText, syncPillTone) = when {
         syncStatus.isRunning -> "同步中" to SyncPillTone.INFO
         !activePeerSyncEnabled -> "未启用此电脑" to SyncPillTone.NEUTRAL
-        !pcAllowsSync -> "电脑已暂停" to SyncPillTone.WARNING
         !anySyncCategory -> "未开启" to SyncPillTone.NEUTRAL
+        state is ConnectionState.Offline -> "离线" to SyncPillTone.NEUTRAL
+        !pcAllowsSync -> "电脑已暂停" to SyncPillTone.WARNING
         allEnabledBlocked -> "需电脑设目录" to SyncPillTone.WARNING
         syncStatus.state == SyncRunState.WAITING_WIFI -> "等待 Wi-Fi" to SyncPillTone.NEUTRAL
         syncStatus.state == SyncRunState.ERROR -> "上次出错" to SyncPillTone.WARNING
@@ -586,7 +587,7 @@ fun SettingsScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("版本与配对", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "当前版本 v${AppUpdater.currentVersion}；启动时自动检查电脑端与镜像源的最新版本。",
+                        "当前版本 v${AppUpdater.currentVersion}；启动时自动检查已配对电脑上的最新版本。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

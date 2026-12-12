@@ -28,7 +28,7 @@ public static class QrDecoder
     private static Bitmap Scale(Bitmap bitmap, int side)
     {
         var scale = (double)side / Math.Max(bitmap.PixelSize.Width, bitmap.PixelSize.Height);
-        return bitmap.CreateScaledBitmap(new PixelSize((int)(bitmap.PixelSize.Width * scale), (int)(bitmap.PixelSize.Height * scale)));
+        return bitmap.CreateScaledBitmap(new PixelSize(Math.Max(1, (int)(bitmap.PixelSize.Width * scale)), Math.Max(1, (int)(bitmap.PixelSize.Height * scale))));
     }
 
     private static string? DecodeOnce(Bitmap bitmap)
@@ -38,9 +38,8 @@ public static class QrDecoder
         var pixels = new byte[width * height * 4];
         using (var copy = new WriteableBitmap(bitmap.PixelSize, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque))
         {
-            using (var target = copy.Lock())
-                bitmap.CopyPixels(target);
             using var locked = copy.Lock();
+            bitmap.CopyPixels(locked);
             for (var y = 0; y < height; y++)
                 Marshal.Copy(locked.Address + y * locked.RowBytes, pixels, y * width * 4, width * 4);
         }

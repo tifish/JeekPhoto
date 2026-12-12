@@ -1,6 +1,7 @@
 package com.tinyfish.jeekphoto.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,7 @@ import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
 import com.tinyfish.jeekphoto.offline.OfflineKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class FolderViewModel(private val connection: ServerConnection, private val folderId: Long, val favoritesOnly: Boolean = false) : ViewModel() {
@@ -129,8 +131,11 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
                 stale = folder.isOfflineCopy || media.isOfflineCopy
                 loadedChanges = changes
             } else {
-                error = "加载失败（HTTP ${folder.code()}）"
+                val failedCode = if (!folder.isSuccessful) folder.code() else media.code()
+                error = "加载失败（HTTP $failedCode）"
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
         } finally {
@@ -160,6 +165,7 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
     val context = LocalContext.current
     val compactLandscape = isCompactLandscape()
     val selecting = model.selection.isNotEmpty()
+    BackHandler(enabled = selecting) { model.selection.clear() }
     val scrollBehavior = if (compactLandscape && !selecting) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
     LaunchedEffect(folderId, compactLandscape, selecting) {
         scrollBehavior?.state?.heightOffset = 0f
@@ -229,22 +235,32 @@ fun FolderScreen(folderId: Long, onOpenFolder: (Long) -> Unit, onOpenViewer: () 
                                 }
                             }
                             if (confirmOffline) {
-                                val items by produceState<List<MediaItem>?>(null, folderId) {
+                                val fetchResult by produceState<Pair<List<MediaItem>?, Boolean>>(null to false, folderId, favoritesOnly) {
                                     val favorites = if (favoritesOnly) true else null
-                                    value = runCatching { connection.folders.getFolderMedia(folderId, recursive = true, favorites = favorites).body()?.items }.getOrNull() ?: emptyList()
+                                    val fetched = runCatching {
+                                        val resp = connection.folders.getFolderMedia(folderId, recursive = true, favorites = favorites)
+                                        if (resp.isSuccessful) resp.body()?.items ?: emptyList() else null
+                                    }.getOrNull()
+                                    value = if (fetched != null) fetched to false else null to true
                                 }
+                                val (items, failed) = fetchResult
                                 AlertDialog(
                                     onDismissRequest = { confirmOffline = false },
                                     title = { Text("离线保存") },
                                     text = {
-                                        Text(items?.let { "把“${folder.name}”${if (favoritesOnly) "收藏" else ""}的 ${it.size} 项（含子文件夹、照片原图和视频）下载到手机上？大约需要 ${formatBytes(downloadSize(it))}。" }
-                                            ?: "正在计算大小…")
+                                        Text(
+                                            when {
+                                                failed -> "无法获取文件夹内容，请检查网络连接。"
+                                                items != null -> "把“${folder.name}”${if (favoritesOnly) "收藏" else ""}的 ${items.size} 项（含子文件夹、照片原图和视频）下载到手机上？大约需要 ${formatBytes(downloadSize(items))}。"
+                                                else -> "正在计算大小…"
+                                            },
+                                        )
                                     },
                                     confirmButton = {
                                         TextButton(onClick = {
                                             confirmOffline = false
                                             keepOffline(context, OfflineKind.FOLDER, folder.name, formatFolderDate(folder.date), items ?: emptyList())
-                                        }, enabled = items != null, modifier = Modifier.testTag("confirmOffline")) { Text("下载") }
+                                        }, enabled = items != null && !failed, modifier = Modifier.testTag("confirmOffline")) { Text("下载") }
                                     },
                                     dismissButton = { TextButton(onClick = { confirmOffline = false }) { Text("取消") } },
                                 )

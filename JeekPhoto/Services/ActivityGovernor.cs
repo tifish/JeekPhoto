@@ -92,16 +92,23 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
         {
             while (!_stop.IsCancellationRequested)
             {
-                var sample = probes.Read(_ownedProcesses.Keys.ToHashSet());
-                lock (_gate)
+                try
                 {
-                    _lastRealSample = sample;
-                    if (_override is not null && _clock.Elapsed >= _overrideUntil)
+                    var sample = probes.Read(_ownedProcesses.Keys.ToHashSet());
+                    lock (_gate)
                     {
-                        _override = null;
-                        _policy = new();
+                        _lastRealSample = sample;
+                        if (_override is not null && _clock.Elapsed >= _overrideUntil)
+                        {
+                            _override = null;
+                            _policy = new();
+                        }
+                        Publish(_override ?? ApplyLocalPlayback(sample), probes.Error, _override is not null);
                     }
-                    Publish(_override ?? ApplyLocalPlayback(sample), probes.Error, _override is not null);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.ZLogWarning(ex, $"Activity probe tick failed");
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token);
             }
@@ -118,5 +125,9 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
             Log.ZLogInformation($"Background activity: {decision.Reason}; paused={decision.Paused}, fullSpeed={decision.FullSpeed}, CPU={sample.CpuPercent}, GPU={sample.GpuPercent}, simulated={simulated}");
     }
 
-    public void Dispose() => _stop.Cancel(); // Monitor owns the native handles; don't block the UI.
+    public void Dispose()
+    {
+        _stop.Cancel(); // Monitor owns the native handles; don't block the UI.
+        _ = _monitor.ContinueWith(_ => _stop.Dispose(), TaskScheduler.Default);
+    }
 }

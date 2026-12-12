@@ -24,11 +24,13 @@ public sealed class ServerConnection : IDisposable
 
     private readonly RemoteConfig _config;
     private readonly Action _saveConfig;
+    private readonly Lock _configGate = new();
     private readonly SemaphoreSlim _selectGate = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly HttpClient _lanProbeClient;
     private readonly HttpClient _probeClient;
     private volatile string? _host;
+    private volatile bool _tokenRevoked;
     private ConnectionStatus _status = ConnectionStatus.Connecting;
 
     public ServerConnection(RemoteConfig config, Action saveConfig)
@@ -74,6 +76,7 @@ public sealed class ServerConnection : IDisposable
     /// <summary>A handler that trusts exactly the paired certificate, by its SHA-256, whatever the host name.</summary>
     public static SocketsHttpHandler CreateHandler(string fingerprint, TimeSpan connectTimeout)
     {
+        var expected = fingerprint.ToUpperInvariant();
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = connectTimeout,
@@ -82,7 +85,7 @@ public sealed class ServerConnection : IDisposable
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
         };
         handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-            certificate is not null && Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData())) == fingerprint.ToUpperInvariant();
+            certificate is not null && Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData())) == expected;
         return handler;
     }
 
@@ -99,19 +102,23 @@ public sealed class ServerConnection : IDisposable
     /// <summary>Races the addresses again now (network changed, user asked).</summary>
     public void Reconnect()
     {
+        if (_stop.IsCancellationRequested)
+            return;
         _host = null;
+        _tokenRevoked = false;
         SetStatus(ConnectionStatus.Connecting);
+        var token = _stop.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                await SelectHostAsync(force: true, CancellationToken.None);
+                await SelectHostAsync(force: true, token);
             }
             catch (Exception)
             {
                 // Offline; the loop keeps trying.
             }
-        });
+        }, token);
     }
 
     private async Task LoopAsync()
@@ -151,7 +158,10 @@ public sealed class ServerConnection : IDisposable
             if (!force && _host is { } current)
                 return current;
             SetStatus(ConnectionStatus.Connecting);
-            var (lanHosts, externalHosts) = PartitionHosts(_config);
+            _tokenRevoked = false;
+            List<string> lanHosts, externalHosts;
+            lock (_configGate)
+                (lanHosts, externalHosts) = PartitionHosts(_config);
             // Stage 1: probe LAN addresses only so a PC on the same LAN never touches the external host.
             var winner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, cancellationToken);
             if (winner is null)
@@ -160,9 +170,13 @@ public sealed class ServerConnection : IDisposable
                 winner = await RaceAsync(externalHosts, _probeClient, staggerMs: 150, cancellationToken);
                 if (winner is not null)
                 {
-                    var newlyDiscoveredLan = (_config.LanHosts ?? [])
-                        .Where(h => !lanHosts.Contains(h, StringComparer.OrdinalIgnoreCase))
-                        .ToList();
+                    List<string> newlyDiscoveredLan;
+                    lock (_configGate)
+                    {
+                        newlyDiscoveredLan = (_config.LanHosts ?? [])
+                            .Where(h => !lanHosts.Contains(h, StringComparer.OrdinalIgnoreCase))
+                            .ToList();
+                    }
                     if (newlyDiscoveredLan.Count > 0)
                     {
                         var lanWinner = await RaceAsync(newlyDiscoveredLan, _lanProbeClient, staggerMs: 50, cancellationToken);
@@ -176,14 +190,19 @@ public sealed class ServerConnection : IDisposable
             {
                 _host = null;
                 SetStatus(ConnectionStatus.Offline);
+                if (_tokenRevoked)
+                    throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
                 throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
             }
 
             _host = winner;
-            if (!string.Equals(winner, _config.LastHost, StringComparison.OrdinalIgnoreCase))
+            lock (_configGate)
             {
-                _config.LastHost = winner;
-                _saveConfig();
+                if (!string.Equals(winner, _config.LastHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    _config.LastHost = winner;
+                    _saveConfig();
+                }
             }
 
             SetStatus(ConnectionStatus.Connected);
@@ -311,7 +330,10 @@ public sealed class ServerConnection : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
             using var response = await probeClient.SendAsync(request, cancellationToken);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _tokenRevoked = true;
                 Log.ZLogWarning($"{host} refused this computer's token");
+            }
             if (!response.IsSuccessStatusCode)
                 return null;
             try
@@ -319,7 +341,8 @@ public sealed class ServerConnection : IDisposable
                 var status = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.ServerStatus, cancellationToken);
                 if (status is not null)
                     UpdateAdvertisedAddresses(status.LanHosts, status.PublicHost);
-                _ = Task.Run(() => GossipMeshAsync(host), CancellationToken.None);
+                var stopToken = _stop.Token;
+                _ = Task.Run(() => GossipMeshAsync(host, stopToken), stopToken);
             }
             catch
             {
@@ -334,31 +357,45 @@ public sealed class ServerConnection : IDisposable
         }
     }
 
-    private async Task GossipMeshAsync(string host)
+    private async Task GossipMeshAsync(string host, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(_config.MeshId) || string.IsNullOrEmpty(_config.Token))
-            return;
-        try
+        string meshId, token, deviceId;
+        List<MeshPeerDto> localDir;
+        List<MeshRevocationDto> localRevoked;
+        lock (_configGate)
         {
-            var localDir = _config.MeshServers.Select(s => new MeshPeerDto(
-                s.DeviceId, s.Name, "windows", "server", s.Fingerprint, s.LanHosts,
+            meshId = _config.MeshId;
+            token = _config.Token;
+            deviceId = _config.DeviceId;
+            if (string.IsNullOrEmpty(meshId) || string.IsNullOrEmpty(token))
+                return;
+            localDir = _config.MeshServers.Select(s => new MeshPeerDto(
+                s.DeviceId, s.Name, "windows", "server", s.Fingerprint, [.. s.LanHosts],
                 string.IsNullOrEmpty(s.PublicHost) ? null : s.PublicHost, s.UpdatedAtMs,
                 string.IsNullOrEmpty(s.IntroducedBy) ? null : s.IntroducedBy)).ToList();
+            localRevoked = [.. _config.MeshRevoked];
+        }
+
+        try
+        {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/api/v1/mesh/gossip")
             {
                 Content = JsonContent.Create(
-                    new MeshGossipRequest(_config.MeshId, localDir, _config.MeshRevoked, _config.DeviceId, Environment.MachineName),
+                    new MeshGossipRequest(meshId, localDir, localRevoked, deviceId, Environment.MachineName),
                     ApiJsonContext.Default.MeshGossipRequest),
             };
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
-            using var resp = await _probeClient.SendAsync(req);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var resp = await _probeClient.SendAsync(req, cancellationToken);
             if (!resp.IsSuccessStatusCode)
                 return;
-            var gossip = await resp.Content.ReadFromJsonAsync(ApiJsonContext.Default.MeshGossipResponse);
+            var gossip = await resp.Content.ReadFromJsonAsync(ApiJsonContext.Default.MeshGossipResponse, cancellationToken);
             if (gossip is null)
                 return;
-            if (_config.MergeMeshDirectory(gossip.MeshId, null, gossip.Directory, gossip.Revoked, gossip.ServerName))
-                _saveConfig();
+            lock (_configGate)
+            {
+                if (_config.MergeMeshDirectory(gossip.MeshId, null, gossip.Directory, gossip.Revoked, gossip.ServerName))
+                    _saveConfig();
+            }
         }
         catch
         {
@@ -370,21 +407,24 @@ public sealed class ServerConnection : IDisposable
     {
         var nextLan = lanHosts?.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var nextPublic = publicHost?.Trim();
-        var changed = false;
-        if (nextLan is not null && !nextLan.SequenceEqual(_config.LanHosts ?? [], StringComparer.OrdinalIgnoreCase))
+        lock (_configGate)
         {
-            _config.LanHosts = nextLan;
-            changed = true;
-        }
+            var changed = false;
+            if (nextLan is not null && !nextLan.SequenceEqual(_config.LanHosts ?? [], StringComparer.OrdinalIgnoreCase))
+            {
+                _config.LanHosts = nextLan;
+                changed = true;
+            }
 
-        if (nextPublic is not null && !string.Equals(nextPublic, _config.PublicHost, StringComparison.OrdinalIgnoreCase))
-        {
-            _config.PublicHost = nextPublic;
-            changed = true;
-        }
+            if (nextPublic is not null && !string.Equals(nextPublic, _config.PublicHost, StringComparison.OrdinalIgnoreCase))
+            {
+                _config.PublicHost = nextPublic;
+                changed = true;
+            }
 
-        if (changed)
-            _saveConfig();
+            if (changed)
+                _saveConfig();
+        }
     }
 
     /// <summary>
@@ -396,7 +436,11 @@ public sealed class ServerConnection : IDisposable
         HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead, CancellationToken cancellationToken = default)
     {
         if (_host is null && _status == ConnectionStatus.Offline)
+        {
+            if (_tokenRevoked)
+                throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
             throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
+        }
         var host = _host ?? await SelectHostAsync(force: false, cancellationToken);
         try
         {
@@ -427,6 +471,7 @@ public sealed class ServerConnection : IDisposable
     public void Dispose()
     {
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        StatusChanged = null;
         _stop.Cancel();
         Client.Dispose();
         _lanProbeClient.Dispose();

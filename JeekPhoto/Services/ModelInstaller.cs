@@ -38,26 +38,27 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
     private readonly Lock _gate = new();
     private CancellationTokenSource? _cancellation;
     private volatile string _message = "";
+    private volatile bool _running;
 
-    public bool Running { get; private set; }
+    public bool Running => _running;
 
     /// <summary>Progress while running, then the outcome; "" before the first run.</summary>
     public string Message => _message;
 
-    public bool AnyMissing => Models.Any(m => !m.IsInstalled(m.Directory));
-
     /// <summary>Starts installing the missing models unless already running; returns at once.</summary>
     public bool Start()
     {
+        CancellationTokenSource cts;
         lock (_gate)
         {
-            if (Running)
+            if (_running)
                 return false;
-            Running = true;
-            _cancellation = new CancellationTokenSource();
+            _running = true;
+            _cancellation?.Dispose();
+            _cancellation = cts = new CancellationTokenSource();
         }
 
-        var token = _cancellation.Token;
+        var token = cts.Token;
         _ = Task.Run(async () =>
         {
             try
@@ -76,7 +77,12 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
             finally
             {
                 lock (_gate)
-                    Running = false;
+                {
+                    _running = false;
+                    if (ReferenceEquals(_cancellation, cts))
+                        _cancellation = null;
+                }
+                cts.Dispose();
             }
         });
         return true;
@@ -213,8 +219,9 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
         }
         catch (OperationCanceledException)
         {
-            process.Kill(entireProcessTree: true);
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             process.WaitForExit(TimeSpan.FromSeconds(10));
+            try { await pumps.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
             throw;
         }
 

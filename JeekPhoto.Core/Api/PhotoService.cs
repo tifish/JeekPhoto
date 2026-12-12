@@ -67,7 +67,7 @@ public sealed class PhotoService(PhotoServer server)
     /// multiple of 90, <see cref="NotSupportedException"/> for a format that cannot be rotated, and
     /// IO errors when the file could not be changed. Null when there is no such photo.
     /// </summary>
-    public async Task<MediaItem?> RotateAsync(long id, int degrees)
+    public async Task<MediaItem?> RotateAsync(long id, int degrees, CancellationToken cancellationToken = default)
     {
         if (degrees % 90 != 0)
             throw new ArgumentException("Degrees must be a multiple of 90.", nameof(degrees));
@@ -75,7 +75,7 @@ public sealed class PhotoService(PhotoServer server)
             return null;
         try
         {
-            return await rotator.RotateAsync(id, degrees);
+            return await rotator.RotateAsync(id, degrees, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -150,9 +150,10 @@ public sealed class PhotoService(PhotoServer server)
             int width = preview.Width, height = preview.Height;
             // The box with some room around it, as a square inside the picture.
             var side = Math.Min(Math.Max(face.W * width, face.H * height) * 1.5f, Math.Min(width, height));
-            var left = (int)Math.Clamp((face.X + face.W / 2) * width - side / 2, 0, width - side);
-            var top = (int)Math.Clamp((face.Y + face.H / 2) * height - side / 2, 0, height - side);
-            using var crop = preview.Crop(left, top, Math.Max(1, (int)side), Math.Max(1, (int)side));
+            var cropSide = Math.Clamp((int)side, 1, Math.Min(width, height));
+            var left = Math.Clamp((int)((face.X + face.W / 2) * width - cropSide / 2f), 0, width - cropSide);
+            var top = Math.Clamp((int)((face.Y + face.H / 2) * height - cropSide / 2f), 0, height - cropSide);
+            using var crop = preview.Crop(left, top, cropSide, cropSide);
             using var thumb = crop.ThumbnailImage(FaceThumbSize, height: FaceThumbSize, size: Enums.Size.Force);
             return thumb.WebpsaveBuffer(q: 82, effort: 2);
         }, cancellationToken);
@@ -176,7 +177,7 @@ public sealed class PhotoService(PhotoServer server)
     /// The original file. RAW is always its full-size embedded JPEG; with <paramref name="jpeg"/>
     /// HEIC is converted too, for clients that cannot decode it.
     /// </summary>
-    public async Task<MediaFile?> GetOriginalAsync(long id, bool jpeg)
+    public async Task<MediaFile?> GetOriginalAsync(long id, bool jpeg, CancellationToken cancellationToken = default)
     {
         if (Library is not { } library || library.GetMediaRecord(id) is not { Width: > 0 } media || server.Images is not { } images)
             return null;
@@ -188,7 +189,11 @@ public sealed class PhotoService(PhotoServer server)
         {
             try
             {
-                return new MediaFile(await images.GetConvertedOriginalAsync(media, fullPath), "image/jpeg", media);
+                return new MediaFile(await images.GetConvertedOriginalAsync(media, fullPath, cancellationToken), "image/jpeg", media);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -227,24 +232,7 @@ public sealed class PhotoService(PhotoServer server)
     public string? GetFullPath(long id) =>
         Library is { } library && library.GetMediaRecord(id) is { } media ? library.ToFullPath(media.RelPath) : null;
 
-    internal static string ContentType(MediaFormat format) => format switch
-    {
-        MediaFormat.Jpeg => "image/jpeg",
-        MediaFormat.Png => "image/png",
-        MediaFormat.Gif => "image/gif",
-        MediaFormat.Webp => "image/webp",
-        MediaFormat.Bmp => "image/bmp",
-        MediaFormat.Heic => "image/heic",
-        MediaFormat.Mp4 => "video/mp4",
-        MediaFormat.Mov => "video/quicktime",
-        MediaFormat.Avi => "video/x-msvideo",
-        MediaFormat.Mts => "video/mp2t",
-        MediaFormat.Mpg => "video/mpeg",
-        MediaFormat.Mkv => "video/x-matroska",
-        MediaFormat.Webm => "video/webm",
-        MediaFormat.ThreeGp => "video/3gpp",
-        _ => "application/octet-stream",
-    };
+    internal static string ContentType(MediaFormat format) => MediaTypes.ContentTypeOf(format);
 
     /// <summary>The real type of an image whose extension lies (WeChat saves PNG as ".jpg").</summary>
     private static string? SniffImageType(string path)

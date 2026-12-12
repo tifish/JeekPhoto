@@ -37,7 +37,7 @@ public static class RawPreview
 
             stream.Position = ifd;
             int count = U16();
-            if (count > 1000 || ifd + 2 + count * 12L > stream.Length)
+            if (count > 1000 || ifd + 2 + count * 12L + 4 > stream.Length)
                 continue;
 
             uint jpegOffset = 0, jpegLength = 0, stripOffset = 0, stripLength = 0, compression = 0, stripCount = 0;
@@ -94,7 +94,7 @@ public static class RawPreview
 
         foreach (var (offset, length) in candidates.OrderByDescending(c => c.Length))
         {
-            if (offset + (long)length > stream.Length || length < 4)
+            if (offset + (long)length > stream.Length || length < 4 || length > int.MaxValue)
                 continue;
             stream.Position = offset;
             var buffer = reader.ReadBytes((int)length);
@@ -111,14 +111,28 @@ public static class RawPreview
         if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8)
             return false;
         var i = 2;
-        while (i + 4 <= data.Length && data[i] == 0xFF)
+        while (i + 1 < data.Length && data[i] == 0xFF)
         {
-            var marker = data[i + 1];
+            i++;
+            while (i < data.Length && data[i] == 0xFF)
+                i++;
+            if (i >= data.Length)
+                return false;
+            var marker = data[i++];
+            if (marker is 0xDA or 0xD9)
+                return false;
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7))
+                continue;
             if (marker is 0xC0 or 0xC1 or 0xC2)
                 return true;
             if (marker is 0xC3 or (>= 0xC5 and <= 0xCF and not 0xC8 and not 0xCC))
                 return false;
-            i += 2 + (data[i + 2] << 8 | data[i + 3]);
+            if (i + 2 > data.Length)
+                return false;
+            var length = data[i] << 8 | data[i + 1];
+            if (length < 2)
+                return false;
+            i += length;
         }
 
         return false;

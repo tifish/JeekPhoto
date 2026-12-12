@@ -1,4 +1,5 @@
 using System.Text.Json;
+using JeekTools;
 
 namespace JeekPhoto.Core.Library;
 
@@ -9,6 +10,11 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class FavoriteStore(string file)
 {
+    private static readonly CoreJsonContext RelaxedJson = new(new JsonSerializerOptions(CoreJsonContext.Default.Options)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    });
+
     private readonly Lock _lock = new();
     private HashSet<string>? _paths;
 
@@ -34,43 +40,79 @@ public sealed class FavoriteStore(string file)
         return true;
     }
 
+    /// <summary>Applies a batch of favorite updates in a single save; true when anything changed.</summary>
+    public bool SetBatch(IEnumerable<(string RelPath, bool Favorite)> updates)
+    {
+        var applied = new List<(string RelPath, bool Favorite)>();
+        lock (_lock)
+        {
+            var paths = Load();
+            foreach (var (relPath, favorite) in updates)
+            {
+                if (favorite ? paths.Add(relPath) : paths.Remove(relPath))
+                    applied.Add((relPath, favorite));
+            }
+
+            if (applied.Count > 0)
+                Save(paths);
+        }
+
+        foreach (var (relPath, favorite) in applied)
+            FavoriteChanged?.Invoke(relPath, favorite);
+        return applied.Count > 0;
+    }
+
     /// <summary>Updates stored paths after files or folders were renamed or moved.</summary>
     public bool RenamePaths(IReadOnlyDictionary<string, string> renames)
     {
         if (renames.Count == 0)
             return false;
+        var applied = new List<(string OldPath, string NewPath)>();
         lock (_lock)
         {
             var paths = Load();
-            var changed = false;
             foreach (var (oldPath, newPath) in renames)
             {
                 if (paths.Remove(oldPath))
                 {
                     paths.Add(newPath);
-                    changed = true;
+                    applied.Add((oldPath, newPath));
                 }
             }
 
-            if (changed)
+            if (applied.Count > 0)
                 Save(paths);
-            return changed;
         }
+
+        foreach (var (oldPath, newPath) in applied)
+        {
+            FavoriteChanged?.Invoke(oldPath, false);
+            FavoriteChanged?.Invoke(newPath, true);
+        }
+
+        return applied.Count > 0;
     }
 
     /// <summary>Removes stored paths after files or folders were deleted.</summary>
     public bool RemovePaths(IEnumerable<string> removed)
     {
+        var applied = new List<string>();
         lock (_lock)
         {
             var paths = Load();
-            var changed = false;
             foreach (var path in removed)
-                changed |= paths.Remove(path);
-            if (changed)
+            {
+                if (paths.Remove(path))
+                    applied.Add(path);
+            }
+
+            if (applied.Count > 0)
                 Save(paths);
-            return changed;
         }
+
+        foreach (var path in applied)
+            FavoriteChanged?.Invoke(path, false);
+        return applied.Count > 0;
     }
 
     private HashSet<string> Load()
@@ -87,24 +129,23 @@ public sealed class FavoriteStore(string file)
         {
             // Keep the unreadable file: the next save would overwrite it.
             if (ex is JsonException)
-                File.Copy(file, file + ".bad", overwrite: true);
+            {
+                try
+                {
+                    File.Copy(file, file + ".bad", overwrite: true);
+                }
+                catch (IOException)
+                {
+                }
+            }
             _paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
         return _paths;
     }
 
-    private void Save(HashSet<string> paths)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var temp = file + ".tmp";
-        var relaxedContext = new CoreJsonContext(new JsonSerializerOptions(CoreJsonContext.Default.Options)
-        {
-            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        });
-        File.WriteAllText(temp, JsonSerializer.Serialize(
+    private void Save(HashSet<string> paths) =>
+        SharedDataFile.WriteAllTextAtomic(file, JsonSerializer.Serialize(
             paths.Order(StringComparer.OrdinalIgnoreCase).ToList(),
-            relaxedContext.ListString));
-        File.Move(temp, file, overwrite: true);
-    }
+            RelaxedJson.ListString));
 }

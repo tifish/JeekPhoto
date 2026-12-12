@@ -18,7 +18,6 @@ using JeekTools;
 using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,6 +40,7 @@ public sealed class PhotoServer : IAsyncDisposable
     private WebApplication? _web;
     private CancellationTokenSource? _libraryCancellation;
     private Task _scanTask = Task.CompletedTask;
+    private readonly Lock _scanGate = new();
     private readonly Lock _modelGate = new();
     private bool _modelsStarted;
 
@@ -220,7 +220,7 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Throttles background generation by user activity; set by the host before StartAsync.</summary>
     public IWorkloadGovernor Governor { get; set; } = new FixedGovernor();
 
-    private bool _generationPaused;
+    private volatile bool _generationPaused;
 
     /// <summary>Pauses background generation (requests from phones are still served).</summary>
     public bool GenerationPaused
@@ -324,10 +324,16 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Starts a full reconcile unless one is already running.</summary>
     public Task RescanAsync()
     {
-        if (Library is not { } library || !_scanTask.IsCompleted)
+        lock (_scanGate)
+        {
+            if (Library is not { } library || _libraryCancellation is not { IsCancellationRequested: false } cts)
+                return _scanTask;
+            if (!_scanTask.IsCompleted)
+                return _scanTask;
+            var token = cts.Token;
+            _scanTask = Task.Run(() => library.ScanAsync(token), token);
             return _scanTask;
-        _scanTask = Task.Run(() => library.ScanAsync(_libraryCancellation!.Token));
-        return _scanTask;
+        }
     }
 
     public ServerStatus GetStatus()
@@ -398,39 +404,43 @@ public sealed class PhotoServer : IAsyncDisposable
         var videos = new VideoService(cacheDirectory, library, Ffmpeg, Governor) { Paused = GenerationPaused };
         var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor) { Paused = GenerationPaused };
         var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor) { Paused = GenerationPaused };
-        _libraryCancellation = new CancellationTokenSource();
-        var token = _libraryCancellation.Token;
-        Library = library;
-        Images = images;
-        Videos = videos;
-        lock (_modelGate)
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        lock (_scanGate)
         {
-            Content = content;
-            People = people;
-            _modelsStarted = false;
-        }
-
-        Rotator = new PhotoRotator(library, images);
-        Manager = new LibraryManager(library, Favorites, PeopleStore, () => People);
-        _scanTask = Task.Run(async () =>
-        {
-            await library.ScanAsync(token);
-            if (token.IsCancellationRequested)
-                return;
-            if (Directory.Exists(library.Root))
-                library.StartWatching();
-            images.Start();
-            videos.Start();
-            // Started through the properties: ReloadModels may have replaced them during the scan.
+            _libraryCancellation = cts;
+            Library = library;
+            Images = images;
+            Videos = videos;
             lock (_modelGate)
             {
-                if (Library != library)
-                    return;
-                Content?.Start();
-                People?.Start();
-                _modelsStarted = true;
+                Content = content;
+                People = people;
+                _modelsStarted = false;
             }
-        }, token);
+
+            Rotator = new PhotoRotator(library, images);
+            Manager = new LibraryManager(library, Favorites, PeopleStore, () => People);
+            _scanTask = Task.Run(async () =>
+            {
+                await library.ScanAsync(token);
+                if (token.IsCancellationRequested)
+                    return;
+                if (Directory.Exists(library.Root))
+                    library.StartWatching();
+                images.Start();
+                videos.Start();
+                // Started through the properties: ReloadModels may have replaced them during the scan.
+                lock (_modelGate)
+                {
+                    if (token.IsCancellationRequested || Library != library)
+                        return;
+                    Content?.Start();
+                    People?.Start();
+                    _modelsStarted = true;
+                }
+            }, token);
+        }
     }
 
     /// <summary>
@@ -467,9 +477,34 @@ public sealed class PhotoServer : IAsyncDisposable
 
     private async Task StopLibraryAsync()
     {
-        if (Library is not { } library)
-            return;
-        _libraryCancellation?.Cancel();
+        PhotoLibrary? library;
+        CancellationTokenSource? cts;
+        Task scanTask;
+        lock (_scanGate)
+        {
+            library = Library;
+            if (library is null)
+                return;
+            Library = null;
+            cts = _libraryCancellation;
+            _libraryCancellation = null;
+            scanTask = _scanTask;
+            _scanTask = Task.CompletedTask;
+        }
+
+        cts?.Cancel();
+        try
+        {
+            await scanTask;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Initial library scan ended with an error during shutdown");
+        }
+
         Rotator = null;
         Manager = null;
         lock (_modelGate)
@@ -478,6 +513,7 @@ public sealed class PhotoServer : IAsyncDisposable
             Content = null;
             People?.Dispose();
             People = null;
+            _modelsStarted = false;
         }
 
         Images?.Dispose();
@@ -485,16 +521,8 @@ public sealed class PhotoServer : IAsyncDisposable
         Videos?.Dispose();
         Videos = null;
         library.Dispose();
-        try
-        {
-            await _scanTask;
-        }
-        catch (OperationCanceledException)
-        {
-        }
-
-        Library = null;
         library.Database.Dispose();
+        cts?.Dispose();
     }
 
     private async Task StartWebAsync()
@@ -595,7 +623,7 @@ public sealed class PhotoServer : IAsyncDisposable
         }
 
         var web = builder.Build();
-        PairingApi.UseTokenCheck(web, this);
+        PairingApi.UseTokenCheck(web, this, exposeOpenApi);
         web.UseResponseCompression();
         PairingApi.Map(web, this);
         MeshApi.Map(web, this);

@@ -121,7 +121,7 @@ fun ViewerScreen(onClose: () -> Unit) {
     var renameTarget by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
     var moveTarget by remember { mutableStateOf<Pair<MediaItem, String>?>(null) }
     var deleteTarget by remember { mutableStateOf<MediaItem?>(null) }
-    var originalRequests by remember { mutableIntStateOf(0) }
+    var originalItemId by remember { mutableStateOf<Long?>(null) }
     val rotation = remember { Rotation() }
     val connection = LocalConnection.current
     val context = LocalContext.current
@@ -149,7 +149,7 @@ fun ViewerScreen(onClose: () -> Unit) {
                 ViewerPage(
                     item = item,
                     isCurrent = page == pager.currentPage,
-                    originalRequested = originalRequests > 0 && page == pager.currentPage,
+                    originalRequested = originalItemId == item.id && page == pager.currentPage,
                     onTap = { chromeVisible = !chromeVisible },
                     onDismiss = onClose,
                     onShowInfo = { infoFor = item },
@@ -180,7 +180,7 @@ fun ViewerScreen(onClose: () -> Unit) {
                     && !JeekPhotoApp.instance.isUnmetered()
                 ) {
                     TextButton(
-                        onClick = { originalRequests++ },
+                        onClick = { originalItemId = current.id },
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.height(40.dp).testTag("originalButton"),
                     ) {
@@ -613,19 +613,36 @@ private const val DISMISS_SWIPE_RATIO = 0.12f
 private const val INFO_SWIPE_RATIO = 0.15f
 private const val FLICK_VELOCITY = 2500f
 
+private sealed interface InfoLoadState {
+    data object Loading : InfoLoadState
+    data class Loaded(val detail: MediaDetail) : InfoLoadState
+    data object Failed : InfoLoadState
+}
+
 @Composable
 private fun MediaInfoSheet(item: MediaItem) {
     val connection = LocalConnection.current
-    val detail by produceState<MediaDetail?>(null, item.id) {
-        value = runCatching { connection.media.getMedia(item.id).body() }.getOrNull()
+    val loadState by produceState<InfoLoadState>(InfoLoadState.Loading, item.id) {
+        val loaded = runCatching { connection.media.getMedia(item.id).takeIf { it.isSuccessful }?.body() }.getOrNull()
+        value = if (loaded != null) InfoLoadState.Loaded(loaded) else InfoLoadState.Failed
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
         .navigationBarsPadding().padding(bottom = 24.dp).testTag("infoSheet")) {
         Text(formatTaken(item.takenAt), style = MaterialTheme.typography.titleLarge)
-        val d = detail
-        if (d == null) {
-            CircularProgressIndicator(Modifier.padding(16.dp))
-            return@Column
+        val d = when (val s = loadState) {
+            InfoLoadState.Loading -> {
+                CircularProgressIndicator(Modifier.padding(16.dp))
+                return@Column
+            }
+            InfoLoadState.Failed -> {
+                Text(
+                    "无法加载详情，请检查网络连接",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+                return@Column
+            }
+            is InfoLoadState.Loaded -> s.detail
         }
         InfoLine("文件", d.fileName + (d.rawFile?.let { "（另有 $it）" } ?: ""))
         InfoLine("相册", d.folderTitle)

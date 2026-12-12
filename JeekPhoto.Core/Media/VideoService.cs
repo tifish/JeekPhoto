@@ -37,9 +37,10 @@ public sealed class VideoService : IDisposable
     private readonly FfmpegTools _ffmpeg;
     private readonly IWorkloadGovernor _governor;
     private readonly ConcurrentDictionary<long, double> _progress = new();
-    private readonly ConcurrentDictionary<long, string> _failed = new();
+    private readonly ConcurrentDictionary<long, (long Mtime, string Error)> _failed = new();
     private readonly ConcurrentQueue<long> _urgent = new();
-    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+    private readonly ConcurrentDictionary<long, byte> _urgentQueued = new();
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
     private Task _worker = Task.CompletedTask;
 
@@ -59,7 +60,17 @@ public sealed class VideoService : IDisposable
 
     public void Start() => _worker = Task.Run(() => LoopAsync(_stop.Token));
 
-    public void Wake() => _wake.Release();
+    public void Wake()
+    {
+        try
+        {
+            if (_wake.CurrentCount == 0)
+                _wake.Release();
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
+    }
 
     public string PathOf(long id) => Path.Combine(Root, (id % 1000).ToString("D3"), $"{id}.mp4");
 
@@ -80,12 +91,24 @@ public sealed class VideoService : IDisposable
         return File.Exists(path) && File.GetLastWriteTimeUtc(path).Ticks >= media.Mtime;
     }
 
+    private bool IsFailed(MediaRecord media, out string error)
+    {
+        if (_failed.TryGetValue(media.Id, out var entry) && entry.Mtime == media.Mtime)
+        {
+            error = entry.Error;
+            return true;
+        }
+
+        error = "";
+        return false;
+    }
+
     /// <summary>Puts an item at the front of the conversion queue and reports where it stands.</summary>
     public VideoState Request(MediaRecord media)
     {
-        if (_failed.TryGetValue(media.Id, out var error))
+        if (IsFailed(media, out var error))
             return new VideoState("failed: " + error, 0);
-        if (!_progress.ContainsKey(media.Id))
+        if (!_progress.ContainsKey(media.Id) && _urgentQueued.TryAdd(media.Id, 0))
         {
             _urgent.Enqueue(media.Id);
             Wake();
@@ -96,7 +119,7 @@ public sealed class VideoService : IDisposable
 
     public int CountPending() => _library.Database.Reads.Read("Videos.Count", connection =>
         connection.Query<MediaRecord>($"SELECT {MediaRecord.Columns} FROM media WHERE kind = 1 AND width > 0")
-            .Count(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !_failed.ContainsKey(m.Id)),
+            .Count(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !IsFailed(m, out _)),
         !Paused && _governor.AllowedParallelism(1) > 0);
 
     private async Task LoopAsync(CancellationToken cancellationToken)
@@ -133,7 +156,8 @@ public sealed class VideoService : IDisposable
         background = false;
         while (_urgent.TryDequeue(out var id))
         {
-            if (_library.GetMediaRecord(id) is { } media && PlanFor(media) != VideoPlan.Direct && !IsReady(media) && !_failed.ContainsKey(id))
+            _urgentQueued.TryRemove(id, out _);
+            if (_library.GetMediaRecord(id) is { } media && PlanFor(media) != VideoPlan.Direct && !IsReady(media) && !IsFailed(media, out _))
                 return media;
         }
 
@@ -142,14 +166,14 @@ public sealed class VideoService : IDisposable
         background = true;
         return _library.Database.Reads.Read("Videos.Next", connection => connection.Query<MediaRecord>(
                 $"SELECT {MediaRecord.Columns} FROM media WHERE kind = 1 AND width > 0 ORDER BY taken_at DESC")
-            .FirstOrDefault(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !_failed.ContainsKey(m.Id)));
+            .FirstOrDefault(m => PlanFor(m) != VideoPlan.Direct && !IsReady(m) && !IsFailed(m, out _)));
     }
 
     private async Task ConvertAsync(MediaRecord media, bool background, CancellationToken cancellationToken)
     {
         if (_ffmpeg.FfmpegPath is not { } ffmpeg)
         {
-            _failed[media.Id] = "ffmpeg not found";
+            _failed[media.Id] = (media.Mtime, "ffmpeg not found");
             return;
         }
 
@@ -202,17 +226,25 @@ public sealed class VideoService : IDisposable
         catch (OperationCanceledException)
         {
             interrupted = true;
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
             throw;
         }
         finally
         {
+            if (!process.HasExited)
+            {
+                interrupted = true;
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
             await process.WaitForExitAsync();
             await progress;
             await errors;
             _governor.TrackBackgroundProcess(process.Id, false);
             _progress.TryRemove(media.Id, out _);
-            if (interrupted) File.Delete(temp);
+            if (interrupted) TryDelete(temp);
         }
 
         if (interrupted) return; // Retry on resume; a pause is not a conversion failure.
@@ -220,9 +252,10 @@ public sealed class VideoService : IDisposable
         if (process.ExitCode != 0 || !File.Exists(temp))
         {
             var message = (await errors).Trim();
-            _failed[media.Id] = message.Length > 300 ? message[^300..] : message;
-            Log.ZLogWarning($"Could not convert {media.RelPath} ({plan}): {_failed[media.Id]}");
-            File.Delete(temp);
+            var summary = message.Length > 300 ? message[^300..] : message;
+            _failed[media.Id] = (media.Mtime, summary);
+            Log.ZLogWarning($"Could not convert {media.RelPath} ({plan}): {summary}");
+            TryDelete(temp);
             return;
         }
 
@@ -257,13 +290,19 @@ public sealed class VideoService : IDisposable
     {
         foreach (var id in ids)
         {
-            try
-            {
-                File.Delete(PathOf(id));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
+            _failed.TryRemove(id, out _);
+            TryDelete(PathOf(id));
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -272,12 +311,20 @@ public sealed class VideoService : IDisposable
         _library.Changed -= Wake;
         _library.MediaRemoved -= DeleteConverted;
         _stop.Cancel();
+        var stopped = false;
         try
         {
-            _worker.Wait(TimeSpan.FromSeconds(10));
+            stopped = _worker.Wait(TimeSpan.FromSeconds(10));
         }
         catch (AggregateException)
         {
+            stopped = true;
+        }
+
+        if (stopped)
+        {
+            _stop.Dispose();
+            _wake.Dispose();
         }
     }
 }

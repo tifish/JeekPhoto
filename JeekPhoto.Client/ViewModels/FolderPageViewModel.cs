@@ -60,13 +60,22 @@ public sealed partial class FolderPageViewModel : PageViewModel
         if (items.Count == 0)
             return;
         var target = items.Any(i => !i.Favorite);
+        var succeeded = 0;
+        var attempted = 0;
         foreach (var item in items)
         {
             if (item.Favorite != target)
-                await Browser.SetFavoriteAsync(item, target);
+            {
+                attempted++;
+                if (await Browser.SetFavoriteAsync(item, target))
+                    succeeded++;
+            }
         }
-        Browser.ShowToast(target ? $"已收藏 {items.Count} 项。" : $"已取消收藏 {items.Count} 项。");
-        ClearSelection();
+
+        if (succeeded > 0 || attempted == 0)
+            Browser.ShowToast(target ? $"已收藏 {(attempted == 0 ? items.Count : succeeded)} 项。" : $"已取消收藏 {(attempted == 0 ? items.Count : succeeded)} 项。");
+        if (succeeded == attempted)
+            ClearSelection();
     }
 
     private List<MediaItem> SelectedItems() =>
@@ -127,15 +136,22 @@ public sealed partial class FolderPageViewModel : PageViewModel
 
     /// <summary><see cref="MediaUpdates.FavoriteChanges"/> at load time: a favorites-only folder reloads after later changes.</summary>
     private int _loadedChanges = -1;
+    private int _loadVersion;
 
     public override async Task LoadAsync(bool silent)
     {
+        var version = ++_loadVersion;
         Loading = !silent || Detail is null;
         var changes = Session.Updates.FavoriteChanges;
         try
         {
-            var detail = await Source.GetFolderAsync(FolderId, FavoritesOnly);
-            var items = detail is null ? null : await Source.GetFolderMediaAsync(FolderId, false, FavoritesOnly);
+            var detailTask = Source.GetFolderAsync(FolderId, FavoritesOnly);
+            var itemsTask = Source.GetFolderMediaAsync(FolderId, false, FavoritesOnly);
+            await Task.WhenAll(detailTask, itemsTask);
+            if (version != _loadVersion)
+                return;
+            var detail = detailTask.Result;
+            var items = itemsTask.Result;
             if (detail is null || items is null)
             {
                 Error = "这个文件夹已经不存在了。";
@@ -148,12 +164,13 @@ public sealed partial class FolderPageViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            if (Detail is null)
+            if (version == _loadVersion && Detail is null)
                 Error = Describe(ex);
         }
         finally
         {
-            Loading = false;
+            if (version == _loadVersion)
+                Loading = false;
         }
     }
 
@@ -171,6 +188,7 @@ public sealed partial class FolderPageViewModel : PageViewModel
             return new Card(folder, ImageRequest.Cover(folder), folder.Name, $"{folder.TotalCount:N0} 项");
         }).ToList();
         Items = new FixedMediaList(items);
+        OnPropertyChanged(nameof(CanSelectAll));
         Sections = items.Count == 0 ? [] : [new MediaSection(null, Items, 0, items.Count)];
         MediaHeader = detail.Children.Count > 0 && items.Count > 0 ? $"{items.Count:N0} 张照片和视频" : null;
         EmptyText = detail.Children.Count == 0 && items.Count == 0

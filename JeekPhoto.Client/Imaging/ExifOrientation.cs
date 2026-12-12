@@ -24,8 +24,10 @@ public static class ExifOrientation
             if (marker is 0xDA or 0xD9)
                 return 1;
             var length = BinaryPrimitives.ReadUInt16BigEndian(data[(position + 2)..]);
+            if (length < 2)
+                return 1;
             var segment = position + 4;
-            if (marker == 0xE1 && segment + 6 <= data.Length && data.Slice(segment, 6).SequenceEqual("Exif\0\0"u8))
+            if (marker == 0xE1 && length >= 8 && segment + 6 <= data.Length && data.Slice(segment, 6).SequenceEqual("Exif\0\0"u8))
                 return FromTiff(data.Slice(segment + 6, Math.Min(length - 8, data.Length - segment - 6)));
             position += 2 + length;
         }

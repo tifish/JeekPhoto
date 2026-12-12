@@ -38,6 +38,7 @@ class SyncEventClient(
     private val onRemoteChange: (event: RemoteSyncChangeEvent) -> Unit,
     private val onDisconnect: () -> Unit,
 ) {
+    private val lock = Any()
     private var job: Job? = null
     private var activeConnection: ServerConnection? = null
     @Volatile
@@ -45,59 +46,65 @@ class SyncEventClient(
 
     /** Idempotent: does not restart if already listening on the same connection. */
     fun start(connection: ServerConnection) {
-        if (activeConnection === connection && job?.isActive == true) return
-        stop()
-        activeConnection = connection
-        val sseClient = connection.client.newBuilder()
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
-        job = scope.launch(Dispatchers.IO) {
-            var backoffMs = 5_000L
-            while (isActive) {
-                val call = sseClient.newCall(
-                    Request.Builder()
-                        .url("${ServerConnection.BASE_URL}api/v1/sync/events")
-                        .header("Accept", "text/event-stream")
-                        .build(),
-                )
-                activeCall = call
-                try {
-                    call.execute().use { response ->
-                        if (response.isSuccessful) {
-                            backoffMs = 5_000L
-                            val reader = BufferedReader(InputStreamReader(response.body.byteStream(), Charsets.UTF_8))
-                            var eventType = ""
-                            while (isActive) {
-                                val line = reader.readLine() ?: break
-                                when {
-                                    line.startsWith("event:") -> eventType = line.removePrefix("event:").trim()
-                                    line.startsWith("data:") -> handleEvent(eventType, line.removePrefix("data:").trim())
-                                    line.isEmpty() -> eventType = ""
+        synchronized(lock) {
+            if (activeConnection === connection && job?.isActive == true) return
+            stopLocked()
+            activeConnection = connection
+            val sseClient = connection.client.newBuilder()
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
+            job = scope.launch(Dispatchers.IO) {
+                var backoffMs = 5_000L
+                while (isActive) {
+                    val call = sseClient.newCall(
+                        Request.Builder()
+                            .url("${ServerConnection.BASE_URL}api/v1/sync/events")
+                            .header("Accept", "text/event-stream")
+                            .build(),
+                    )
+                    activeCall = call
+                    try {
+                        call.execute().use { response ->
+                            if (response.isSuccessful) {
+                                backoffMs = 5_000L
+                                val reader = BufferedReader(InputStreamReader(response.body.byteStream(), Charsets.UTF_8))
+                                var eventType = ""
+                                while (isActive) {
+                                    val line = reader.readLine() ?: break
+                                    when {
+                                        line.startsWith("event:") -> eventType = line.removePrefix("event:").trim()
+                                        line.startsWith("data:") -> handleEvent(eventType, line.removePrefix("data:").trim())
+                                        line.isEmpty() -> eventType = ""
+                                    }
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Network dropped or server restarted; clear cached live state and retry with backoff.
+                    } finally {
+                        if (activeCall === call) activeCall = null
+                        onDisconnect()
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Network dropped or server restarted; clear cached live state and retry with backoff.
-                } finally {
-                    if (activeCall === call) activeCall = null
-                    onDisconnect()
+                    delay(backoffMs)
+                    backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
                 }
-                delay(backoffMs)
-                backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
             }
         }
     }
 
     fun stop() {
+        synchronized(lock) { stopLocked() }
+        onDisconnect()
+    }
+
+    private fun stopLocked() {
         activeConnection = null
         activeCall?.cancel()
         activeCall = null
         job?.cancel()
         job = null
-        onDisconnect()
     }
 
     private fun handleEvent(eventType: String, data: String) {

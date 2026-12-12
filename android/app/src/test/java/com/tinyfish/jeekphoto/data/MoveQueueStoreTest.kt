@@ -23,7 +23,7 @@ class MoveQueueStoreTest {
         val dir = Files.createTempDirectory("move-queue-test").toFile()
         val file = File(dir, "jobs.json")
         try {
-            val (store1, scheduled1) = newStore(file)
+            val (_, scheduled1) = newStore(file)
             // Persist a job directly through enqueue + markRunning + partial progress
             val job1 = MoveJob(
                 id = "job-1",

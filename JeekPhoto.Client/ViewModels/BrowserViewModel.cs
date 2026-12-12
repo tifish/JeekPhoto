@@ -30,10 +30,18 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private SearchViewModel? _search;
     private OfflineViewModel? _offlinePage;
 
+    private readonly Action _statusHandler;
+    private bool _disposed;
+
     public BrowserViewModel(BrowserSession session)
     {
         Session = session;
-        session.Source.StatusChanged += () => Dispatcher.UIThread.Post(OnStatusChanged);
+        _statusHandler = () => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed)
+                OnStatusChanged();
+        });
+        session.Source.StatusChanged += _statusHandler;
         CellSize = session.Settings.CellSize;
         var tab = Enum.TryParse<BrowserTab>(session.Settings.LastTab, out var last) && last != BrowserTab.Settings ? last : BrowserTab.Folders;
         if (tab == BrowserTab.Offline && session.Source.IsLocal)
@@ -357,7 +365,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Marks or unmarks a favorite; the change shows at once and is undone when the server refuses.</summary>
-    public async Task SetFavoriteAsync(MediaItem item, bool favorite)
+    public async Task<bool> SetFavoriteAsync(MediaItem item, bool favorite)
     {
         var latest = Session.Updates.Latest(item);
         Session.Updates.Put(Copy(latest, favorite), favoriteChanged: true);
@@ -368,11 +376,14 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                 Session.Updates.Put(updated);
                 Session.Source.Offline?.Update(updated);
             }
+
+            return true;
         }
         catch (Exception ex)
         {
             Session.Updates.Put(latest, favoriteChanged: true);
             ShowToast(favorite ? $"收藏失败：{ex.Message}" : $"取消收藏失败：{ex.Message}");
+            return false;
         }
     }
 
@@ -614,6 +625,10 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
+        Session.Source.StatusChanged -= _statusHandler;
         Viewer?.Dispose();
         Session.Dispose();
     }

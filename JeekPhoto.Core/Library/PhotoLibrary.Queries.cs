@@ -35,12 +35,6 @@ public sealed partial class PhotoLibrary
                    (SELECT COUNT(*) FROM folders) AS Folders
             """), allowRefresh);
 
-    public long RootFolderId()
-    {
-        using var connection = Database.Open();
-        return connection.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? 0;
-    }
-
     public long? FindFolderId(string relPath)
     {
         var normalized = relPath.Replace('/', '\\').Trim('\\');
@@ -73,15 +67,15 @@ public sealed partial class PhotoLibrary
             return null;
 
         var children = connection.Query<FolderSummary>(
-            $"SELECT {FolderColumns} FROM folders WHERE parent_id = @id AND total_count > 0 ORDER BY {FolderOrder}", new { id }).ToList();
+            $"SELECT {FolderColumns} FROM folders WHERE parent_id = @id AND total_count > 0 ORDER BY {FolderOrder}", new { id }).AsList();
 
         var path = new List<FolderCrumb>();
         long? current = connection.ExecuteScalar<long?>("SELECT parent_id FROM folders WHERE id = @id", new { id });
         while (current is { } parentId)
         {
-            var crumb = connection.QuerySingleOrDefault<(long Id, string Title, long? ParentId)>(
-                "SELECT id, title, parent_id FROM folders WHERE id = @parentId", new { parentId });
-            if (crumb == default)
+            var crumb = connection.QuerySingleOrDefault<CrumbRow>(
+                "SELECT id AS Id, title AS Title, parent_id AS ParentId FROM folders WHERE id = @parentId", new { parentId });
+            if (crumb is null)
                 break;
             path.Insert(0, new FolderCrumb(crumb.Id, crumb.Title));
             current = crumb.ParentId;
@@ -89,13 +83,26 @@ public sealed partial class PhotoLibrary
 
         if (favoritesOnly)
         {
+            var combined = new List<FolderSummary>(children.Count + 1) { folder };
+            combined.AddRange(children);
+            var filtered = WithFavoritesOnly(connection, combined);
             var empty = new FolderSummary { Id = folder.Id, Name = folder.Name, Title = folder.Title, Date = folder.Date };
-            folder = WithFavoritesOnly(connection, [folder]).FirstOrDefault() ?? empty;
-            children = WithFavoritesOnly(connection, children);
+            if (filtered.Count > 0 && filtered[0].Id == folder.Id)
+            {
+                folder = filtered[0];
+                children = filtered.GetRange(1, filtered.Count - 1);
+            }
+            else
+            {
+                folder = empty;
+                children = filtered;
+            }
         }
 
         return new FolderDetail(folder, children, path);
     }
+
+    private sealed record CrumbRow(long Id, string Title, long? ParentId);
 
     /// <summary>Media in a folder (with <paramref name="recursive"/>, also in all subfolders), in shooting order.</summary>
     public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive = false, bool favoritesOnly = false)
@@ -114,8 +121,15 @@ public sealed partial class PhotoLibrary
                 .Select(r => r.ToMediaItem()).ToList();
         }
 
+        if (relPath.Length == 0)
+        {
+            return connection.Query<MediaItemRow>(
+                $"SELECT {ItemColumns} FROM media WHERE width > 0{filter} ORDER BY taken_at, file_name")
+                .Select(r => r.ToMediaItem()).ToList();
+        }
+
         // Below "2026\0809.x": the escaped path, an escaped backslash separator, then anything.
-        var prefix = relPath.Length == 0 ? "%" : EscapeLike(relPath) + @"\\%";
+        var prefix = EscapeLike(relPath) + @"\\%";
         return connection.Query<MediaItemRow>(
             $"SELECT {ItemColumns} FROM media WHERE (folder_id = @id OR rel_path LIKE @prefix ESCAPE '\\') AND width > 0{filter} ORDER BY taken_at, file_name",
             new { id, prefix }).Select(r => r.ToMediaItem()).ToList();
@@ -126,7 +140,7 @@ public sealed partial class PhotoLibrary
     {
         using var connection = Database.Open();
         return connection.Query<MonthBucket>(
-            $"SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").ToList();
+            $"SELECT substr(taken_at, 1, 7) AS Month, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").AsList();
     }
 
     /// <summary>Number of items per day, newest day first.</summary>
@@ -134,7 +148,7 @@ public sealed partial class PhotoLibrary
     {
         using var connection = Database.Open();
         return connection.Query<DayBucket>(
-            $"SELECT substr(taken_at, 1, 10) AS Day, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").ToList();
+            $"SELECT substr(taken_at, 1, 10) AS Day, COUNT(*) AS Count FROM media WHERE width > 0{(favoritesOnly ? FavoriteFilter : "")} GROUP BY 1 ORDER BY 1 DESC").AsList();
     }
 
     /// <summary>Items of one month ("2026-08"), newest first.</summary>
@@ -231,7 +245,7 @@ public sealed partial class PhotoLibrary
 
         using var connection = Database.Open();
         var folders = connection.Query<FolderSummary>(
-            $"SELECT {FolderColumns} FROM folders WHERE {folderWhere} ORDER BY {FolderOrder} LIMIT {folderLimit}", parameters).ToList();
+            $"SELECT {FolderColumns} FROM folders WHERE {folderWhere} ORDER BY {FolderOrder} LIMIT {folderLimit}", parameters).AsList();
         var total = connection.ExecuteScalar<int>($"SELECT COUNT(*) FROM media WHERE {mediaWhere}", parameters);
         var media = connection.Query<MediaItemRow>(
             $"SELECT {ItemColumns} FROM media WHERE {mediaWhere} ORDER BY taken_at DESC, id DESC LIMIT {mediaLimit}", parameters)
@@ -311,7 +325,7 @@ public sealed class MediaRecord
         taken_source AS TakenSource, duration_ms AS DurationMs, make AS Make, model AS Model, lens AS Lens,
         f_number AS FNumber, exposure_time AS ExposureTime, iso AS Iso, focal_length AS FocalLength,
         latitude AS Latitude, longitude AS Longitude, companion AS Companion, thumb_stamp AS ThumbStamp,
-        video_codec AS VideoCodec, audio_codec AS AudioCodec, hdr AS Hdr, edit_count AS EditCount
+        video_codec AS VideoCodec, audio_codec AS AudioCodec, hdr AS Hdr, image_rev AS ImageRev, edit_count AS EditCount
         """;
 
     public long Id { get; init; }
@@ -342,6 +356,7 @@ public sealed class MediaRecord
     public string? VideoCodec { get; init; }
     public string? AudioCodec { get; init; }
     public bool Hdr { get; init; }
+    public int ImageRev { get; init; }
 
     /// <summary>How often the file was rotated in place, keeping its time.</summary>
     public int EditCount { get; init; }

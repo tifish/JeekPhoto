@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using JeekPhoto.Core.Security;
 
 namespace JeekPhoto.Tests;
@@ -40,7 +41,10 @@ public class DownloadLinksTests
             Assert.InRange(link.ExpiresAt - DateTimeOffset.Now, TimeSpan.FromHours(23.9), DownloadLinks.Lifetime);
 
             // An expired entry no longer opens the page.
-            File.WriteAllText(file, File.ReadAllText(file).Replace(link.ExpiresAt.Year.ToString(), "2000"));
+            var root = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            foreach (var key in root.Select(kv => kv.Key).ToList())
+                root[key] = "2000-01-01T00:00:00+00:00";
+            File.WriteAllText(file, root.ToJsonString());
             Assert.False(new DownloadLinks(file).IsValid(link.Token));
         }
         finally

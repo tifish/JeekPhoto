@@ -12,7 +12,6 @@ public static class McpPipeNames
 {
     public const string PipeBase = "JeekPhoto.Mcp";
     public const string ViewerBase = "JeekPhotoViewer.Mcp";
-    public const string DebugBase = PipeBase;
 
     /// <summary>Stable 12-hex identity of an installation, hashed from its executable directory.</summary>
     public static string InstanceId(string executableDirectory) =>
@@ -25,9 +24,4 @@ public static class McpPipeNames
         string.IsNullOrWhiteSpace(instanceId) || instanceId.Equals("release", StringComparison.OrdinalIgnoreCase)
             ? PipeBase
             : $"{PipeBase}.{instanceId.Trim()}";
-
-    public static string Viewer(string? instanceId) =>
-        string.IsNullOrWhiteSpace(instanceId) || instanceId.Equals("release", StringComparison.OrdinalIgnoreCase)
-            ? ViewerBase
-            : $"{ViewerBase}.{instanceId.Trim()}";
 }

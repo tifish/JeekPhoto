@@ -45,9 +45,10 @@ public sealed class ImageService : IDisposable
     private readonly ImageRenderer _renderer;
     private readonly IWorkloadGovernor _governor;
     private readonly Func<int> _maxParallelism;
-    private readonly ConcurrentDictionary<long, Task<bool>> _inFlight = new();
+    private readonly ConcurrentDictionary<long, Lazy<Task<bool>>> _inFlight = new();
+    private readonly ConcurrentDictionary<long, Lazy<Task<string>>> _originalsInFlight = new();
     private readonly SemaphoreSlim _onDemand = new(6, 6);
-    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
     private Task _background = Task.CompletedTask;
     private long _generated;
@@ -86,17 +87,19 @@ public sealed class ImageService : IDisposable
         await BackgroundLoopAsync(_stop.Token);
     });
 
-    /// <summary>HEIC and BMP originals used to be converted too; only RAW ones are needed now.</summary>
+    /// <summary>BMP originals used to be converted too; only RAW and HEIC ones are cached now.</summary>
     private void DeleteObsoleteOriginals()
     {
         if (!Directory.Exists(OriginalsRoot))
             return;
         using var connection = _library.Database.Open();
-        var raw = connection.Query<long>("SELECT id FROM media WHERE format = @format", new { format = (int)MediaFormat.Raw }).ToHashSet();
+        var keep = connection.Query<long>(
+            "SELECT id FROM media WHERE format IN (@raw, @heic)",
+            new { raw = (int)MediaFormat.Raw, heic = (int)MediaFormat.Heic }).ToHashSet();
         foreach (var file in Directory.EnumerateFiles(OriginalsRoot, "*.jpg", SearchOption.AllDirectories))
         {
             BackgroundWork.Wait(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
-            if (long.TryParse(Path.GetFileNameWithoutExtension(file), out var id) && !raw.Contains(id))
+            if (long.TryParse(Path.GetFileNameWithoutExtension(file), out var id) && !keep.Contains(id))
             {
                 try
                 {
@@ -109,14 +112,24 @@ public sealed class ImageService : IDisposable
         }
     }
 
-    public void Wake() => _wake.Release();
+    public void Wake()
+    {
+        try
+        {
+            if (_wake.CurrentCount == 0)
+                _wake.Release();
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
+    }
 
     /// <summary>Renders one item's images again now (as after a change in rendering); true when it worked.</summary>
     public async Task<bool> RerenderAsync(long id)
     {
         // A render already running may have read the item before the change; let it finish first.
         if (_inFlight.TryGetValue(id, out var running))
-            await running;
+            await running.Value;
         using (var connection = _library.Database.Open())
             connection.Execute("UPDATE media SET thumb_stamp = 0 WHERE id = @id", new { id });
         return await GenerateAsync(id);
@@ -173,15 +186,25 @@ public sealed class ImageService : IDisposable
     }
 
     /// <summary>Full-size JPEG of a RAW (or, for PC clients, HEIC) original, converted on first request.</summary>
-    public async Task<string> GetConvertedOriginalAsync(MediaRecord media, string fullPath)
+    public async Task<string> GetConvertedOriginalAsync(MediaRecord media, string fullPath, CancellationToken cancellationToken = default)
     {
         var path = OriginalPathOf(media.Id);
         if (File.Exists(path) && File.GetLastWriteTimeUtc(path).Ticks >= media.Mtime)
             return path;
 
+        var lazy = _originalsInFlight.GetOrAdd(media.Id, _ => new Lazy<Task<string>>(() => ConvertOriginalCoreAsync(media, fullPath, path), LazyThreadSafetyMode.ExecutionAndPublication));
+        var task = lazy.Value;
+        _ = task.ContinueWith(_ => _originalsInFlight.TryRemove(new KeyValuePair<long, Lazy<Task<string>>>(media.Id, lazy)), TaskScheduler.Default);
+        return await task.WaitAsync(cancellationToken);
+    }
+
+    private async Task<string> ConvertOriginalCoreAsync(MediaRecord media, string fullPath, string path)
+    {
         await _onDemand.WaitAsync();
         try
         {
+            if (File.Exists(path) && File.GetLastWriteTimeUtc(path).Ticks >= media.Mtime)
+                return path;
             await Task.Run(() => _renderer.RenderOriginalJpeg(media, fullPath, path));
             return path;
         }
@@ -194,8 +217,9 @@ public sealed class ImageService : IDisposable
     /// <summary>Generates one item's images once even when several callers ask at the same time.</summary>
     private Task<bool> GenerateAsync(long id)
     {
-        var task = _inFlight.GetOrAdd(id, key => Task.Run(() => GenerateCore(key)));
-        _ = task.ContinueWith(_ => _inFlight.TryRemove(new KeyValuePair<long, Task<bool>>(id, task)), TaskScheduler.Default);
+        var lazy = _inFlight.GetOrAdd(id, key => new Lazy<Task<bool>>(() => Task.Run(() => GenerateCore(key)), LazyThreadSafetyMode.ExecutionAndPublication));
+        var task = lazy.Value;
+        _ = task.ContinueWith(_ => _inFlight.TryRemove(new KeyValuePair<long, Lazy<Task<bool>>>(id, lazy)), TaskScheduler.Default);
         return task;
     }
 
@@ -258,7 +282,7 @@ public sealed class ImageService : IDisposable
 
                 var batch = _library.Database.Reads.Read($"Images.Batch.{allowed}", connection => connection.Query<long>(
                         "SELECT id FROM media WHERE thumb_stamp != mtime AND width > 0 ORDER BY taken_at DESC LIMIT @limit",
-                        new { limit = allowed * 8 }).ToList());
+                        new { limit = allowed * 8 }).AsList());
 
                 if (batch.Count == 0)
                 {
@@ -335,12 +359,21 @@ public sealed class ImageService : IDisposable
         _library.Changed -= Wake;
         _library.MediaRemoved -= DeleteGenerated;
         _stop.Cancel();
+        var stopped = false;
         try
         {
-            _background.Wait(TimeSpan.FromSeconds(10));
+            stopped = _background.Wait(TimeSpan.FromSeconds(10));
         }
         catch (AggregateException)
         {
+            stopped = true;
+        }
+
+        if (stopped)
+        {
+            _stop.Dispose();
+            _wake.Dispose();
+            _onDemand.Dispose();
         }
     }
 }

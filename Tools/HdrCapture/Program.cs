@@ -35,33 +35,63 @@ Native.GetWindowRect(window, out var rect);
 using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
 IDXGIOutput6? output = null;
 IDXGIAdapter1? adapter = null;
-for (uint a = 0; output is null && factory.EnumAdapters1(a, out var candidate).Success; a++)
+long bestArea = 0;
+int centerX = rect.Left + (rect.Right - rect.Left) / 2;
+int centerY = rect.Top + (rect.Bottom - rect.Top) / 2;
+for (uint a = 0; factory.EnumAdapters1(a, out var candidate).Success; a++)
 {
+    var keptCandidate = false;
     for (uint o = 0; candidate.EnumOutputs(o, out var each).Success; o++)
     {
-        var bounds = each.Description.DesktopCoordinates;
-        if (rect.Left >= bounds.Left && rect.Left < bounds.Right && rect.Top >= bounds.Top && rect.Top < bounds.Bottom)
+        using (each)
         {
-            output = each.QueryInterface<IDXGIOutput6>();
-            adapter = candidate;
-            break;
+            var bounds = each.Description.DesktopCoordinates;
+            var containsCenter = centerX >= bounds.Left && centerX < bounds.Right && centerY >= bounds.Top && centerY < bounds.Bottom;
+            var overlapW = Math.Max(0, Math.Min(rect.Right, bounds.Right) - Math.Max(rect.Left, bounds.Left));
+            var overlapH = Math.Max(0, Math.Min(rect.Bottom, bounds.Bottom) - Math.Max(rect.Top, bounds.Top));
+            var area = (long)overlapW * overlapH;
+            if (containsCenter || area > bestArea)
+            {
+                output?.Dispose();
+                if (adapter is not null && !ReferenceEquals(adapter, candidate))
+                    adapter.Dispose();
+                output = each.QueryInterface<IDXGIOutput6>();
+                adapter = candidate;
+                keptCandidate = true;
+                bestArea = containsCenter ? long.MaxValue : area;
+                if (containsCenter)
+                    break;
+            }
         }
-
-        each.Dispose();
     }
+
+    if (!keptCandidate)
+        candidate.Dispose();
+    if (bestArea == long.MaxValue)
+        break;
 }
 
 if (output is null || adapter is null)
 {
+    output?.Dispose();
+    adapter?.Dispose();
     Console.Error.WriteLine("The window is on no output.");
     return 1;
 }
+
+using var ownedOutput = output;
+using var ownedAdapter = adapter;
 
 var description = output.Description1;
 var desktop = description.DesktopCoordinates;
 Console.WriteLine($"Output {description.DeviceName}: {description.ColorSpace}, peak {description.MaxLuminance} nits, SDR white {Native.SdrWhiteNits(description.DeviceName):0} nits");
 
 D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, null, out var device).CheckError();
+if (device is null)
+{
+    Console.Error.WriteLine("D3D11CreateDevice returned null.");
+    return 1;
+}
 using (device)
 using (var duplication = DuplicateAsFloat(output, device))
 {
@@ -107,6 +137,11 @@ using (var duplication = DuplicateAsFloat(output, device))
             int left = Math.Max(0, rect.Left - desktop.Left), top = Math.Max(0, rect.Top - desktop.Top);
             int width = Math.Min(rect.Right, desktop.Right) - Math.Max(rect.Left, desktop.Left);
             int height = Math.Min(rect.Bottom, desktop.Bottom) - Math.Max(rect.Top, desktop.Top);
+            if (width <= 0 || height <= 0)
+            {
+                Console.Error.WriteLine($"Window has no visible area on output ({width}x{height}).");
+                return 1;
+            }
             var nits = new float[width * height];
             var rgb = new float[width * height * 3];
             unsafe
@@ -163,24 +198,30 @@ static void Save(string path, float[] rgb, int width, int height, float sdrWhite
 {
     using var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
     var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
-    var bytes = new byte[data.Stride * height];
-    for (var y = 0; y < height; y++)
+    try
     {
-        for (var x = 0; x < width; x++)
+        var bytes = new byte[data.Stride * height];
+        for (var y = 0; y < height; y++)
         {
-            var i = (y * width + x) * 3;
-            for (var c = 0; c < 3; c++)
+            for (var x = 0; x < width; x++)
             {
-                var v = Math.Max(0, rgb[i + c] / sdrWhite);
-                var mapped = v <= 1 ? v * 0.8f : 0.8f + 0.2f * (1 - 1 / v);
-                var srgb = mapped <= 0.0031308f ? mapped * 12.92f : 1.055f * MathF.Pow(mapped, 1 / 2.4f) - 0.055f;
-                bytes[y * data.Stride + x * 3 + 2 - c] = (byte)Math.Clamp(srgb * 255 + 0.5f, 0, 255);
+                var i = (y * width + x) * 3;
+                for (var c = 0; c < 3; c++)
+                {
+                    var v = Math.Max(0, rgb[i + c] / sdrWhite);
+                    var mapped = v <= 1 ? v * 0.8f : 0.8f + 0.2f * (1 - 1 / v);
+                    var srgb = mapped <= 0.0031308f ? mapped * 12.92f : 1.055f * MathF.Pow(mapped, 1 / 2.4f) - 0.055f;
+                    bytes[y * data.Stride + x * 3 + 2 - c] = (byte)Math.Clamp(srgb * 255 + 0.5f, 0, 255);
+                }
             }
         }
-    }
 
-    Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
-    bitmap.UnlockBits(data);
+        Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+    }
+    finally
+    {
+        bitmap.UnlockBits(data);
+    }
     bitmap.Save(path, ImageFormat.Png);
     Console.WriteLine($"Saved {path}");
 }
@@ -307,7 +348,7 @@ internal static class Native
             if (DisplayConfigGetDeviceInfo(ref name) != 0 || name.ViewGdiDeviceName != gdiName)
                 continue;
             var white = new SdrWhiteLevel { Type = 11, Size = (uint)Marshal.SizeOf<SdrWhiteLevel>(), Adapter = path.TargetAdapter, Id = path.TargetId };
-            if (DisplayConfigGetDeviceInfo(ref white) == 0)
+            if (DisplayConfigGetDeviceInfo(ref white) == 0 && white.Level > 0)
                 return white.Level / 1000f * 80;
         }
 

@@ -260,7 +260,11 @@ public sealed class MobileDownloadWindow : Window
 
         var cts = new CancellationTokenSource();
         _probeCts = cts;
-        var progress = new Progress<CompanionDownloadProbeProgress>(UpdateProbeProgress);
+        var progress = new Progress<CompanionDownloadProbeProgress>(p =>
+        {
+            if (ReferenceEquals(_probeCts, cts) && !cts.IsCancellationRequested)
+                UpdateProbeProgress(p);
+        });
         _ = RunProbeAsync(progress, cts);
     }
 
@@ -272,7 +276,11 @@ public sealed class MobileDownloadWindow : Window
             if (cts.IsCancellationRequested)
                 return;
 
-            Dispatcher.UIThread.Post(() => ApplyResolution(result));
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_probeCts, cts) && !cts.IsCancellationRequested)
+                    ApplyResolution(result);
+            });
         }
         catch (OperationCanceledException)
         {
@@ -284,6 +292,8 @@ public sealed class MobileDownloadWindow : Window
 
             Dispatcher.UIThread.Post(() =>
             {
+                if (!ReferenceEquals(_probeCts, cts) || cts.IsCancellationRequested)
+                    return;
                 var fallback = new CompanionDownloadResolution(
                     _resolver.Sources[0],
                     _resolver.Sources,

@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using JeekTools;
 
 namespace JeekPhoto.Core.Security;
 
@@ -85,9 +86,6 @@ public sealed class DownloadLinks(string file)
     {
         foreach (var expired in links.Where(l => l.Value <= DateTimeOffset.Now).Select(l => l.Key).ToList())
             links.Remove(expired);
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var temp = file + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(links, CoreJsonContext.Default.DictionaryStringDateTimeOffset));
-        File.Move(temp, file, overwrite: true);
+        SharedDataFile.WriteAllTextAtomic(file, JsonSerializer.Serialize(links, CoreJsonContext.Default.DictionaryStringDateTimeOffset));
     }
 }

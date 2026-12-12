@@ -401,11 +401,11 @@ public sealed class LibraryManager(
             var prefix = EscapeLike(folder.RelPath) + @"\\%";
             var folderIds = connection.Query<long>(
                 "SELECT id FROM folders WHERE id = @id OR rel_path LIKE @prefix ESCAPE '\\'",
-                new { id, prefix }).ToList();
+                new { id, prefix }).AsList();
             var mediaRows = folderIds.Count == 0
                 ? new List<(long Id, string RelPath)>()
                 : connection.Query<(long Id, string RelPath)>(
-                    $"SELECT id, rel_path FROM media WHERE folder_id IN ({string.Join(',', folderIds)})").ToList();
+                    $"SELECT id, rel_path FROM media WHERE folder_id IN ({string.Join(',', folderIds)})").AsList();
 
             var full = EnsureInsideRoot(library.ToFullPath(folder.RelPath));
             if (Directory.Exists(full))
@@ -455,10 +455,10 @@ public sealed class LibraryManager(
 
         var descendants = connection.Query<FolderMeta>(
             "SELECT id AS Id, parent_id AS ParentId, rel_path AS RelPath, name AS Name FROM folders WHERE rel_path LIKE @likePrefix ESCAPE '\\'",
-            new { likePrefix }).ToList();
+            new { likePrefix }).AsList();
         var affectedMedia = connection.Query<(long Id, string RelPath)>(
             "SELECT id, rel_path FROM media WHERE folder_id = @id OR rel_path LIKE @likePrefix ESCAPE '\\'",
-            new { id = folder.Id, likePrefix }).ToList();
+            new { id = folder.Id, likePrefix }).AsList();
 
         var parentYear = newParentRel.Length == 0 ? null : FolderNameParser.YearOf(Path.GetFileName(newParentRel));
         var (parsedDate, parsedTitle) = FolderNameParser.Parse(newName, parentYear);

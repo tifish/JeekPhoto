@@ -156,8 +156,8 @@ public static class Pairing
                     CacheLimitGb = current.CacheLimitGb,
                     MeshId = current.MeshId,
                     MeshKey = current.MeshKey,
-                    MeshServers = current.MeshServers,
-                    MeshRevoked = current.MeshRevoked,
+                    MeshServers = [.. current.MeshServers],
+                    MeshRevoked = [.. current.MeshRevoked],
                     Token = authed.Token,
                 };
                 next.MergeMeshDirectory(authed.MeshId, current.MeshKey, authed.MeshDirectory, authed.MeshRevoked, next.ServerName);

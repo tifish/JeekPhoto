@@ -57,12 +57,17 @@ public sealed partial class PersonPageViewModel : PageViewModel
         }),
     ];
 
+    private int _loadVersion;
+
     public override async Task LoadAsync(bool silent)
     {
+        var version = ++_loadVersion;
         Loading = !silent || Items.Count == 0;
         try
         {
             var items = IsGroup ? await Source.GetGroupMediaAsync(long.Parse(Person.Id)) : await Source.GetPersonMediaAsync(Person.Id);
+            if (version != _loadVersion)
+                return;
             if (items is null)
             {
                 Error = IsGroup ? "这个组已经变了（人脸重新分过组），请回到人物页刷新。" : "这个人已经不存在了。";
@@ -70,6 +75,7 @@ public sealed partial class PersonPageViewModel : PageViewModel
             }
 
             Items = new FixedMediaList(items);
+            OnPropertyChanged(nameof(CanSelectAll));
             Sections = DaySections.Of(Items);
             Subtitle = $"{items.Count:N0} 张";
             EmptyText = items.Count == 0 ? "没有照片。" : null;
@@ -77,12 +83,13 @@ public sealed partial class PersonPageViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            if (Items.Count == 0)
+            if (version == _loadVersion && Items.Count == 0)
                 Error = Describe(ex);
         }
         finally
         {
-            Loading = false;
+            if (version == _loadVersion)
+                Loading = false;
         }
     }
 
@@ -101,6 +108,8 @@ public sealed partial class PersonPageViewModel : PageViewModel
             IsGroup = false;
             OnPropertyChanged(nameof(IsNamed));
             OnPropertyChanged(nameof(CanSelect));
+            OnPropertyChanged(nameof(CanSelectAll));
+            OnPropertyChanged(nameof(SelectionActions));
             Title = person.Name;
             await LoadAsync(silent: true);
             return null;

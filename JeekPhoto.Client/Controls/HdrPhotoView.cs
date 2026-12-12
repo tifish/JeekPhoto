@@ -85,7 +85,7 @@ public sealed class HdrPhotoView : UserControl
                 target.ViewChanged += Draw;
         }
 
-        if (change.Property == TargetProperty || change.Property == PictureProperty || change.Property == DisplayProperty)
+        if (change.Property == TargetProperty || change.Property == PictureProperty || change.Property == DisplayProperty || change.Property == IsVisibleProperty)
             Draw();
     }
 
@@ -184,7 +184,6 @@ public sealed class HdrPhotoView : UserControl
             }
             """;
 
-        private readonly IntPtr _window;
         private readonly ID3D11Device _device;
         private readonly ID3D11DeviceContext _context;
         private readonly IDXGISwapChain1 _swapChain;
@@ -192,6 +191,7 @@ public sealed class HdrPhotoView : UserControl
         private readonly ID3D11PixelShader _pixelShader;
         private readonly ID3D11SamplerState _sampler;
         private readonly ID3D11Buffer _constants;
+        private readonly float[] _constantData = new float[28];
         private ID3D11RenderTargetView? _target;
         private int _width;
         private int _height;
@@ -200,7 +200,6 @@ public sealed class HdrPhotoView : UserControl
 
         public Renderer(IntPtr window)
         {
-            _window = window;
             D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
                 [FeatureLevel.Level_11_0], out _device, out _context).CheckError();
             using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
@@ -235,6 +234,7 @@ public sealed class HdrPhotoView : UserControl
         {
             if (width != _width || height != _height || _target is null)
             {
+                _context.OMSetRenderTargets((ID3D11RenderTargetView)null!);
                 _target?.Dispose();
                 _target = null;
                 _swapChain.ResizeBuffers(2, (uint)width, (uint)height, Format.R16G16B16A16_Float, SwapChainFlags.None).CheckError();
@@ -257,16 +257,14 @@ public sealed class HdrPhotoView : UserControl
                     : Math.Clamp((display.HeadroomLog2 - p.CapacityMin) / (p.CapacityMax - p.CapacityMin), 0, 1);
                 float w = source.PixelSize.Width, h = source.PixelSize.Height;
                 // Avalonia matrices map row vectors: x' = x*M11 + y*M21 + M31.
-                var data = new float[]
-                {
-                    (float)toImage.M11 / w, (float)toImage.M21 / w, (float)toImage.M31 / w, 0,
-                    (float)toImage.M12 / h, (float)toImage.M22 / h, (float)toImage.M32 / h, 0,
-                    p?.Min[0] ?? 0, p?.Min[1] ?? 0, p?.Min[2] ?? 0, hdr is null ? 0 : Math.Max(weight, 1e-6f),
-                    p?.Max[0] ?? 0, p?.Max[1] ?? 0, p?.Max[2] ?? 0, sdrWhite,
-                    p?.Gamma[0] ?? 1, p?.Gamma[1] ?? 1, p?.Gamma[2] ?? 1, hdr?.DisplayP3 == true ? 1 : 0,
-                    p?.OffsetSdr[0] ?? 0, p?.OffsetSdr[1] ?? 0, p?.OffsetSdr[2] ?? 0, 0,
-                    p?.OffsetHdr[0] ?? 0, p?.OffsetHdr[1] ?? 0, p?.OffsetHdr[2] ?? 0, 0,
-                };
+                var data = _constantData;
+                data[0] = (float)toImage.M11 / w; data[1] = (float)toImage.M21 / w; data[2] = (float)toImage.M31 / w; data[3] = 0;
+                data[4] = (float)toImage.M12 / h; data[5] = (float)toImage.M22 / h; data[6] = (float)toImage.M32 / h; data[7] = 0;
+                data[8] = p?.Min[0] ?? 0; data[9] = p?.Min[1] ?? 0; data[10] = p?.Min[2] ?? 0; data[11] = hdr is null ? 0 : Math.Max(weight, 1e-6f);
+                data[12] = p?.Max[0] ?? 0; data[13] = p?.Max[1] ?? 0; data[14] = p?.Max[2] ?? 0; data[15] = sdrWhite;
+                data[16] = p?.Gamma[0] ?? 1; data[17] = p?.Gamma[1] ?? 1; data[18] = p?.Gamma[2] ?? 1; data[19] = hdr?.DisplayP3 == true ? 1 : 0;
+                data[20] = p?.OffsetSdr[0] ?? 0; data[21] = p?.OffsetSdr[1] ?? 0; data[22] = p?.OffsetSdr[2] ?? 0; data[23] = 0;
+                data[24] = p?.OffsetHdr[0] ?? 0; data[25] = p?.OffsetHdr[1] ?? 0; data[26] = p?.OffsetHdr[2] ?? 0; data[27] = 0;
                 var mapped = _context.Map(_constants, 0, MapMode.WriteDiscard);
                 Marshal.Copy(data, 0, mapped.DataPointer, data.Length);
                 _context.Unmap(_constants, 0);
@@ -290,13 +288,14 @@ public sealed class HdrPhotoView : UserControl
         {
             if (cache is { } cached && ReferenceEquals(cached.Bitmap, bitmap))
                 return cached.View;
-            cache?.View.Dispose();
+            var oldView = cache?.View;
+            cache = null;
+            oldView?.Dispose();
             int width = bitmap.PixelSize.Width, height = bitmap.PixelSize.Height;
             // Through a BGRA copy, whatever the bitmap's own format.
             using var bgra = new WriteableBitmap(bitmap.PixelSize, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-            using (var target = bgra.Lock())
-                bitmap.CopyPixels(target);
             using var locked = bgra.Lock();
+            bitmap.CopyPixels(locked);
             using var texture = _device.CreateTexture2D(new Texture2DDescription
             {
                 Width = (uint)width,

@@ -30,7 +30,7 @@ namespace JeekPhoto.Services;
 /// JeekPhotoMcp.exe via the repo-root JeekPhotoDebugMcp.cmd, which forwards stdio to this
 /// worktree's named pipe.
 /// </summary>
-internal static partial class DebugMcpServer
+internal static class DebugMcpServer
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(DebugMcpServer));
     private static readonly JsonSerializerOptions PrettyOptions = new()
@@ -266,7 +266,7 @@ internal static partial class DebugMcpServer
                 if (ResolveVisualRoot(path) is not TopLevel top)
                     throw new InvalidOperationException($"'{path}' is not a window.");
                 return await DebugKeys.PressAsync(top, keys);
-            });
+            }).WaitAsync(TimeSpan.FromSeconds(15));
             return ToolText(string.Join("\n", log));
         });
         host.AddTool("drag_select_grid", async args =>
@@ -573,22 +573,31 @@ internal static partial class DebugMcpServer
             if (Server.Library is not { } library || library.GetMediaRecord(id) is not { } media)
                 return Task.FromResult(ToolText($"No media {id}.", isError: true));
             var path = library.ToFullPath(media.RelPath);
-            var bytes = File.ReadAllBytes(path);
+            var info = new FileInfo(path);
+            string sha256;
+            using (var stream = File.OpenRead(path))
+                sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))[..16];
+            byte[]? orientationBytes = media.MediaFormat is JeekPhoto.Core.Library.MediaFormat.Jpeg or JeekPhoto.Core.Library.MediaFormat.Heic
+                && info.Length <= 100 * 1024 * 1024
+                ? File.ReadAllBytes(path)
+                : null;
             var item = library.GetMediaItems([id]).FirstOrDefault();
             var state = new JsonObject
             {
                 ["path"] = media.RelPath,
-                ["fileOrientation"] = JeekPhoto.Core.Imaging.LosslessRotation.ReadOrientation(bytes, media.MediaFormat),
-                ["fileExifOrientation"] = media.MediaFormat == JeekPhoto.Core.Library.MediaFormat.Heic
-                    ? JeekPhoto.Core.Imaging.LosslessRotation.ReadHeifExifOrientation(bytes)
+                ["fileOrientation"] = orientationBytes is not null
+                    ? JeekPhoto.Core.Imaging.LosslessRotation.ReadOrientation(orientationBytes, media.MediaFormat)
+                    : 1,
+                ["fileExifOrientation"] = orientationBytes is not null && media.MediaFormat == JeekPhoto.Core.Library.MediaFormat.Heic
+                    ? JeekPhoto.Core.Imaging.LosslessRotation.ReadHeifExifOrientation(orientationBytes)
                     : null,
-                ["fileSize"] = bytes.Length,
-                ["created"] = File.GetCreationTime(path).ToString("O"),
-                ["modified"] = File.GetLastWriteTime(path).ToString("O"),
-                ["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16],
+                ["fileSize"] = info.Length,
+                ["created"] = info.CreationTime.ToString("O"),
+                ["modified"] = info.LastWriteTime.ToString("O"),
+                ["sha256"] = sha256,
                 ["indexOrientation"] = media.Orientation,
                 ["indexSize"] = media.Size,
-                ["indexMtimeMatches"] = media.Mtime == File.GetLastWriteTimeUtc(path).Ticks,
+                ["indexMtimeMatches"] = media.Mtime == info.LastWriteTimeUtc.Ticks,
                 ["width"] = media.Width,
                 ["height"] = media.Height,
                 ["version"] = item?.Version,
@@ -664,7 +673,7 @@ internal static partial class DebugMcpServer
                 ?? throw new InvalidOperationException("The browser window is not open; call show_browser first."),
             "RemoteBrowser" => _remoteBrowser
                 ?? throw new InvalidOperationException("The remote browser is not open; call show_browser with remote=true first."),
-            "MobileDownloadWindow" => (Visual?)Views.ServerMobileDownloadWindow.Current ?? MobileDownloadWindow.Current
+            "MobileDownloadWindow" => (Visual?)Views.ServerMobileDownloadWindow.Current
                 ?? throw new InvalidOperationException("The mobile download window is not open; call show_mobile_download_window first."),
             "AboutWindow" => AboutWindow.Current
                 ?? throw new InvalidOperationException("The about window is not open; call show_about_window first."),
@@ -902,7 +911,7 @@ internal static partial class DebugMcpServer
                     ["recentVlcLogs"] = new JsonArray(s.RecentVlcLogs.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
                 } : null,
             };
-        });
+        }).WaitAsync(TimeSpan.FromSeconds(15));
         return ToolText(result.ToJsonString(PrettyOptions));
     }
 
@@ -1078,11 +1087,16 @@ internal static partial class DebugMcpServer
             };
             var data = Path.Combine(CurrentApp.Host.Paths.DataDirectory, "RemoteBrowser");
             var session = new BrowserSession(new RemotePhotoSource(config, data), Path.Combine(data, "Browser.json"));
-            var window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 远程浏览"));
+            var window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 远程浏览"))
+            {
+                Icon = CurrentApp.AppWindowIcon,
+            };
             window.Closed += (_, _) => _remoteBrowser = null;
             _remoteBrowser = window;
         }
 
+        if (_remoteBrowser.WindowState == WindowState.Minimized)
+            _remoteBrowser.WindowState = WindowState.Normal;
         _remoteBrowser.Show();
         _remoteBrowser.Activate();
         return true;
@@ -1293,18 +1307,30 @@ internal static partial class DebugMcpServer
     {
         using var generator = new QRCoder.QRCodeGenerator();
         using var data = generator.CreateQrCode(uri, QRCoder.QRCodeGenerator.ECCLevel.M);
-        var png = new QRCoder.PngByteQRCode(data).GetGraphic(9);
-        using var qr = NetVips.Image.NewFromBuffer(png).Colourspace(NetVips.Enums.Interpretation.Srgb);
+        using var pngCode = new QRCoder.PngByteQRCode(data);
+        var png = pngCode.GetGraphic(9);
+        using var rawQr = NetVips.Image.NewFromBuffer(png);
+        using var qr = rawQr.Colourspace(NetVips.Enums.Interpretation.Srgb);
         using var flat = qr.HasAlpha() ? qr.Flatten(background: [255]) : qr.Copy();
-        using var canvas = NetVips.Image.Black(1080, 2400, bands: 3).NewFromImage(32, 32, 36);
-        using var shot = canvas.Insert(flat.ExtractBand(0, Math.Min(3, flat.Bands)).Cast(NetVips.Enums.BandFormat.Uchar),
-            (1080 - flat.Width) / 2, 700);
+        using var black = NetVips.Image.Black(1080, 2400, bands: 3);
+        using var canvas = black.NewFromImage(32, 32, 36);
+        using var rgb = flat.ExtractBand(0, Math.Min(3, flat.Bands));
+        using var uchar = rgb.Cast(NetVips.Enums.BandFormat.Uchar);
+        using var shot = canvas.Insert(uchar, (1080 - flat.Width) / 2, 700);
         return shot.JpegsaveBuffer(q: 70);
     }
 
-    private static async Task<string> RunAdbAsync(string? serial, params string[] arguments)
+    private static async Task<(int ExitCode, string Output)> ExecAdbAsync(string? serial, params string[] arguments)
     {
-        var start = new ProcessStartInfo("adb") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var start = new ProcessStartInfo("adb")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
         if (serial is { Length: > 0 })
         {
             start.ArgumentList.Add("-s");
@@ -1313,10 +1339,28 @@ internal static partial class DebugMcpServer
 
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
-        var output = await process.StandardOutput.ReadToEndAsync() + await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        return $"adb {arguments[0]} exited with {process.ExitCode}: {output.Trim()}";
+        using var process = Process.Start(start) ?? throw new IOException("Failed to start adb.");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        catch
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            throw;
+        }
+
+        var output = (await stdoutTask + await stderrTask).Trim();
+        return (process.ExitCode, output);
+    }
+
+    private static async Task<string> RunAdbAsync(string? serial, params string[] arguments)
+    {
+        var (exitCode, output) = await ExecAdbAsync(serial, arguments);
+        return $"adb {arguments[0]} exited with {exitCode}: {output}";
     }
 
     private static StringContent PairJsonContent(string code, string deviceName) =>
@@ -1331,23 +1375,13 @@ internal static partial class DebugMcpServer
         var serial = args["serial"]?.GetValue<string>();
         var offer = Server.CreatePairingOffer([host]);
 
-        var start = new ProcessStartInfo("adb") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        if (serial is { Length: > 0 })
-        {
-            start.ArgumentList.Add("-s");
-            start.ArgumentList.Add(serial);
-        }
-
         // adb joins the arguments into one remote shell command line, so quote the URI for that shell.
-        foreach (var argument in new[] { "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "'" + offer.Uri + "'", package })
-            start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
-        var output = await process.StandardOutput.ReadToEndAsync() + await process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        var (exitCode, output) = await ExecAdbAsync(
+            serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "'" + offer.Uri + "'", package);
         // The deep link carries the code; strip it from anything echoed back.
         output = output.Replace(offer.Uri, "<pairing uri>");
-        return ToolText($"adb exited with {process.ExitCode}; pairing code for {host} is valid for {PairingService.Lifetime.TotalMinutes} minutes.\n{output.Trim()}",
-            isError: process.ExitCode != 0);
+        return ToolText($"adb exited with {exitCode}; pairing code for {host} is valid for {PairingService.Lifetime.TotalMinutes} minutes.\n{output}",
+            isError: exitCode != 0);
     }
 
     private static JsonObject MeshStatus()

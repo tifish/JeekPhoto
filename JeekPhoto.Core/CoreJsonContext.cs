@@ -10,6 +10,7 @@ namespace JeekPhoto.Core;
 
 [JsonSourceGenerationOptions(
     WriteIndented = true,
+    PropertyNameCaseInsensitive = true,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ServerSettings))]
 [JsonSerializable(typeof(List<string>))]

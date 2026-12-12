@@ -23,6 +23,7 @@ public sealed class BrowserWindow : Window
     }
 
     private bool _videosStopped;
+    private bool _closing;
 
     /// <summary>A playing video is stopped before its window goes away with this one.</summary>
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -30,9 +31,20 @@ public sealed class BrowserWindow : Window
         if (_videosStopped)
             return;
         e.Cancel = true;
-        Browser.CloseViewer();
-        await Task.Delay(50);
-        await Controls.VideoPlayer.StopAllAsync();
+        if (_closing)
+            return;
+        _closing = true;
+        try
+        {
+            if (Browser.Viewer is { } viewer)
+                await viewer.SendTurnAsync();
+            Browser.CloseViewer();
+            await Task.Delay(50);
+            await Controls.VideoPlayer.StopAllAsync();
+        }
+        catch (Exception)
+        {
+        }
         _videosStopped = true;
         Close();
     }

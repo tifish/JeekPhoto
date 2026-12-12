@@ -13,7 +13,7 @@ public sealed class WindowsClientUpdates(string directory)
     public const string ZipName = "JeekPhotoViewer.zip";
 
     private readonly Lock _gate = new();
-    private (DateTime Stamp, AppRelease? Release) _cached;
+    private (DateTime MetaStamp, DateTime ZipStamp, long ZipLength, AppRelease? Release) _cached;
 
     public string Directory { get; } = directory;
 
@@ -26,10 +26,14 @@ public sealed class WindowsClientUpdates(string directory)
     {
         if (!File.Exists(MetadataPath) || !File.Exists(ZipPath))
             return null;
-        var stamp = File.GetLastWriteTimeUtc(ZipPath);
+        var metaStamp = File.GetLastWriteTimeUtc(MetadataPath);
+        var zipInfo = new FileInfo(ZipPath);
+        var zipStamp = zipInfo.LastWriteTimeUtc;
+        var zipLength = zipInfo.Length;
         lock (_gate)
         {
-            if (_cached.Stamp == stamp && _cached.Release is { } cached)
+            if (_cached.MetaStamp == metaStamp && _cached.ZipStamp == zipStamp && _cached.ZipLength == zipLength
+                && _cached.Release is { } cached)
                 return (cached, ZipPath);
         }
 
@@ -40,9 +44,9 @@ public sealed class WindowsClientUpdates(string directory)
             string sha256;
             using (var stream = File.OpenRead(ZipPath))
                 sha256 = Convert.ToHexString(SHA256.HashData(stream));
-            var release = new AppRelease("JeekPhotoViewer", versionCode, versionCode.ToString(), new FileInfo(ZipPath).Length, sha256);
+            var release = new AppRelease("JeekPhotoViewer", versionCode, versionCode.ToString(), zipLength, sha256);
             lock (_gate)
-                _cached = (stamp, release);
+                _cached = (metaStamp, zipStamp, zipLength, release);
             return (release, ZipPath);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or IOException)

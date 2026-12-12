@@ -44,9 +44,9 @@ public sealed class OfflineSet
 /// connection or a restart continues where it stopped. A photo in several sets is stored once;
 /// a picture already in the image cache is moved over instead of downloaded again. Files are
 /// named by version (and render count), so when the server's copy changes (lookup, at most
-/// hourly) the new files are fetched and the old ones dropped. Videos keep only their pictures.
+/// hourly) the new files are fetched and the old ones dropped.
 /// </summary>
-public sealed class OfflineStore
+public sealed class OfflineStore : IDisposable
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(OfflineStore));
 
@@ -56,7 +56,9 @@ public sealed class OfflineStore
     private readonly string _media;
     private readonly Lock _gate = new();
     private readonly List<OfflineSet> _all = [];
-    private readonly SemaphoreSlim _wake = new(0);
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Task _worker;
     private DateTimeOffset _lastLookup;
 
     /// <param name="cachedFile">The image cache's file for a request, if it has one (moved over instead of downloaded).</param>
@@ -92,12 +94,26 @@ public sealed class OfflineStore
             }
         }
 
-        connection.StatusChanged += () =>
+        connection.StatusChanged += OnConnectionStatusChanged;
+        _worker = Task.Run(() => WorkAsync(_stop.Token));
+    }
+
+    private void OnConnectionStatusChanged()
+    {
+        if (_connection.Status == ConnectionStatus.Connected)
+            SignalWake();
+    }
+
+    private void SignalWake()
+    {
+        try
         {
-            if (connection.Status == ConnectionStatus.Connected)
+            if (_wake.CurrentCount == 0)
                 _wake.Release();
-        };
-        _ = Task.Run(WorkAsync);
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
     }
 
     /// <summary>Raised on the UI thread when sets were added, removed or progressed.</summary>
@@ -113,12 +129,6 @@ public sealed class OfflineStore
             lock (_gate)
                 return _all.OrderByDescending(s => s.CreatedAt).ToList();
         }
-    }
-
-    public OfflineSet? Find(string id)
-    {
-        lock (_gate)
-            return _all.FirstOrDefault(s => s.Id == id);
     }
 
     /// <summary>Roughly what keeping these items costs: originals/videos plus about 300 KB of pictures each.</summary>
@@ -140,7 +150,7 @@ public sealed class OfflineStore
             _all.Add(set);
         Save(set);
         Notify();
-        _wake.Release();
+        SignalWake();
         return set;
     }
 
@@ -165,7 +175,28 @@ public sealed class OfflineStore
     }
 
     /// <summary>Space the downloaded files take.</summary>
-    public long Size() => new DirectoryInfo(_media).EnumerateFiles().Sum(f => f.Length);
+    public long Size()
+    {
+        long total = 0;
+        try
+        {
+            foreach (var file in new DirectoryInfo(_media).EnumerateFiles())
+            {
+                try
+                {
+                    total += file.Length;
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        return total;
+    }
 
     /// <summary>The offline file for an image, if this item is kept offline in this version.</summary>
     public string? FileFor(ImageRequest request)
@@ -230,18 +261,22 @@ public sealed class OfflineStore
 
     private void Notify() => Dispatcher.UIThread.Post(() => Changed?.Invoke());
 
-    private async Task WorkAsync()
+    private async Task WorkAsync(CancellationToken cancellationToken)
     {
-        while (true)
+        while (!cancellationToken.IsCancellationRequested)
         {
-            await _wake.WaitAsync(TimeSpan.FromSeconds(30));
             try
             {
+                await _wake.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
                 if (_connection.Status != ConnectionStatus.Connected)
                     continue;
                 if (DateTimeOffset.Now - _lastLookup > TimeSpan.FromHours(1))
-                    await RefreshAsync();
-                await DownloadAsync();
+                    await RefreshAsync(cancellationToken);
+                await DownloadAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {
@@ -259,44 +294,54 @@ public sealed class OfflineStore
     }
 
     /// <summary>Downloads what is missing, item by item, recording each.</summary>
-    private async Task DownloadAsync()
+    private async Task DownloadAsync(CancellationToken cancellationToken)
     {
-        while (NextMissing() is var (set, item))
+        while (!cancellationToken.IsCancellationRequested && NextMissing() is var (set, item, doneCount, itemCount))
         {
-            Activity = $"正在下载“{set.Title}”：{set.Done.Count + 1:N0} / {set.Items.Count:N0}";
+            Activity = $"正在下载“{set.Title}”：{doneCount + 1:N0} / {itemCount:N0}";
             Notify();
             foreach (var request in Requests(item))
-                await FetchAsync(request);
+                await FetchAsync(request, cancellationToken);
             if (item.Kind == MediaKind.Video)
-                await FetchVideoAsync(set, item);
+                await FetchVideoAsync(set, item, doneCount, itemCount, cancellationToken);
+            List<OfflineSet> touched;
+            List<string> orphaned = [];
             lock (_gate)
             {
                 // The same photo done in every set that has it.
-                foreach (var other in _all.Where(s => s.Items.Any(i => i.Id == item.Id && i.Version == item.Version)))
+                touched = _all.Where(s => s.Items.Any(i => i.Id == item.Id && i.Version == item.Version && i.ImageRev == item.ImageRev)).ToList();
+                foreach (var other in touched)
                     other.Done.Add(item.Id);
+                if (touched.Count == 0)
+                {
+                    var keep = _all.SelectMany(s => s.Items).SelectMany(Files).ToHashSet();
+                    orphaned.AddRange(Files(item).Where(f => !keep.Contains(f)));
+                }
             }
 
-            foreach (var touched in Sets.Where(s => s.Done.Contains(item.Id)))
-                Save(touched);
+            foreach (var file in orphaned)
+                TryDelete(Path.Combine(_media, file));
+            foreach (var s in touched)
+                Save(s);
             Notify();
         }
     }
 
-    private (OfflineSet Set, MediaItem Item)? NextMissing()
+    private (OfflineSet Set, MediaItem Item, int DoneCount, int ItemCount)? NextMissing()
     {
         lock (_gate)
         {
             foreach (var set in _all.OrderBy(s => s.CreatedAt))
             {
                 if (set.Items.FirstOrDefault(i => !set.Done.Contains(i.Id)) is { } item)
-                    return (set, item);
+                    return (set, item, set.Done.Count, set.Items.Count);
             }
         }
 
         return null;
     }
 
-    private async Task FetchAsync(ImageRequest request)
+    private async Task FetchAsync(ImageRequest request, CancellationToken cancellationToken)
     {
         if (FileFor(request) is not null)
             return;
@@ -321,44 +366,60 @@ public sealed class OfflineStore
         }
 
         using var response = await _connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + RemotePhotoSource.ImagePath(request)),
-            HttpCompletionOption.ResponseHeadersRead);
+            HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return;
         response.EnsureSuccessStatusCode();
-        var temp = target + ".tmp";
-        await using (var file = File.Create(temp))
-            await response.Content.CopyToAsync(file);
-        File.Move(temp, target, overwrite: true);
+        var temp = $"{target}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var file = File.Create(temp))
+                await response.Content.CopyToAsync(file, cancellationToken);
+            File.Move(temp, target, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
     }
 
-    private async Task FetchVideoAsync(OfflineSet set, MediaItem item)
+    private async Task FetchVideoAsync(OfflineSet set, MediaItem item, int doneCount, int itemCount, CancellationToken cancellationToken)
     {
         var target = Path.Combine(_media, VideoName(item.Id, item.Version));
         if (File.Exists(target))
             return;
         var path = $"/api/v1/media/{item.Id}/video?v={item.Version}";
-        while (true)
+        while (!cancellationToken.IsCancellationRequested)
         {
             using var response = await _connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + path),
-                HttpCompletionOption.ResponseHeadersRead);
+                HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (response.StatusCode == HttpStatusCode.NotFound)
                 return;
             if (response.StatusCode == HttpStatusCode.Accepted)
             {
-                var state = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.VideoState);
+                var state = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.VideoState, cancellationToken);
                 if (state?.Status.StartsWith("failed", StringComparison.Ordinal) == true)
                     return;
-                Activity = $"正在转码并下载“{set.Title}”：{set.Done.Count + 1:N0} / {set.Items.Count:N0}（{(state?.Progress ?? 0):P0}）";
+                Activity = $"正在转码并下载“{set.Title}”：{doneCount + 1:N0} / {itemCount:N0}（{(state?.Progress ?? 0):P0}）";
                 Notify();
-                await Task.Delay(2000);
+                await Task.Delay(2000, cancellationToken);
                 continue;
             }
 
             response.EnsureSuccessStatusCode();
-            var temp = target + ".tmp";
-            await using (var file = File.Create(temp))
-                await response.Content.CopyToAsync(file);
-            File.Move(temp, target, overwrite: true);
+            var temp = $"{target}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await using (var file = File.Create(temp))
+                    await response.Content.CopyToAsync(file, cancellationToken);
+                File.Move(temp, target, overwrite: true);
+            }
+            catch
+            {
+                TryDelete(temp);
+                throw;
+            }
             return;
         }
     }
@@ -367,7 +428,7 @@ public sealed class OfflineStore
     /// Asks the server for the current version of every kept item; changed ones are fetched
     /// again (and their old files dropped once done), items gone from the server stay as they are.
     /// </summary>
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(CancellationToken cancellationToken)
     {
         List<long> ids;
         lock (_gate)
@@ -381,9 +442,9 @@ public sealed class OfflineStore
             using var response = await _connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Post, host + "/api/v1/media/lookup")
             {
                 Content = JsonContent.Create(new MediaLookupRequest(chunk), ApiJsonContext.Default.MediaLookupRequest),
-            });
+            }, cancellationToken: cancellationToken);
             response.EnsureSuccessStatusCode();
-            var items = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.MediaListResponse);
+            var items = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.MediaListResponse, cancellationToken);
             foreach (var item in items?.Items ?? [])
                 current[item.Id] = item;
         }
@@ -432,7 +493,7 @@ public sealed class OfflineStore
     /// <summary>Updates kept copies of an item changed here (rotated, favorite), downloading its new pictures.</summary>
     public void Update(MediaItem item)
     {
-        var touched = false;
+        var touchedSets = new List<OfflineSet>();
         var stale = new List<string>();
         lock (_gate)
         {
@@ -448,21 +509,33 @@ public sealed class OfflineStore
                 }
 
                 set.Items[index] = item;
-                touched = true;
+                touchedSets.Add(set);
             }
 
             var inUse = _all.SelectMany(s => s.Items).SelectMany(Files).ToHashSet();
             stale.RemoveAll(inUse.Contains);
         }
 
-        if (!touched)
+        if (touchedSets.Count == 0)
             return;
         foreach (var file in stale.Distinct())
             TryDelete(Path.Combine(_media, file));
-        foreach (var set in Sets.Where(s => s.Items.Any(i => i.Id == item.Id)))
+        foreach (var set in touchedSets)
             Save(set);
         Notify();
-        _wake.Release();
+        SignalWake();
+    }
+
+    public void Dispose()
+    {
+        _connection.StatusChanged -= OnConnectionStatusChanged;
+        Changed = null;
+        _stop.Cancel();
+        _ = _worker.ContinueWith(_ =>
+        {
+            _stop.Dispose();
+            _wake.Dispose();
+        }, TaskScheduler.Default);
     }
 
     private static void TryDelete(string path)

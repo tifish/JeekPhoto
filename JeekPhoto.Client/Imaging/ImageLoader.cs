@@ -32,13 +32,15 @@ public sealed class ImageLoader : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private long _bytes;
     private bool _notifyPosted;
+    private bool _disposed;
+    private readonly List<Task> _workers = [];
 
     public ImageLoader(IPhotoSource source, int parallelism, long budgetBytes = 384L << 20)
     {
         _source = source;
         _budgetBytes = budgetBytes;
         for (var i = 0; i < parallelism; i++)
-            _ = Task.Run(WorkAsync);
+            _workers.Add(Task.Run(WorkAsync));
     }
 
     /// <summary>Raised on the UI thread (at most once per frame) after images arrived.</summary>
@@ -54,8 +56,11 @@ public sealed class ImageLoader : IDisposable
     {
         size = Bucket(size);
         var key = request.Key + "@" + size;
+        var shouldRelease = false;
         lock (_gate)
         {
+            if (_disposed)
+                return null;
             if (_cache.TryGetValue(key, out var node))
             {
                 _lru.Remove(node);
@@ -78,14 +83,27 @@ public sealed class ImageLoader : IDisposable
             }
 
             _queued[key] = _queue.AddFirst((key, request, size));
+            var trimmed = false;
             while (_queue.Count > MaxQueued)
             {
                 _queued.Remove(_queue.Last!.Value.Key);
                 _queue.RemoveLast();
+                trimmed = true;
             }
+
+            shouldRelease = !trimmed;
         }
 
-        _work.Release();
+        if (shouldRelease)
+        {
+            try
+            {
+                _work.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
         return null;
     }
 
@@ -148,6 +166,12 @@ public sealed class ImageLoader : IDisposable
 
             lock (_gate)
             {
+                if (_disposed || token.IsCancellationRequested)
+                {
+                    bitmap?.Dispose();
+                    return;
+                }
+
                 _queued.Remove(next.Key);
                 if (bitmap is null)
                 {
@@ -176,7 +200,11 @@ public sealed class ImageLoader : IDisposable
             Dispatcher.UIThread.Post(() =>
             {
                 lock (_gate)
+                {
                     _notifyPosted = false;
+                    if (_disposed)
+                        return;
+                }
                 Loaded?.Invoke();
             }, DispatcherPriority.Background);
         }
@@ -194,20 +222,37 @@ public sealed class ImageLoader : IDisposable
         if (Math.Min(width, height) <= size)
             return full;
         var scale = (double)size / Math.Min(width, height);
-        var scaled = full.CreateScaledBitmap(new PixelSize(Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale))),
-            BitmapInterpolationMode.MediumQuality);
-        full.Dispose();
-        return scaled;
+        try
+        {
+            return full.CreateScaledBitmap(new PixelSize(Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale))),
+                BitmapInterpolationMode.MediumQuality);
+        }
+        finally
+        {
+            full.Dispose();
+        }
     }
 
     public void Dispose()
     {
-        _stop.Cancel();
         lock (_gate)
         {
+            if (_disposed)
+                return;
+            _disposed = true;
             _cache.Clear();
             _lru.Clear();
             _queue.Clear();
+            _queued.Clear();
+            _failed.Clear();
+            _bytes = 0;
         }
+        Loaded = null;
+        _stop.Cancel();
+        _ = Task.WhenAll(_workers).ContinueWith(_ =>
+        {
+            _stop.Dispose();
+            _work.Dispose();
+        }, TaskScheduler.Default);
     }
 }

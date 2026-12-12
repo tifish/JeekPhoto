@@ -194,12 +194,27 @@ public sealed class PairingService(DeviceStore devices)
             }
             else
             {
-                var colon = cleaned.LastIndexOf(':');
-                if (colon >= 0 && cleaned.IndexOf(':') == colon)
+                var firstColon = cleaned.IndexOf(':');
+                var lastColon = cleaned.LastIndexOf(':');
+                if (firstColon == 0)
                 {
-                    if (!int.TryParse(cleaned[(colon + 1)..], out var p) || p is <= 0 or >= 65536)
+                    error = $"内网地址格式无效：{part}";
+                    return false;
+                }
+
+                if (firstColon >= 0)
+                {
+                    if (firstColon == lastColon)
                     {
-                        error = $"内网地址端口无效：{part}";
+                        if (!int.TryParse(cleaned[(lastColon + 1)..], out var p) || p is <= 0 or >= 65536)
+                        {
+                            error = $"内网地址端口无效：{part}";
+                            return false;
+                        }
+                    }
+                    else if (!IPAddress.TryParse(cleaned, out var ipv6) || ipv6.AddressFamily != AddressFamily.InterNetworkV6)
+                    {
+                        error = $"内网地址格式无效：{part}";
                         return false;
                     }
                 }
@@ -240,13 +255,6 @@ public sealed class PairingService(DeviceStore devices)
         return text.TrimEnd('/');
     }
 
-    /// <summary>
-    /// Addresses a phone can try, in order: this computer's LAN IPv4 addresses first, then the
-    /// public host (DDNS), so a phone on the same LAN connects directly without hitting the WAN.
-    /// </summary>
-    public static IReadOnlyList<string> CandidateHosts(ServerSettings settings, int port) =>
-        GetAddresses(settings, port).AllHosts;
-
     /// <summary>True when hostPort points to a local/LAN/loopback address rather than a public WAN host.</summary>
     public static bool IsLanHost(string hostPort)
     {
@@ -275,10 +283,7 @@ public sealed class PairingService(DeviceStore devices)
         }
 
         if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var b = ip.GetAddressBytes();
-            return ip.IsIPv6LinkLocal || (b[0] & 0xFE) == 0xFC;
-        }
+            return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal;
 
         return false;
     }

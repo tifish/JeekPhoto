@@ -18,7 +18,9 @@ public static class BackgroundIoProbe {
 }
 '@
 }
+$global:LASTEXITCODE = 0
 $description = & "$PSScriptRoot\DebugMcp.ps1" describe '{}' -TimeoutSeconds 20
+if ($LASTEXITCODE -ne 0) { throw "Debug MCP describe failed: $description" }
 $processId = [int]([regex]::Match(($description -join "`n"), 'ProcessId: (\d+)').Groups[1].Value)
 $process = Get-Process -Id $processId
 $expectedPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\bin\JeekPhoto.exe'))
@@ -54,6 +56,6 @@ try {
         Write-Output "PASS $mode : parallelism=$expected"
     }
 } finally {
-    $null = Call-Debug background_activity @{scenario='real'}
+    try { $null = Call-Debug background_activity @{scenario='real'} } catch { Write-Warning "Failed to restore real background activity: $_" }
     $process.Dispose()
 }

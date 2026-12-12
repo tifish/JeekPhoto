@@ -14,6 +14,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly AppHost _host;
     private readonly DispatcherTimer _timer;
+    private bool _disposed;
 
     public MainWindowViewModel(AppHost host)
     {
@@ -22,9 +23,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         LoadSettings(host.Server.Settings);
         _ = LoadAutoStartAsync(reportInitializationError: true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => _ = RefreshStatusAsync();
+        _timer.Tick += (_, _) => _ = RefreshStatusSafeAsync();
         _timer.Start();
-        _ = RefreshStatusAsync();
+        _ = RefreshStatusSafeAsync();
         RefreshDevices();
         RefreshMeshPeers();
         RefreshSyncStatus();
@@ -81,8 +82,6 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private void OnMeshChanged() => Dispatcher.UIThread.Post(RefreshMeshPeers);
 
     private void OnSyncStatusChanged() => Dispatcher.UIThread.Post(RefreshSyncStatus);
-
-    public string MeshSummaryText => $"网络标识：{Server.Mesh.MeshId} · 本机节点：{Server.Mesh.DeviceId}";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPcSyncSelected))]
@@ -142,7 +141,6 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                 peer.SyncEnabled,
                 hasError));
         }
-        OnPropertyChanged(nameof(MeshSummaryText));
         OnPropertyChanged(nameof(PcSyncTabLabel));
         OnPropertyChanged(nameof(HasMeshPeers));
     }
@@ -204,6 +202,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         RefreshMeshPeers();
         if (enabled)
         {
+            MeshBusy = true;
             MeshMessage = "已启用同步，正在自动授权并同步…";
             try
             {
@@ -214,7 +213,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 MeshMessage = $"同步失败：{ex.Message}";
             }
-            RefreshMeshPeers();
+            finally
+            {
+                MeshBusy = false;
+                RefreshMeshPeers();
+            }
         }
     }
 
@@ -433,9 +436,6 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool HasSyncSettingsMessage => !string.IsNullOrWhiteSpace(SyncSettingsMessage);
 
     [ObservableProperty]
-    private string _syncOverviewBadge = "未配置";
-
-    [ObservableProperty]
     private string _phoneSyncSummaryText = "尚未为手机配置同步目录。";
 
     [ObservableProperty]
@@ -614,7 +614,6 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             var detail = active.Total > 0
                 ? $"{active.Done}/{active.Total}" + (string.IsNullOrEmpty(active.CurrentFile) ? "" : $" · {active.CurrentFile}")
                 : (string.IsNullOrEmpty(active.Phase) ? "正在扫描…" : active.Phase);
-            SyncOverviewBadge = "同步中";
             SyncText = $"照片同步：正在与 {active.DeviceName} 同步{catLabel}（{detail}）";
             PhoneSyncSummaryText = $"正在与 {active.DeviceName} 同步{catLabel}（{detail}）";
             PhoneSyncSummaryIsError = false;
@@ -633,7 +632,6 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (latestConfiguredError is { Error: { Length: > 0 } err })
         {
-            SyncOverviewBadge = "出错";
             SyncText = $"照片同步：{latestConfiguredError.DeviceName} 上次出错：{err}";
             PhoneSyncSummaryText = $"{latestConfiguredError.DeviceName} 上次出错：{err}";
             PhoneSyncSummaryIsError = true;
@@ -641,7 +639,6 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         else if (ConfiguredSyncRows.Count > 0)
         {
             var enabledCount = ConfiguredSyncRows.Count(r => r.SyncEnabled);
-            SyncOverviewBadge = enabledCount > 0 ? "已就绪" : "已暂停";
             PhoneSyncSummaryIsError = false;
             if (latestConfiguredCompleted is { LastCompletedAt: { } completed })
             {
@@ -660,14 +657,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else if (DeviceSyncRows.Count == 0)
         {
-            SyncOverviewBadge = "未配对";
             SyncText = "照片同步：尚未配对手机";
             PhoneSyncSummaryText = "尚未配对手机，点击右侧“配对手机…”完成扫码配对。";
             PhoneSyncSummaryIsError = false;
         }
         else
         {
-            SyncOverviewBadge = "待设目录";
             SyncText = "照片同步：尚未为已配对手机指定同步目录";
             PhoneSyncSummaryText = "在下方为需要同步的手机指定电脑目录，或在底部设置默认同步根目录。";
             PhoneSyncSummaryIsError = false;
@@ -763,7 +758,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         var settings = Server.Settings.Clone();
         settings.SyncDirectory = path;
-        await Task.Run(() => _host.ApplySettingsAsync(settings));
+        try
+        {
+            await Task.Run(() => _host.ApplySettingsAsync(settings));
+        }
+        catch (Exception ex)
+        {
+            SyncSettingsMessage = $"保存失败：{ex.Message}";
+            return;
+        }
         SyncDirectory = Server.Settings.SyncDirectory;
         IsDefaultSyncDirEditing = false;
         RefreshDevices();
@@ -803,7 +806,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         var wasConfigured = row.IsConfigured;
-        await Task.Run(() => _host.ApplySettingsAsync(settings));
+        try
+        {
+            await Task.Run(() => _host.ApplySettingsAsync(settings));
+        }
+        catch (Exception ex)
+        {
+            row.Message = $"保存失败：{ex.Message}";
+            return;
+        }
         if (!wasConfigured && (photosDir.Length > 0 || screenshotsDir.Length > 0) && !row.SyncEnabled)
             Server.Devices.SetSyncEnabled(row.DeviceId, true);
         row.PhotosDirectory = photosDir;
@@ -864,14 +875,27 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _refreshing;
     private string _windowsAppText = "电脑客户端：等待检查可供下载的安装包";
 
+    private async Task RefreshStatusSafeAsync()
+    {
+        try
+        {
+            await RefreshStatusAsync();
+        }
+        catch
+        {
+            // Periodic status poll; ignore transient shutdown or IO errors.
+        }
+    }
+
     /// <summary>
     /// Reads the status off the UI thread: it queries the index and checks files, which can take
     /// seconds on a cold disk and would leave the window and tray icon unresponsive meanwhile.
     /// </summary>
     public async Task RefreshStatusAsync()
     {
+        if (_disposed)
+            return;
         RefreshFirewall();
-        RefreshSyncStatus();
         if (_refreshing)
             return;
         _refreshing = true;
@@ -892,6 +916,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             _refreshing = false;
         }
+
+        if (_disposed)
+            return;
 
         var addressParts = new List<string>();
         if (status.LanHosts is { Count: > 0 } lanHosts)
@@ -995,10 +1022,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await Task.Run(() => _host.ApplySettingsAsync(settings));
-        LoadSettings(Server.Settings);
-        await RefreshStatusAsync();
-        SettingsMessage = $"已保存（{DateTime.Now:HH:mm:ss}）";
+        try
+        {
+            await Task.Run(() => _host.ApplySettingsAsync(settings));
+            LoadSettings(Server.Settings);
+            await RefreshStatusAsync();
+            SettingsMessage = $"已保存（{DateTime.Now:HH:mm:ss}）";
+        }
+        catch (Exception ex)
+        {
+            SettingsMessage = $"保存失败：{ex.Message}";
+        }
     }
 
     private static bool TryParsePort(string text, out int port)
@@ -1011,6 +1045,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _timer.Stop();
         Server.Devices.Changed -= OnDevicesChanged;
         Server.Mesh.Changed -= OnMeshChanged;

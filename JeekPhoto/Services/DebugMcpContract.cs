@@ -36,9 +36,9 @@ public static class DebugMcpContract
             new() { ["manual"] = Prop("boolean", "Allow checking even on dev builds (default true).") }),
         Tool("show_pairing_window", "Open the management window and the pairing QR code window.", new()),
         Tool("show_browser",
-            "Open (or activate) the photo browser window over this computer's library, read in process. Drive it through the BrowserVm root; " +
-            "capture it with Tools\\WindowShot.ps1 (the screenshot tool garbles its drawn grids). With remote=true, a second browser that goes " +
-            "through this server's HTTPS API like another computer (roots RemoteBrowser, RemoteBrowserVm).",
+            "Open (or activate) the photo browser window over this computer's library, read in process. Drive it with viewer_probe and send_keys; " +
+            "capture it with Tools\\WindowShot.ps1 (the screenshot tool garbles its drawn grids). With remote=true, opens a second browser that goes " +
+            "through this server's HTTPS API like another computer (visual root RemoteBrowser).",
             new() { ["remote"] = Prop("boolean", "Browse over HTTPS (loopback, pinned certificate, debug token) instead of in process.") }),
         Tool("click_tray_icon",
             "Simulate clicking the system tray icon through its real Clicked callback and report whether the browser or management window is visible.",
@@ -175,7 +175,7 @@ public static class DebugMcpContract
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
             }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
-        Tool("auto_start_status", "Wait for startup registration, then read this instance's actual scheduled-task state, saved preference and initialization error. Change the GUI switch through MainVm.AutoStartEnabled.", new()),
+        Tool("auto_start_status", "Wait for startup registration, then read this instance's actual scheduled-task state, saved preference and initialization error.", new()),
         Tool("firewall_status", "Read automatic firewall state. repair=true starts the same repair as the GUI and returns immediately; poll awaiting_user while UAC is open. inspect=true reads actual rules without changing them.",
             new() { ["repair"] = Prop("boolean", "Start repair for this worktree and its current HTTPS port."), ["inspect"] = Prop("boolean", "Read current Windows rules.") }),
         Tool("background_activity", "Read CPU/GPU, fullscreen/media signals, pause reason and database cache refresh count. Optional scenario simulates scheduling only, expires within 120 seconds; real restores native signals.",

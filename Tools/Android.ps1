@@ -15,15 +15,30 @@ function Back { adb shell input keyevent KEYCODE_BACK | Out-Null }
 
 function Shot([string]$name, [int]$width = 540) {
     $full = Join-Path $env:TEMP "jp_$name.png"
-    adb exec-out screencap -p > $full
+    $remote = "/sdcard/jp_shot.png"
+    adb shell screencap -p $remote | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "adb screencap failed (exit $LASTEXITCODE)" }
+    try {
+        adb pull $remote $full | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "adb pull failed (exit $LASTEXITCODE)" }
+    }
+    finally {
+        adb shell rm -f $remote | Out-Null
+    }
     $small = Join-Path $env:TEMP "jp_$($name)_s.png"
     python -c "from PIL import Image; im=Image.open(r'$full'); im.thumbnail(($width, 4000)); im.save(r'$small')"
+    if ($LASTEXITCODE -ne 0) { throw "python thumbnail failed (exit $LASTEXITCODE)" }
     $small
 }
 
 function Ui {
-    adb shell uiautomator dump /sdcard/jp_ui.xml | Out-Null
-    $xml = [xml](adb shell cat /sdcard/jp_ui.xml)
+    $remote = "/sdcard/jp_ui.xml"
+    adb shell rm -f $remote | Out-Null
+    $dump = adb shell uiautomator dump $remote 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "uiautomator dump failed: $dump" }
+    $raw = adb shell cat $remote
+    if ($LASTEXITCODE -ne 0 -or -not $raw) { throw "Failed to read UI dump from $remote" }
+    $xml = [xml]$raw
     foreach ($node in $xml.SelectNodes("//node")) {
         $label = @($node.text, $node.'content-desc', $node.'resource-id') | Where-Object { $_ } | Select-Object -First 1
         if (-not $label) { continue }
@@ -41,9 +56,13 @@ function Deploy {
     Push-Location (Join-Path $PSScriptRoot "..\android")
     try {
         $out = .\gradlew.bat assembleDebug --console=plain 2>&1
-        $errors = $out | Select-String "^e: |BUILD FAILED"
-        if ($errors) { $errors; return }
+        if ($LASTEXITCODE -ne 0) {
+            $errors = $out | Select-String "^e: |BUILD FAILED"
+            if ($errors) { $errors } else { $out }
+            throw "Gradle assembleDebug failed (exit $LASTEXITCODE)"
+        }
         adb install -r app\build\outputs\apk\debug\app-debug.apk | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "adb install failed (exit $LASTEXITCODE)" }
         Restart-App
         "deployed"
     }

@@ -67,6 +67,7 @@ public sealed partial class CardGrid
                 Key.End => cards.Count - 1,
                 _ => _cursor,
             };
+            var exited = false;
             switch (nav)
             {
                 case Key.Left or Key.Right or Key.PageUp or Key.PageDown or Key.Home or Key.End:
@@ -74,18 +75,28 @@ public sealed partial class CardGrid
                     break;
                 case Key.Up when next < 0:
                     CursorExit?.Invoke(-1);
+                    exited = true;
                     break;
                 case Key.Down when next >= cards.Count:
                     // A shorter last row: down from above it goes to its last card first.
                     if (_cursor / _columns < (cards.Count - 1) / _columns)
                         _cursor = cards.Count - 1;
                     else
+                    {
                         CursorExit?.Invoke(1);
+                        exited = true;
+                    }
                     break;
                 case Key.Up or Key.Down:
                     _cursor = next;
                     break;
             }
+
+            e.Handled = true;
+            if (!exited)
+                ScrollToCursor();
+            InvalidateVisual();
+            return;
         }
         else if (LeftHandKeys.IsGridOpen(e.Key, e.KeyModifiers, spaceOpens: true))
         {

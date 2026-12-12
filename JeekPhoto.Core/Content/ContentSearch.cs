@@ -38,11 +38,10 @@ public sealed partial class ContentSearch : IDisposable
     private readonly ClipModel? _model;
     private readonly Dictionary<long, Half[]> _vectors = [];
     private readonly Lock _vectorsLock = new();
-    private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly Timer _idleTimer;
     private Task _background = Task.CompletedTask;
-    private long _recognized;
 
     public ContentSearch(string modelDirectory, PhotoLibrary library, ImageService images, IWorkloadGovernor governor)
     {
@@ -66,9 +65,6 @@ public sealed partial class ContentSearch : IDisposable
     /// <summary>Where images are recognized ("DirectML" or "CPU"), or "" while idle.</summary>
     public string Device => _model?.ImageDevice ?? "";
 
-    /// <summary>Items recognized since the app started.</summary>
-    public long RecognizedCount => Interlocked.Read(ref _recognized);
-
     /// <summary>Items that have a vector and can be found.</summary>
     public int IndexedCount
     {
@@ -79,7 +75,17 @@ public sealed partial class ContentSearch : IDisposable
         }
     }
 
-    public void Wake() => _wake.Release();
+    public void Wake()
+    {
+        try
+        {
+            if (_wake.CurrentCount == 0)
+                _wake.Release();
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
+    }
 
     public void Start()
     {
@@ -87,8 +93,16 @@ public sealed partial class ContentSearch : IDisposable
             return;
         _background = Task.Run(async () =>
         {
+            try
+            {
+                Load();
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogError(ex, $"Could not load content vectors");
+            }
+
             await BackgroundWork.WaitAsync(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
-            Load();
             await BackgroundLoopAsync(_stop.Token);
         });
     }
@@ -142,7 +156,7 @@ public sealed partial class ContentSearch : IDisposable
 
                 var pending = _library.Database.Reads.Read("Content.Batch", connection => connection.Query<PendingItem>(
                     $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id " +
-                    $"WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").ToList());
+                    $"WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").AsList());
 
                 // Thumbnails of new photos arrive after the library changes, so look again soon.
                 if (pending.Count == 0)
@@ -224,8 +238,6 @@ public sealed partial class ContentSearch : IDisposable
                     _vectors.Remove(batch[i].Id);
             }
         }
-
-        Interlocked.Add(ref _recognized, readable.Count);
     }
 
     /// <summary>
@@ -307,8 +319,10 @@ public sealed partial class ContentSearch : IDisposable
         }
 
         using var connection = _library.Database.Open();
+        using var transaction = connection.BeginTransaction();
         foreach (var chunk in ids.Chunk(500))
-            connection.Execute($"DELETE FROM content_vectors WHERE media_id IN ({string.Join(',', chunk)})");
+            connection.Execute($"DELETE FROM content_vectors WHERE media_id IN ({string.Join(',', chunk)})", transaction: transaction);
+        transaction.Commit();
     }
 
     private void UnloadIdleText()
@@ -334,15 +348,22 @@ public sealed partial class ContentSearch : IDisposable
         _library.MediaRemoved -= Forget;
         _idleTimer.Dispose();
         _stop.Cancel();
+        var stopped = false;
         try
         {
-            _background.Wait(TimeSpan.FromSeconds(10));
+            stopped = _background.Wait(TimeSpan.FromSeconds(10));
         }
         catch (AggregateException)
         {
+            stopped = true;
         }
 
-        _model?.Dispose();
+        if (stopped)
+        {
+            _stop.Dispose();
+            _wake.Dispose();
+            _model?.Dispose();
+        }
     }
 }
 

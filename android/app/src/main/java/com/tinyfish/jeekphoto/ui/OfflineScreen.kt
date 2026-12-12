@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,9 +54,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaItem
-import com.tinyfish.jeekphoto.api.models.MediaKind
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import com.tinyfish.jeekphoto.offline.OfflineSet
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Kept-offline folders, dates and selections with their download progress. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,6 +100,9 @@ private fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier, bott
     val store = JeekPhotoApp.instance.offline
     val sets by store.sets.collectAsState()
     var deleting by remember { mutableStateOf<OfflineSet?>(null) }
+    val sizeBytes by produceState(0L, sets) {
+        value = withContext(Dispatchers.IO) { store.sizeBytes() }
+    }
 
     if (sets.isEmpty()) {
         CenterMessage("在文件夹右上角点下载按钮，或者在时间页长按选择照片，就能把它们保存到手机上，没有网络也能看。", modifier)
@@ -110,7 +115,7 @@ private fun OfflineContent(onOpenSet: (String) -> Unit, modifier: Modifier, bott
     ) {
         item {
             Text(
-                "共 ${sets.sumOf { it.entries.size }} 项，占用 ${store.sizeBytes() / 1024 / 1024} MB",
+                "共 ${sets.sumOf { it.entries.size }} 项，占用 ${sizeBytes / 1024 / 1024} MB",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
             )

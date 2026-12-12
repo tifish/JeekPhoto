@@ -9,6 +9,12 @@ internal static class Shell
     {
         if (path is null || !File.Exists(path))
             return;
-        Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select,", path }, UseShellExecute = false });
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select,", path }, UseShellExecute = false });
+        }
+        catch (Exception)
+        {
+        }
     }
 }

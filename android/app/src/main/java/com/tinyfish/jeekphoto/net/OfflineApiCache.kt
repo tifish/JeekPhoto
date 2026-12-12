@@ -3,6 +3,7 @@ package com.tinyfish.jeekphoto.net
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -16,6 +17,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
  * whichever address answered.
  */
 class OfflineApiCache(private val directory: File) : Interceptor {
+    private val writesSinceTrim = AtomicInteger(0)
     /**
      * Answers from the offline copies only (504 when there is none), so a screen can show what
      * it showed last time at once while the server is still being reached.
@@ -51,7 +53,10 @@ class OfflineApiCache(private val directory: File) : Interceptor {
             val temp = File(directory, file.name + ".tmp")
             temp.writeBytes(bytes)
             temp.renameTo(file)
-            trim()
+            if (writesSinceTrim.incrementAndGet() >= TRIM_EVERY_WRITES) {
+                writesSinceTrim.set(0)
+                trim()
+            }
         }
         return response.newBuilder().body(bytes.toResponseBody(response.body.contentType())).build()
     }
@@ -59,7 +64,8 @@ class OfflineApiCache(private val directory: File) : Interceptor {
     private fun cacheable(request: okhttp3.Request): Boolean {
         val path = request.url.encodedPath
         return request.method == "GET" && path.startsWith("/api/v1/") && !path.startsWith("/api/v1/media/") &&
-            path != "/api/v1/status" && !path.startsWith("/api/v1/app") && !path.startsWith("/api/v1/imports")
+            path != "/api/v1/status" && !path.startsWith("/api/v1/app") && !path.startsWith("/api/v1/imports") &&
+            !path.startsWith("/api/v1/sync")
     }
 
     private fun fileOf(request: okhttp3.Request) = File(directory, sha1(request.url.toString()) + ".json")
@@ -97,6 +103,7 @@ class OfflineApiCache(private val directory: File) : Interceptor {
     companion object {
         const val OFFLINE_HEADER = "X-JeekPhoto-Offline"
         private const val MAX_BYTES = 64L * 1024 * 1024
+        private const val TRIM_EVERY_WRITES = 50
     }
 }
 

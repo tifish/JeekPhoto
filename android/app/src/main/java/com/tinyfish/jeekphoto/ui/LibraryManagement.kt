@@ -37,6 +37,7 @@ import com.tinyfish.jeekphoto.api.models.RenameFolderRequest
 import com.tinyfish.jeekphoto.api.models.RenameMediaRequest
 import com.tinyfish.jeekphoto.api.models.RenameMediaResponse
 import com.tinyfish.jeekphoto.net.ServerConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import retrofit2.Response
@@ -78,6 +79,8 @@ suspend fun renameMediaOnServer(connection: ServerConnection, id: Long, newName:
         LibraryChanges.notifyChanged()
     }
     result
+} catch (e: CancellationException) {
+    throw e
 } catch (e: Exception) {
     LibraryResult.Error(e.message ?: "重命名失败")
 }
@@ -94,6 +97,8 @@ suspend fun moveMediaOnServer(
     )
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
+} catch (e: CancellationException) {
+    throw e
 } catch (e: Exception) {
     LibraryResult.Error(e.message ?: "移动失败")
 }
@@ -102,6 +107,8 @@ suspend fun deleteMediaOnServer(connection: ServerConnection, ids: List<Long>): 
     val result = parseResponse(connection.media.deleteMedia(DeleteMediaRequest(ids = ids)), "删除失败")
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
+} catch (e: CancellationException) {
+    throw e
 } catch (e: Exception) {
     LibraryResult.Error(e.message ?: "删除失败")
 }
@@ -110,6 +117,8 @@ suspend fun renameFolderOnServer(connection: ServerConnection, id: Long, newName
     val result = parseResponse(connection.folders.renameFolder(id, RenameFolderRequest(newName)), "重命名失败")
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
+} catch (e: CancellationException) {
+    throw e
 } catch (e: Exception) {
     LibraryResult.Error(e.message ?: "重命名失败")
 }
@@ -126,6 +135,8 @@ suspend fun moveFolderOnServer(
     )
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
+} catch (e: CancellationException) {
+    throw e
 } catch (e: Exception) {
     LibraryResult.Error(e.message ?: "移动失败")
 }
@@ -134,6 +145,8 @@ suspend fun deleteFolderOnServer(connection: ServerConnection, id: Long): Librar
     val result = parseResponse(connection.folders.deleteFolder(id), "删除失败")
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
+} catch (e: CancellationException) {
+    throw e
 } catch (e: Exception) {
     LibraryResult.Error(e.message ?: "删除失败")
 }

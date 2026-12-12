@@ -41,7 +41,10 @@ public sealed class AppUpdates(string directory)
             using var json = JsonDocument.Parse(File.ReadAllText(MetadataPath));
             var root = json.RootElement;
             var element = root.GetProperty("elements")[0];
-            var apkPath = Path.Combine(Directory, element.GetProperty("outputFile").GetString()!);
+            var outputFile = element.GetProperty("outputFile").GetString();
+            if (string.IsNullOrWhiteSpace(outputFile))
+                return null;
+            var apkPath = Path.Combine(Directory, outputFile);
             if (!File.Exists(apkPath))
                 return null;
             var apkInfo = new FileInfo(apkPath);

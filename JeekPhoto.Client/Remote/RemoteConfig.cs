@@ -163,20 +163,36 @@ public sealed class RemoteConfig
             .ToDictionary(g => g.Key, g => g.Max(x => x.RevokedAtMs), StringComparer.Ordinal);
 
         var merged = MeshTrust.MergeTypedDirectory(localDir, localRevoked, remoteDir, remoteRevoked, DeviceId, introducerName);
-        var byId = MeshServers.ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
+        var byId = MeshServers
+            .Where(s => MeshTrust.IsValidDeviceId(s.DeviceId))
+            .GroupBy(s => s.DeviceId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var nextServers = new List<RemoteMeshServer>();
         foreach (var node in merged.Directory.Values)
         {
             if (node.Role != "server" || !MeshTrust.IsConnectable(node))
                 continue;
+            var nextFingerprint = node.Pin.ToUpperInvariant();
+            var nextLanHosts = node.LanHosts.ToList();
             if (byId.TryGetValue(node.DeviceId, out var existing))
             {
+                var nextUpdated = Math.Max(existing.UpdatedAtMs, node.UpdatedAt);
+                if (!string.Equals(existing.Name, node.Name, StringComparison.Ordinal)
+                    || !string.Equals(existing.Fingerprint, nextFingerprint, StringComparison.Ordinal)
+                    || !existing.LanHosts.SequenceEqual(nextLanHosts, StringComparer.OrdinalIgnoreCase)
+                    || !string.Equals(existing.PublicHost, node.PublicHost, StringComparison.Ordinal)
+                    || !string.Equals(existing.IntroducedBy, node.IntroducedBy, StringComparison.Ordinal)
+                    || existing.UpdatedAtMs != nextUpdated)
+                {
+                    changed = true;
+                }
+
                 existing.Name = node.Name;
-                existing.Fingerprint = node.Pin.ToUpperInvariant();
-                existing.LanHosts = node.LanHosts.ToList();
+                existing.Fingerprint = nextFingerprint;
+                existing.LanHosts = nextLanHosts;
                 existing.PublicHost = node.PublicHost;
                 existing.IntroducedBy = node.IntroducedBy;
-                existing.UpdatedAtMs = Math.Max(existing.UpdatedAtMs, node.UpdatedAt);
+                existing.UpdatedAtMs = nextUpdated;
                 nextServers.Add(existing);
             }
             else
@@ -185,8 +201,8 @@ public sealed class RemoteConfig
                 {
                     DeviceId = node.DeviceId,
                     Name = node.Name,
-                    Fingerprint = node.Pin.ToUpperInvariant(),
-                    LanHosts = node.LanHosts.ToList(),
+                    Fingerprint = nextFingerprint,
+                    LanHosts = nextLanHosts,
                     PublicHost = node.PublicHost,
                     Source = string.Equals(node.DeviceId, ServerDeviceId, StringComparison.Ordinal) ? "direct" : "mesh",
                     IntroducedBy = node.IntroducedBy,

@@ -30,15 +30,20 @@ import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.offline.OfflineInterceptor
 import com.tinyfish.jeekphoto.offline.OfflineStore
+import com.tinyfish.jeekphoto.ui.Favorites
 import com.tinyfish.jeekphoto.ui.GridColumns
+import com.tinyfish.jeekphoto.ui.MediaUpdates
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -131,7 +136,11 @@ class JeekPhotoApp : Application() {
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         val outcome = com.tinyfish.jeekphoto.net.PairingClient.meshSwitch(current, target, deviceName)
         syncEvents.stop()
-        apiCache.clear()
+        withContext(Dispatchers.IO) { apiCache.clear() }
+        withContext(Dispatchers.Main) {
+            MediaUpdates.clear()
+            Favorites.clear()
+        }
         settings.savePairing(outcome.config)
         settings.mergeMeshDirectory(
             meshId = outcome.config.meshId,
@@ -155,14 +164,20 @@ class JeekPhotoApp : Application() {
         MoveQueueStore.cancelWork(this)
         PhotoSyncStore.cancelAllWork(this)
         settings.clearPairing()
-        apiCache.clear()
+        withContext(Dispatchers.IO) {
+            apiCache.clear()
+            _imageLoader.value?.let { loaders ->
+                loaders.thumbs.diskCache?.clear()
+                loaders.full.diskCache?.clear()
+            }
+        }
+        withContext(Dispatchers.Main) {
+            MediaUpdates.clear()
+            Favorites.clear()
+            _imageLoader.value?.full?.memoryCache?.clear()
+        }
         _connection.value?.close()
         _connection.value = null
-        _imageLoader.value?.let { loaders ->
-            loaders.full.memoryCache?.clear()
-            loaders.thumbs.diskCache?.clear()
-            loaders.full.diskCache?.clear()
-        }
     }
 
     private var offlineRefresh: kotlinx.coroutines.Job? = null
@@ -236,9 +251,13 @@ class JeekPhotoApp : Application() {
 
     private fun createNetworkCallback(): ConnectivityManager.NetworkCallback {
         val onNetworkEvent = object {
+            @Volatile
             private var last: Network? = null
+            @Volatile
             private var wasUnmetered: Boolean = isUnmetered()
+            @Volatile
             private var lastWifiSsid: String? = currentWifiSsid()
+            @Volatile
             private var wasSyncAllowed: Boolean = runBlocking { syncNetworkBlock() == SyncNetworkBlock.None }
 
             fun handleAvailable(network: Network) {
@@ -335,19 +354,19 @@ class JeekPhotoApp : Application() {
         return !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
 
-    private var mediaSyncDebounceJob: kotlinx.coroutines.Job? = null
+    private val mediaSyncDebounceJob = AtomicReference<Job?>(null)
 
     private fun watchLocalMediaForSync() {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
                 if (_connection.value == null || photoSync.status.value.isRunning) return
-                mediaSyncDebounceJob?.cancel()
-                mediaSyncDebounceJob = scope.launch {
+                val job = scope.launch {
                     kotlinx.coroutines.delay(5_000)
                     if (!photoSync.status.value.isRunning) {
                         scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_LOCAL)
                     }
                 }
+                mediaSyncDebounceJob.getAndSet(job)?.cancel()
             }
         }
         runCatching {
@@ -356,7 +375,7 @@ class JeekPhotoApp : Application() {
         }
     }
 
-    private var remoteSyncDebounceJob: kotlinx.coroutines.Job? = null
+    private val remoteSyncDebounceJob = AtomicReference<Job?>(null)
 
     private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>) {
         photoSync.setLiveRemoteCategories(categories)
@@ -397,13 +416,13 @@ class JeekPhotoApp : Application() {
             if (event.revision <= photoSync.lastRemoteRevision(deviceId, event.category)) return@launch
             if (syncNetworkBlock() != SyncNetworkBlock.None) return@launch
 
-            remoteSyncDebounceJob?.cancel()
-            remoteSyncDebounceJob = scope.launch {
+            val job = scope.launch {
                 kotlinx.coroutines.delay(500)
                 if (!photoSync.status.value.isRunning) {
                     scheduleSyncIfEnabled(manual = false, trigger = PhotoSyncStore.TRIGGER_REMOTE)
                 }
             }
+            remoteSyncDebounceJob.getAndSet(job)?.cancel()
         }
     }
 

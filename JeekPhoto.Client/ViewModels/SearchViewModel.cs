@@ -29,7 +29,17 @@ public sealed partial class SearchViewModel : PageViewModel
     public ObservableCollection<string> History { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowInitialHint))]
     private bool _hasResults;
+
+    public bool ShowInitialHint => !HasResults && string.IsNullOrEmpty(Error);
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(Error))
+            OnPropertyChanged(nameof(ShowInitialHint));
+    }
 
     [ObservableProperty]
     private IReadOnlyList<Card> _people = [];
@@ -48,17 +58,21 @@ public sealed partial class SearchViewModel : PageViewModel
 
     public override bool CanSelect => false;
 
-    public override Task LoadAsync(bool silent) => Query.Length > 0 && HasResults ? SearchAsync() : Task.CompletedTask;
+    public override Task LoadAsync(bool silent) => Query.Length > 0 && HasResults ? SearchCoreAsync(silent) : Task.CompletedTask;
 
     [RelayCommand]
-    public async Task SearchAsync()
+    public Task SearchAsync() => SearchCoreAsync(silent: false);
+
+    private async Task SearchCoreAsync(bool silent)
     {
         var query = Query.Trim();
         if (query.Length == 0)
             return;
-        Remember(query);
+        if (!silent)
+            Remember(query);
         var version = ++_searchVersion;
-        Loading = true;
+        if (!silent)
+            Loading = true;
         Error = null;
         try
         {
@@ -84,12 +98,6 @@ public sealed partial class SearchViewModel : PageViewModel
     {
         Query = query;
         return SearchAsync();
-    }
-
-    [RelayCommand]
-    private void ClearQuery()
-    {
-        Query = "";
     }
 
     [RelayCommand]

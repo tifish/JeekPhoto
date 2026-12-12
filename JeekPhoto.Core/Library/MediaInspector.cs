@@ -69,16 +69,17 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
         {
             info.ExifTaken ??= ExifDate(sub, ExifDirectoryBase.TagDateTimeOriginal) ?? ExifDate(sub, ExifDirectoryBase.TagDateTimeDigitized);
             info.Lens ??= Text(sub, ExifDirectoryBase.TagLensModel);
-            if (info.FNumber is null && sub.TryGetDouble(ExifDirectoryBase.TagFNumber, out var fNumber) && fNumber > 0)
+            if (info.FNumber is null && sub.TryGetDouble(ExifDirectoryBase.TagFNumber, out var fNumber) && double.IsFinite(fNumber) && fNumber > 0)
                 info.FNumber = Math.Round(fNumber, 1);
             info.ExposureTime ??= ExposureText(sub);
             if (info.Iso is null && sub.TryGetInt32(ExifDirectoryBase.TagIsoEquivalent, out var iso) && iso > 0)
                 info.Iso = iso;
-            if (info.FocalLength is null && sub.TryGetDouble(ExifDirectoryBase.TagFocalLength, out var focal) && focal > 0)
+            if (info.FocalLength is null && sub.TryGetDouble(ExifDirectoryBase.TagFocalLength, out var focal) && double.IsFinite(focal) && focal > 0)
                 info.FocalLength = Math.Round(focal, 1);
         }
 
-        if (directories.OfType<GpsDirectory>().FirstOrDefault()?.GetGeoLocation() is { IsZero: false } location)
+        if (directories.OfType<GpsDirectory>().FirstOrDefault()?.GetGeoLocation() is { IsZero: false } location
+            && double.IsFinite(location.Latitude) && double.IsFinite(location.Longitude))
         {
             info.Latitude = location.Latitude;
             info.Longitude = location.Longitude;
@@ -105,16 +106,17 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
             info.Make = Clean(exif.GetValue(ExifTag.Make)?.Value);
             info.Model = Clean(exif.GetValue(ExifTag.Model)?.Value);
             info.Lens = Clean(exif.GetValue(ExifTag.LensModel)?.Value);
-            if (exif.GetValue(ExifTag.FNumber)?.Value is { } fNumber && fNumber.ToDouble() > 0)
-                info.FNumber = Math.Round(fNumber.ToDouble(), 1);
-            if (exif.GetValue(ExifTag.ExposureTime)?.Value is { } exposure && exposure.ToDouble() > 0)
-                info.ExposureTime = FormatExposure(exposure.ToDouble());
+            if (exif.GetValue(ExifTag.FNumber)?.Value is { } fNumber && fNumber.ToDouble() is var fVal && double.IsFinite(fVal) && fVal > 0)
+                info.FNumber = Math.Round(fVal, 1);
+            if (exif.GetValue(ExifTag.ExposureTime)?.Value is { } exposure && exposure.ToDouble() is var expVal && double.IsFinite(expVal) && expVal > 0)
+                info.ExposureTime = FormatExposure(expVal);
             if (exif.GetValue(ExifTag.ISOSpeedRatings)?.Value is { Length: > 0 } iso)
                 info.Iso = iso[0];
-            if (exif.GetValue(ExifTag.FocalLength)?.Value is { } focal && focal.ToDouble() > 0)
-                info.FocalLength = Math.Round(focal.ToDouble(), 1);
+            if (exif.GetValue(ExifTag.FocalLength)?.Value is { } focal && focal.ToDouble() is var focalVal && double.IsFinite(focalVal) && focalVal > 0)
+                info.FocalLength = Math.Round(focalVal, 1);
             if (GpsCoordinate(exif.GetValue(ExifTag.GPSLatitude)?.Value, exif.GetValue(ExifTag.GPSLatitudeRef)?.Value) is { } latitude
                 && GpsCoordinate(exif.GetValue(ExifTag.GPSLongitude)?.Value, exif.GetValue(ExifTag.GPSLongitudeRef)?.Value) is { } longitude
+                && double.IsFinite(latitude) && double.IsFinite(longitude)
                 && (latitude != 0 || longitude != 0))
             {
                 info.Latitude = latitude;
@@ -151,20 +153,28 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
         };
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(30000))
         {
-            process.Kill();
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            try { output.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            try { error.Wait(TimeSpan.FromSeconds(2)); } catch { }
             return new MediaInfo { Error = "ffprobe timed out" };
         }
 
-        using var json = JsonDocument.Parse(output.Result);
+        var stdout = output.Result;
+        var stderr = error.Result;
+        if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+            return new MediaInfo { Error = string.IsNullOrWhiteSpace(stderr) ? $"ffprobe exited with code {process.ExitCode}" : stderr.Trim() };
+
+        using var json = JsonDocument.Parse(stdout);
         var info = new MediaInfo();
         var root = json.RootElement;
         if (root.TryGetProperty("streams", out var streams))
         {
             foreach (var stream in streams.EnumerateArray())
             {
-                var codecType = stream.GetProperty("codec_type").GetString();
+                var codecType = stream.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
                 if (codecType == "audio")
                 {
                     info.AudioCodec ??= stream.TryGetProperty("codec_name", out var audioCodec) ? audioCodec.GetString() : null;
@@ -226,7 +236,12 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
             foreach (var entry in sideData.EnumerateArray())
             {
                 if (entry.TryGetProperty("rotation", out var rotation))
-                    return (int)rotation.GetDouble();
+                {
+                    if (rotation.ValueKind == JsonValueKind.Number && rotation.TryGetDouble(out var numeric))
+                        return (int)numeric;
+                    if (rotation.ValueKind == JsonValueKind.String && double.TryParse(rotation.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+                        return (int)parsed;
+                }
             }
         }
 
@@ -335,20 +350,28 @@ public sealed class MediaInspector(FfmpegTools ffmpeg)
 
     private static string? ExposureText(Directory directory)
     {
-        if (!directory.TryGetRational(ExifDirectoryBase.TagExposureTime, out var rational) || rational.Numerator == 0)
+        if (!directory.TryGetRational(ExifDirectoryBase.TagExposureTime, out var rational) || rational.Numerator == 0 || rational.Denominator == 0)
             return null;
         return FormatExposure(rational.ToDouble());
     }
 
-    private static string FormatExposure(double seconds) => seconds >= 1
-        ? $"{seconds:0.#}s"
-        : $"1/{Math.Round(1 / seconds):0}s";
+    private static string? FormatExposure(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds <= 0)
+            return null;
+        if (seconds >= 1)
+            return $"{seconds:0.#}s";
+        var denom = Math.Round(1 / seconds);
+        return denom <= 1 ? $"{seconds:0.##}s" : $"1/{denom:0}s";
+    }
 
     private static double? GpsCoordinate(ImageMagick.Rational[]? parts, string? reference)
     {
         if (parts is not { Length: 3 })
             return null;
         var value = parts[0].ToDouble() + parts[1].ToDouble() / 60 + parts[2].ToDouble() / 3600;
+        if (!double.IsFinite(value))
+            return null;
         return reference is "S" or "W" ? -value : value;
     }
 }

@@ -33,6 +33,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
     /// <summary>The gain maps of decoded Ultra HDR previews and originals, by their SDR bitmap.</summary>
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Bitmap, HdrPicture> _hdrPictures = new();
+    private Bitmap? _ownedOriginal;
     private CancellationTokenSource _itemCancellation = new();
     private readonly DispatcherTimer _settleTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private MediaItem? _turnItem;
@@ -166,8 +167,15 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private void Show()
     {
         _itemCancellation.Cancel();
+        _itemCancellation.Dispose();
         _itemCancellation = new CancellationTokenSource();
         var token = _itemCancellation.Token;
+        if (_ownedOriginal is { } prevOriginal)
+        {
+            _ownedOriginal = null;
+            DisposeLater(prevOriginal);
+        }
+        Turn = 0;
         Video = null;
         VideoMessage = null;
         OpeningVideo = false;
@@ -247,7 +255,11 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
                 return (decoded, item.Hdr ? HdrPictureOf(buffer.ToArray(), decoded) : null);
             }, token);
             if (_disposed)
+            {
+                picture?.GainMap.Dispose();
+                bitmap.Dispose();
                 return null;
+            }
             if (picture is not null)
                 _hdrPictures.AddOrUpdate(bitmap, picture);
             _previews.AddFirst((request.Key, bitmap));
@@ -278,7 +290,15 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         DispatcherTimer.RunOnce(() =>
         {
             if (!ReferenceEquals(bitmap, Image))
+            {
+                if (_hdrPictures.TryGetValue(bitmap, out var picture))
+                {
+                    _hdrPictures.Remove(bitmap);
+                    picture.GainMap.Dispose();
+                }
+
                 bitmap.Dispose();
+            }
         }, TimeSpan.FromSeconds(2));
     }
 
@@ -307,6 +327,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             var (bitmap, orientation, picture) = await Task.Run(() => DecodeOriginal(stream, item.Hdr), token);
             if (token.IsCancellationRequested || _disposed)
             {
+                picture?.GainMap.Dispose();
                 bitmap.Dispose();
                 return;
             }
@@ -314,13 +335,14 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             if (picture is not null)
                 _hdrPictures.AddOrUpdate(bitmap, picture);
 
-            var old = Image;
+            var prevOriginal = _ownedOriginal;
+            _ownedOriginal = bitmap;
             Orientation = orientation;
             Image = bitmap;
             ShowingOriginal = true;
             CanLoadOriginal = false;
-            if (old is not null && !_previews.Any(p => ReferenceEquals(p.Bitmap, old)))
-                DisposeLater(old);
+            if (prevOriginal is not null && !ReferenceEquals(prevOriginal, bitmap))
+                DisposeLater(prevOriginal);
         }
         catch (OperationCanceledException)
         {
@@ -357,7 +379,8 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     {
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
-        var orientation = ExifOrientation.Read(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        var bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
+        var orientation = ExifOrientation.Read(bytes);
         buffer.Position = 0;
         var bitmap = new Bitmap(buffer);
         if (Math.Max(bitmap.PixelSize.Width, bitmap.PixelSize.Height) > MaxDecodeSide)
@@ -380,6 +403,8 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
     public void Move(int delta)
     {
+        if (List.Count == 0)
+            return;
         var index = Math.Clamp(Index + delta, 0, List.Count - 1);
         if (index == Index)
             return;
@@ -585,13 +610,14 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         OpeningVideo = true;
         // Avoid flashing "正在打开…" for local/fast videos; only show it if opening takes a noticeable moment.
         using var slowOpen = CancellationTokenSource.CreateLinkedTokenSource(token);
-        _ = Task.Delay(250, slowOpen.Token).ContinueWith(t =>
+        var slowToken = slowOpen.Token;
+        _ = Task.Delay(250, slowToken).ContinueWith(t =>
         {
             if (!t.IsCanceled)
             {
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (!slowOpen.IsCancellationRequested && OpeningVideo && VideoMessage is null && Video is null)
+                    if (!slowToken.IsCancellationRequested && OpeningVideo && VideoMessage is null && Video is null)
                         VideoMessage = "正在打开…";
                 });
             }
@@ -638,7 +664,16 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private void OpenFile()
     {
         if (Item is { } item && Session.Source.LocalPath(item.Id) is { } path && File.Exists(path))
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                _browser.ShowToast($"打开文件失败：{ex.Message}");
+            }
+        }
     }
 
     /// <summary>On the server computer: shows the file in Explorer.</summary>
@@ -701,8 +736,31 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         // A turn still waiting is sent anyway.
         _ = SendTurnAsync();
         _disposed = true;
+        _settleTimer.Stop();
         _itemCancellation.Cancel();
+        _itemCancellation.Dispose();
         List.ItemsChanged -= OnItemsChanged;
         Session.Updates.Changed -= OnUpdatesChanged;
+        Image = null;
+        if (_ownedOriginal is { } owned)
+        {
+            _ownedOriginal = null;
+            if (_hdrPictures.TryGetValue(owned, out var picture))
+            {
+                _hdrPictures.Remove(owned);
+                picture.GainMap.Dispose();
+            }
+            owned.Dispose();
+        }
+        foreach (var (_, preview) in _previews)
+        {
+            if (_hdrPictures.TryGetValue(preview, out var picture))
+            {
+                _hdrPictures.Remove(preview);
+                picture.GainMap.Dispose();
+            }
+            preview.Dispose();
+        }
+        _previews.Clear();
     }
 }

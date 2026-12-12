@@ -14,6 +14,7 @@ public sealed class AccessGuard
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(AccessGuard));
 
     private readonly ConcurrentDictionary<string, Record> _records = new();
+    private long _lastSweepUtcTicks;
 
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan BanTime = TimeSpan.FromHours(1);
@@ -28,14 +29,17 @@ public sealed class AccessGuard
         public DateTimeOffset BannedUntil;
     }
 
-    public bool IsBanned(string address) =>
-        _records.TryGetValue(address, out var record) && record.BannedUntil > DateTimeOffset.Now;
+    public bool IsBanned(string address)
+    {
+        if (!_records.TryGetValue(address, out var record))
+            return false;
+        lock (record)
+            return record.BannedUntil > DateTimeOffset.Now;
+    }
 
     public void PairingFailed(string address) => Fail(address, pairing: true);
 
     public void Unauthorized(string address) => Fail(address, pairing: false);
-
-    public int BannedCount => _records.Values.Count(r => r.BannedUntil > DateTimeOffset.Now);
 
     private void Fail(string address, bool pairing)
     {
@@ -67,10 +71,19 @@ public sealed class AccessGuard
 
         if (_records.Count > 10000)
         {
-            foreach (var (key, stale) in _records)
+            var nowUtcTicks = now.UtcTicks;
+            var lastSweep = Interlocked.Read(ref _lastSweepUtcTicks);
+            if (nowUtcTicks - lastSweep >= TimeSpan.TicksPerMinute
+                && Interlocked.CompareExchange(ref _lastSweepUtcTicks, nowUtcTicks, lastSweep) == lastSweep)
             {
-                if (stale.BannedUntil < now && now - stale.WindowStart > Window)
-                    _records.TryRemove(key, out _);
+                foreach (var (key, stale) in _records)
+                {
+                    bool expired;
+                    lock (stale)
+                        expired = stale.BannedUntil < now && now - stale.WindowStart > Window;
+                    if (expired)
+                        _records.TryRemove(key, out _);
+                }
             }
         }
     }

@@ -42,7 +42,8 @@ internal static class MediaFileApi
             .Produces<VideoState>(StatusCodes.Status202Accepted)
             .Produces(StatusCodes.Status404NotFound);
 
-        media.MapGet("/{id:long}/original", (long id, long? v, bool? jpeg, HttpContext context) => ServeOriginalAsync(service, id, v, jpeg == true, context))
+        media.MapGet("/{id:long}/original", (long id, long? v, bool? jpeg, HttpContext context, CancellationToken cancellationToken) =>
+                ServeOriginalAsync(service, id, v, jpeg == true, context, cancellationToken))
             .WithName("getOriginal")
             .WithSummary("The original file; RAW files are sent as their full-size embedded JPEG. With jpeg=true HEIC files are too " +
                          "(converted and turned upright), for clients that cannot decode HEIC. Supports Range.")
@@ -59,9 +60,9 @@ internal static class MediaFileApi
         return TypedResults.PhysicalFile(file.Path, file.ContentType, entityTag: ETag(file.Media, variant.ToString()));
     }
 
-    private static async Task<IResult> ServeOriginalAsync(PhotoService service, long id, long? version, bool jpeg, HttpContext context)
+    private static async Task<IResult> ServeOriginalAsync(PhotoService service, long id, long? version, bool jpeg, HttpContext context, CancellationToken cancellationToken)
     {
-        if (await service.GetOriginalAsync(id, jpeg) is not { } file)
+        if (await service.GetOriginalAsync(id, jpeg, cancellationToken) is not { } file)
             return TypedResults.NotFound();
         SetCaching(context, file.Media, version);
         // The converted HEIC is another representation than the file itself.
@@ -84,7 +85,7 @@ internal static class MediaFileApi
     }
 
     private static EntityTagHeaderValue ETag(MediaRecord media, string variant) =>
-        new($"\"{media.Id}-{media.Version}-{variant}\"");
+        new($"\"{media.Id}-{media.Version}-{media.ImageRev}-{variant}\"");
 
     private static void SetCaching(HttpContext context, MediaRecord media, long? version)
     {

@@ -19,18 +19,14 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -359,10 +355,10 @@ class ServerConnection(
         }
 
         private fun rewrite(request: Request, hostPort: String): Request {
-            val host = hostPort.substringBeforeLast(':')
-            val port = hostPort.substringAfterLast(':').toIntOrNull() ?: 443
+            val parsed = "https://$hostPort".toHttpUrlOrNull()
+                ?: throw IOException("Invalid server host: $hostPort")
             return request.newBuilder()
-                .url(request.url.newBuilder().host(host).port(port).build())
+                .url(request.url.newBuilder().host(parsed.host).port(parsed.port).build())
                 .header("Authorization", "Bearer ${config.token}")
                 .build()
         }
@@ -557,8 +553,3 @@ object PairingClient {
 }
 
 class PairingException(message: String) : Exception(message)
-
-/** Runs [block] for every item concurrently; used for prefetching. */
-suspend fun <T> parallel(items: List<T>, block: suspend (T) -> Unit) = coroutineScope {
-    items.map { async { block(it) } }.awaitAll()
-}

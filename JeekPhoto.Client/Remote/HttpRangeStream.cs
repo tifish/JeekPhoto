@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 
 namespace JeekPhoto.Client.Remote;
@@ -11,9 +12,11 @@ public sealed class HttpRangeStream(ServerConnection connection, string pathAndQ
 {
     private const int ChunkSize = 1 << 20;
 
+    private readonly CancellationTokenSource _cts = new();
     private byte[] _chunk = [];
     private long _chunkStart = -1;
     private long _position;
+    private int _disposed;
 
     public override bool CanRead => true;
 
@@ -47,18 +50,33 @@ public sealed class HttpRangeStream(ServerConnection connection, string pathAndQ
     /// <summary>LibVLC calls from its own threads, without a synchronization context: waiting here is safe.</summary>
     private void Fetch(long start)
     {
+        var token = _cts.Token;
         var end = Math.Min(length, start + ChunkSize) - 1;
         using var response = connection.SendAsync(host =>
         {
             var request = new HttpRequestMessage(HttpMethod.Get, host + pathAndQuery);
             request.Headers.Range = new RangeHeaderValue(start, end);
             return request;
-        }).GetAwaiter().GetResult();
-        response.EnsureSuccessStatusCode();
-        _chunk = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+        }, HttpCompletionOption.ResponseHeadersRead, token).GetAwaiter().GetResult();
+        if (response.StatusCode != HttpStatusCode.PartialContent)
+            throw new IOException($"Expected HTTP 206 Partial Content, got {(int)response.StatusCode}.");
+        var rangeFrom = response.Content.Headers.ContentRange?.From;
+        if (rangeFrom is not null && rangeFrom.Value != start)
+            throw new IOException($"Unexpected Content-Range start {rangeFrom.Value}, expected {start}.");
+        _chunk = response.Content.ReadAsByteArrayAsync(token).GetAwaiter().GetResult();
         _chunkStart = start;
         if (_chunk.Length == 0)
             throw new IOException("The server sent no data.");
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            _cts.Cancel();
+            _cts.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     public override long Seek(long offset, SeekOrigin origin)

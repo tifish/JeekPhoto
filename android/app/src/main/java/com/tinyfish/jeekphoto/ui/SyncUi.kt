@@ -649,10 +649,14 @@ internal fun ExcludedWifiDialog(
         )
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hasFineLocation = granted || WifiSyncHelper.hasWifiSsidPermission(context)
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        hasFineLocation = results[Manifest.permission.ACCESS_FINE_LOCATION] == true || WifiSyncHelper.hasWifiSsidPermission(context)
         reloadCandidates(triggerScan = true)
     }
+    val locationPermissions = arrayOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    )
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         reloadCandidates(triggerScan = true)
@@ -751,7 +755,7 @@ internal fun ExcludedWifiDialog(
                     TextButton(
                         onClick = {
                             if (!hasFineLocation) {
-                                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                permissionLauncher.launch(locationPermissions)
                             } else {
                                 reloadCandidates(triggerScan = true)
                             }
@@ -776,7 +780,7 @@ internal fun ExcludedWifiDialog(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                             TextButton(
-                                onClick = { permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+                                onClick = { permissionLauncher.launch(locationPermissions) },
                                 modifier = Modifier.testTag("grantWifiLocationPermission"),
                             ) { Text("授予位置权限") }
                         }

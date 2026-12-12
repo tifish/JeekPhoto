@@ -124,7 +124,6 @@ fun LocalPhotosScreen(
     updateVersion: Long? = null,
     onOpenUpdate: (() -> Unit)? = null,
     connection: ServerConnection? = null,
-    onMovedToPc: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val app = JeekPhotoApp.instance

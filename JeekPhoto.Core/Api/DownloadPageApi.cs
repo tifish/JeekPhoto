@@ -21,18 +21,37 @@ internal static class DownloadPageApi
     private const string ApkName = "JeekPhoto.apk";
     private const string ZipName = WindowsClientUpdates.ZipName;
 
-    public static bool IsPagePath(PathString path) => path.StartsWithSegments(LanPath) || path.StartsWithSegments(LinkPath);
+    public static bool IsPagePath(PathString path)
+    {
+        var value = path.Value ?? "";
+        if (value.Equals(LanPath, StringComparison.OrdinalIgnoreCase)
+            || value.Equals($"{LanPath}/{ApkName}", StringComparison.OrdinalIgnoreCase)
+            || value.Equals($"{LanPath}/{ZipName}", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (!path.StartsWithSegments(LinkPath, StringComparison.OrdinalIgnoreCase, out var remaining))
+            return false;
+        var rest = remaining.Value ?? "";
+        if (rest.Length <= 1 || rest[0] != '/')
+            return false;
+        var tail = rest.AsSpan(1);
+        var slash = tail.IndexOf('/');
+        if (slash < 0)
+            return true;
+        var filePart = tail[(slash + 1)..];
+        return slash > 0 && (filePart.Equals(ApkName, StringComparison.OrdinalIgnoreCase) || filePart.Equals(ZipName, StringComparison.OrdinalIgnoreCase));
+    }
 
     public static void Map(IEndpointRouteBuilder app, PhotoServer server)
     {
         app.MapGet(LanPath, (HttpContext context) =>
-                Local(server, context) ? Page(server, LanPath) : Denied(server, context))
+                Local(context) ? Page(server, LanPath) : Denied(server, context))
             .ExcludeFromDescription();
         app.MapGet($"{LanPath}/{ZipName}", (HttpContext context) =>
-                Local(server, context) ? Zip(server) : Denied(server, context))
+                Local(context) ? Zip(server) : Denied(server, context))
             .ExcludeFromDescription();
         app.MapGet($"{LanPath}/{ApkName}", (HttpContext context) =>
-                Local(server, context) ? Apk(server) : Denied(server, context))
+                Local(context) ? Apk(server) : Denied(server, context))
             .ExcludeFromDescription();
         app.MapGet($"{LinkPath}/{{token}}", (string token, HttpContext context) =>
                 server.DownloadLinks.IsValid(token) ? Page(server, $"{LinkPath}/{token}") : Denied(server, context))
@@ -45,7 +64,7 @@ internal static class DownloadPageApi
             .ExcludeFromDescription();
     }
 
-    private static bool Local(PhotoServer server, HttpContext context) =>
+    private static bool Local(HttpContext context) =>
         !ProxyProtocolV2.IsProxied(context) && DownloadLinks.IsLocal(context.Connection.RemoteIpAddress);
 
     private static IResult Denied(PhotoServer server, HttpContext context)

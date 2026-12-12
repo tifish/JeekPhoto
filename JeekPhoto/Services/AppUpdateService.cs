@@ -25,7 +25,6 @@ public sealed class AppUpdateService
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(AppUpdateService));
 
     private readonly AppUpdateClient _client;
-    private readonly CompanionDownloadResolver _mobileResolver;
     private readonly CompanionPackageSync _companionApk;
 
     public AppUpdateService(AppPaths paths)
@@ -53,7 +52,6 @@ public sealed class AppUpdateService
             manifestFileName: AndroidManifestFile,
             packageFileName: AndroidPackageFile);
 
-        _mobileResolver = new CompanionDownloadResolver(androidSources, userAgent: userAgent);
         _companionApk = new CompanionPackageSync(new CompanionPackageSyncOptions
         {
             Sources = androidSources,
@@ -66,8 +64,6 @@ public sealed class AppUpdateService
             LogWarning = (message, ex) => Log.ZLogWarning(ex, $"{message}"),
         });
     }
-
-    public CompanionDownloadResolver MobileDownloadResolver => _mobileResolver;
 
     public CompanionPackageSync CompanionApk => _companionApk;
 
@@ -89,12 +85,7 @@ public sealed class AppUpdateService
     public async Task<UpdateCheckResult?> CheckAsync(bool manual = false, CancellationToken cancellationToken = default)
     {
         var result = await _client.CheckAsync(allowDevCheck: manual, cancellationToken).ConfigureAwait(false);
-        if (result is not null && !AppVersion.IsDev)
-        {
-            Available = result;
-            AvailableChanged?.Invoke(result);
-        }
-        else if (manual && result is not null)
+        if (result is not null && (manual || !AppVersion.IsDev))
         {
             Available = result;
             AvailableChanged?.Invoke(result);

@@ -23,9 +23,16 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $process = [System.Diagnostics.Process]::Start($psi)
+$stderrTask = $process.StandardError.ReadToEndAsync()
 # Windows PowerShell 5.1 has no StandardInputEncoding; write UTF-8 to the raw stream instead.
 $stdin = [System.IO.StreamWriter]::new($process.StandardInput.BaseStream, [System.Text.UTF8Encoding]::new($false))
 $stdin.AutoFlush = $true
+
+function Stop-ProcessTree([System.Diagnostics.Process]$proc) {
+    if ($null -eq $proc -or $proc.HasExited) { return }
+    try { & taskkill /T /F /PID $proc.Id 2>$null | Out-Null } catch { }
+    try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+}
 
 function Send($obj) {
     $stdin.WriteLine(($obj | ConvertTo-Json -Depth 50 -Compress))
@@ -41,7 +48,9 @@ function Receive($id) {
         $message = $line | ConvertFrom-Json
         if ($message.id -eq $id) { return $message }
     }
-    throw "Timed out waiting for response $id. stderr: $($process.StandardError.ReadToEnd())"
+    Stop-ProcessTree $process
+    $stderr = if ($stderrTask.Wait(2000)) { $stderrTask.Result } else { "<stderr unavailable>" }
+    throw "Timed out waiting for response $id. stderr: $stderr"
 }
 
 try {
@@ -68,8 +77,10 @@ try {
         }
     }
     if ($response.result.isError) { exit 1 }
+    exit 0
 }
 finally {
     try { $stdin.Close() } catch { }
-    if (-not $process.WaitForExit(3000)) { $process.Kill() }
+    if (-not $process.WaitForExit(3000)) { Stop-ProcessTree $process }
+    $process.Dispose()
 }

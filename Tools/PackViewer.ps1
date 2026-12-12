@@ -16,7 +16,7 @@ if (Test-Path $publish) { Remove-Item -Recurse -Force $publish }
 [string[]]$extra = if ($VersionOverride -gt 0) { @("-p:VersionOverride=$VersionOverride") } else { @() }
 dotnet publish (Join-Path $root "JeekPhotoViewer\JeekPhotoViewer.csproj") -c Release -r win-x64 --self-contained -o $publish -v q -nologo @extra
 if ($LASTEXITCODE -ne 0) { throw "Publishing the viewer failed." }
-Get-ChildItem $publish -Recurse -Include *.pdb | Remove-Item -Force
+Get-ChildItem $publish -Recurse -Include *.pdb,*.lib | Remove-Item -Force
 
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $publish "JeekPhotoViewer.exe")).FileMajorPart
 New-Item -ItemType Directory -Force $Output | Out-Null

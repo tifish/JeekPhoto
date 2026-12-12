@@ -33,10 +33,12 @@ public sealed class VideoPlayer : UserControl
     public static readonly StyledProperty<Bitmap?> CoverProperty =
         AvaloniaProperty.Register<VideoPlayer, Bitmap?>(nameof(Cover));
 
+    private static readonly Lock LibVlcLock = new();
     private static Task<LibVLC>? _libVlcTask;
 
     /// <summary>Playbacks being stopped: their windows must outlive them, and closing the app waits for them.</summary>
     private static readonly List<Task> Stopping = [];
+    private static readonly Lock ActivePlaybackLock = new();
     private static int _activePlaybacks;
 
     /// <summary>Raised when in-app video playback transitions between active and idle.</summary>
@@ -47,11 +49,22 @@ public sealed class VideoPlayer : UserControl
 
     private static void TrackActivePlayback(bool active)
     {
-        var count = active ? Interlocked.Increment(ref _activePlaybacks) : Interlocked.Decrement(ref _activePlaybacks);
-        if (active && count == 1)
-            ActivePlaybackChanged?.Invoke(true);
-        else if (!active && count == 0)
-            ActivePlaybackChanged?.Invoke(false);
+        bool? notify = null;
+        lock (ActivePlaybackLock)
+        {
+            if (active)
+            {
+                if (++_activePlaybacks == 1)
+                    notify = true;
+            }
+            else if (_activePlaybacks > 0 && --_activePlaybacks == 0)
+            {
+                notify = false;
+            }
+        }
+
+        if (notify is { } value)
+            ActivePlaybackChanged?.Invoke(value);
     }
 
     private readonly NativeSurface _surface = new() { Name = "VideoSurface", InitiallyHidden = true };
@@ -88,6 +101,7 @@ public sealed class VideoPlayer : UserControl
     private bool _seeking;
     private bool _updatingPosition;
     private bool _videoRevealed;
+    private bool _muted;
     private long? _pendingSeekMs;
     private long _pendingSeekTick;
     private long _lastKnownLengthMs;
@@ -103,12 +117,16 @@ public sealed class VideoPlayer : UserControl
         _muteButton.Click += (_, _) => ToggleMute();
         _volume.PropertyChanged += (_, e) =>
         {
-            if (e.Property == RangeBase.ValueProperty && _session is { } session)
+            if (e.Property == RangeBase.ValueProperty)
             {
-                session.Player.Volume = (int)_volume.Value;
-                if (_volume.Value > 0 && session.Player.Mute)
-                    session.Player.Mute = false;
-                UpdateVolumeIcon(session.Player);
+                if (_volume.Value > 0 && _muted)
+                    _muted = false;
+                if (_session is { } session)
+                {
+                    session.Player.Volume = (int)_volume.Value;
+                    session.Player.Mute = _muted;
+                    UpdateVolumeIcon(session.Player);
+                }
             }
         };
         _position.PropertyChanged += (_, e) =>
@@ -281,10 +299,17 @@ public sealed class VideoPlayer : UserControl
 
     public void ToggleMute()
     {
+        _muted = !_muted;
         if (_session?.Player is { } player)
         {
-            player.Mute = !player.Mute;
+            player.Mute = _muted;
             UpdateVolumeIcon(player);
+        }
+        else
+        {
+            var icon = _muted || _volume.Value <= 0 ? Views.Icons.VolumeMuted : Views.Icons.Volume;
+            if (!ReferenceEquals(_volumeIcon.Data, icon))
+                _volumeIcon.Data = icon;
         }
     }
 
@@ -356,7 +381,15 @@ public sealed class VideoPlayer : UserControl
             return Task.WhenAll(Stopping.ToList());
     }
 
-    private static Task<LibVLC> GetLibVlcAsync() => _libVlcTask ??= Task.Run(CreateLibVlc);
+    private static Task<LibVLC> GetLibVlcAsync()
+    {
+        lock (LibVlcLock)
+        {
+            if (_libVlcTask is null || _libVlcTask.IsFaulted || _libVlcTask.IsCanceled)
+                _libVlcTask = Task.Run(CreateLibVlc);
+            return _libVlcTask;
+        }
+    }
 
     private void ResetPlaybackUi()
     {
@@ -524,71 +557,96 @@ public sealed class VideoPlayer : UserControl
     private sealed class Session : IDisposable
     {
         private readonly Media _media;
+        private readonly StreamMediaInput? _mediaInput;
         private readonly Stream? _stream;
         private int _markedActive;
 
         public Session(VideoPlayer owner, LibVLC libVlc, VideoSource source, IntPtr window, long? startAtMs)
         {
             StartAtMs = startAtMs;
-            if (source is StreamedVideo streamed)
+            try
             {
-                _stream = streamed.Open();
-                _media = new Media(libVlc, new StreamMediaInput(_stream));
-            }
-            else
-            {
-                var path = ((LocalVideo)source).Path;
-                _media = new Media(libVlc, path, FromType.FromPath);
-                // LibVLC 3.0's built-in mp4 demuxer mis-paces B-frame/VFR phone videos (bursty timestamps
-                // and constant late-frame stutter); FFmpeg's avformat demuxer gives exact cadence while
-                // keeping D3D11VA hardware decoding, portrait rotation, and 10-bit HDR passthrough.
-                // (imem_access for StreamMediaInput hardcodes 300ms buffering and deadlocks with avformat.)
-                if (!path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase))
-                    _media.AddOption(":demux=avformat,any");
-            }
+                if (source is StreamedVideo streamed)
+                {
+                    _stream = streamed.Open();
+                    _mediaInput = new StreamMediaInput(_stream);
+                    _media = new Media(libVlc, _mediaInput);
+                }
+                else
+                {
+                    var path = ((LocalVideo)source).Path;
+                    _media = new Media(libVlc, path, FromType.FromPath);
+                    // LibVLC 3.0's built-in mp4 demuxer mis-paces B-frame/VFR phone videos (bursty timestamps
+                    // and constant late-frame stutter); FFmpeg's avformat demuxer gives exact cadence while
+                    // keeping D3D11VA hardware decoding, portrait rotation, and 10-bit HDR passthrough.
+                    // (imem_access for StreamMediaInput hardcodes 300ms buffering and deadlocks with avformat.)
+                    if (!path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase))
+                        _media.AddOption(":demux=avformat,any");
+                }
 
-            Player = new MediaPlayer(_media)
-            {
-                Volume = (int)owner._volume.Value,
-                Hwnd = window,
-                // The viewer handles the mouse and keys; LibVLC's window passes them on.
-                EnableMouseInput = false,
-                EnableKeyInput = false,
-            };
-            void Post(bool timeChanged = false) => Dispatcher.UIThread.Post(() => owner.OnStateChanged(this, timeChanged));
-            // LibVLC's window exists once the video is out: disabled, its clicks go to the viewer.
-            Player.Vout += (_, _) => Dispatcher.UIThread.Post(() =>
-            {
-                HasVout = true;
-                owner._surface.DisableChildWindows();
-                if (Player.Time > 0)
-                    owner.RevealVideo(this);
-            });
-            Player.Playing += (_, _) =>
-            {
+                Player = new MediaPlayer(_media)
+                {
+                    Volume = (int)owner._volume.Value,
+                    Mute = owner._muted,
+                    Hwnd = window,
+                    // The viewer handles the mouse and keys; LibVLC's window passes them on.
+                    EnableMouseInput = false,
+                    EnableKeyInput = false,
+                };
+                void Post(bool timeChanged = false) => Dispatcher.UIThread.Post(() => owner.OnStateChanged(this, timeChanged));
+                // LibVLC's window exists once the video is out: disabled, its clicks go to the viewer.
+                Player.Vout += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (this != owner._session)
+                        return;
+                    HasVout = true;
+                    owner._surface.DisableChildWindows();
+                    if (Player.Time > 0)
+                        owner.RevealVideo(this);
+                });
+                Player.Playing += (_, _) =>
+                {
+                    SetActive(true);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (this == owner._session)
+                            owner._surface.DisableChildWindows();
+                    });
+                    Post();
+                };
+                Player.Paused += (_, _) =>
+                {
+                    SetActive(false);
+                    Post();
+                };
+                Player.EndReached += (_, _) =>
+                {
+                    SetActive(false);
+                    Post();
+                };
+                Player.TimeChanged += (_, _) => Post(timeChanged: true);
+                Player.LengthChanged += (_, _) => Post();
+                Player.EncounteredError += (_, _) =>
+                {
+                    SetActive(false);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (this == owner._session)
+                            owner._time.Text = "无法播放这个视频";
+                    });
+                };
                 SetActive(true);
-                Dispatcher.UIThread.Post(owner._surface.DisableChildWindows);
-                Post();
-            };
-            Player.Paused += (_, _) =>
+                Player.Play();
+            }
+            catch
             {
                 SetActive(false);
-                Post();
-            };
-            Player.EndReached += (_, _) =>
-            {
-                SetActive(false);
-                Post();
-            };
-            Player.TimeChanged += (_, _) => Post(timeChanged: true);
-            Player.LengthChanged += (_, _) => Post();
-            Player.EncounteredError += (_, _) =>
-            {
-                SetActive(false);
-                Dispatcher.UIThread.Post(() => owner._time.Text = "无法播放这个视频");
-            };
-            SetActive(true);
-            Player.Play();
+                Player?.Dispose();
+                _media?.Dispose();
+                _mediaInput?.Dispose();
+                _stream?.Dispose();
+                throw;
+            }
         }
 
         private void SetActive(bool active)
@@ -632,6 +690,7 @@ public sealed class VideoPlayer : UserControl
                 Player.Stop();
                 Player.Dispose();
                 _media.Dispose();
+                _mediaInput?.Dispose();
                 _stream?.Dispose();
             }
             catch (Exception ex)

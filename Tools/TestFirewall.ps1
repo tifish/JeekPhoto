@@ -69,4 +69,5 @@ try {
     foreach ($name in $created) {
         Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     }
+    if (Test-Path $fixture) { Remove-Item -Recurse -Force $fixture -ErrorAction SilentlyContinue }
 }

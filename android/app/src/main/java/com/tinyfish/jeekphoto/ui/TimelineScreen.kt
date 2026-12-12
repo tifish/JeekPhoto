@@ -38,12 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.DayBucket
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -142,6 +141,8 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
             } else {
                 error = "加载失败（HTTP ${response.code()}）"
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
         } finally {
@@ -198,6 +199,9 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
                 } else {
                     requested.remove(month)
                 }
+            } catch (e: CancellationException) {
+                requested.remove(month)
+                throw e
             } catch (_: Exception) {
                 requested.remove(month)
             }
@@ -217,7 +221,6 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier: Modifier = Modifier, bottomPadding: Dp = 0.dp) {
-    val app = JeekPhotoApp.instance
     val connection = LocalConnection.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -356,7 +359,7 @@ fun TimelineContent(model: TimelineViewModel, onOpenViewer: () -> Unit, modifier
                 }
                 GridScrollbar(gridState, bottomPadding = bottomPadding) { index ->
                     val dayIndex = headerIndexes.indexOfLast { it <= index }.coerceAtLeast(0)
-                    formatMonth(days[dayIndex].day.take(7))
+                    days.getOrNull(dayIndex)?.let { formatMonth(it.day.take(7)) }
                 }
             }
         }

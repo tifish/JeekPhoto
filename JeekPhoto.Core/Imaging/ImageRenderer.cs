@@ -42,7 +42,9 @@ public sealed class ImageRenderer
         Directory.CreateDirectory(Path.GetDirectoryName(previewPath)!);
         // libvips turns the gain map with the image (since 8.18); should it ever not, the shapes
         // differ and the photo stays SDR rather than getting a misplaced gain map.
-        var keepGainMap = preview.Gainmap is { } gainmap && gainmap.Width > gainmap.Height == preview.Width > preview.Height;
+        bool keepGainMap;
+        using (var gainmap = preview.Gainmap)
+            keepGainMap = gainmap is not null && gainmap.Width > gainmap.Height == preview.Width > preview.Height;
         if (previewPath.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
         {
             WriteAtomic(previewPath, keepGainMap ? preview.UhdrsaveBuffer(q: 85) : preview.JpegsaveBuffer(q: 85));
@@ -57,7 +59,10 @@ public sealed class ImageRenderer
         using var thumb = scale < 1 ? preview.Resize(scale, kernel: Enums.Kernel.Linear) : preview.Copy();
         WriteAtomic(thumbPath, thumb.WebpsaveBuffer(q: 72, effort: 2));
         if (hdrThumbPath is not null)
-            WriteAtomic(hdrThumbPath, keepGainMap && thumb.Gainmap is not null ? thumb.UhdrsaveBuffer(q: 80) : thumb.JpegsaveBuffer(q: 80));
+        {
+            using var thumbGainmap = keepGainMap ? thumb.Gainmap : null;
+            WriteAtomic(hdrThumbPath, thumbGainmap is not null ? thumb.UhdrsaveBuffer(q: 80) : thumb.JpegsaveBuffer(q: 80));
+        }
     }
 
     /// <summary>
@@ -131,7 +136,8 @@ public sealed class ImageRenderer
             magick.Thumbnail(new MagickGeometry((uint)size, (uint)size));
         magick.ColorSpace = ColorSpace.sRGB;
         magick.Alpha(AlphaAction.Remove);
-        var pixels = magick.GetPixelsUnsafe().ToByteArray(PixelMapping.RGB)
+        using var pixelCollection = magick.GetPixelsUnsafe();
+        var pixels = pixelCollection.ToByteArray(PixelMapping.RGB)
                      ?? throw new InvalidDataException("ImageMagick returned no pixels.");
         return Image.NewFromMemoryCopy(pixels, (int)magick.Width, (int)magick.Height, 3, Enums.BandFormat.Uchar);
     }
@@ -162,13 +168,16 @@ public sealed class ImageRenderer
         var error = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(60000))
         {
-            process.Kill();
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            try { copy.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            try { error.Wait(TimeSpan.FromSeconds(2)); } catch { }
             throw new TimeoutException("ffmpeg timed out extracting a frame.");
         }
 
         copy.Wait();
+        var errorText = error.Result;
         if (output.Length == 0)
-            throw new InvalidDataException($"ffmpeg produced no frame: {error.Result.Trim()}");
+            throw new InvalidDataException($"ffmpeg produced no frame: {errorText.Trim()}");
         using var image = Image.NewFromBuffer(output.ToArray());
         return image.CopyMemory();
     }
@@ -213,8 +222,16 @@ public sealed class ImageRenderer
 
     internal static void WriteAtomic(string path, byte[] bytes)
     {
-        var temp = path + ".tmp";
-        File.WriteAllBytes(temp, bytes);
-        File.Move(temp, path, overwrite: true);
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch { }
+            throw;
+        }
     }
 }

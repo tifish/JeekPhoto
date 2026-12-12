@@ -40,7 +40,7 @@ public class PhotoSyncTests
                 ],
             };
             var stateFile = Path.Combine(temp.FullName, "SyncState.json");
-            var service = new PhotoSyncService(() => settings, stateFile, () => null);
+            using var service = new PhotoSyncService(() => settings, stateFile, () => null);
             var device = TestDevice();
 
             // Config reports both directories configured and existing.
@@ -117,7 +117,7 @@ public class PhotoSyncTests
             {
                 DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "dev1", PhotosDirectory = missingDir }],
             };
-            var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
+            using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
             var device = TestDevice();
 
             var cfg = service.GetConfig(device);
@@ -192,7 +192,7 @@ public class PhotoSyncTests
         {
             var settings = new ServerSettings();
             var stateFile = Path.Combine(temp.FullName, "SyncState.json");
-            var service = new PhotoSyncService(() => settings, stateFile, () => null);
+            using var service = new PhotoSyncService(() => settings, stateFile, () => null);
             var device = TestDevice();
 
             service.ReportProgress(device, new SyncProgressReport(
@@ -215,7 +215,7 @@ public class PhotoSyncTests
             Assert.Contains("电脑删除 1", completed.LastSummary);
 
             // Reloading from disk preserves last summary.
-            var reloaded = new PhotoSyncService(() => settings, stateFile, () => null);
+            using var reloaded = new PhotoSyncService(() => settings, stateFile, () => null);
             var persisted = Assert.Single(reloaded.GetStatuses());
             Assert.False(persisted.Active);
             Assert.Equal(completed.LastSummary, persisted.LastSummary);

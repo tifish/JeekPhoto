@@ -28,6 +28,12 @@ object Favorites {
 
     private val marks = mutableStateMapOf<Long, Boolean>()
 
+    fun clear() {
+        marks.clear()
+        only = false
+        changes++
+    }
+
     fun isFavorite(item: MediaItem): Boolean = marks[item.id] ?: item.favorite
 
     /** Marks or unmarks at once, then tells the server; goes back and says so when that fails. */

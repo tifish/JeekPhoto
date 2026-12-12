@@ -14,10 +14,17 @@ namespace JeekPhoto.Views;
 public partial class DownloadLinkWindow : Window
 {
     private string _url = "";
+    private Bitmap? _qrBitmap;
 
     public DownloadLinkWindow()
     {
         InitializeComponent();
+        Closed += (_, _) =>
+        {
+            QrImage.Source = null;
+            _qrBitmap?.Dispose();
+            _qrBitmap = null;
+        };
     }
 
     public DownloadLinkWindow(PhotoServer server) : this()
@@ -27,8 +34,10 @@ public partial class DownloadLinkWindow : Window
 
         using var generator = new QRCodeGenerator();
         using var data = generator.CreateQrCode(_url, QRCodeGenerator.ECCLevel.M);
-        using var stream = new MemoryStream(new PngByteQRCode(data).GetGraphic(8));
-        QrImage.Source = new Bitmap(stream);
+        using var qr = new PngByteQRCode(data);
+        using var stream = new MemoryStream(qr.GetGraphic(8));
+        _qrBitmap = new Bitmap(stream);
+        QrImage.Source = _qrBitmap;
 
         ExpiryText.Text = publicUrl is null
             ? "没有设置对外域名，二维码是局域网地址，只能在家里打开"
@@ -45,11 +54,16 @@ public partial class DownloadLinkWindow : Window
 
     private async void OnCopy(object? sender, RoutedEventArgs e)
     {
-        if (Clipboard is { } clipboard)
+        if (Clipboard is not { } clipboard)
+            return;
+        try
         {
             await clipboard.SetTextAsync(_url);
             CopyButton.Content = "已复制";
             Avalonia.Threading.DispatcherTimer.RunOnce(() => CopyButton.Content = "复制链接", TimeSpan.FromSeconds(1.8));
+        }
+        catch (Exception)
+        {
         }
     }
 

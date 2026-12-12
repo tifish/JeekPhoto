@@ -53,10 +53,14 @@ object AppUpdater {
     private const val TAG = "JeekPhotoUpdate"
     private const val PREFS = "app_update_install"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Volatile
     private var preparingInstall = false
+    @Volatile
     private var finishingSession: Int? = null
     // Controlled only by the receiver in src/debug; Release has no such entry point.
+    @Volatile
     internal var forceConfirmationForTesting = false
+    @Volatile
     internal var lastInstallStatus: Int? = null
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
@@ -65,9 +69,11 @@ object AppUpdater {
     private val _available = MutableStateFlow<AppRelease?>(null)
     val available: StateFlow<AppRelease?> = _available
 
+    @Volatile
     private var lastQuietCheck = 0L
 
     /** The version the user answered "later" to; it is not offered in a dialog again this run. */
+    @Volatile
     private var postponedVersion = 0L
 
     val currentVersion: Int get() = BuildConfig.VERSION_CODE
@@ -91,7 +97,14 @@ object AppUpdater {
 
         val serverRelease = try {
             val response = connection.app.getAppRelease()
-            if (response.code() == 404) null else response.body()
+            when {
+                response.code() == 404 -> null
+                response.isSuccessful -> response.body()
+                else -> {
+                    if (manual) _state.value = UpdateState.Failed("无法检查更新：HTTP ${response.code()}")
+                    return
+                }
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (manual) _state.value = UpdateState.Failed("无法检查更新：${e.message}")
@@ -169,7 +182,8 @@ object AppUpdater {
                         output.write(buffer, 0, read)
                         digest.update(buffer, 0, read)
                         done += read
-                        _state.value = UpdateState.Downloading(release, (done.toFloat() / total).coerceIn(0f, 1f))
+                        val progress = if (total > 0L) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+                        _state.value = UpdateState.Downloading(release, progress)
                     }
                 }
             }

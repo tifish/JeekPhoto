@@ -17,7 +17,11 @@ public class LosslessRotationTests : IDisposable
 
     public LosslessRotationTests() => System.IO.Directory.CreateDirectory(_directory);
 
-    public void Dispose() => System.IO.Directory.Delete(_directory, recursive: true);
+    public void Dispose()
+    {
+        try { System.IO.Directory.Delete(_directory, recursive: true); }
+        catch { /* best-effort temp cleanup */ }
+    }
 
     [Theory]
     [InlineData(1, 90, 6)]

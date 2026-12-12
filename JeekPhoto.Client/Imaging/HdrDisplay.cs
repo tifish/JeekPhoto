@@ -126,7 +126,7 @@ public static class HdrDisplay
             if (DisplayConfigGetDeviceInfo(ref name) != 0 || name.ViewGdiDeviceName != gdiName)
                 continue;
             var white = new SdrWhiteLevel { Type = 11, Size = (uint)Marshal.SizeOf<SdrWhiteLevel>(), Adapter = path.TargetAdapter, Id = path.TargetId };
-            if (DisplayConfigGetDeviceInfo(ref white) == 0)
+            if (DisplayConfigGetDeviceInfo(ref white) == 0 && white.Level > 0)
                 return white.Level / 1000f * 80;
         }
 

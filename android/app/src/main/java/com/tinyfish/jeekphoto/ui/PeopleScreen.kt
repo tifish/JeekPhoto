@@ -1,5 +1,6 @@
 package com.tinyfish.jeekphoto.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,7 @@ import com.tinyfish.jeekphoto.api.models.PersonSummary
 import com.tinyfish.jeekphoto.api.models.RemoveFacesRequest
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Counts changes to names, so the people page reloads after a person page named or corrected someone. */
@@ -135,6 +137,8 @@ class PeopleViewModel(private val connection: ServerConnection) : ViewModel() {
             } else {
                 error = "加载失败（HTTP ${response.code()}）"
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
         } finally {
@@ -285,6 +289,8 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
                 response.code() == 404 -> error = if (isGroup) "这一组已经重新分过了，请返回刷新人物列表。" else "没有这个人了。"
                 else -> error = "加载失败（HTTP ${response.code()}）"
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
         } finally {
@@ -307,6 +313,8 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
                 } else {
                     onFailed("没能保存名字（HTTP ${response.code()}）")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onFailed("无法连接服务器。")
             }
@@ -326,6 +334,8 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
                 } else {
                     onFailed("没能保存（HTTP ${response.code()}）")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onFailed("无法连接服务器。")
             }
@@ -342,6 +352,8 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
                 } else {
                     onFailed("没能忘记（HTTP ${response.code()}）")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onFailed("无法连接服务器。")
             }
@@ -363,6 +375,7 @@ fun PersonScreen(key: String, initialName: String, onOpenViewer: () -> Unit, onB
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val selecting = model.selection.isNotEmpty()
+    BackHandler(enabled = selecting) { model.selection.clear() }
     val compactLandscape = isCompactLandscape()
     val scrollBehavior = if (compactLandscape && !selecting) TopAppBarDefaults.enterAlwaysScrollBehavior() else null
     LaunchedEffect(selecting, compactLandscape) {

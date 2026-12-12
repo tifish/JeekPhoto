@@ -80,8 +80,8 @@ public partial class ViewerView : UserControl
             && top.TryGetPlatformHandle() is { } handle
             ? Imaging.HdrDisplay.For(handle.Handle)
             : null;
-        HdrView.Display = display;
         HdrView.IsVisible = display is not null;
+        HdrView.Display = display;
         _docked = vm?.Playing == true || display is not null;
         var topMargin = _docked ? Toolbar.Bounds.Height : 0;
         Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, topMargin, 0, 0);
@@ -98,6 +98,11 @@ public partial class ViewerView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (_subscribed is null && Vm is { } vm)
+        {
+            _subscribed = vm;
+            vm.PropertyChanged += OnVmPropertyChanged;
+        }
         // The viewer's keys work wherever the focus is while it is open: they are taken at the window, first.
         _window = TopLevel.GetTopLevel(this);
         _window?.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
@@ -109,11 +114,17 @@ public partial class ViewerView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        _window?.RemoveHandler(KeyDownEvent, OnKeyDownTunnel);
+        if (_subscribed is { } old)
+        {
+            old.PropertyChanged -= OnVmPropertyChanged;
+            _subscribed = null;
+        }
+        var attachedWindow = _window;
+        attachedWindow?.RemoveHandler(KeyDownEvent, OnKeyDownTunnel);
         _window = null;
         _hideTimer.Stop();
         // Leaving full screen with the viewer.
-        if (TopLevel.GetTopLevel(this) is Window { WindowState: WindowState.FullScreen } window)
+        if ((attachedWindow ?? e.RootVisual as TopLevel) is Window { WindowState: WindowState.FullScreen } window)
             window.WindowState = WindowState.Normal;
     }
 
@@ -135,8 +146,11 @@ public partial class ViewerView : UserControl
         if (Vm is not { } vm)
             return;
         // Ignore a TextBox only if it actually lives inside the viewer; a hidden search box behind
-        // the viewer must not block viewer shortcuts.
+        // the viewer must not block viewer shortcuts. Also let SelectableTextBlock handle Ctrl+A/C.
         if (e.Source is TextBox textBox && this.IsVisualAncestorOf(textBox))
+            return;
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.A or Key.C
+            && e.Source is SelectableTextBlock selectable && this.IsVisualAncestorOf(selectable))
             return;
         var handled = true;
         // While a video plays, ←/→ (A/D) seek and ↑/↓ (W/S) change the volume (Ctrl+←/→, Ctrl+A/D,
@@ -221,20 +235,20 @@ public partial class ViewerView : UserControl
             case Key.R when e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
                 (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? vm.RotateLeftCommand : vm.RotateRightCommand).Execute(null);
                 break;
-            case Key.D0 or Key.NumPad0 or Key.C when !vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.D0 or Key.NumPad0 or Key.C when vm.IsPhoto && e.KeyModifiers == KeyModifiers.None:
                 Image.Fit();
                 break;
-            case Key.OemPlus or Key.Add when !vm.Playing && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
-            case Key.X when !vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.OemPlus or Key.Add when vm.IsPhoto && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift:
+            case Key.X when vm.IsPhoto && e.KeyModifiers == KeyModifiers.None:
                 Image.ZoomBy(1.25);
                 break;
-            case Key.OemMinus or Key.Subtract or Key.Z when !vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.OemMinus or Key.Subtract or Key.Z when vm.IsPhoto && e.KeyModifiers == KeyModifiers.None:
                 Image.ZoomBy(0.8);
                 break;
             case Key.Enter or Key.Space when vm.ShowPlayButton && e.KeyModifiers == KeyModifiers.None:
                 vm.PlayCommand.Execute(null);
                 break;
-            case Key.Space when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.Enter or Key.Space when vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Player.TogglePause();
                 break;
             case Key.Delete when e.KeyModifiers == KeyModifiers.None:
