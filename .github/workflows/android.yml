@@ -26,17 +26,52 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
+
+defaults:
+  run:
+    working-directory: android
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 版本号 = Git 提交数，需要完整历史
+          submodules: true
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          # 复用 build 写入的缓存，避免并行作业重复保存依赖和 transforms。
+          cache-read-only: true
+          gradle-home-cache-strict-match: false
+
+      - name: Lint and unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :jeektools-update:lintDebug :jeektools-update:testDebugUnitTest :jeektools-sync:testDebugUnitTest :app:testDebugUnitTest
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-reports
+          path: android/app/build/reports/
+          if-no-files-found: ignore
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-    defaults:
-      run:
-        working-directory: android
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,6 +99,9 @@ jobs:
             fi
           fi
 
+      - id: plan
+        run: echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+
       - name: Decode keystore
         if: env.PUBLISH == 'true'
         env:
@@ -72,19 +110,19 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "JEEK_STOREFILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Lint, unit tests, release build
+      - name: Build release APK
         env:
           JEEK_STOREPASSWORD: ${{ secrets.STORE_PASSWORD }}
           JEEK_KEYALIAS: ${{ secrets.KEY_ALIAS }}
           JEEK_KEYPASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :jeektools-update:lintDebug :jeektools-update:testDebugUnitTest :jeektools-sync:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease
+          ./gradlew :app:assembleRelease
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: android-reports
+          name: android-release-reports
           path: android/app/build/reports/
           if-no-files-found: ignore
 
@@ -111,8 +149,34 @@ jobs:
             --commit "${{ github.sha }}" \
             --output "$GITHUB_WORKSPACE/android-latest.json"
 
-      - uses: softprops/action-gh-release@v3
+      - uses: actions/upload-artifact@v7
         if: env.PUBLISH == 'true'
+        with:
+          name: android-release
+          path: |
+            JeekPhoto-android.apk
+            android-latest.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [checks, build]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-release
+
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
           name: JeekPhoto 最新版
@@ -131,7 +195,6 @@ jobs:
           make_latest: true
 
       - name: Sync release to CNB
-        if: env.PUBLISH == 'true'
         continue-on-error: true
         working-directory: ${{ github.workspace }}
         env:

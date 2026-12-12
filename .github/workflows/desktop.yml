@@ -42,39 +42,32 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 40
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-      DOTNET_NOLOGO: "1"
-    defaults:
-      run:
-        shell: bash
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      last: ${{ steps.plan.outputs.last }}
+      targets: ${{ steps.plan.outputs.targets }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # 版本号 = Git 提交数，需要完整历史
-          submodules: recursive
-
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Version
-        run: |
-          count=$(git rev-list --count HEAD)
-          echo "VERSION=$count" >> "$GITHUB_ENV"
-          echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
+          fetch-depth: 0
+          submodules: true
 
       - name: Check desktop changes
         if: env.PUBLISH == 'true' && github.event_name != 'workflow_dispatch'
         run: |
-          last=$(python JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+          last=$(python3 JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
             --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
             --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
           echo "LAST_RELEASE_COMMIT=$last" >> "$GITHUB_ENV"
@@ -88,7 +81,7 @@ jobs:
       - name: Validate install.cmd
         if: env.PUBLISH == 'true'
         run: |
-          python - <<'PY'
+          python3 - <<'PY'
           from pathlib import Path
 
           data = Path("install.cmd").read_bytes()
@@ -101,7 +94,7 @@ jobs:
           idx = text.index(marker)
           header = text[:idx]
           assert header.isascii(), "Batch header before PowerShell payload must be pure ASCII"
-          Path("jeek-install-check.ps1").write_text(text[idx:], encoding="utf-8")
+          Path("jeek-install-check.ps1").write_bytes(text[idx:].encode("utf-8"))
           print("Batch header, encoding, and CRLF checks passed.")
           PY
           pwsh -NoProfile -Command '
@@ -115,46 +108,113 @@ jobs:
             Write-Host "PowerShell AST syntax check passed."
           '
 
+      - id: plan
+        run: |
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "last=${LAST_RELEASE_COMMIT:-}" >> "$GITHUB_OUTPUT"
+          if [[ "$PUBLISH" == true || "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            echo 'targets=["Test","JeekPhoto","JeekPhotoViewer"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'targets=["Test"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      TARGET: ${{ matrix.target }}
+      ZIP: ${{ matrix.target == 'JeekPhoto' && 'JeekPhoto-desktop-win-x64.zip' || 'JeekPhotoViewer-win-x64.zip' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Select stable .NET 10 SDK
+        id: sdk
+        run: |
+          echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}' > global.json
+          if ! dotnet --version | grep -Eq '^10[.]0[.][0-9]+[[:space:]]*$'; then
+            echo "install=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-dotnet@v6
+        if: steps.sdk.outputs.install == 'true'
+        with:
+          dotnet-version: 10.0.x
+
       - name: Test
+        if: matrix.target == 'Test'
         run: dotnet test Tests/JeekPhoto.Tests/JeekPhoto.Tests.csproj -c Release -p:PublishAot=false
 
-      - name: Publish JeekPhoto & JeekPhotoViewer
-        if: env.PUBLISH == 'true' || github.event_name == 'pull_request'
-        run: |
-          dotnet publish JeekPhoto/JeekPhoto.csproj -c Release -r win-x64 -p:PublishAot=true \
-            -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhoto
-          mkdir -p publish/JeekPhoto/Scripts
-          cp -r bin/Scripts/* publish/JeekPhoto/Scripts/
-          find publish/JeekPhoto \( -name "*.pdb" -o -name "*.lib" \) -delete
+      # 两个发布任务共享大型原生依赖，避免重复缓存整个 NuGet 目录。
+      - uses: actions/cache@v6
+        if: matrix.target != 'Test'
+        with:
+          path: ~/.nuget/packages/videolan.libvlc.windows
+          key: libvlc-win-x64-${{ hashFiles('LibVlc.props') }}
 
-          dotnet publish JeekPhotoViewer/JeekPhotoViewer.csproj -c Release -r win-x64 -p:PublishAot=true \
-            -p:JeekVersion=${{ env.VERSION }}.0.0 -o publish/JeekPhotoViewer
-          find publish/JeekPhotoViewer \( -name "*.pdb" -o -name "*.lib" \) -delete
-
-      - name: Package
-        if: env.PUBLISH == 'true' || github.event_name == 'pull_request'
+      - name: Publish and package
+        if: matrix.target != 'Test'
         run: |
-          cd publish/JeekPhoto
-          7z a -tzip "../../JeekPhoto-desktop-win-x64.zip" . > /dev/null
-          cd ../JeekPhotoViewer
-          7z a -tzip "../../JeekPhotoViewer-win-x64.zip" . > /dev/null
-          cd ../..
-          ls -lh JeekPhoto-desktop-win-x64.zip JeekPhotoViewer-win-x64.zip
+          count=$(git rev-list --count HEAD)
+          dotnet publish "$TARGET/$TARGET.csproj" -c Release -r win-x64 -p:PublishAot=true \
+            -p:JeekVersion="$count.0.0" -o "publish/$TARGET"
+          if [[ "$TARGET" == JeekPhoto ]]; then
+            mkdir -p publish/JeekPhoto/Scripts
+            cp -r bin/Scripts/* publish/JeekPhoto/Scripts/
+          fi
+          cd "publish/$TARGET"
+          find . \( -name "*.pdb" -o -name "*.lib" \) -delete
+          7z a -tzip "../../$ZIP" . > /dev/null
+          ls -lh "../../$ZIP"
 
       - uses: actions/upload-artifact@v7
-        if: env.PUBLISH == 'true' || github.event_name == 'pull_request'
+        if: matrix.target != 'Test'
         with:
-          name: JeekPhoto-desktop
-          path: |
-            JeekPhoto-desktop-win-x64.zip
-            JeekPhotoViewer-win-x64.zip
+          name: ${{ matrix.target == 'JeekPhoto' && 'JeekPhoto-desktop' || 'JeekPhotoViewer' }}
+          path: ${{ env.ZIP }}
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      LAST_RELEASE_COMMIT: ${{ needs.prepare.outputs.last }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: JeekPhoto*
+          merge-multiple: true
+
+      - name: Version
+        run: |
+          count=$(git rev-list --count HEAD)
+          echo "VERSION=$count" >> "$GITHUB_ENV"
+          echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
 
       - name: Release notes and manifests
-        if: env.PUBLISH == 'true'
         run: |
           last="${LAST_RELEASE_COMMIT:-}"
           if [ -z "$last" ]; then
-            last=$(python JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+            last=$(python3 JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
               --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
               --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
           fi
@@ -168,7 +228,7 @@ jobs:
           printf 'Windows x64 免安装版（%s）。\n\n' "$DISPLAY_VERSION" > release-notes.md
           git log --no-merges --pretty='- %s' $range -- JeekPhoto JeekPhoto.Core JeekPhoto.Client JeekPhoto.Contracts JeekPhotoViewer JeekTools.NET .github/workflows/desktop.yml >> release-notes.md
 
-          python JeekTools.NET/Update/scripts/write-update-manifest.py write \
+          python3 JeekTools.NET/Update/scripts/write-update-manifest.py write \
             --version "$VERSION" \
             --display-version "$DISPLAY_VERSION" \
             --tag latest \
@@ -177,7 +237,7 @@ jobs:
             --commit "${{ github.sha }}" \
             --output desktop-latest.json
 
-          python JeekTools.NET/Update/scripts/write-update-manifest.py write \
+          python3 JeekTools.NET/Update/scripts/write-update-manifest.py write \
             --version "$VERSION" \
             --display-version "$DISPLAY_VERSION" \
             --tag latest \
@@ -187,7 +247,6 @@ jobs:
             --output viewer-latest.json
 
       - uses: softprops/action-gh-release@v3
-        if: env.PUBLISH == 'true'
         with:
           tag_name: latest
           name: JeekPhoto 最新版
@@ -209,13 +268,12 @@ jobs:
           make_latest: true
 
       - name: Sync release to CNB
-        if: env.PUBLISH == 'true'
         continue-on-error: true
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           CNB_REPO: tifish-dev/JeekPhoto
         run: |
-          python JeekTools.NET/Update/scripts/sync-cnb-release.py \
+          python3 JeekTools.NET/Update/scripts/sync-cnb-release.py \
             --skip-if-no-token \
             --skip-metadata-if-exists \
             --tag latest \
