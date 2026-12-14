@@ -582,21 +582,210 @@ internal static class DebugMcpServer
         {
             var timeoutMs = Math.Clamp(args["timeoutMs"]?.GetValue<int>() ?? 1500, 100, 5000);
             var fpPrefix = args["fpPrefix"]?.GetValue<string>() ?? Server.CertificateFingerprint[..16];
+            var port = Server.SecondaryLanDiscoveryPort > 0 ? Server.SecondaryLanDiscoveryPort : Server.LanDiscoveryPort;
             var reply = await LanDiscoveryBeacon.ProbeAsync(
                 service: "jeekphoto",
                 fingerprintPrefix: fpPrefix,
                 timeout: TimeSpan.FromMilliseconds(timeoutMs),
-                discoveryPort: Server.LanDiscoveryPort,
+                discoveryPort: port,
                 targetAddress: System.Net.IPAddress.Loopback);
             return ToolText(new JsonObject
             {
                 ["listening"] = Server.IsLanDiscoveryListening,
                 ["discoveryPort"] = Server.LanDiscoveryPort,
+                ["secondaryDiscoveryPort"] = Server.SecondaryLanDiscoveryPort,
+                ["probedPort"] = port,
                 ["found"] = reply is not null,
                 ["reply"] = reply is not null
                     ? JsonSerializer.SerializeToNode(reply, JeekPhotoJsonContext.Default.LanDiscoveryReply)
                     : null,
             }.ToJsonString(PrettyOptions));
+        });
+        host.AddTool("lan_discovery_discover", async args =>
+        {
+            var timeoutMs = Math.Clamp(args["timeoutMs"]?.GetValue<int>() ?? 1500, 100, 5000);
+            var port = args["port"]?.GetValue<int>()
+                ?? (Server.SecondaryLanDiscoveryPort > 0 ? Server.SecondaryLanDiscoveryPort : Server.LanDiscoveryPort);
+            var servers = await PhotoLanDiscoveryBeacon.DiscoverAsync(
+                service: "jeekphoto",
+                timeout: TimeSpan.FromMilliseconds(timeoutMs),
+                discoveryPort: port,
+                targetAddress: System.Net.IPAddress.Loopback);
+            return ToolText(new JsonObject
+            {
+                ["listening"] = Server.IsLanDiscoveryListening,
+                ["discoveryPort"] = Server.LanDiscoveryPort,
+                ["secondaryDiscoveryPort"] = Server.SecondaryLanDiscoveryPort,
+                ["probedPort"] = port,
+                ["found"] = servers.Count > 0,
+                ["servers"] = JsonSerializer.SerializeToNode(servers, JeekPhotoJsonContext.Default.IReadOnlyListLanDiscoveredServer),
+            }.ToJsonString(PrettyOptions));
+        });
+        host.AddTool("lan_pairing_state", _ => OnUiAsync(() =>
+        {
+            var pending = Server.LanPairing.GetActivePendingSession();
+            var reqWin = CurrentApp.CurrentLanPairingWindow;
+            var folderWin = CurrentApp.CurrentFolderSetupWindow;
+            var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultDesktopSyncFolders();
+
+            JsonObject? sessionObj = null;
+            var snap = pending ?? (reqWin is not null ? Server.LanPairing.GetSession(reqWin.Session.SessionId) ?? reqWin.Session : null);
+            if (snap is not null)
+            {
+                var choicesArr = new JsonArray();
+                foreach (var c in snap.Choices)
+                    choicesArr.Add((JsonNode?)JsonValue.Create(c));
+                sessionObj = new JsonObject
+                {
+                    ["sessionId"] = snap.SessionId,
+                    ["deviceName"] = snap.DeviceName,
+                    ["remoteAddress"] = snap.RemoteAddress,
+                    ["code"] = snap.Code,
+                    ["choices"] = choicesArr,
+                    ["status"] = snap.Status,
+                    ["reason"] = snap.Reason,
+                    ["expiresAt"] = snap.ExpiresAt,
+                };
+            }
+
+            JsonObject? folderObj = null;
+            if (folderWin is not null)
+            {
+                folderObj = new JsonObject
+                {
+                    ["open"] = folderWin.IsVisible,
+                    ["deviceId"] = folderWin.DeviceId,
+                    ["deviceName"] = folderWin.DeviceName,
+                    ["photosDirectory"] = folderWin.PhotosDirectory,
+                    ["screenshotsDirectory"] = folderWin.ScreenshotsDirectory,
+                    ["saved"] = folderWin.Saved,
+                    ["lastError"] = folderWin.LastError,
+                };
+            }
+
+            return ToolText(new JsonObject
+            {
+                ["serverPort"] = Server.Port,
+                ["lanDiscoveryPort"] = Server.LanDiscoveryPort,
+                ["secondaryLanDiscoveryPort"] = Server.SecondaryLanDiscoveryPort,
+                ["requestWindowOpen"] = reqWin is { IsVisible: true },
+                ["requestWindowStatus"] = reqWin?.CurrentStatusText,
+                ["session"] = sessionObj,
+                ["folderSetupWindow"] = folderObj,
+                ["defaultDesktopPhotos"] = defaultPhotos,
+                ["defaultDesktopScreenshots"] = defaultScreenshots,
+            }.ToJsonString(PrettyOptions));
+        }));
+        host.AddTool("lan_pairing_action", async args =>
+        {
+            var action = args["action"]?.GetValue<string>() ?? "";
+            switch (action)
+            {
+                case "reset_rate_limit":
+                    Server.LanPairing.ResetRateLimits();
+                    return ToolText(new JsonObject { ["ok"] = true, ["action"] = action }.ToJsonString(PrettyOptions));
+
+                case "select_choice":
+                {
+                    var explicitCode = args["code"]?.GetValue<string>();
+                    var pickCorrect = args["pickCorrect"]?.GetValue<bool>() ?? true;
+                    return await OnUiAsync(() =>
+                    {
+                        var win = CurrentApp.CurrentLanPairingWindow;
+                        if (win is null)
+                            return ToolText("No LanPairingRequestWindow is open.", isError: true);
+                        var chosen = !string.IsNullOrWhiteSpace(explicitCode)
+                            ? explicitCode.Trim()
+                            : pickCorrect
+                                ? win.Session.Code
+                                : win.DisplayedChoices.FirstOrDefault(c => c != win.Session.Code) ?? "00";
+                        var decision = win.SelectChoice(chosen);
+                        var folderWin = CurrentApp.CurrentFolderSetupWindow;
+                        return ToolText(new JsonObject
+                        {
+                            ["ok"] = true,
+                            ["chosenCode"] = chosen,
+                            ["approved"] = decision.Approved,
+                            ["status"] = decision.Status,
+                            ["reason"] = decision.Reason,
+                            ["approvedDeviceId"] = decision.Device?.Id,
+                            ["folderSetupOpened"] = folderWin is { IsVisible: true },
+                            ["defaultPhotosDirectory"] = folderWin?.PhotosDirectory,
+                            ["defaultScreenshotsDirectory"] = folderWin?.ScreenshotsDirectory,
+                        }.ToJsonString(PrettyOptions));
+                    });
+                }
+
+                case "reject":
+                    return await OnUiAsync(() =>
+                    {
+                        var win = CurrentApp.CurrentLanPairingWindow;
+                        if (win is null)
+                            return ToolText("No LanPairingRequestWindow is open.", isError: true);
+                        win.RejectRequest();
+                        return ToolText(new JsonObject { ["ok"] = true, ["action"] = action }.ToJsonString(PrettyOptions));
+                    });
+
+                case "save_folders":
+                {
+                    var photosDir = args["photosDirectory"]?.GetValue<string>();
+                    var screenshotsDir = args["screenshotsDirectory"]?.GetValue<string>();
+                    return await Dispatcher.UIThread.InvokeAsync(async () =>
+                    {
+                        var win = CurrentApp.CurrentFolderSetupWindow;
+                        if (win is null)
+                            return ToolText("No DeviceSyncFolderSetupWindow is open.", isError: true);
+                        if (photosDir is not null)
+                            win.PhotosDirectory = photosDir;
+                        if (screenshotsDir is not null)
+                            win.ScreenshotsDirectory = screenshotsDir;
+                        var deviceId = win.DeviceId;
+                        var finalPhotos = win.PhotosDirectory;
+                        var finalScreenshots = win.ScreenshotsDirectory;
+                        var saved = await win.SaveAsync();
+                        return ToolText(new JsonObject
+                        {
+                            ["ok"] = saved,
+                            ["deviceId"] = deviceId,
+                            ["photosDirectory"] = finalPhotos,
+                            ["screenshotsDirectory"] = finalScreenshots,
+                            ["error"] = win.LastError,
+                        }.ToJsonString(PrettyOptions));
+                    });
+                }
+
+                case "skip_folders":
+                    return await OnUiAsync(() =>
+                    {
+                        var win = CurrentApp.CurrentFolderSetupWindow;
+                        if (win is null)
+                            return ToolText("No DeviceSyncFolderSetupWindow is open.", isError: true);
+                        win.Skip();
+                        return ToolText(new JsonObject { ["ok"] = true, ["action"] = action }.ToJsonString(PrettyOptions));
+                    });
+
+                case "close_windows":
+                    return await OnUiAsync(() =>
+                    {
+                        CurrentApp.CurrentLanPairingWindow?.Close();
+                        CurrentApp.CurrentFolderSetupWindow?.Close();
+                        return ToolText(new JsonObject { ["ok"] = true, ["action"] = action }.ToJsonString(PrettyOptions));
+                    });
+
+                default:
+                    throw new ArgumentException($"Unknown lan_pairing_action: {action}");
+            }
+        });
+        host.AddTool("android_lan_pairing_probe", args =>
+        {
+            var mode = args["mode"]?.GetValue<string>() ?? "status";
+            if (mode is not ("status" or "set_target" or "foreground_check" or "scan" or "accept" or "reject"
+                or "cancel" or "reset_ignored" or "set_cooldown" or "reset_cooldown" or "unpair"))
+            {
+                throw new ArgumentException("Invalid mode for android_lan_pairing_probe.");
+            }
+            var extraValue = args["value"]?.GetValue<string>();
+            return AndroidProbeAsync(args, "com.tinyfish.jeekphoto.data.LanPairingDebugReceiver", mode, extraValue);
         });
         host.AddTool("android_sync_probe", args =>
         {
@@ -1507,7 +1696,7 @@ internal static class DebugMcpServer
                      "--receiver-foreground", "-n", $"com.tinyfish.jeekphoto.debug/{receiver}",
                      "-a", "com.tinyfish.jeekphoto.debug.UPDATE_PROBE", "--es", "mode", mode })
             start.ArgumentList.Add(argument);
-        if (value is not null)
+        if (!string.IsNullOrEmpty(value))
         {
             start.ArgumentList.Add("--es");
             start.ArgumentList.Add("value");

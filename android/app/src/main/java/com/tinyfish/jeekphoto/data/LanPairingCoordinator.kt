@@ -1,0 +1,428 @@
+package com.tinyfish.jeekphoto.data
+
+import android.os.Build
+import android.os.SystemClock
+import com.tinyfish.jeekphoto.net.ActiveLanPairingSession
+import com.tinyfish.jeekphoto.net.DiscoveredLanServer
+import com.tinyfish.jeekphoto.net.LanDiscovery
+import com.tinyfish.jeekphoto.net.LanPairPollOutcome
+import com.tinyfish.jeekphoto.net.LanPairingClient
+import com.tinyfish.jeekphoto.net.PairingOutcome
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+sealed interface LanPairingUiState {
+    data object Idle : LanPairingUiState
+    data class PromptConnect(
+        val server: DiscoveredLanServer,
+        val alreadyPairedOther: Boolean,
+    ) : LanPairingUiState
+
+    data class Requesting(val server: DiscoveredLanServer) : LanPairingUiState
+
+    data class WaitingDesktopConfirm(
+        val server: DiscoveredLanServer,
+        val code: String,
+        val remainingSeconds: Int,
+    ) : LanPairingUiState
+
+    data class ResultError(
+        val server: DiscoveredLanServer,
+        val message: String,
+    ) : LanPairingUiState
+}
+
+/**
+ * Pure filtering logic for LAN discovery: excludes any server already paired (active or mesh)
+ * and any server previously declined by the user.
+ */
+fun filterDiscoverableLanServers(
+    discovered: List<DiscoveredLanServer>,
+    currentPairing: PairingConfig?,
+    meshServers: List<MeshServerEntry>,
+    ignoredServers: List<IgnoredLanServer>,
+): List<DiscoveredLanServer> = discovered.filter { candidate ->
+    val isCurrentPaired = currentPairing != null && (
+        (currentPairing.serverDeviceId.isNotBlank() &&
+            candidate.serverId.isNotBlank() &&
+            currentPairing.serverDeviceId.equals(candidate.serverId, ignoreCase = true)) ||
+            currentPairing.fingerprint.equals(candidate.fingerprint, ignoreCase = true)
+        )
+    if (isCurrentPaired) return@filter false
+
+    val isMeshKnown = meshServers.any { peer ->
+        (peer.deviceId.isNotBlank() && candidate.serverId.isNotBlank() &&
+            peer.deviceId.equals(candidate.serverId, ignoreCase = true)) ||
+            peer.fingerprint.equals(candidate.fingerprint, ignoreCase = true)
+    }
+    if (isMeshKnown) return@filter false
+
+    val isIgnored = ignoredServers.any { it.matches(candidate.serverId, candidate.fingerprint) }
+    !isIgnored
+}
+
+/**
+ * Pure cooldown gate for foreground-triggered LAN discovery checks.
+ * Once a check runs, subsequent automatic checks are skipped until [cooldownMs] has elapsed;
+ * manual triggers can bypass/record or reset the cooldown.
+ */
+class LanDiscoveryCooldownGate(
+    initialCooldownMs: Long = LanPairingCoordinator.DEFAULT_COOLDOWN_MS,
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+) {
+    @Volatile
+    var cooldownMs: Long = initialCooldownMs.coerceAtLeast(0L)
+        private set
+
+    private val lastCheckAtMs = AtomicLong(0L)
+    private val checkCounter = AtomicInteger(0)
+    private val skipCounter = AtomicInteger(0)
+
+    val checkCount: Int get() = checkCounter.get()
+    val skipCount: Int get() = skipCounter.get()
+    val lastCheckAt: Long get() = lastCheckAtMs.get()
+
+    fun remainingMs(): Long {
+        val last = lastCheckAtMs.get()
+        if (last <= 0L) return 0L
+        val elapsed = clockMs() - last
+        return (cooldownMs - elapsed).coerceAtLeast(0L)
+    }
+
+    fun tryAcquireAutoCheck(): Boolean {
+        if (remainingMs() > 0L) {
+            skipCounter.incrementAndGet()
+            return false
+        }
+        lastCheckAtMs.set(clockMs())
+        checkCounter.incrementAndGet()
+        return true
+    }
+
+    fun markCheckedNow() {
+        lastCheckAtMs.set(clockMs())
+    }
+
+    fun reset() {
+        lastCheckAtMs.set(0L)
+    }
+
+    fun setCooldownMs(valueMs: Long?) {
+        cooldownMs = valueMs?.coerceAtLeast(0L) ?: LanPairingCoordinator.DEFAULT_COOLDOWN_MS
+    }
+}
+
+/**
+ * Coordinates foreground-triggered LAN server discovery (with cooldown throttling),
+ * ignored-server persistence, and 2-digit confirmation pairing.
+ */
+class LanPairingCoordinator(
+    private val scope: CoroutineScope,
+    private val settings: Settings,
+    private val isLanNetworkAvailable: () -> Boolean,
+    private val onPaired: suspend (PairingOutcome) -> Unit,
+    private val discover: suspend (timeoutMs: Int, port: Int, target: InetAddress?) -> List<DiscoveredLanServer> =
+        { timeoutMs, port, target -> LanDiscovery.discoverLanServers(timeoutMs, port, target) },
+    clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    initialCooldownMs: Long = DEFAULT_COOLDOWN_MS,
+) {
+    companion object {
+        /** Default cooldown between automatic foreground LAN discovery checks (5 minutes). */
+        const val DEFAULT_COOLDOWN_MS: Long = 5 * 60 * 1000L
+    }
+
+    private val cooldownGate = LanDiscoveryCooldownGate(initialCooldownMs, clockMs)
+
+    private val _uiState = MutableStateFlow<LanPairingUiState>(LanPairingUiState.Idle)
+    val uiState: StateFlow<LanPairingUiState> = _uiState
+
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning
+
+    private val _lastScanMessage = MutableStateFlow<String?>(null)
+    val lastScanMessage: StateFlow<String?> = _lastScanMessage
+
+    private val _lastConnectedMessage = MutableStateFlow<String?>(null)
+    val lastConnectedMessage: StateFlow<String?> = _lastConnectedMessage
+
+    val cooldownMs: Long get() = cooldownGate.cooldownMs
+
+    // Debug-only discovery target override (set via LanPairingDebugReceiver on emulator).
+    @Volatile
+    var debugTargetHost: String? = null
+        private set
+
+    @Volatile
+    var debugTargetPort: Int = LanDiscovery.DEFAULT_PORT
+        private set
+
+    @Volatile
+    var lastSkipReason: String? = null
+        private set
+
+    @Volatile
+    private var activeSession: ActiveLanPairingSession? = null
+
+    private var scanJob: Job? = null
+    private var pairingJob: Job? = null
+
+    val autoCheckCount: Int get() = cooldownGate.checkCount
+    val cooldownSkipCount: Int get() = cooldownGate.skipCount
+    val lastCheckAt: Long get() = cooldownGate.lastCheckAt
+
+    fun cooldownRemainingMs(): Long = cooldownGate.remainingMs()
+
+    fun setDebugTarget(host: String?, port: Int = LanDiscovery.DEFAULT_PORT) {
+        debugTargetHost = host?.trim()?.takeIf { it.isNotEmpty() }
+        debugTargetPort = if (port in 1..65535) port else LanDiscovery.DEFAULT_PORT
+    }
+
+    fun setCooldownMsForTesting(valueMs: Long?) {
+        cooldownGate.setCooldownMs(valueMs)
+    }
+
+    fun resetCooldown() {
+        cooldownGate.reset()
+        lastSkipReason = null
+    }
+
+    fun consumeConnectedMessage() {
+        _lastConnectedMessage.value = null
+    }
+
+    /**
+     * Triggered when the user switches to / resumes the app.
+     * Runs a single LAN discovery check and enforces [cooldownMs] before checking again automatically.
+     */
+    fun onAppForegrounded(): Boolean {
+        if (_uiState.value !is LanPairingUiState.Idle) {
+            lastSkipReason = "busy"
+            return false
+        }
+        if (debugTargetHost == null && !isLanNetworkAvailable()) {
+            lastSkipReason = "not_lan_network"
+            return false
+        }
+        if (!cooldownGate.tryAcquireAutoCheck()) {
+            lastSkipReason = "cooldown"
+            return false
+        }
+        lastSkipReason = null
+        launchDiscovery(manual = false)
+        return true
+    }
+
+    /** Manually triggered from Settings / PairScreen; bypasses cooldown. */
+    fun scanManually() {
+        if (_uiState.value !is LanPairingUiState.Idle && _uiState.value !is LanPairingUiState.ResultError) {
+            return
+        }
+        if (_uiState.value is LanPairingUiState.ResultError) {
+            _uiState.value = LanPairingUiState.Idle
+        }
+        cooldownGate.markCheckedNow()
+        lastSkipReason = null
+        launchDiscovery(manual = true)
+    }
+
+    /** Clears all remembered ignored servers, resets cooldown, and immediately scans LAN again. */
+    fun resetIgnoredAndRescan() {
+        scope.launch {
+            settings.clearIgnoredLanServers()
+            resetCooldown()
+            scanManually()
+        }
+    }
+
+    private fun launchDiscovery(manual: Boolean) {
+        if (_isScanning.value) return
+        scanJob?.cancel()
+        scanJob = scope.launch {
+            _isScanning.value = true
+            if (manual) _lastScanMessage.value = null
+            try {
+                val targetAddr = debugTargetHost?.let { host ->
+                    runCatching { InetAddress.getByName(host) }.getOrNull()
+                }
+                val port = if (targetAddr != null) debugTargetPort else LanDiscovery.DEFAULT_PORT
+                val discovered = discover(1000, port, targetAddr)
+                val currentPairing = settings.currentPairing()
+                val meshServers = settings.currentMeshServers()
+                val ignored = settings.currentIgnoredLanServers()
+                val eligible = filterDiscoverableLanServers(discovered, currentPairing, meshServers, ignored)
+
+                if (eligible.isNotEmpty()) {
+                    if (_uiState.value is LanPairingUiState.Idle) {
+                        _uiState.value = LanPairingUiState.PromptConnect(
+                            server = eligible.first(),
+                            alreadyPairedOther = currentPairing != null,
+                        )
+                    }
+                    if (manual) _lastScanMessage.value = null
+                } else if (manual) {
+                    _lastScanMessage.value = if (discovered.isEmpty()) {
+                        "未发现局域网内的 JeekPhoto 电脑。"
+                    } else {
+                        "局域网内的电脑均已配对或已忽略。"
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (manual) _lastScanMessage.value = "扫描局域网失败，请检查网络连接。"
+            } finally {
+                _isScanning.value = false
+            }
+        }
+    }
+
+    /** User declined the connection prompt: persist this server as ignored so we won't ask again. */
+    fun rejectPrompt(server: DiscoveredLanServer) {
+        _uiState.value = LanPairingUiState.Idle
+        scope.launch {
+            settings.ignoreLanServer(server)
+        }
+    }
+
+    /** User accepted the connection prompt: initiate LAN 2-digit confirmation pairing. */
+    fun acceptPrompt(server: DiscoveredLanServer) {
+        pairingJob?.cancel()
+        activeSession = null
+        _uiState.value = LanPairingUiState.Requesting(server)
+        pairingJob = scope.launch {
+            var startedSession: ActiveLanPairingSession? = null
+            try {
+                val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android 设备" }
+                val existingDeviceId = settings.currentPairing()?.deviceId
+                val session = LanPairingClient.startPairing(server, deviceName, existingDeviceId)
+                startedSession = session
+                activeSession = session
+
+                val countdownJob = launch {
+                    while (isActive) {
+                        val rem = ((session.expiresAtMs - System.currentTimeMillis() + 999L) / 1000L)
+                            .toInt()
+                            .coerceAtLeast(0)
+                        val cur = _uiState.value
+                        if (cur is LanPairingUiState.WaitingDesktopConfirm) {
+                            _uiState.value = cur.copy(remainingSeconds = rem)
+                        }
+                        if (rem <= 0) break
+                        delay(500)
+                    }
+                }
+
+                val initialSec = ((session.expiresAtMs - System.currentTimeMillis() + 999L) / 1000L)
+                    .toInt()
+                    .coerceAtLeast(1)
+                _uiState.value = LanPairingUiState.WaitingDesktopConfirm(
+                    server = server,
+                    code = session.code,
+                    remainingSeconds = initialSec,
+                )
+
+                try {
+                    while (isActive) {
+                        val outcome = try {
+                            LanPairingClient.pollStatus(session)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            if (System.currentTimeMillis() >= session.expiresAtMs) {
+                                LanPairPollOutcome.Expired
+                            } else {
+                                delay(1000)
+                                continue
+                            }
+                        }
+
+                        when (outcome) {
+                            is LanPairPollOutcome.Pending -> {
+                                if (System.currentTimeMillis() >= session.expiresAtMs) {
+                                    _uiState.value = LanPairingUiState.ResultError(
+                                        server,
+                                        "配对请求已超时，请重新发起。",
+                                    )
+                                    break
+                                }
+                            }
+                            is LanPairPollOutcome.Approved -> {
+                                activeSession = null
+                                onPaired(outcome.outcome)
+                                _uiState.value = LanPairingUiState.Idle
+                                _lastConnectedMessage.value = "已连接到 ${outcome.outcome.config.serverName}"
+                                break
+                            }
+                            is LanPairPollOutcome.Rejected -> {
+                                activeSession = null
+                                val msg = when (outcome.reason) {
+                                    "wrong_code" -> "电脑端选择的数字不匹配，连接已被拒绝。"
+                                    else -> "电脑端已拒绝本次连接请求。"
+                                }
+                                _uiState.value = LanPairingUiState.ResultError(server, msg)
+                                break
+                            }
+                            LanPairPollOutcome.Expired -> {
+                                activeSession = null
+                                _uiState.value = LanPairingUiState.ResultError(
+                                    server,
+                                    "配对请求已超时，请重新发起。",
+                                )
+                                break
+                            }
+                            LanPairPollOutcome.Cancelled -> {
+                                activeSession = null
+                                _uiState.value = LanPairingUiState.Idle
+                                break
+                            }
+                        }
+                    }
+                } finally {
+                    countdownJob.cancel()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                activeSession = null
+                _uiState.value = LanPairingUiState.ResultError(
+                    server,
+                    e.message ?: "发起连接请求失败。",
+                )
+            } finally {
+                if (activeSession == startedSession) {
+                    activeSession = null
+                }
+            }
+        }
+    }
+
+    /** Cancels an in-flight LAN pairing request and notifies the desktop to close its popup. */
+    fun cancelPairing() {
+        val session = activeSession
+        activeSession = null
+        pairingJob?.cancel()
+        pairingJob = null
+        _uiState.value = LanPairingUiState.Idle
+        if (session != null) {
+            scope.launch(Dispatchers.IO) {
+                LanPairingClient.cancelPairing(session)
+            }
+        }
+    }
+
+    fun dismissError() {
+        if (_uiState.value is LanPairingUiState.ResultError) {
+            _uiState.value = LanPairingUiState.Idle
+        }
+    }
+}

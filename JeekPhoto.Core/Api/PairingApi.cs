@@ -11,7 +11,15 @@ namespace JeekPhoto.Core.Api;
 internal static class PairingApi
 {
     public const string PairPath = "/api/v1/pair";
+    public const string LanPairStartPath = "/api/v1/pair/lan/request";
+    public const string LanPairStatusPath = "/api/v1/pair/lan/status";
+    public const string LanPairCancelPath = "/api/v1/pair/lan/cancel";
     private const string DeviceContextKey = "JeekPhoto.AuthenticatedDevice";
+
+    public static bool IsPublicLanPairPath(PathString path) =>
+        path.Equals(LanPairStartPath, StringComparison.OrdinalIgnoreCase)
+        || path.Equals(LanPairStatusPath, StringComparison.OrdinalIgnoreCase)
+        || path.Equals(LanPairCancelPath, StringComparison.OrdinalIgnoreCase);
 
     public static PairedDevice? GetAuthenticatedDevice(HttpContext context) =>
         context.Items.TryGetValue(DeviceContextKey, out var value) ? value as PairedDevice : null;
@@ -67,25 +75,133 @@ internal static class PairingApi
                     server.MeshSync.ApplyRemoteRevocations(newlyRevoked);
                 }
 
-                var addresses = server.GetAddresses();
-                var (serverDeviceId, meshId, meshKey, _) = server.Mesh.GetIdentity();
-                var self = server.MeshSync.BuildSelfEntry();
-                return TypedResults.Ok(new PairResponse(
-                    paired.Device.Id,
-                    paired.Token,
-                    server.Settings.ServerName,
-                    addresses.LanHosts,
-                    addresses.PublicHost,
-                    ServerDeviceId: serverDeviceId,
-                    MeshId: meshId,
-                    MeshKey: meshKey,
-                    MeshDirectory: server.Mesh.GetDirectorySnapshot(self),
-                    MeshRevoked: server.Mesh.GetRevokedSnapshot()));
+                return TypedResults.Ok(BuildPairResponse(server, paired.Device, paired.Token));
             })
             .WithName("pair").WithTags("Pairing")
             .Produces(StatusCodes.Status403Forbidden)
             .WithSummary("Exchanges the one-time code from the pairing QR code for this device's token and shared mesh credentials.");
+
+        app.MapPost(LanPairStartPath, Results<Ok<LanPairStartResponse>, StatusCodeHttpResult> (LanPairStartRequest request, HttpContext context) =>
+            {
+                if (!IsLocalRequest(context))
+                {
+                    server.Guard.Unauthorized(Address(context));
+                    return TypedResults.StatusCode(StatusCodes.Status404NotFound);
+                }
+
+                var outcome = server.LanPairing.StartSession(
+                    request.DeviceName ?? "",
+                    request.DeviceId,
+                    request.Platform,
+                    request.Role,
+                    Address(context));
+                if (outcome.Session is null || outcome.PollSecret is null)
+                {
+                    var code = outcome.ErrorStatusCode > 0 ? outcome.ErrorStatusCode : StatusCodes.Status429TooManyRequests;
+                    return TypedResults.StatusCode(code);
+                }
+
+                return TypedResults.Ok(new LanPairStartResponse(
+                    outcome.Session.SessionId,
+                    outcome.PollSecret,
+                    outcome.Session.Code,
+                    server.Settings.ServerName,
+                    outcome.Session.ExpiresAt));
+            })
+            .WithName("startLanPair").WithTags("Pairing")
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict)
+            .Produces(StatusCodes.Status429TooManyRequests)
+            .WithSummary("Starts a LAN 2-digit confirmation pairing request and displays a 3-choice prompt on the desktop.");
+
+        app.MapPost(LanPairStatusPath, async Task<Results<Ok<LanPairStatusResponse>, StatusCodeHttpResult>> (LanPairStatusRequest request, HttpContext context, CancellationToken ct) =>
+            {
+                if (!IsLocalRequest(context))
+                {
+                    server.Guard.Unauthorized(Address(context));
+                    return TypedResults.StatusCode(StatusCodes.Status404NotFound);
+                }
+
+                var poll = await server.LanPairing.WaitStatusAsync(
+                    request.SessionId ?? "",
+                    request.PollSecret ?? "",
+                    TimeSpan.FromSeconds(3),
+                    ct);
+                if (poll is null)
+                    return TypedResults.StatusCode(StatusCodes.Status404NotFound);
+
+                return TypedResults.Ok(new LanPairStatusResponse(
+                    poll.Status,
+                    poll.Reason,
+                    poll.ExpiresAt,
+                    poll.Pairing));
+            })
+            .WithName("pollLanPair").WithTags("Pairing")
+            .Produces(StatusCodes.Status404NotFound)
+            .WithSummary("Long-polls the status of a LAN 2-digit confirmation pairing session and returns the device token once approved.");
+
+        app.MapPost(LanPairCancelPath, Results<NoContent, StatusCodeHttpResult> (LanPairCancelRequest request, HttpContext context) =>
+            {
+                if (!IsLocalRequest(context))
+                {
+                    server.Guard.Unauthorized(Address(context));
+                    return TypedResults.StatusCode(StatusCodes.Status404NotFound);
+                }
+
+                server.LanPairing.Cancel(request.SessionId ?? "", request.PollSecret ?? "");
+                return TypedResults.NoContent();
+            })
+            .WithName("cancelLanPair").WithTags("Pairing")
+            .Produces(StatusCodes.Status404NotFound)
+            .WithSummary("Cancels an active LAN 2-digit confirmation pairing session.");
     }
+
+    internal static (PairedDevice Device, PairResponse Response) AuthorizeLanDevice(
+        PhotoServer server,
+        LanPairingSessionSnapshot session)
+    {
+        var (device, token) = server.Devices.AddOrAuthorize(
+            session.RequestedDeviceId,
+            session.DeviceName,
+            source: "direct",
+            role: session.Role,
+            defaultSyncEnabled: true);
+
+        server.Mesh.ClearRevocation(device.Id);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
+            DeviceId: device.Id,
+            Name: device.Name,
+            Platform: session.Platform,
+            Role: session.Role,
+            Fingerprint: "",
+            LanHosts: [],
+            PublicHost: null,
+            UpdatedAtMs: nowMs));
+
+        return (device, BuildPairResponse(server, device, token));
+    }
+
+    private static PairResponse BuildPairResponse(PhotoServer server, PairedDevice device, string token)
+    {
+        var addresses = server.GetAddresses();
+        var (serverDeviceId, meshId, meshKey, _) = server.Mesh.GetIdentity();
+        var self = server.MeshSync.BuildSelfEntry();
+        return new PairResponse(
+            device.Id,
+            token,
+            server.Settings.ServerName,
+            addresses.LanHosts,
+            addresses.PublicHost,
+            ServerDeviceId: serverDeviceId,
+            MeshId: meshId,
+            MeshKey: meshKey,
+            MeshDirectory: server.Mesh.GetDirectorySnapshot(self),
+            MeshRevoked: server.Mesh.GetRevokedSnapshot());
+    }
+
+    private static bool IsLocalRequest(HttpContext context) =>
+        !ProxyProtocolV2.IsProxied(context) && DownloadLinks.IsLocal(context.Connection.RemoteIpAddress);
 
     /// <summary>
     /// Everything except pairing and the download page needs "Authorization: Bearer &lt;token&gt;". Failures get a bare
@@ -102,6 +218,7 @@ internal static class PairingApi
             var address = Address(context);
             var path = context.Request.Path;
             var isPublicOrPage = path.Equals(PairPath, StringComparison.OrdinalIgnoreCase)
+                || IsPublicLanPairPath(path)
                 || MeshApi.IsPublicMeshPath(path)
                 || (exposeOpenApi && path.StartsWithSegments("/openapi"))
                 || DownloadPageApi.IsPagePath(path);

@@ -1,0 +1,51 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="JeekPhoto.Views.DeviceSyncFolderSetupWindow"
+        Icon="/Assets/Icon.ico"
+        Title="设置照片和截图文件夹"
+        Background="{DynamicResource SurfaceCanvasBrush}"
+        Width="540" SizeToContent="Height"
+        CanResize="False"
+        Topmost="True"
+        WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="22" Spacing="14">
+        <StackPanel Spacing="4">
+            <TextBlock Text="已授权连接，设置同步文件夹" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock x:Name="SubtitleText" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <Border Classes="card" Padding="14,12">
+            <StackPanel Spacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="照片文件夹（手机相册）" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="PhotosDirectoryBox" Grid.Column="0" PlaceholderText="桌面上的照片文件夹路径" />
+                        <Button x:Name="BrowsePhotosButton" Grid.Column="1" Content="浏览…" Click="OnBrowsePhotosClicked" />
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Text="截图文件夹（手机截图与录屏）" FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="ScreenshotsDirectoryBox" Grid.Column="0" PlaceholderText="桌面上的截图文件夹路径" />
+                        <Button x:Name="BrowseScreenshotsButton" Grid.Column="1" Content="浏览…" Click="OnBrowseScreenshotsClicked" />
+                    </Grid>
+                </StackPanel>
+
+                <TextBlock Text="保存时将自动创建不存在的目录，并为该设备启用照片和截图同步。后续也可在管理窗口“同步”页修改。"
+                           Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock x:Name="ErrorText" IsVisible="False" TextWrapping="Wrap"
+                   Foreground="{DynamicResource DangerTextBrush}" FontWeight="Medium" />
+
+        <DockPanel LastChildFill="False">
+            <Button DockPanel.Dock="Left" x:Name="ResetDefaultButton" Content="恢复桌面默认" Click="OnResetDefaultClicked" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="SkipButton" Content="稍后设置" Click="OnSkipClicked" />
+                <Button x:Name="SaveButton" Content="保存并启用" Classes="primary" Click="OnSaveClicked" />
+            </StackPanel>
+        </DockPanel>
+    </StackPanel>
+</Window>

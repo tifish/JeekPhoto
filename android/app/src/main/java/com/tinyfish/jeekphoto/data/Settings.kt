@@ -35,6 +35,24 @@ data class MeshServerEntry(
         )
 }
 
+/** A desktop server discovered on LAN that the user chose not to connect to. */
+data class IgnoredLanServer(
+    val serverId: String,
+    val fingerprint: String,
+    val name: String,
+    val ignoredAtMs: Long = 0L,
+) {
+    fun matches(serverId: String, fingerprint: String): Boolean {
+        if (this.serverId.isNotBlank() && serverId.isNotBlank() &&
+            this.serverId.equals(serverId, ignoreCase = true)
+        ) {
+            return true
+        }
+        return this.fingerprint.isNotBlank() && fingerprint.isNotBlank() &&
+            this.fingerprint.equals(fingerprint, ignoreCase = true)
+    }
+}
+
 /** The server this phone is paired with. The token is only ever stored here. */
 data class PairingConfig(
     val serverName: String,
@@ -98,6 +116,7 @@ class Settings(private val context: Context) {
         val meshKey = stringPreferencesKey("mesh_key")
         val meshServers = stringPreferencesKey("mesh_servers")
         val meshRevoked = stringPreferencesKey("mesh_revoked")
+        val ignoredLanServers = stringPreferencesKey("ignored_lan_servers")
     }
 
     private val data: Flow<Preferences> get() = context.dataStore.data
@@ -461,6 +480,59 @@ class Settings(private val context: Context) {
     suspend fun clearRecentSearches() {
         context.dataStore.edit { it.remove(Keys.recentSearches) }
     }
+
+    /** LAN desktop servers the user explicitly declined to connect to. */
+    val ignoredLanServers: Flow<List<IgnoredLanServer>> = data.map { prefs ->
+        decodeIgnoredLanServers(prefs[Keys.ignoredLanServers])
+    }
+
+    suspend fun currentIgnoredLanServers(): List<IgnoredLanServer> = ignoredLanServers.first()
+
+    suspend fun ignoreLanServer(server: com.tinyfish.jeekphoto.net.DiscoveredLanServer) {
+        context.dataStore.edit { prefs ->
+            val current = decodeIgnoredLanServers(prefs[Keys.ignoredLanServers])
+                .filterNot { it.matches(server.serverId, server.fingerprint) }
+            val updated = current + IgnoredLanServer(
+                serverId = server.serverId,
+                fingerprint = server.fingerprint.uppercase(),
+                name = server.name,
+                ignoredAtMs = System.currentTimeMillis(),
+            )
+            prefs[Keys.ignoredLanServers] = encodeIgnoredLanServers(updated)
+        }
+    }
+
+    suspend fun clearIgnoredLanServers() {
+        context.dataStore.edit { it.remove(Keys.ignoredLanServers) }
+    }
+
+    private fun decodeIgnoredLanServers(raw: String?): List<IgnoredLanServer> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            List(array.length()) { index ->
+                val obj = array.getJSONObject(index)
+                IgnoredLanServer(
+                    serverId = obj.optString("serverId"),
+                    fingerprint = obj.optString("fingerprint"),
+                    name = obj.optString("name"),
+                    ignoredAtMs = obj.optLong("ignoredAtMs", 0L),
+                )
+            }.filter { it.serverId.isNotBlank() || it.fingerprint.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeIgnoredLanServers(list: List<IgnoredLanServer>): String = JSONArray().apply {
+        for (item in list) {
+            put(
+                JSONObject()
+                    .put("serverId", item.serverId)
+                    .put("fingerprint", item.fingerprint)
+                    .put("name", item.name)
+                    .put("ignoredAtMs", item.ignoredAtMs)
+            )
+        }
+    }.toString()
 
     private fun Preferences.toPairing(): PairingConfig? {
         val token = this[Keys.token] ?: return null

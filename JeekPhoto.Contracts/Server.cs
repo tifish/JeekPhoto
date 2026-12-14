@@ -54,6 +54,33 @@ namespace JeekPhoto.Core.Api
         IReadOnlyList<MeshPeerDto>? MeshDirectory = null,
         IReadOnlyList<MeshRevocationDto>? MeshRevoked = null);
 
+    public sealed record LanPairStartRequest(
+        string DeviceName,
+        string? DeviceId = null,
+        string? Platform = null,
+        string? Role = null);
+
+    public sealed record LanPairStartResponse(
+        string SessionId,
+        string PollSecret,
+        string Code,
+        string ServerName,
+        DateTimeOffset ExpiresAt);
+
+    public sealed record LanPairStatusRequest(
+        string SessionId,
+        string PollSecret);
+
+    public sealed record LanPairStatusResponse(
+        string Status,
+        string? Reason = null,
+        DateTimeOffset? ExpiresAt = null,
+        PairResponse? Pairing = null);
+
+    public sealed record LanPairCancelRequest(
+        string SessionId,
+        string PollSecret);
+
     public sealed record MeshChallengeRequest(string DeviceId);
 
     public sealed record MeshChallengeResponse(string Nonce);

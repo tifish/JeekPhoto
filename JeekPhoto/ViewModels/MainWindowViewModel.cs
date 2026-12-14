@@ -33,6 +33,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         host.Server.Mesh.Changed += OnMeshChanged;
         host.Server.MeshSync.Changed += OnMeshChanged;
         host.Server.Sync.StatusChanged += OnSyncStatusChanged;
+        host.Server.SettingsChanged += OnServerSettingsChanged;
     }
 
     public ObservableCollection<DeviceRow> Devices { get; } = [];
@@ -1056,6 +1057,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         return int.TryParse(text.Trim(), out port) && port is > 0 and < 65536;
     }
 
+    private void OnServerSettingsChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed)
+                return;
+            RefreshDevices();
+            RefreshSyncStatus();
+        });
+    }
+
     public void Dispose()
     {
         _disposed = true;
@@ -1064,6 +1076,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         Server.Mesh.Changed -= OnMeshChanged;
         Server.MeshSync.Changed -= OnMeshChanged;
         Server.Sync.StatusChanged -= OnSyncStatusChanged;
+        Server.SettingsChanged -= OnServerSettingsChanged;
     }
 }
 

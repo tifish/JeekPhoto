@@ -39,6 +39,107 @@
         }
       }
     },
+    "/api/v1/pair/lan/request": {
+      "post": {
+        "tags": [
+          "Pairing"
+        ],
+        "summary": "Starts a LAN 2-digit confirmation pairing request and displays a 3-choice prompt on the desktop.",
+        "operationId": "startLanPair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanPairStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanPairStartResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          }
+        }
+      }
+    },
+    "/api/v1/pair/lan/status": {
+      "post": {
+        "tags": [
+          "Pairing"
+        ],
+        "summary": "Long-polls the status of a LAN 2-digit confirmation pairing session and returns the device token once approved.",
+        "operationId": "pollLanPair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanPairStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanPairStatusResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/pair/lan/cancel": {
+      "post": {
+        "tags": [
+          "Pairing"
+        ],
+        "summary": "Cancels an active LAN 2-digit confirmation pairing session.",
+        "operationId": "cancelLanPair",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanPairCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/v1/faces/{id}/thumb": {
       "get": {
         "tags": [
@@ -3139,6 +3240,120 @@
           "Duplicate",
           "Renamed"
         ]
+      },
+      "LanPairCancelRequest": {
+        "required": [
+          "sessionId",
+          "pollSecret"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "pollSecret": {
+            "type": "string"
+          }
+        }
+      },
+      "LanPairStartRequest": {
+        "required": [
+          "deviceName"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceName": {
+            "type": "string"
+          },
+          "deviceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "platform": {
+            "type": "string",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "LanPairStartResponse": {
+        "required": [
+          "sessionId",
+          "pollSecret",
+          "code",
+          "serverName",
+          "expiresAt"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "pollSecret": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "serverName": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LanPairStatusRequest": {
+        "required": [
+          "sessionId",
+          "pollSecret"
+        ],
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "pollSecret": {
+            "type": "string"
+          }
+        }
+      },
+      "LanPairStatusResponse": {
+        "required": [
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "pairing": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/PairResponse"
+              }
+            ]
+          }
+        }
       },
       "MediaDetail": {
         "required": [

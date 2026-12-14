@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         JeekPhotoApp.instance.connection.value?.preferLanIfAvailable()
+        JeekPhotoApp.instance.lanPairing.onAppForegrounded()
         lifecycleScope.launch { AppUpdater.recover(this@MainActivity) }
     }
 

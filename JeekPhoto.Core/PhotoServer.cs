@@ -36,7 +36,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     private readonly AppPaths _paths;
     private readonly int _defaultPort;
-    private LanDiscoveryBeacon? _lanDiscovery;
+    private PhotoLanDiscoveryBeacon? _lanDiscovery;
     private WebApplication? _web;
     private CancellationTokenSource? _libraryCancellation;
     private Task _scanTask = Task.CompletedTask;
@@ -58,6 +58,7 @@ public sealed class PhotoServer : IAsyncDisposable
         AppUpdates = new AppUpdates(paths.AndroidDirectory);
         WindowsClient = new WindowsClientUpdates(paths.WindowsDirectory);
         Pairing = new PairingService(Devices);
+        LanPairing = new LanPairingService(session => PairingApi.AuthorizeLanDevice(this, session));
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
@@ -114,21 +115,36 @@ public sealed class PhotoServer : IAsyncDisposable
         SyncedPhones.ReloadSources();
     }
 
+    /// <summary>LAN 2-digit confirmation pairing sessions.</summary>
+    public LanPairingService LanPairing { get; }
+
+    /// <summary>Raised after settings are saved and applied.</summary>
+    public event Action? SettingsChanged;
+
     /// <summary>Whether the zero-idle-traffic UDP LAN auto-discovery responder is listening.</summary>
     public bool IsLanDiscoveryListening => _lanDiscovery?.IsListening ?? false;
 
     /// <summary>UDP port used for LAN auto-discovery probes.</summary>
-    public int LanDiscoveryPort => _lanDiscovery?.DiscoveryPort ?? LanDiscoveryBeacon.DefaultPort;
+    public int LanDiscoveryPort => _lanDiscovery?.DiscoveryPort ?? PhotoLanDiscoveryBeacon.DefaultPort;
+
+    /// <summary>Worktree-isolated secondary UDP discovery port (Debug builds only; 0 in Release).</summary>
+    public int SecondaryLanDiscoveryPort => _lanDiscovery?.SecondaryDiscoveryPort ?? 0;
 
     private void StartLanDiscovery()
     {
         if (_lanDiscovery is { IsListening: true })
             return;
         _lanDiscovery?.Dispose();
-        _lanDiscovery = new LanDiscoveryBeacon(
+#if DEBUG
+        var secondaryPort = Port;
+#else
+        var secondaryPort = 0;
+#endif
+        _lanDiscovery = new PhotoLanDiscoveryBeacon(
             service: "jeekphoto",
             certificateFingerprint: CertificateFingerprint,
-            getAdvertisement: () => (Settings.ServerName, Port, GetAddresses().LanHosts));
+            getAdvertisement: () => (Mesh.GetIdentity().DeviceId, Settings.ServerName, Port, GetAddresses().LanHosts),
+            secondaryDiscoveryPort: secondaryPort);
         _lanDiscovery.Start();
     }
 
@@ -378,10 +394,14 @@ public sealed class PhotoServer : IAsyncDisposable
         else if (!wasEnabled || !IsRunning || portChanged)
         {
             await StopWebAsync();
+            if (portChanged)
+                StopLanDiscovery();
             StartLanDiscovery();
             await StartWebAsync();
             MeshSync.StartBackgroundLoop();
         }
+
+        SettingsChanged?.Invoke();
     }
 
     /// <summary>Starts a full reconcile unless one is already running.</summary>

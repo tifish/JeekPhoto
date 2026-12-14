@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.WifiFind
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -24,7 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +49,12 @@ import kotlinx.coroutines.withContext
 /** Pairs by scanning the QR code with the camera, or by reading it from a picture (a forwarded screenshot). */
 @Composable
 fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpenLocalPhotos: () -> Unit) {
+    val app = com.tinyfish.jeekphoto.JeekPhotoApp.instance
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val ignoredServers by app.settings.ignoredLanServers.collectAsState(initial = emptyList())
+    val lanScanning by app.lanPairing.isScanning.collectAsState()
+    val lanScanMessage by app.lanPairing.lastScanMessage.collectAsState()
     var reading by remember { mutableStateOf(false) }
     var imageError by remember { mutableStateOf<String?>(null) }
 
@@ -116,8 +123,26 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpe
                     Icon(Icons.Default.Image, contentDescription = null)
                     Text("  从图片识别")
                 }
+                Spacer(Modifier.height(12.dp))
+                TextButton(
+                    enabled = !lanScanning,
+                    onClick = { app.lanPairing.scanManually() },
+                    modifier = Modifier.testTag("pairScreenScanLan"),
+                ) {
+                    Icon(Icons.Default.WifiFind, contentDescription = null)
+                    Text(if (lanScanning) "  正在搜索局域网电脑…" else "  搜索局域网电脑")
+                }
+                if (ignoredServers.isNotEmpty()) {
+                    TextButton(
+                        enabled = !lanScanning,
+                        onClick = { app.lanPairing.resetIgnoredAndRescan() },
+                        modifier = Modifier.testTag("pairScreenResetIgnored"),
+                    ) {
+                        Text("已忽略 ${ignoredServers.size} 台电脑 · 重新询问")
+                    }
+                }
             }
-            val message = imageError ?: error
+            val message = imageError ?: error ?: lanScanMessage
             if (message != null) {
                 Spacer(Modifier.height(16.dp))
                 Text(message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)

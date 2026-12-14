@@ -163,6 +163,36 @@ public static class DebugMcpContract
                 ["timeoutMs"] = Prop("integer", "Probe timeout in milliseconds (default 1500)."),
                 ["fpPrefix"] = Prop("string", "Certificate fingerprint prefix to probe (default: this server's prefix)."),
             }),
+        Tool("lan_discovery_discover",
+            "Send a loopback UDP LAN unpaired-server discovery packet (type=discover) and return discovered servers.",
+            new()
+            {
+                ["timeoutMs"] = Prop("integer", "Discovery timeout in milliseconds (default 1500)."),
+                ["port"] = Prop("integer", "Optional UDP discovery port override (defaults to this Debug worktree's isolated secondary port when available, otherwise 47821)."),
+            }),
+        Tool("lan_pairing_state",
+            "Inspect the active LAN 2-digit confirmation pairing session and desktop confirmation / folder setup windows (Debug only).",
+            new()),
+        Tool("lan_pairing_action",
+            "Drive the desktop LAN 2-digit pairing confirmation window or post-pairing folder setup window on the UI thread (Debug only). " +
+            "action: select_choice (code or pickCorrect), reject, save_folders (optional photosDirectory, screenshotsDirectory), skip_folders, close_windows, reset_rate_limit.",
+            new()
+            {
+                ["action"] = Prop("string", "Action: select_choice, reject, save_folders, skip_folders, close_windows, or reset_rate_limit."),
+                ["code"] = Prop("string", "Specific 2-digit code to select for action=select_choice."),
+                ["pickCorrect"] = Prop("boolean", "When action=select_choice and code is omitted: true picks the matching code, false picks a decoy."),
+                ["photosDirectory"] = Prop("string", "Optional photos directory override for action=save_folders."),
+                ["screenshotsDirectory"] = Prop("string", "Optional screenshots directory override for action=save_folders."),
+            }, ["action"]),
+        Tool("android_lan_pairing_probe",
+            "Query or control Android LAN auto-discovery, cooldown throttling, ignored server list, and 2-digit pairing UI via explicit adb broadcast (Debug APK only). " +
+            "mode: status (default), set_target (value: host:port or empty), foreground_check, scan, accept, reject, cancel, reset_ignored, set_cooldown (value: ms or empty), reset_cooldown, unpair.",
+            new()
+            {
+                ["serial"] = Prop("string", "Explicit adb serial of the test emulator."),
+                ["mode"] = Prop("string", "Action mode (default status)."),
+                ["value"] = Prop("string", "Optional string payload for set_target or set_cooldown."),
+            }, ["serial"]),
         Tool("android_sync_probe",
             "Query or control Android photo sync through an explicit adb broadcast; no file content or credentials. " +
             "mode: status (default), enable_all, enable_photos, enable_screenshots, disable_all, wifi_only_on, wifi_only_off, sync_now, sync_now_metered, clear_sync_state, set_excluded_wifis (value: comma-separated SSIDs), set_mock_wifi (value: SSID or empty to clear).",

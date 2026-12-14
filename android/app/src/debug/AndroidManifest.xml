@@ -5,5 +5,6 @@
         <receiver android:name=".update.UpdateDebugReceiver" android:exported="true" />
         <receiver android:name=".data.LocalPhotosDebugReceiver" android:exported="true" />
         <receiver android:name=".data.SyncDebugReceiver" android:exported="true" />
+        <receiver android:name=".data.LanPairingDebugReceiver" android:exported="true" />
     </application>
 </manifest>

@@ -101,6 +101,9 @@ fun SettingsScreen(
     val syncScreenshotsDirection by app.settings.syncScreenshotsDirection.collectAsState(initial = SyncDirection.SEND_RECEIVE)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
     val meshServers by app.settings.meshServers.collectAsState(initial = emptyList())
+    val ignoredLanServers by app.settings.ignoredLanServers.collectAsState(initial = emptyList())
+    val lanScanning by app.lanPairing.isScanning.collectAsState()
+    val lanScanMessage by app.lanPairing.lastScanMessage.collectAsState()
     val syncStatus by app.photoSync.status.collectAsState()
     var switchingServerId by remember { mutableStateOf<String?>(null) }
     var meshSwitchMessage by remember { mutableStateOf<String?>(null) }
@@ -410,6 +413,55 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Card 1.5: LAN Discovery & Re-prompt Ignored Servers
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("局域网自动发现", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (ignoredLanServers.isEmpty()) {
+                            "回到 App 时自动检测局域网内未配对的电脑（冷却时间内不重复检测）。"
+                        } else {
+                            val names = ignoredLanServers.mapNotNull { it.name.takeIf(String::isNotBlank) }.distinct()
+                            val summary = if (names.isEmpty()) "" else "（${names.joinToString("、")}）"
+                            "已忽略 ${ignoredLanServers.size} 台局域网电脑$summary，不再自动弹出连接询问。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ignoredLanServersText"),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (ignoredLanServers.isNotEmpty()) {
+                            Button(
+                                enabled = !lanScanning,
+                                onClick = { app.lanPairing.resetIgnoredAndRescan() },
+                                modifier = Modifier.testTag("resetIgnoredLanServersButton"),
+                            ) {
+                                Text(if (lanScanning) "正在搜索…" else "重新发起询问")
+                            }
+                        }
+                        OutlinedButton(
+                            enabled = !lanScanning,
+                            onClick = { app.lanPairing.scanManually() },
+                            modifier = Modifier.testTag("scanLanServersButton"),
+                        ) {
+                            Text(if (lanScanning) "正在扫描…" else "扫描局域网电脑")
+                        }
+                    }
+                    if (!lanScanMessage.isNullOrBlank()) {
+                        Text(
+                            lanScanMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("lanScanMessageText"),
+                        )
                     }
                 }
             }

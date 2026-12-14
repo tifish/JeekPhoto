@@ -1,0 +1,57 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="JeekPhoto.Views.LanPairingRequestWindow"
+        Icon="/Assets/Icon.ico"
+        Title="局域网配对请求"
+        Background="{DynamicResource SurfaceCanvasBrush}"
+        Width="460" SizeToContent="Height"
+        CanResize="False"
+        Topmost="True"
+        WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="22" Spacing="14">
+        <StackPanel Spacing="4">
+            <TextBlock Text="收到局域网连接请求" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="局域网内有设备请求连接到本机照片服务，请核对手机屏幕上的 2 位数字。"
+                       Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <Border Classes="card" Padding="14,12">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4" ColumnSpacing="10">
+                <TextBlock x:Name="DeviceNameText" Grid.Row="0" Grid.Column="0" FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                <Border Grid.Row="0" Grid.Column="1" Classes="badge badgeInfo" VerticalAlignment="Center">
+                    <TextBlock x:Name="ExpiryText" FontSize="12" />
+                </Border>
+                <TextBlock x:Name="AddressText" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                           Classes="caption" FontFamily="Consolas" />
+            </Grid>
+        </Border>
+
+        <StackPanel Spacing="10">
+            <TextBlock Text="请选择手机上显示的 2 位数字以授权连接：" FontWeight="Medium"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <UniformGrid Columns="3" ColumnSpacing="12">
+                <Button x:Name="ChoiceButton0" Height="64" FontSize="26" FontWeight="Bold"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Classes="primary" Click="OnChoiceClicked" />
+                <Button x:Name="ChoiceButton1" Height="64" FontSize="26" FontWeight="Bold"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Classes="primary" Click="OnChoiceClicked" />
+                <Button x:Name="ChoiceButton2" Height="64" FontSize="26" FontWeight="Bold"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Classes="primary" Click="OnChoiceClicked" />
+            </UniformGrid>
+        </StackPanel>
+
+        <TextBlock x:Name="StatusText" IsVisible="False" TextWrapping="Wrap"
+                   Foreground="{DynamicResource DangerTextBrush}" FontWeight="Medium" />
+
+        <DockPanel LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="选错数字将立即拒绝本次请求" Classes="caption" VerticalAlignment="Center" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="RejectButton" Content="拒绝" Classes="danger" Click="OnRejectClicked" />
+                <Button x:Name="CloseButton" Content="关闭" IsVisible="False" Click="OnCloseClicked" />
+            </StackPanel>
+        </DockPanel>
+    </StackPanel>
+</Window>

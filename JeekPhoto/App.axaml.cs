@@ -53,6 +53,7 @@ public partial class App : Application
                 trayIcon.ToolTipText = TrayText;
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
             Host.Updater.AvailableChanged += OnUpdateAvailableChanged;
+            Host.Server.LanPairing.SessionRequested += session => Dispatcher.UIThread.Post(() => ShowLanPairingRequest(session));
             _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
             _statusTimer.Start();
             _companionSyncTimer.Tick += (_, _) => _ = SyncCompanionApkQuietlyAsync();
@@ -183,6 +184,60 @@ public partial class App : Application
     {
         ShowMainWindow();
         return (Desktop.MainWindow as MainWindow)?.ShowPairing();
+    }
+
+    internal LanPairingRequestWindow? CurrentLanPairingWindow { get; private set; }
+
+    internal DeviceSyncFolderSetupWindow? CurrentFolderSetupWindow { get; private set; }
+
+    /// <summary>Opens the 3-choice confirmation popup for an incoming LAN pairing request.</summary>
+    public void ShowLanPairingRequest(JeekPhoto.Core.Security.LanPairingSessionSnapshot session)
+    {
+        if (_exiting)
+            return;
+
+        if (CurrentLanPairingWindow is { } existing)
+        {
+            CurrentLanPairingWindow = null;
+            existing.Close();
+        }
+
+        var window = new LanPairingRequestWindow(Host.Server, session, ShowDeviceSyncFolderSetup);
+        CurrentLanPairingWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(CurrentLanPairingWindow, window))
+                CurrentLanPairingWindow = null;
+        };
+        window.Show();
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    /// <summary>Opens the post-pairing sync folder setup prompt defaulting to Desktop\照片 and Desktop\截图.</summary>
+    public void ShowDeviceSyncFolderSetup(JeekPhoto.Core.Security.PairedDevice device)
+    {
+        if (_exiting)
+            return;
+
+        if (CurrentFolderSetupWindow is { } existing)
+        {
+            CurrentFolderSetupWindow = null;
+            existing.Close();
+        }
+
+        var window = new DeviceSyncFolderSetupWindow(Host, device);
+        CurrentFolderSetupWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(CurrentFolderSetupWindow, window))
+                CurrentFolderSetupWindow = null;
+        };
+        window.Show();
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
+        window.Activate();
     }
 
     /// <summary>Opens the management window directly on the Sync tab.</summary>
