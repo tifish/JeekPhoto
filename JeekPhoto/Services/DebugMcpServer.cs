@@ -466,6 +466,106 @@ internal static class DebugMcpServer
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
         });
+        host.AddTool("phone_organize_probe", async args =>
+        {
+            var action = args["action"]?.GetValue<string>() ?? "status";
+            switch (action)
+            {
+                case "status":
+                {
+                    var cfg = Server.Api.GetPhoneOrganizeConfig();
+                    return ToolText(new JsonObject
+                    {
+                        ["configured"] = cfg.Configured,
+                        ["defaultDirectory"] = cfg.DefaultDirectory,
+                        ["displayPath"] = cfg.DisplayPath,
+                        ["contentAvailable"] = Server.Content?.Available ?? false,
+                        ["contentIndexedCount"] = Server.Content?.IndexedCount ?? 0,
+                        ["contentSyncedIndexedCount"] = Server.Content?.CountSyncedIndexed() ?? 0,
+                        ["contentPending"] = Server.Content?.CountPending() ?? 0,
+                        ["peopleAvailable"] = Server.People?.Available ?? false,
+                        ["peopleFaceCount"] = Server.People?.FaceCount ?? 0,
+                        ["peopleSyncedFaceCount"] = Server.People?.CountSyncedFaces() ?? 0,
+                        ["peoplePending"] = Server.People?.CountPending() ?? 0,
+                        ["peopleCount"] = Server.People?.People.Count ?? 0,
+                        ["groupsCount"] = Server.People?.Groups.Count ?? 0,
+                    }.ToJsonString(PrettyOptions));
+                }
+                case "set_default_dir":
+                {
+                    var dir = args["directory"]?.GetValue<string>() ?? "";
+                    var updated = Server.Api.UpdatePhoneOrganizeConfig(dir);
+                    return ToolText(new JsonObject
+                    {
+                        ["configured"] = updated.Configured,
+                        ["defaultDirectory"] = updated.DefaultDirectory,
+                        ["displayPath"] = updated.DisplayPath,
+                    }.ToJsonString(PrettyOptions));
+                }
+                case "inspect_media_ai":
+                {
+                    var mediaId = args["mediaId"]?.GetValue<long>() ?? throw new ArgumentException("mediaId is required.");
+                    var info = Server.Api.InspectMediaAi(mediaId) ?? throw new InvalidOperationException("Library is not ready.");
+                    var faceIds = new JsonArray();
+                    foreach (var fid in info.FaceIdsInMemory)
+                        faceIds.Add(fid);
+                    var peopleNames = new JsonArray();
+                    foreach (var name in info.MatchedPeople)
+                        peopleNames.Add(name);
+                    return ToolText(new JsonObject
+                    {
+                        ["mediaId"] = info.MediaId,
+                        ["hasContentVectorInDb"] = info.HasContentVectorInDb,
+                        ["hasContentVectorInMemory"] = info.HasContentVectorInMemory,
+                        ["contentPending"] = info.ContentPending,
+                        ["faceCountInDb"] = info.FaceCountInDb,
+                        ["faceIdsInMemory"] = faceIds,
+                        ["hasFaceScanInDb"] = info.HasFaceScanInDb,
+                        ["facesPending"] = info.FacesPending,
+                        ["facePath"] = info.FacePath,
+                        ["matchedPeople"] = peopleNames,
+                    }.ToJsonString(PrettyOptions));
+                }
+                case "render_synced":
+                {
+                    List<long>? ids = null;
+                    if (args["mediaIds"] is JsonArray idArr)
+                        ids = idArr.Select(n => n!.GetValue<long>()).ToList();
+                    var rendered = await Server.SyncedPhones.RenderExternalMediaAsync(ids);
+                    Server.Content?.Wake();
+                    Server.People?.Wake();
+                    return ToolText(new JsonObject
+                    {
+                        ["rendered"] = rendered,
+                    }.ToJsonString(PrettyOptions));
+                }
+                case "organize":
+                {
+                    if (args["mediaIds"] is not JsonArray idArr || idArr.Count == 0)
+                        throw new ArgumentException("mediaIds is required.");
+                    var ids = idArr.Select(n => n!.GetValue<long>()).ToList();
+                    var res = await Server.Api.OrganizePhonePhotosAsync(ids)
+                        ?? throw new InvalidOperationException("No matching synced phone items were found.");
+                    var targetPaths = new JsonArray();
+                    foreach (var p in res.TargetPaths)
+                        targetPaths.Add(p);
+                    var movedIds = new JsonArray();
+                    foreach (var item in res.Moved)
+                        movedIds.Add(item.Id);
+                    return ToolText(new JsonObject
+                    {
+                        ["defaultDirectory"] = res.DefaultDirectory,
+                        ["targetPaths"] = targetPaths,
+                        ["movedIds"] = movedIds,
+                        ["movedCount"] = res.Moved.Count,
+                        ["migratedContentVectors"] = res.MigratedContentVectors,
+                        ["migratedFacePhotos"] = res.MigratedFacePhotos,
+                    }.ToJsonString(PrettyOptions));
+                }
+                default:
+                    throw new ArgumentException($"Unknown action '{action}'.");
+            }
+        });
         host.AddTool("sync_status", _ => Task.FromResult(ToolText(new JsonObject
         {
             ["defaultSyncDirectory"] = Server.Settings.SyncDirectory,
@@ -921,6 +1021,57 @@ internal static class DebugMcpServer
                     browser.OpenViewer(pp, index);
                     break;
                 }
+                case "organize_selected":
+                case "organize_current":
+                {
+                    var pickPath = args["pickRelativePath"]?.GetValue<string>();
+                    var cancelPick = args["cancelPick"]?.GetValue<bool>() == true;
+                    var originalPick = browser.PickFolder;
+                    var guidancePrompted = false;
+                    string? guidanceTitle = null;
+                    if (pickPath is not null || cancelPick)
+                    {
+                        browser.PickFolder = (title, _, _, _, _, _) =>
+                        {
+                            guidancePrompted = true;
+                            guidanceTitle = title;
+                            if (cancelPick)
+                                return Task.FromResult<JeekPhoto.Client.Views.FolderPickResult?>(null);
+                            var normalized = pickPath == "." ? "" : pickPath!;
+                            return Task.FromResult<JeekPhoto.Client.Views.FolderPickResult?>(new JeekPhoto.Client.Views.FolderPickResult(null, normalized));
+                        };
+                    }
+                    try
+                    {
+                        if (action == "organize_current")
+                        {
+                            var vm = browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.");
+                            await vm.OrganizeCommand.ExecuteAsync(null);
+                        }
+                        else
+                        {
+                            var pp = browser.Page as JeekPhoto.Client.ViewModels.PhonePhotosViewModel
+                                ?? throw new InvalidOperationException("PhonePhotos page is not active.");
+                            var items = new List<JeekPhoto.Core.Api.MediaItem>();
+                            for (var i = 0; i < pp.Count; i++)
+                            {
+                                if (pp.ItemAt(i) is { } it && pp.Selection.Contains(it.Id))
+                                    items.Add(it);
+                            }
+                            if (items.Count == 0 && args["mediaId"]?.GetValue<long>() is { } explicitId)
+                                items.AddRange(await browser.Session.Source.LookupMediaAsync([explicitId]));
+                            if (await browser.OrganizePhonePhotosAsync(items))
+                                pp.ClearSelection();
+                        }
+                    }
+                    finally
+                    {
+                        browser.PickFolder = originalPick;
+                    }
+                    if (guidancePrompted)
+                        args["__guidancePrompted"] = guidanceTitle ?? "";
+                    break;
+                }
                 case "refresh":
                     await browser.RefreshCommand.ExecuteAsync(null);
                     break;
@@ -1035,11 +1186,13 @@ internal static class DebugMcpServer
                     ["error"] = phonePage.Error,
                     ["showConfigureSyncAction"] = phonePage.ShowConfigureSyncAction,
                     ["dayCount"] = phonePage.Sections.Count,
+                    ["defaultOrganizeButtonText"] = phonePage.DefaultOrganizeButtonText,
                     ["devices"] = devArr,
                     ["categories"] = catArr,
                 };
             }
 
+            var organizeBtn = FindDescendantByName(win, "OrganizeButton") as Control;
             return new JsonObject
             {
                 ["tab"] = browser.Tab.ToString(),
@@ -1048,6 +1201,12 @@ internal static class DebugMcpServer
                 ["canGoBack"] = browser.CanGoBack,
                 ["cellSize"] = browser.CellSize,
                 ["selectionCount"] = browser.Page?.Selection.Count ?? 0,
+                ["toast"] = browser.Toast,
+                ["defaultOrganizeConfigured"] = browser.DefaultOrganizeConfigured,
+                ["defaultOrganizeDirectory"] = browser.DefaultOrganizeDirectory,
+                ["defaultOrganizeDisplayPath"] = browser.DefaultOrganizeDisplayPath,
+                ["guidancePrompted"] = args.ContainsKey("__guidancePrompted"),
+                ["guidanceTitle"] = args["__guidancePrompted"]?.GetValue<string>(),
                 ["phonePhotosTabVisible"] = phoneTab?.IsVisible,
                 ["phonePhotosTabChecked"] = phoneTab?.IsChecked,
                 ["phonePhotosTooltip"] = browser.PhonePhotosTooltip,
@@ -1060,6 +1219,8 @@ internal static class DebugMcpServer
                 ["count"] = viewer?.List.Count,
                 ["itemId"] = viewer?.Item?.Id,
                 ["isLibraryItem"] = viewer?.IsLibraryItem,
+                ["isPhonePhoto"] = viewer?.IsPhonePhoto,
+                ["organizeButtonVisible"] = organizeBtn?.IsVisible,
                 ["kind"] = viewer?.Item?.Kind.ToString(),
                 ["isVideo"] = viewer?.IsVideo,
                 ["playing"] = viewer?.Playing,

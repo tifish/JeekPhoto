@@ -598,7 +598,7 @@
                     <Border Classes="card">
                         <StackPanel Spacing="12">
                             <TextBlock Text="存储与标识" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="82,*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="96,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
                                 <TextBlock Grid.Row="0" Text="照片目录" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}" />
                                 <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Click="OnBrowsePhotoRoot" />
@@ -608,8 +608,13 @@
                                          PlaceholderText="{Binding DefaultCacheDirectory}" />
                                 <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Click="OnBrowseCacheDirectory" />
 
-                                <TextBlock Grid.Row="2" Text="服务器名称" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ServerNameBox" Text="{Binding ServerName}" />
+                                <TextBlock Grid.Row="2" Text="默认整理目录" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" x:Name="DefaultOrganizeDirectoryBox"
+                                         Text="{Binding DefaultOrganizeDirectory}"
+                                         PlaceholderText="留空为未指定；填 . 表示照片库根目录（按年份/日期归档），或填库内相对路径" />
+
+                                <TextBlock Grid.Row="3" Text="服务器名称" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ServerNameBox" Text="{Binding ServerName}" />
                             </Grid>
                         </StackPanel>
                     </Border>

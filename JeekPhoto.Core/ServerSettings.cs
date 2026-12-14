@@ -37,6 +37,13 @@ public sealed class ServerSettings
     /// <summary>Per-device local sync directories configured on this PC.</summary>
     public List<DeviceSyncConfig> DeviceSyncFolders { get; set; } = [];
 
+    /// <summary>
+    /// Default target folder inside the photo library for organizing synced phone photos from desktop.
+    /// Empty means not configured yet; "." means the photo library root (archived as Year/MMDD);
+    /// otherwise a relative folder path inside the photo library.
+    /// </summary>
+    public string DefaultOrganizeDirectory { get; set; } = "";
+
     public static ServerSettings Load(AppPaths paths)
     {
         JsonSettingsFile.TryLoad(paths.SettingsFile, CoreJsonContext.Default.ServerSettings, out ServerSettings settings);

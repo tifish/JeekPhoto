@@ -45,6 +45,9 @@
                                        FontSize="12" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Border>
+                        <Button x:Name="DefaultOrganizeDirButton" Content="{Binding DefaultOrganizeButtonText}" FontSize="12.5" Padding="10,4.5"
+                                Command="{Binding ConfigureDefaultOrganizeDirectoryCommand}"
+                                ToolTip.Tip="设置手机照片一键整理到照片库时的默认目标目录" />
                         <Button x:Name="OpenSyncSettingsButton" Content="同步设置…" FontSize="12.5" Padding="10,4.5"
                                 Command="{Binding OpenSyncSettingsCommand}"
                                 IsVisible="{Binding HasSyncAction}" />

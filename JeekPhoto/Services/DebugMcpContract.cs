@@ -70,7 +70,7 @@ public static class DebugMcpContract
             "Inspect or drive the desktop browser and photo/video viewer in Browser (or RemoteBrowser): browser tab/page/grid size/nav rail/synced phone photos/window state, switch tabs/devices/categories, open a folder or synced phone item in the viewer, start/pause playback, inspect zoom/info/favorite/volume/mute, visibility, and focus.",
             new()
             {
-                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, open_phone_media, refresh, open_media, open_folder_media, play, click_play, next, previous, close."),
+                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, open_phone_media, organize_selected, organize_current, refresh, open_media, open_folder_media, play, click_play, next, previous, close."),
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
                 ["tab"] = Prop("string", "Tab name for select_tab (Folders, Timeline, People, Search, PhonePhotos, Offline, Settings)."),
                 ["deviceId"] = Prop("string", "Device id for select_phone_device."),
@@ -78,6 +78,8 @@ public static class DebugMcpContract
                 ["index"] = Prop("integer", "0-based item index for open_phone_media."),
                 ["folderId"] = Prop("integer", "Folder id for open_folder_media."),
                 ["mediaId"] = Prop("integer", "Media id for open_media or open_folder_media."),
+                ["pickRelativePath"] = Prop("string", "Optional auto-selected folder path when organize_selected/organize_current prompts for an unconfigured default organize directory (use '.' for library root)."),
+                ["cancelPick"] = Prop("boolean", "Set true to cancel the unconfigured default organize directory guidance dialog in organize_selected/organize_current."),
             }),
         Tool("phone_photos_test_sources",
             "Inspect or temporarily override synced phone photo sources in memory (Debug builds only, never modifies Settings.json) to test empty state, single phone, multi-phone, and incremental sync refresh.",
@@ -87,6 +89,15 @@ public static class DebugMcpContract
                 ["reset"] = Prop("boolean", "Set true to clear override and restore real Settings.json sources."),
                 ["refresh"] = Prop("boolean", "Set true to force reconcile of current synced phone directories."),
                 ["devices"] = Prop("array", "Array of {deviceId, deviceName, photosDirectory, screenshotsDirectory, syncEnabled, syncActive, statusText}."),
+            }),
+        Tool("phone_organize_probe",
+            "Inspect or test synced phone AI recognition (CLIP & People) and organizing synced phone photos to the default library directory.",
+            new()
+            {
+                ["action"] = Prop("string", "status (default), set_default_dir, inspect_media_ai, render_synced, organize."),
+                ["directory"] = Prop("string", "For set_default_dir: '' to clear, '.' for photo library root, or a relative library path."),
+                ["mediaId"] = Prop("integer", "For inspect_media_ai: positive library ID or negative synced phone ID."),
+                ["mediaIds"] = Prop("array", "For render_synced or organize: array of negative synced phone media IDs."),
             }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +

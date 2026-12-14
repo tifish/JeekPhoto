@@ -5,7 +5,9 @@ using System.Text.RegularExpressions;
 using Dapper;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Sync;
 using JeekTools;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -35,6 +37,7 @@ public sealed partial class ContentSearch : IDisposable
     private readonly PhotoLibrary _library;
     private readonly ImageService _images;
     private readonly IWorkloadGovernor _governor;
+    private readonly SyncedPhoneLibrary? _syncedPhones;
     private readonly ClipModel? _model;
     private Half[] _flatVectors = [];
     private long[] _ids = [];
@@ -46,11 +49,17 @@ public sealed partial class ContentSearch : IDisposable
     private readonly Timer _idleTimer;
     private Task _background = Task.CompletedTask;
 
-    public ContentSearch(string modelDirectory, PhotoLibrary library, ImageService images, IWorkloadGovernor governor)
+    public ContentSearch(
+        string modelDirectory,
+        PhotoLibrary library,
+        ImageService images,
+        IWorkloadGovernor governor,
+        SyncedPhoneLibrary? syncedPhones = null)
     {
         _library = library;
         _images = images;
         _governor = governor;
+        _syncedPhones = syncedPhones;
         if (ClipModel.IsInstalled(modelDirectory))
             _model = new ClipModel(modelDirectory);
         else
@@ -58,6 +67,12 @@ public sealed partial class ContentSearch : IDisposable
         _idleTimer = new Timer(_ => UnloadIdleText(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
         library.Changed += Wake;
         library.MediaRemoved += Forget;
+        if (syncedPhones is not null)
+        {
+            syncedPhones.Changed += Wake;
+            syncedPhones.ImagesRendered += Wake;
+            syncedPhones.MediaRemoved += Forget;
+        }
     }
 
     public bool Available => _model is not null;
@@ -76,6 +91,49 @@ public sealed partial class ContentSearch : IDisposable
             lock (_vectorsLock)
                 return _count;
         }
+    }
+
+    /// <summary>Synced phone items (negative IDs) that currently have a CLIP vector in memory.</summary>
+    public int CountSyncedIndexed()
+    {
+        lock (_vectorsLock)
+        {
+            var count = 0;
+            for (var i = 0; i < _count; i++)
+            {
+                if (_ids[i] < 0)
+                    count++;
+            }
+            return count;
+        }
+    }
+
+    public bool HasVector(long mediaId)
+    {
+        lock (_vectorsLock)
+            return _indexById.ContainsKey(mediaId);
+    }
+
+    /// <summary>Whether the given media item (positive library ID or negative synced phone ID) still needs CLIP recognition.</summary>
+    public bool IsPending(long mediaId)
+    {
+        using var connection = _library.Database.Open();
+        if (mediaId > 0)
+        {
+            return connection.ExecuteScalar<long>(
+                $"SELECT COUNT(*) FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id WHERE m.id = @mediaId AND {PendingWhere}",
+                new { mediaId }) > 0;
+        }
+
+        if (_syncedPhones is null)
+            return false;
+        var rendered = _syncedPhones.GetRenderedExternalMedia().FirstOrDefault(r => r.PublicId == mediaId);
+        if (rendered is null)
+            return false;
+        var existing = connection.QuerySingleOrDefault<StampRow>(
+            "SELECT thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM content_vectors WHERE media_id = @mediaId",
+            new { mediaId });
+        return existing is null || existing.ThumbStamp != rendered.ThumbStamp || existing.ImageRev != rendered.ImageRev;
     }
 
     public void Wake()
@@ -120,19 +178,67 @@ public sealed partial class ContentSearch : IDisposable
     {
         if (_model is null)
             return 0;
-        return _library.Database.Reads.Read("Content.Count", connection => connection.ExecuteScalar<int>(
-            $"SELECT COUNT(*) FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id WHERE {PendingWhere}"),
-            !Paused && _governor.AllowedParallelism(1) > 0);
+        return CountPendingCore();
     }
 
-    private void Load()
+    internal int CountPendingCore()
+    {
+        var libPending = _library.Database.Reads.Read("Content.Count", connection => connection.ExecuteScalar<int>(
+            $"SELECT COUNT(*) FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id WHERE {PendingWhere}"),
+            !Paused && _governor.AllowedParallelism(1) > 0);
+        return libPending + CountPendingSynced();
+    }
+
+    private int CountPendingSynced()
+    {
+        if (_syncedPhones is null)
+            return 0;
+        var rendered = _syncedPhones.GetRenderedExternalMedia();
+        if (rendered.Count == 0)
+            return 0;
+        var existing = QuerySyncedStamps();
+        var pending = 0;
+        foreach (var item in rendered)
+        {
+            if (!existing.TryGetValue(item.PublicId, out var stamp) || stamp.ThumbStamp != item.ThumbStamp || stamp.ImageRev != item.ImageRev)
+                pending++;
+        }
+        return pending;
+    }
+
+    private Dictionary<long, StampRow> QuerySyncedStamps()
+    {
+        using var connection = _library.Database.Open();
+        return connection.Query<StampedIdRow>(
+                "SELECT media_id AS Id, thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM content_vectors WHERE media_id < 0")
+            .ToDictionary(r => r.Id, r => new StampRow(r.ThumbStamp, r.ImageRev));
+    }
+
+    internal void Load()
     {
         var watch = Stopwatch.StartNew();
         using var connection = _library.Database.Open();
-        connection.Execute("DELETE FROM content_vectors WHERE media_id NOT IN (SELECT id FROM media)");
+        connection.Execute("DELETE FROM content_vectors WHERE media_id > 0 AND media_id NOT IN (SELECT id FROM media)");
+        if (_syncedPhones is not null)
+        {
+            var validSynced = _syncedPhones.GetAllExternalPublicIds();
+            var orphanSynced = connection.Query<long>("SELECT media_id FROM content_vectors WHERE media_id < 0")
+                .Where(id => !validSynced.Contains(id))
+                .ToList();
+            if (orphanSynced.Count > 0)
+            {
+                using var tx = connection.BeginTransaction();
+                foreach (var chunk in orphanSynced.Chunk(500))
+                    connection.Execute($"DELETE FROM content_vectors WHERE media_id IN ({string.Join(',', chunk)})", transaction: tx);
+                tx.Commit();
+            }
+        }
+
         var rows = connection.Query<(long Id, byte[] Vector)>("SELECT media_id, vector FROM content_vectors WHERE length(vector) > 0").AsList();
         lock (_vectorsLock)
         {
+            _count = 0;
+            _indexById.Clear();
             EnsureCapacityLocked(rows.Count);
             foreach (var (id, vector) in rows)
             {
@@ -145,7 +251,45 @@ public sealed partial class ContentSearch : IDisposable
         Log.ZLogInformation($"Loaded {IndexedCount} content vectors in {watch.ElapsedMilliseconds} ms");
     }
 
-    private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev);
+    private sealed record StampRow(long ThumbStamp, long ImageRev);
+    private sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
+    private sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev);
+    private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, string ThumbPath);
+
+    private List<PendingItem> FetchPendingBatch()
+    {
+        var syncedPending = FetchSyncedPending(64);
+        var libLimit = Math.Max(64, 256 - syncedPending.Count);
+        var libRows = _library.Database.Reads.Read($"Content.Batch.{libLimit}", connection => connection.Query<LibraryPendingRow>(
+            $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id " +
+            $"WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT {libLimit}").AsList());
+
+        var result = new List<PendingItem>(syncedPending.Count + libRows.Count);
+        result.AddRange(syncedPending);
+        foreach (var row in libRows)
+            result.Add(new PendingItem(row.Id, row.ThumbStamp, row.ImageRev, _images.ThumbPathOf(row.Id)));
+        return result;
+    }
+
+    private List<PendingItem> FetchSyncedPending(int limit)
+    {
+        if (_syncedPhones is null)
+            return [];
+        var rendered = _syncedPhones.GetRenderedExternalMedia();
+        if (rendered.Count == 0)
+            return [];
+        var existing = QuerySyncedStamps();
+        var pending = new List<PendingItem>(Math.Min(limit, rendered.Count));
+        foreach (var item in rendered)
+        {
+            if (existing.TryGetValue(item.PublicId, out var stamp) && stamp.ThumbStamp == item.ThumbStamp && stamp.ImageRev == item.ImageRev)
+                continue;
+            pending.Add(new PendingItem(item.PublicId, item.ThumbStamp, item.ImageRev, item.ThumbPath));
+            if (pending.Count >= limit)
+                break;
+        }
+        return pending;
+    }
 
     private async Task BackgroundLoopAsync(CancellationToken cancellationToken)
     {
@@ -162,9 +306,7 @@ public sealed partial class ContentSearch : IDisposable
                     continue;
                 }
 
-                var pending = _library.Database.Reads.Read("Content.Batch", connection => connection.Query<PendingItem>(
-                    $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev FROM media m LEFT JOIN content_vectors v INDEXED BY content_vectors_stamp ON v.media_id = m.id " +
-                    $"WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").AsList());
+                var pending = FetchPendingBatch();
 
                 // Thumbnails of new photos arrive after the library changes, so look again soon.
                 if (pending.Count == 0)
@@ -204,7 +346,7 @@ public sealed partial class ContentSearch : IDisposable
         {
             try
             {
-                pixels[i] = ClipModel.Preprocess(_images.ThumbPathOf(batch[i].Id));
+                pixels[i] = ClipModel.Preprocess(batch[i].ThumbPath);
             }
             catch (Exception ex)
             {
@@ -262,8 +404,13 @@ public sealed partial class ContentSearch : IDisposable
             return [];
 
         var target = _model.EncodeText(text);
+        return SearchByVector(target, dates, within);
+    }
+
+    internal IReadOnlyList<ContentMatch> SearchByVector(ReadOnlySpan<float> target, IReadOnlyList<string>? dates = null, IReadOnlySet<long>? within = null)
+    {
         HashSet<long>? allowed = null;
-        if (dates.Count > 0)
+        if (dates is { Count: > 0 })
         {
             using var connection = _library.Database.Open();
             var where = string.Join(" AND ", dates.Select((_, i) => $"taken_at LIKE @d{i}"));
@@ -271,6 +418,8 @@ public sealed partial class ContentSearch : IDisposable
             for (var i = 0; i < dates.Count; i++)
                 parameters.Add($"d{i}", dates[i] + "%");
             allowed = connection.Query<long>($"SELECT id FROM media WHERE {where}", parameters).ToHashSet();
+            if (_syncedPhones is not null)
+                allowed.UnionWith(_syncedPhones.FindExternalPublicIdsByDates(dates));
         }
 
         long[] candidateIds;
@@ -352,6 +501,66 @@ public sealed partial class ContentSearch : IDisposable
     [GeneratedRegex(@"^(?=.*\d)[\x21-\x7E]+$")]
     private static partial Regex CodeLike();
 
+    /// <summary>
+    /// Moves existing CLIP vectors from old (synced phone negative) media IDs to their new main library IDs
+    /// in both SQLite and memory without re-running image recognition.
+    /// </summary>
+    public int MigrateMedia(IReadOnlyList<AiMediaMigration> migrations)
+    {
+        if (migrations.Count == 0)
+            return 0;
+
+        List<(long OldId, long NewId, byte[] Vector)> moved;
+        using (var connection = _library.Database.Open())
+            moved = MigrateMediaInDatabaseCore(connection, migrations);
+
+        if (moved.Count == 0)
+            return 0;
+
+        lock (_vectorsLock)
+        {
+            foreach (var (oldId, newId, vector) in moved)
+            {
+                RemoveVectorLocked(oldId);
+                var halfSpan = MemoryMarshal.Cast<byte, Half>(vector);
+                if (halfSpan.Length == ClipModel.Dimensions)
+                    UpsertVectorLocked(newId, halfSpan);
+            }
+        }
+
+        return moved.Count;
+    }
+
+    internal static int MigrateMediaInDatabase(SqliteConnection connection, IReadOnlyList<AiMediaMigration> migrations) =>
+        MigrateMediaInDatabaseCore(connection, migrations).Count;
+
+    private static List<(long OldId, long NewId, byte[] Vector)> MigrateMediaInDatabaseCore(
+        SqliteConnection connection,
+        IReadOnlyList<AiMediaMigration> migrations)
+    {
+        var moved = new List<(long OldId, long NewId, byte[] Vector)>(migrations.Count);
+        using var transaction = connection.BeginTransaction();
+        foreach (var m in migrations)
+        {
+            var vector = connection.QuerySingleOrDefault<byte[]?>(
+                "SELECT vector FROM content_vectors WHERE media_id = @OldMediaId",
+                new { m.OldMediaId }, transaction);
+            if (vector is null)
+                continue;
+
+            connection.Execute(
+                "INSERT OR REPLACE INTO content_vectors(media_id, thumb_stamp, image_rev, vector) VALUES (@NewMediaId, @NewThumbStamp, @NewImageRev, @Vector)",
+                new { m.NewMediaId, m.NewThumbStamp, m.NewImageRev, Vector = vector }, transaction);
+            connection.Execute(
+                "DELETE FROM content_vectors WHERE media_id = @OldMediaId",
+                new { m.OldMediaId }, transaction);
+            moved.Add((m.OldMediaId, m.NewMediaId, vector));
+        }
+
+        transaction.Commit();
+        return moved;
+    }
+
     private void Forget(IReadOnlyCollection<long> ids)
     {
         lock (_vectorsLock)
@@ -425,6 +634,12 @@ public sealed partial class ContentSearch : IDisposable
     {
         _library.Changed -= Wake;
         _library.MediaRemoved -= Forget;
+        if (_syncedPhones is not null)
+        {
+            _syncedPhones.Changed -= Wake;
+            _syncedPhones.ImagesRendered -= Wake;
+            _syncedPhones.MediaRemoved -= Forget;
+        }
         _idleTimer.Dispose();
         _stop.Cancel();
         var stopped = false;

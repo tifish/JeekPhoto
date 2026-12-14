@@ -409,7 +409,7 @@ public sealed partial class PhotoLibrary : IDisposable
     }
 
     /// <summary>The date of the nearest folder (itself or an ancestor) whose name carries one.</summary>
-    private PartialDate FolderDate(string relDir)
+    internal PartialDate FolderDate(string relDir)
     {
         var current = relDir;
         while (current.Length > 0)

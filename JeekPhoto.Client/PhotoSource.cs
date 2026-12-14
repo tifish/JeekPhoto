@@ -103,6 +103,12 @@ public interface IPhotoSource : IDisposable
 
     Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default);
 
+    Task<PhoneOrganizeConfigResponse> GetPhoneOrganizeConfigAsync(CancellationToken cancellationToken = default);
+
+    Task<PhoneOrganizeConfigResponse> UpdatePhoneOrganizeConfigAsync(string defaultDirectory, CancellationToken cancellationToken = default);
+
+    Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default);
+
     Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MediaItem>> LookupMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default);

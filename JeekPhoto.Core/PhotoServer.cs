@@ -86,9 +86,24 @@ public sealed class PhotoServer : IAsyncDisposable
             Sync,
             () => Library,
             new MediaInspector(Ffmpeg),
-            new ImageRenderer(Ffmpeg));
+            new ImageRenderer(Ffmpeg),
+            getGovernor: () => Governor,
+            peopleStore: PeopleStore)
+        {
+            Paused = GenerationPaused,
+        };
         lib.Changed += OnSyncedPhonesChanged;
         return lib;
+    }
+
+    /// <summary>Updates and persists the default library folder used when organizing synced phone photos from desktop.</summary>
+    public PhoneOrganizeConfigResponse UpdateDefaultOrganizeDirectory(string? directory)
+    {
+        var normalized = PhotoOrganizeRules.NormalizeDefaultDirectory(directory);
+        Settings.DefaultOrganizeDirectory = normalized;
+        Settings.Save(_paths);
+        PhonePhotosChanged?.Invoke();
+        return PhotoOrganizeRules.BuildConfigResponse(normalized);
     }
 
     private void OnSyncedPhonesChanged() => PhonePhotosChanged?.Invoke();
@@ -282,6 +297,9 @@ public sealed class PhotoServer : IAsyncDisposable
                 people.Paused = value;
                 people.Wake();
             }
+
+            SyncedPhones.Paused = value;
+            SyncedPhones.WakeRender();
         }
     }
 
@@ -441,8 +459,8 @@ public sealed class PhotoServer : IAsyncDisposable
             Paused = GenerationPaused,
         };
         var videos = new VideoService(cacheDirectory, library, Ffmpeg, Governor) { Paused = GenerationPaused };
-        var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor) { Paused = GenerationPaused };
-        var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor) { Paused = GenerationPaused };
+        var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
+        var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
         var cts = new CancellationTokenSource();
         var token = cts.Token;
         lock (_scanGate)
@@ -495,7 +513,7 @@ public sealed class PhotoServer : IAsyncDisposable
             if (Content is not { Available: true } && ClipModel.IsInstalled(_paths.ContentModelDirectory))
             {
                 var old = Content;
-                var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor) { Paused = GenerationPaused };
+                var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
                 Content = content;
                 old?.Dispose();
                 if (_modelsStarted)
@@ -505,7 +523,7 @@ public sealed class PhotoServer : IAsyncDisposable
             if (People is not { Available: true } && FaceModel.IsInstalled(_paths.FaceModelDirectory))
             {
                 var old = People;
-                var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor) { Paused = GenerationPaused };
+                var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
                 People = people;
                 old?.Dispose();
                 if (_modelsStarted)

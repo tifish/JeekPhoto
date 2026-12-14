@@ -86,6 +86,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         Title = "手机照片";
         _phoneChangedHandler = () => Dispatcher.UIThread.Post(OnSourcePhonePhotosChanged);
         Source.PhonePhotosChanged += _phoneChangedHandler;
+        Browser.PropertyChanged += OnBrowserPropertyChanged;
 
         if (!Source.IsLocal)
         {
@@ -105,6 +106,19 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     public IReadOnlyList<PhonePhotoSource> RawDevices => _rawDevices;
 
     public bool HasSyncAction => Browser.SyncAction is not null;
+
+    public string DefaultOrganizeButtonText => Browser.DefaultOrganizeConfigured
+        ? $"默认目录：{Browser.DefaultOrganizeDisplayPath}"
+        : "设置默认整理目录…";
+
+    private void OnBrowserPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(BrowserViewModel.DefaultOrganizeConfigured) or nameof(BrowserViewModel.DefaultOrganizeDisplayPath))
+            OnPropertyChanged(nameof(DefaultOrganizeButtonText));
+    }
+
+    [RelayCommand]
+    private Task ConfigureDefaultOrganizeDirectoryAsync() => Browser.ConfigureDefaultOrganizeDirectoryAsync();
 
     [ObservableProperty]
     private bool _hasDevices;
@@ -148,6 +162,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     {
         var list = new List<PageAction>
         {
+            new("整理到默认目录", OrganizeSelectionAsync),
             new("移动到照片库…", MoveSelectionAsync),
             new("删除", DeleteSelectionAsync, IsDanger: true),
         };
@@ -158,6 +173,12 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     private List<MediaItem> SelectedItems() =>
         _days.Values.SelectMany(d => d).Where(i => Selection.Contains(i.Id)).Select(Session.Updates.Latest).ToList();
+
+    private async Task OrganizeSelectionAsync()
+    {
+        if (await Browser.OrganizePhonePhotosAsync(SelectedItems()))
+            ClearSelection();
+    }
 
     private async Task MoveSelectionAsync()
     {
@@ -262,6 +283,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         try
         {
             var response = await Source.GetPhonePhotoSourcesAsync();
+            _ = Browser.RefreshPhoneOrganizeConfigAsync();
             if (_disposed || version != _loadVersion)
                 return;
 
@@ -625,6 +647,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
             return;
         _disposed = true;
         Source.PhonePhotosChanged -= _phoneChangedHandler;
+        Browser.PropertyChanged -= OnBrowserPropertyChanged;
         _remotePollTimer?.Stop();
     }
 

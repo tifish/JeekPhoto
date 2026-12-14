@@ -47,7 +47,10 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         _phoneChangedHandler = () => Dispatcher.UIThread.Post(() =>
         {
             if (!_disposed)
+            {
                 _ = RefreshPhoneSummaryAsync();
+                _ = RefreshPhoneOrganizeConfigAsync();
+            }
         });
         session.Source.StatusChanged += _statusHandler;
         session.Source.PhonePhotosChanged += _phoneChangedHandler;
@@ -57,6 +60,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             tab = BrowserTab.Folders;
         SelectTab(tab);
         _ = RefreshPhoneSummaryAsync();
+        _ = RefreshPhoneOrganizeConfigAsync();
     }
 
     public BrowserSession Session { get; }
@@ -110,6 +114,36 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _phonePhotosTooltip = "手机照片（Ctrl+5）";
+
+    [ObservableProperty]
+    private bool _defaultOrganizeConfigured;
+
+    [ObservableProperty]
+    private string _defaultOrganizeDirectory = "";
+
+    [ObservableProperty]
+    private string _defaultOrganizeDisplayPath = "未指定";
+
+    internal void ApplyPhoneOrganizeConfig(PhoneOrganizeConfigResponse config)
+    {
+        DefaultOrganizeConfigured = config.Configured;
+        DefaultOrganizeDirectory = config.DefaultDirectory;
+        DefaultOrganizeDisplayPath = config.DisplayPath;
+    }
+
+    public async Task RefreshPhoneOrganizeConfigAsync()
+    {
+        try
+        {
+            var config = await Session.Source.GetPhoneOrganizeConfigAsync();
+            if (!_disposed)
+                ApplyPhoneOrganizeConfig(config);
+        }
+        catch (Exception)
+        {
+            // Best-effort refresh.
+        }
+    }
 
     internal void UpdatePhonePhotoSummary(IReadOnlyList<PhonePhotoSource> devices)
     {
@@ -166,8 +200,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     public Func<string, string, string, string, Task<string?>> Prompt { get; set; } = (_, _, initial, _) => Task.FromResult<string?>(initial);
 
     /// <summary>Lets the user choose a target folder (existing id or relative path); set by the view.</summary>
-    public Func<string, string, IReadOnlyList<FolderOption>, string, long?, Task<Views.FolderPickResult?>> PickFolder { get; set; } =
-        (_, _, _, _, _) => Task.FromResult<Views.FolderPickResult?>(null);
+    public Func<string, string, IReadOnlyList<FolderOption>, string, long?, string, Task<Views.FolderPickResult?>> PickFolder { get; set; } =
+        (_, _, _, _, _, _) => Task.FromResult<Views.FolderPickResult?>(null);
 
     /// <summary>Remote only: whether items can be kept on this computer.</summary>
     public bool CanKeepOffline => Session.Source.Offline is not null;
@@ -491,7 +525,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                     initial = norm[..slash];
             }
 
-            var picked = await PickFolder("移动到文件夹", $"选择要将{label}移动到的目标文件夹（也可输入新路径）：", folders, initial, null);
+            var picked = await PickFolder("移动到文件夹", $"选择要将{label}移动到的目标文件夹（也可输入新路径）：", folders, initial, null, "移动");
             if (picked is null)
                 return false;
 
@@ -510,6 +544,101 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             ShowToast($"移动失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Opens the folder picker to set or change the server's default organize directory for phone photos.</summary>
+    public async Task<PhoneOrganizeConfigResponse?> ConfigureDefaultOrganizeDirectoryAsync(
+        string? title = null,
+        string? message = null,
+        string okText = "保存")
+    {
+        try
+        {
+            var config = await Session.Source.GetPhoneOrganizeConfigAsync();
+            ApplyPhoneOrganizeConfig(config);
+            var folders = await Session.Source.GetAllFoldersAsync();
+            var initial = config.Configured && config.DefaultDirectory != "." ? config.DefaultDirectory : "";
+            var picked = await PickFolder(
+                title ?? "设置默认整理目录",
+                message ?? "选择照片库中的默认整理目录（留空或选根目录表示照片库根目录，普通目录和根目录将按“年份/日期”规则自动归档）：",
+                folders,
+                initial,
+                null,
+                okText);
+            if (picked is null)
+                return null;
+
+            string chosen;
+            if (picked.FolderId is { } fid)
+            {
+                var matched = folders.FirstOrDefault(f => f.Id == fid);
+                chosen = matched is null || string.IsNullOrWhiteSpace(matched.RelPath) ? "." : matched.RelPath;
+            }
+            else
+            {
+                chosen = string.IsNullOrWhiteSpace(picked.RelativePath) ? "." : picked.RelativePath.Trim();
+            }
+
+            var saved = await Session.Source.UpdatePhoneOrganizeConfigAsync(chosen);
+            ApplyPhoneOrganizeConfig(saved);
+            if (title is null)
+                ShowToast($"默认整理目录已设为“{saved.DisplayPath}”。");
+            return saved;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"设置默认整理目录失败：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Organizes one or more synced phone photos into the configured default library directory.
+    /// If no default directory is configured yet, guides the user to choose and save one first,
+    /// then continues organizing seamlessly.
+    /// </summary>
+    public async Task<bool> OrganizePhonePhotosAsync(IReadOnlyList<MediaItem> items)
+    {
+        var phoneItems = items.Where(i => i.Id < 0).ToList();
+        if (phoneItems.Count == 0)
+            return false;
+
+        try
+        {
+            var config = await Session.Source.GetPhoneOrganizeConfigAsync();
+            ApplyPhoneOrganizeConfig(config);
+            if (!config.Configured)
+            {
+                var configured = await ConfigureDefaultOrganizeDirectoryAsync(
+                    "设置默认整理目录",
+                    "尚未指定手机照片的默认整理目录。\n请先选择照片库中的一个目录（选择根目录或普通目录将按“年份/日期”规则自动归档），保存后将立即继续整理：",
+                    "保存并继续整理");
+                if (configured is null || !configured.Configured)
+                    return false;
+            }
+
+            var organized = await Session.Source.OrganizePhonePhotosAsync(phoneItems.Select(i => i.Id).ToList());
+            if (organized is null || organized.Moved.Count == 0)
+            {
+                ShowToast("找不到要整理的手机照片。");
+                return false;
+            }
+
+            var targetDesc = organized.TargetPaths.Count switch
+            {
+                0 => DefaultOrganizeDisplayPath,
+                1 => string.IsNullOrEmpty(organized.TargetPaths[0]) ? "根目录" : organized.TargetPaths[0],
+                _ => $"{organized.TargetPaths[0]} 等 {organized.TargetPaths.Count} 个目录",
+            };
+            ShowToast($"已将 {organized.Moved.Count} 项整理到“{targetDesc}”。");
+            await ReloadAfterMutationAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"整理失败：{ex.Message}");
             return false;
         }
     }
@@ -581,7 +710,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                     parentRel = self.RelPath[..slash];
             }
 
-            var picked = await PickFolder("移动文件夹", $"选择“{folder.Name}”的新上级文件夹（留空为根目录）：", folders, parentRel, folder.Id);
+            var picked = await PickFolder("移动文件夹", $"选择“{folder.Name}”的新上级文件夹（留空为根目录）：", folders, parentRel, folder.Id, "移动");
             if (picked is null)
                 return false;
 

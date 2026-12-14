@@ -4,7 +4,9 @@ using System.Runtime.InteropServices;
 using Dapper;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
+using JeekPhoto.Core.Sync;
 using JeekTools;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -60,6 +62,7 @@ public sealed class PeopleService : IDisposable
     private readonly ImageService _images;
     private readonly IWorkloadGovernor _governor;
     private readonly PeopleStore _store;
+    private readonly SyncedPhoneLibrary? _syncedPhones;
     private readonly FaceModel? _model;
     private readonly Lock _gate = new();
     private readonly Dictionary<long, FaceEntry> _faces = [];
@@ -74,18 +77,32 @@ public sealed class PeopleService : IDisposable
     private int _newSinceGrouping;
     private volatile bool _grouping;
 
-    public PeopleService(string modelDirectory, PeopleStore store, PhotoLibrary library, ImageService images, IWorkloadGovernor governor)
+    public PeopleService(
+        string modelDirectory,
+        PeopleStore store,
+        PhotoLibrary library,
+        ImageService images,
+        IWorkloadGovernor governor,
+        SyncedPhoneLibrary? syncedPhones = null)
     {
         _store = store;
         _library = library;
         _images = images;
         _governor = governor;
+        _syncedPhones = syncedPhones;
         if (FaceModel.IsInstalled(modelDirectory))
             _model = new FaceModel(modelDirectory);
         else
             Log.ZLogInformation($"No face models in {modelDirectory}");
         library.Changed += Wake;
         library.MediaRemoved += Forget;
+        if (syncedPhones is not null)
+        {
+            syncedPhones.Changed += Wake;
+            syncedPhones.ImagesRendered += Wake;
+            syncedPhones.MediaRemoved += Forget;
+            syncedPhones.MediaRenamed += OnPathsRenamed;
+        }
         store.Changed += Reassign;
     }
 
@@ -107,6 +124,41 @@ public sealed class PeopleService : IDisposable
             lock (_gate)
                 return _faces.Count;
         }
+    }
+
+    /// <summary>Detected good faces belonging to synced phone photos (negative media IDs).</summary>
+    public int CountSyncedFaces()
+    {
+        lock (_gate)
+            return _faces.Values.Count(f => f.MediaId < 0);
+    }
+
+    public IReadOnlyList<long> GetFaceIdsForMedia(long mediaId)
+    {
+        lock (_gate)
+            return _byMedia.TryGetValue(mediaId, out var list) ? list.Select(f => f.Id).ToList() : [];
+    }
+
+    /// <summary>Whether the given media item (positive library ID or negative synced phone ID) still needs face scanning.</summary>
+    public bool IsPending(long mediaId)
+    {
+        using var connection = _library.Database.Open();
+        if (mediaId > 0)
+        {
+            return connection.ExecuteScalar<long>(
+                $"SELECT COUNT(*) FROM media m LEFT JOIN face_scans s ON s.media_id = m.id WHERE m.id = @mediaId AND {PendingWhere}",
+                new { mediaId }) > 0;
+        }
+
+        if (_syncedPhones is null)
+            return false;
+        var rendered = _syncedPhones.GetRenderedExternalMedia().FirstOrDefault(r => r.PublicId == mediaId);
+        if (rendered is null)
+            return false;
+        var existing = connection.QuerySingleOrDefault<StampRow>(
+            "SELECT thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM face_scans WHERE media_id = @mediaId",
+            new { mediaId });
+        return existing is null || existing.ThumbStamp != rendered.ThumbStamp || existing.ImageRev != rendered.ImageRev;
     }
 
     public IReadOnlyList<PeopleEntry> People => _assignment.People;
@@ -192,10 +244,44 @@ public sealed class PeopleService : IDisposable
     {
         if (_model is null)
             return 0;
-        return _library.Database.Reads.Read("People.Count", connection => connection.ExecuteScalar<int>(
+        return CountPendingCore();
+    }
+
+    internal int CountPendingCore()
+    {
+        var libPending = _library.Database.Reads.Read("People.Count", connection => connection.ExecuteScalar<int>(
             $"SELECT COUNT(*) FROM media m LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere}"),
             !Paused && _governor.AllowedParallelism(1) > 0);
+        return libPending + CountPendingSynced();
     }
+
+    private int CountPendingSynced()
+    {
+        if (_syncedPhones is null)
+            return 0;
+        var rendered = _syncedPhones.GetRenderedExternalMedia();
+        if (rendered.Count == 0)
+            return 0;
+        var existing = QuerySyncedStamps();
+        var pending = 0;
+        foreach (var item in rendered)
+        {
+            if (!existing.TryGetValue(item.PublicId, out var stamp) || stamp.ThumbStamp != item.ThumbStamp || stamp.ImageRev != item.ImageRev)
+                pending++;
+        }
+        return pending;
+    }
+
+    private Dictionary<long, StampRow> QuerySyncedStamps()
+    {
+        using var connection = _library.Database.Open();
+        return connection.Query<StampedIdRow>(
+                "SELECT media_id AS Id, thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM face_scans WHERE media_id < 0")
+            .ToDictionary(r => r.Id, r => new StampRow(r.ThumbStamp, r.ImageRev));
+    }
+
+    private sealed record StampRow(long ThumbStamp, long ImageRev);
+    private sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
 
     private sealed class FaceEntry
     {
@@ -210,17 +296,36 @@ public sealed class PeopleService : IDisposable
 
     private sealed record FaceRow(long Id, long MediaId, double X, double Y, double W, double H, double Score, double Size, byte[] Embedding, long Cluster);
 
-    private void Load()
+    internal void Load()
     {
         var watch = Stopwatch.StartNew();
         using var connection = _library.Database.Open();
-        connection.Execute("DELETE FROM faces WHERE media_id NOT IN (SELECT id FROM media); DELETE FROM face_scans WHERE media_id NOT IN (SELECT id FROM media);");
+        connection.Execute("DELETE FROM faces WHERE media_id > 0 AND media_id NOT IN (SELECT id FROM media); DELETE FROM face_scans WHERE media_id > 0 AND media_id NOT IN (SELECT id FROM media);");
+        if (_syncedPhones is not null)
+        {
+            var validSynced = _syncedPhones.GetAllExternalPublicIds();
+            var orphanSynced = connection.Query<long>("SELECT DISTINCT media_id FROM faces WHERE media_id < 0 UNION SELECT media_id FROM face_scans WHERE media_id < 0")
+                .Where(id => !validSynced.Contains(id))
+                .ToList();
+            if (orphanSynced.Count > 0)
+            {
+                using var tx = connection.BeginTransaction();
+                foreach (var chunk in orphanSynced.Chunk(500))
+                    connection.Execute($"DELETE FROM faces WHERE media_id IN ({string.Join(',', chunk)}); DELETE FROM face_scans WHERE media_id IN ({string.Join(',', chunk)});", transaction: tx);
+                tx.Commit();
+            }
+        }
+
         var rows = connection.Query<FaceRow>(
             "SELECT id AS Id, media_id AS MediaId, x AS X, y AS Y, w AS W, h AS H, score AS Score, size AS Size, embedding AS Embedding, cluster AS Cluster " +
             "FROM faces WHERE score >= @MinScore AND size >= @MinSize ORDER BY id", new { MinScore, MinSize });
         int newSinceGrouping;
         lock (_gate)
         {
+            _faces.Clear();
+            _byMedia.Clear();
+            _paths.Clear();
+            _mediaByPath.Clear();
             foreach (var row in rows)
                 AddFace(ToEntry(row));
             LoadPaths(connection, _byMedia.Keys.ToList());
@@ -270,9 +375,12 @@ public sealed class PeopleService : IDisposable
             _mediaByPath.Remove(path);
     }
 
-    private void LoadPaths(Microsoft.Data.Sqlite.SqliteConnection connection, IReadOnlyList<long> mediaIds)
+    private void LoadPaths(SqliteConnection connection, IReadOnlyList<long> mediaIds)
     {
-        foreach (var chunk in mediaIds.Chunk(500))
+        var positive = mediaIds.Where(id => id > 0).ToList();
+        var negative = mediaIds.Where(id => id < 0).ToList();
+
+        foreach (var chunk in positive.Chunk(500))
         {
             foreach (var (id, path) in connection.Query<(long, string)>($"SELECT id, rel_path FROM media WHERE id IN ({string.Join(',', chunk)})"))
             {
@@ -280,9 +388,54 @@ public sealed class PeopleService : IDisposable
                 _mediaByPath[path] = id;
             }
         }
+
+        if (negative.Count > 0 && _syncedPhones is not null)
+        {
+            foreach (var (id, path) in _syncedPhones.GetFacePaths(negative))
+            {
+                _paths[id] = path;
+                _mediaByPath[path] = id;
+            }
+        }
     }
 
-    private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, long Hdr);
+    private sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev, long Hdr);
+    private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, string PreviewPath);
+
+    private List<PendingItem> FetchPendingBatch()
+    {
+        var syncedPending = FetchSyncedPending(64);
+        var libLimit = Math.Max(64, 256 - syncedPending.Count);
+        var libRows = _library.Database.Reads.Read($"People.Batch.{libLimit}", connection => connection.Query<LibraryPendingRow>(
+            $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev, m.hdr AS Hdr FROM media m " +
+            $"LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT {libLimit}").AsList());
+
+        var result = new List<PendingItem>(syncedPending.Count + libRows.Count);
+        result.AddRange(syncedPending);
+        foreach (var row in libRows)
+            result.Add(new PendingItem(row.Id, row.ThumbStamp, row.ImageRev, _images.PreviewPathOf(row.Id, row.Hdr != 0)));
+        return result;
+    }
+
+    private List<PendingItem> FetchSyncedPending(int limit)
+    {
+        if (_syncedPhones is null)
+            return [];
+        var rendered = _syncedPhones.GetRenderedExternalMedia();
+        if (rendered.Count == 0)
+            return [];
+        var existing = QuerySyncedStamps();
+        var pending = new List<PendingItem>(Math.Min(limit, rendered.Count));
+        foreach (var item in rendered)
+        {
+            if (existing.TryGetValue(item.PublicId, out var stamp) && stamp.ThumbStamp == item.ThumbStamp && stamp.ImageRev == item.ImageRev)
+                continue;
+            pending.Add(new PendingItem(item.PublicId, item.ThumbStamp, item.ImageRev, item.PreviewPath));
+            if (pending.Count >= limit)
+                break;
+        }
+        return pending;
+    }
 
     private async Task BackgroundLoopAsync(CancellationToken cancellationToken)
     {
@@ -299,9 +452,7 @@ public sealed class PeopleService : IDisposable
                     continue;
                 }
 
-                var pending = _library.Database.Reads.Read("People.Batch", connection => connection.Query<PendingItem>(
-                        $"SELECT m.id AS Id, m.thumb_stamp AS ThumbStamp, m.image_rev AS ImageRev, m.hdr AS Hdr FROM media m " +
-                        $"LEFT JOIN face_scans s ON s.media_id = m.id WHERE {PendingWhere} ORDER BY m.taken_at DESC LIMIT 256").AsList());
+                var pending = FetchPendingBatch();
 
                 if (pending.Count == 0)
                 {
@@ -344,7 +495,7 @@ public sealed class PeopleService : IDisposable
         {
             try
             {
-                previews[i] = FaceModel.Decode(_images.PreviewPathOf(batch[i].Id, batch[i].Hdr != 0));
+                previews[i] = FaceModel.Decode(batch[i].PreviewPath);
             }
             catch (Exception ex)
             {
@@ -435,11 +586,21 @@ public sealed class PeopleService : IDisposable
             Reassign();
     }
 
-    private static List<(long Id, string Path)> QueryPaths(Microsoft.Data.Sqlite.SqliteConnection connection, IReadOnlyList<long> mediaIds)
+    private List<(long Id, string Path)> QueryPaths(SqliteConnection connection, IReadOnlyList<long> mediaIds)
     {
         var result = new List<(long, string)>(mediaIds.Count);
-        foreach (var chunk in mediaIds.Chunk(500))
+        var positive = mediaIds.Where(id => id > 0).ToList();
+        var negative = mediaIds.Where(id => id < 0).ToList();
+
+        foreach (var chunk in positive.Chunk(500))
             result.AddRange(connection.Query<(long, string)>($"SELECT id, rel_path FROM media WHERE id IN ({string.Join(',', chunk)})"));
+
+        if (negative.Count > 0 && _syncedPhones is not null)
+        {
+            foreach (var (id, path) in _syncedPhones.GetFacePaths(negative))
+                result.Add((id, path));
+        }
+
         return result;
     }
 
@@ -794,6 +955,114 @@ public sealed class PeopleService : IDisposable
 
     private sealed record FaceBox(long MediaId, double X, double Y, double W, double H);
 
+    /// <summary>
+    /// Moves existing face detections, embeddings, cluster assignments, scan stamps and People.json face refs
+    /// from synced phone negative IDs to their new main library IDs &amp; relative paths without re-scanning.
+    /// </summary>
+    public int MigrateMedia(IReadOnlyList<AiMediaMigration> migrations)
+    {
+        if (migrations.Count == 0)
+            return 0;
+
+        int migrated;
+        using (var connection = _library.Database.Open())
+            migrated = MigrateMediaInDatabaseCore(connection, migrations);
+
+        var pathRenames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var memoryChanged = false;
+        lock (_gate)
+        {
+            foreach (var m in migrations)
+            {
+                if (!string.IsNullOrEmpty(m.OldFacePath))
+                    pathRenames[m.OldFacePath] = m.NewRelPath;
+
+                if (_byMedia.Remove(m.OldMediaId, out var faces))
+                {
+                    foreach (var face in faces)
+                        face.MediaId = m.NewMediaId;
+                    if (_byMedia.TryGetValue(m.NewMediaId, out var existing))
+                        existing.AddRange(faces);
+                    else
+                        _byMedia[m.NewMediaId] = faces;
+                    memoryChanged = true;
+                }
+
+                if (_paths.Remove(m.OldMediaId, out var oldPath))
+                {
+                    _mediaByPath.Remove(oldPath);
+                    _paths[m.NewMediaId] = m.NewRelPath;
+                    _mediaByPath[m.NewRelPath] = m.NewMediaId;
+                    memoryChanged = true;
+                }
+                else if (_byMedia.ContainsKey(m.NewMediaId))
+                {
+                    _paths[m.NewMediaId] = m.NewRelPath;
+                    _mediaByPath[m.NewRelPath] = m.NewMediaId;
+                    memoryChanged = true;
+                }
+            }
+        }
+
+        var storeChanged = _store.RenamePaths(pathRenames);
+        if (memoryChanged && !storeChanged)
+            Reassign();
+
+        return migrated;
+    }
+
+    internal static int MigrateMediaInDatabase(SqliteConnection connection, PeopleStore? store, IReadOnlyList<AiMediaMigration> migrations)
+    {
+        var count = MigrateMediaInDatabaseCore(connection, migrations);
+        if (store is not null && migrations.Count > 0)
+        {
+            var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in migrations)
+            {
+                if (!string.IsNullOrEmpty(m.OldFacePath))
+                    renames[m.OldFacePath] = m.NewRelPath;
+            }
+            store.RenamePaths(renames);
+        }
+        return count;
+    }
+
+    private static int MigrateMediaInDatabaseCore(SqliteConnection connection, IReadOnlyList<AiMediaMigration> migrations)
+    {
+        var migrated = 0;
+        using var transaction = connection.BeginTransaction();
+        foreach (var m in migrations)
+        {
+            var faceCount = connection.QuerySingleOrDefault<int?>(
+                "SELECT face_count FROM face_scans WHERE media_id = @OldMediaId",
+                new { m.OldMediaId }, transaction);
+            var updatedFaces = connection.Execute(
+                "UPDATE faces SET media_id = @NewMediaId WHERE media_id = @OldMediaId",
+                new { m.NewMediaId, m.OldMediaId }, transaction);
+
+            if (faceCount is not null)
+            {
+                connection.Execute(
+                    "INSERT OR REPLACE INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@NewMediaId, @NewThumbStamp, @NewImageRev, @FaceCount)",
+                    new { m.NewMediaId, m.NewThumbStamp, m.NewImageRev, FaceCount = faceCount.Value }, transaction);
+                connection.Execute(
+                    "DELETE FROM face_scans WHERE media_id = @OldMediaId",
+                    new { m.OldMediaId }, transaction);
+                migrated++;
+            }
+            else if (updatedFaces > 0)
+            {
+                connection.Execute(
+                    "INSERT OR REPLACE INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@NewMediaId, @NewThumbStamp, @NewImageRev, @FaceCount)",
+                    new { m.NewMediaId, m.NewThumbStamp, m.NewImageRev, FaceCount = updatedFaces }, transaction);
+                migrated++;
+            }
+        }
+
+        transaction.Commit();
+        return migrated;
+    }
+
     private void Forget(IReadOnlyCollection<long> mediaIds)
     {
         lock (_gate)
@@ -828,6 +1097,13 @@ public sealed class PeopleService : IDisposable
     {
         _library.Changed -= Wake;
         _library.MediaRemoved -= Forget;
+        if (_syncedPhones is not null)
+        {
+            _syncedPhones.Changed -= Wake;
+            _syncedPhones.ImagesRendered -= Wake;
+            _syncedPhones.MediaRemoved -= Forget;
+            _syncedPhones.MediaRenamed -= OnPathsRenamed;
+        }
         _store.Changed -= Reassign;
         _stop.Cancel();
         var stopped = false;

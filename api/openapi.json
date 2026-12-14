@@ -2523,6 +2523,120 @@
         }
       }
     },
+    "/api/v1/phone-photos/organize-config": {
+      "get": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Gets the default target directory inside the photo library used when organizing synced phone photos.",
+        "operationId": "getPhoneOrganizeConfig",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneOrganizeConfigResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Sets or clears the default target directory inside the photo library for organizing synced phone photos.",
+        "operationId": "updatePhoneOrganizeConfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePhoneOrganizeConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneOrganizeConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/phone-photos/organize": {
+      "post": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Organizes synced phone photos into the configured default library directory while migrating cached images and AI recognition data in place.",
+        "operationId": "organizePhonePhotos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganizePhonePhotosRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizePhonePhotosResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/app": {
       "get": {
         "tags": [
@@ -3681,6 +3795,56 @@
           }
         }
       },
+      "OrganizePhonePhotosRequest": {
+        "required": [
+          "ids"
+        ],
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "OrganizePhonePhotosResponse": {
+        "required": [
+          "defaultDirectory",
+          "targetPaths",
+          "moved",
+          "migratedContentVectors",
+          "migratedFacePhotos"
+        ],
+        "type": "object",
+        "properties": {
+          "defaultDirectory": {
+            "type": "string"
+          },
+          "targetPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "moved": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaItem"
+            }
+          },
+          "migratedContentVectors": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "migratedFacePhotos": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "PairRequest": {
         "required": [
           "code",
@@ -3862,6 +4026,25 @@
           "coverVersion": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "PhoneOrganizeConfigResponse": {
+        "required": [
+          "configured",
+          "defaultDirectory",
+          "displayPath"
+        ],
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "defaultDirectory": {
+            "type": "string"
+          },
+          "displayPath": {
+            "type": "string"
           }
         }
       },
@@ -4775,6 +4958,17 @@
             "type": "integer",
             "format": "int64",
             "default": 0
+          }
+        }
+      },
+      "UpdatePhoneOrganizeConfigRequest": {
+        "required": [
+          "defaultDirectory"
+        ],
+        "type": "object",
+        "properties": {
+          "defaultDirectory": {
+            "type": "string"
           }
         }
       },

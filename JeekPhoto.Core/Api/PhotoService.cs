@@ -1,3 +1,4 @@
+using Dapper;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Media;
@@ -15,6 +16,19 @@ public sealed record MediaFile(string Path, string ContentType, MediaRecord Medi
 
 /// <summary>A video to play: its file, or while it is still being converted, where that stands.</summary>
 public sealed record VideoFile(MediaFile? File, VideoState? Pending);
+
+/// <summary>Diagnostic snapshot of AI recognition state for one media item (positive library ID or negative synced phone ID).</summary>
+public sealed record MediaAiInspection(
+    long MediaId,
+    bool HasContentVectorInDb,
+    bool HasContentVectorInMemory,
+    bool ContentPending,
+    int FaceCountInDb,
+    IReadOnlyList<long> FaceIdsInMemory,
+    bool HasFaceScanInDb,
+    bool FacesPending,
+    string? FacePath,
+    IReadOnlyList<string> MatchedPeople);
 
 /// <summary>
 /// What the API answers, callable in process: the HTTPS endpoints and the PC browser of the tray
@@ -52,6 +66,60 @@ public sealed class PhotoService(PhotoServer server)
     public Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default) =>
         SyncedPhones.RefreshAsync(cancellationToken);
 
+    public PhoneOrganizeConfigResponse GetPhoneOrganizeConfig() =>
+        PhotoOrganizeRules.BuildConfigResponse(server.Settings.DefaultOrganizeDirectory);
+
+    public PhoneOrganizeConfigResponse UpdatePhoneOrganizeConfig(string? defaultDirectory) =>
+        server.UpdateDefaultOrganizeDirectory(defaultDirectory);
+
+    public async Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default)
+    {
+        if (Library is not { } library)
+            return null;
+        return await SyncedPhones.OrganizeToDefaultAsync(
+            ids,
+            library,
+            server.Settings.DefaultOrganizeDirectory,
+            server.Images,
+            server.Content,
+            server.People,
+            server.PeopleStore,
+            server.Manager,
+            cancellationToken);
+    }
+
+    public MediaAiInspection? InspectMediaAi(long mediaId)
+    {
+        if (Library is not { } library)
+            return null;
+
+        using var conn = library.Database.Open();
+        var hasVectorDb = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM content_vectors WHERE media_id = @mediaId", new { mediaId }) > 0;
+        var faceCountDb = conn.ExecuteScalar<int>("SELECT COUNT(*) FROM faces WHERE media_id = @mediaId", new { mediaId });
+        var hasFaceScanDb = conn.ExecuteScalar<long>("SELECT COUNT(*) FROM face_scans WHERE media_id = @mediaId", new { mediaId }) > 0;
+
+        string? facePath = SyncedPhoneLibrary.IsSyncedId(mediaId)
+            ? SyncedPhones.GetFacePaths([mediaId]).GetValueOrDefault(mediaId)
+            : library.GetMediaRecord(mediaId)?.RelPath;
+
+        var matchedPeople = server.People?.People
+            .Where(p => p.MediaIds.Contains(mediaId))
+            .Select(p => p.Name)
+            .ToList() ?? [];
+
+        return new MediaAiInspection(
+            MediaId: mediaId,
+            HasContentVectorInDb: hasVectorDb,
+            HasContentVectorInMemory: server.Content?.HasVector(mediaId) == true,
+            ContentPending: server.Content?.IsPending(mediaId) == true,
+            FaceCountInDb: faceCountDb,
+            FaceIdsInMemory: server.People?.GetFaceIdsForMedia(mediaId) ?? [],
+            HasFaceScanInDb: hasFaceScanDb,
+            FacesPending: server.People?.IsPending(mediaId) == true,
+            FacePath: facePath,
+            MatchedPeople: matchedPeople);
+    }
+
     public MediaDetail? GetMediaDetail(long id) =>
         SyncedPhoneLibrary.IsSyncedId(id) ? SyncedPhones.GetMediaDetail(id) : Library?.GetMediaDetail(id);
 
@@ -87,10 +155,30 @@ public sealed class PhotoService(PhotoServer server)
         if (Library is not { } library)
             return null;
         if (libIds.Count == 0)
-            return await SyncedPhones.MoveToLibraryAsync(syncedIds, library, targetFolderId, targetRelativePath, cancellationToken);
+            return await SyncedPhones.MoveToLibraryAsync(
+                syncedIds,
+                library,
+                targetFolderId,
+                targetRelativePath,
+                cancellationToken,
+                server.Images,
+                server.Content,
+                server.People,
+                server.PeopleStore,
+                server.Manager);
 
         var libMoved = server.Manager is { } m ? await m.MoveMediaAsync(libIds, targetFolderId, targetRelativePath, cancellationToken) : null;
-        var syncedMoved = await SyncedPhones.MoveToLibraryAsync(syncedIds, library, libMoved?.TargetFolderId ?? targetFolderId, libMoved is null ? targetRelativePath : null, cancellationToken);
+        var syncedMoved = await SyncedPhones.MoveToLibraryAsync(
+            syncedIds,
+            library,
+            libMoved?.TargetFolderId ?? targetFolderId,
+            libMoved is null ? targetRelativePath : null,
+            cancellationToken,
+            server.Images,
+            server.Content,
+            server.People,
+            server.PeopleStore,
+            server.Manager);
         if (libMoved is null)
             return syncedMoved;
         if (syncedMoved is null)
@@ -152,74 +240,104 @@ public sealed class PhotoService(PhotoServer server)
         // A word that is someone's name limits the content search to their photos ("妈妈 海边").
         var (people, rest, within) = server.People?.MatchQuery(query) ?? ([], query, null);
         if (people.Count > 0)
-            result = result with { People = Summaries(library, people) };
+            result = result with { People = Summaries(people) };
         var matches = server.Content?.Search(rest, within) ?? [];
         if (matches.Count == 0)
             return result;
-        var items = library.GetMediaItems(matches.Select(m => m.Id).ToList()).ToDictionary(i => i.Id);
+        var items = LookupMedia(matches.Select(m => m.Id).ToList()).ToDictionary(i => i.Id);
         return result with { Similar = matches.Where(m => items.ContainsKey(m.Id)).Select(m => items[m.Id]).ToList() };
     }
 
     public PeopleOverview GetPeople()
     {
-        if (server.People is not { Available: true } people || Library is not { } library)
+        if (server.People is not { Available: true } people || Library is null)
             return new PeopleOverview(false, 0, false, [], []);
-        return new PeopleOverview(true, people.CountPending(), people.Grouping, Summaries(library, people.People), Summaries(library, people.Groups));
+        return new PeopleOverview(true, people.CountPending(), people.Grouping, Summaries(people.People), Summaries(people.Groups));
     }
 
     public IReadOnlyList<MediaItem>? GetPersonMedia(string id) =>
-        server.People?.FindPerson(id) is { } person && Library is { } library ? Media(library, person) : null;
+        server.People?.FindPerson(id) is { } person && Library is not null ? Media(person) : null;
 
     public IReadOnlyList<MediaItem>? GetGroupMedia(long id) =>
-        server.People?.FindGroup(id) is { } group && Library is { } library ? Media(library, group) : null;
+        server.People?.FindGroup(id) is { } group && Library is not null ? Media(group) : null;
 
     public PersonSummary? NameGroup(long id, string name) =>
-        server.People?.NameGroup(id, name) is { } person && Library is { } library ? Summaries(library, [person])[0] : null;
+        server.People?.NameGroup(id, name) is { } person && Library is not null ? Summaries([person])[0] : null;
 
     public PersonSummary? RenamePerson(string id, string name) =>
-        server.People?.Rename(id, name) is { } person && Library is { } library ? Summaries(library, [person])[0] : null;
+        server.People?.Rename(id, name) is { } person && Library is not null ? Summaries([person])[0] : null;
 
     public PersonSummary? RemoveFromPerson(string id, IReadOnlyList<long> mediaIds) =>
-        server.People?.Remove(id, mediaIds) is { } person && Library is { } library ? Summaries(library, [person])[0] : null;
+        server.People?.Remove(id, mediaIds) is { } person && Library is not null ? Summaries([person])[0] : null;
 
     public bool ForgetPerson(string id) => server.People?.Forget(id) == true;
 
-    private static IReadOnlyList<PersonSummary> Summaries(PhotoLibrary library, IReadOnlyList<PeopleEntry> entries)
+    private IReadOnlyList<PersonSummary> Summaries(IReadOnlyList<PeopleEntry> entries)
     {
-        var versions = library.GetMediaItems(entries.Select(e => e.CoverMediaId).ToList()).ToDictionary(i => i.Id, i => i.Version);
+        var versions = LookupMedia(entries.Select(e => e.CoverMediaId).Where(id => id != 0).ToList())
+            .ToDictionary(i => i.Id, i => i.Version);
         return entries.Select(e => new PersonSummary(e.Id, e.Name, e.MediaIds.Count, e.CoverFaceId, versions.GetValueOrDefault(e.CoverMediaId))).ToList();
     }
 
-    private static IReadOnlyList<MediaItem> Media(PhotoLibrary library, PeopleEntry entry) =>
-        library.GetMediaItems(entry.MediaIds.ToList()).OrderByDescending(i => i.TakenAt, StringComparer.Ordinal).ThenByDescending(i => i.Id).ToList();
+    private IReadOnlyList<MediaItem> Media(PeopleEntry entry) =>
+        LookupMedia(entry.MediaIds.ToList()).OrderByDescending(i => i.TakenAt, StringComparer.Ordinal).ThenByDescending(i => i.Id).ToList();
 
     /// <summary>A face cut out of its photo's preview as a square WebP, and the photo it is in.</summary>
     public async Task<(byte[] Bytes, MediaRecord Media)?> RenderFaceThumbAsync(long faceId, CancellationToken cancellationToken)
     {
-        if (server.People?.FindFace(faceId) is not { } face || Library?.GetMediaRecord(face.MediaId) is not { Width: > 0 } media
-            || server.Images is not { } images)
+        if (server.People?.FindFace(faceId) is not { } face)
+            return null;
+
+        MediaRecord media;
+        string? previewPath;
+        if (SyncedPhoneLibrary.IsSyncedId(face.MediaId))
+        {
+            if (SyncedPhones.GetMediaRecord(face.MediaId) is not { Width: > 0 } syncedMedia)
+                return null;
+            media = syncedMedia;
+            var cachePathSynced = FaceThumbCachePath(faceId, media.Version, media.ImageRev);
+            if (File.Exists(cachePathSynced))
+            {
+                try
+                {
+                    return (await File.ReadAllBytesAsync(cachePathSynced, cancellationToken), media);
+                }
+                catch (IOException)
+                {
+                }
+            }
+            var file = await SyncedPhones.GetImageAsync(face.MediaId, ImageVariant.Preview, cancellationToken);
+            if (file is null)
+                return null;
+            media = file.Media;
+            previewPath = file.Path;
+        }
+        else
+        {
+            if (Library?.GetMediaRecord(face.MediaId) is not { Width: > 0 } libMedia || server.Images is not { } images)
+                return null;
+            media = libMedia;
+            var cachePathLib = FaceThumbCachePath(faceId, media.Version, media.ImageRev);
+            if (File.Exists(cachePathLib))
+            {
+                try
+                {
+                    return (await File.ReadAllBytesAsync(cachePathLib, cancellationToken), media);
+                }
+                catch (IOException)
+                {
+                }
+            }
+            previewPath = await images.GetImageAsync(media, ImageVariant.Preview, cancellationToken);
+        }
+
+        if (previewPath is null)
             return null;
 
         var cachePath = FaceThumbCachePath(faceId, media.Version, media.ImageRev);
-        if (File.Exists(cachePath))
-        {
-            try
-            {
-                return (await File.ReadAllBytesAsync(cachePath, cancellationToken), media);
-            }
-            catch (IOException)
-            {
-                // Fall through to re-render if another request raced or the cached file was removed.
-            }
-        }
-
-        var path = await images.GetImageAsync(media, ImageVariant.Preview, cancellationToken);
-        if (path is null)
-            return null;
-
         var bytes = await Task.Run(() =>
         {
-            using var preview = Image.NewFromFile(path);
+            using var preview = Image.NewFromFile(previewPath);
             int width = preview.Width, height = preview.Height;
             // The box with some room around it, as a square inside the picture.
             var side = Math.Min(Math.Max(face.W * width, face.H * height) * 1.5f, Math.Min(width, height));

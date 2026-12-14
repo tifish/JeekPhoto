@@ -129,6 +129,9 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private bool _isLibraryItem = true;
 
     [ObservableProperty]
+    private bool _isPhonePhoto;
+
+    [ObservableProperty]
     private bool _canLoadOriginal;
 
     [ObservableProperty]
@@ -205,6 +208,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         IsPhoto = !IsVideo;
         IsHdrPhoto = item.Hdr && !IsVideo;
         IsLibraryItem = item.Id > 0;
+        IsPhonePhoto = item.Id < 0;
         IsFavorite = item.Favorite;
         CanLoadOriginal = WantsOriginal(item);
         ContentSize = new Size(Math.Max(1, item.Width), Math.Max(1, item.Height));
@@ -716,12 +720,26 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task OrganizeAsync()
+    {
+        if (Item is not { Id: < 0 } item)
+            return;
+        if (await _browser.OrganizePhonePhotosAsync([item]) && !_disposed)
+            _browser.CloseViewer();
+    }
+
+    [RelayCommand]
     private async Task MoveAsync()
     {
         if (Item is not { } item)
             return;
-        if (await _browser.MoveMediaAsync([item]) && !_disposed && Item?.Id == item.Id && InfoVisible)
-            await LoadInfoAsync(item);
+        if (await _browser.MoveMediaAsync([item]) && !_disposed)
+        {
+            if (item.Id < 0)
+                _browser.CloseViewer();
+            else if (Item?.Id == item.Id && InfoVisible)
+                await LoadInfoAsync(item);
+        }
     }
 
     [RelayCommand]

@@ -346,6 +346,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _cacheDirectory = "";
 
     [ObservableProperty]
+    private string _defaultOrganizeDirectory = "";
+
+    [ObservableProperty]
     private string _port = "";
 
     [ObservableProperty]
@@ -577,6 +580,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadingServerEnabled = false;
         PhotoRoot = settings.PhotoRoot;
         CacheDirectory = settings.CacheDirectory;
+        DefaultOrganizeDirectory = settings.DefaultOrganizeDirectory;
         Port = settings.Port > 0 ? settings.Port.ToString() : "";
         LanHost = settings.LanHost;
         PublicHost = settings.PublicHost;
@@ -1001,6 +1005,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         settings.LanHost = LanHost.Trim();
         settings.PublicHost = PublicHost.Trim();
         settings.ServerName = ServerName.Trim();
+        try
+        {
+            settings.DefaultOrganizeDirectory = JeekPhoto.Core.Library.PhotoOrganizeRules.NormalizeDefaultDirectory(DefaultOrganizeDirectory);
+        }
+        catch (ArgumentException ex)
+        {
+            SettingsMessage = $"默认整理目录无效：{ex.Message}";
+            return;
+        }
 
         if (!TryParsePort(Port, out var port) || !TryParsePort(PublicPort, out var publicPort))
         {

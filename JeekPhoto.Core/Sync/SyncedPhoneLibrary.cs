@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using Dapper;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Content;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Media;
+using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekTools;
 using JeekTools.Sync;
@@ -12,6 +15,17 @@ using Microsoft.Extensions.Logging;
 using ZLogger;
 
 namespace JeekPhoto.Core.Sync;
+
+/// <summary>Rendered synced phone media item eligible for AI recognition (CLIP &amp; faces).</summary>
+public sealed record SyncedAiMedia(
+    long PublicId,
+    long ThumbStamp,
+    int ImageRev,
+    bool Hdr,
+    string TakenAt,
+    string FacePath,
+    string ThumbPath,
+    string PreviewPath);
 
 #if DEBUG
 public sealed record SyncedPhoneTestDevice(
@@ -32,7 +46,7 @@ public sealed record SyncedPhoneTestDevice(
 /// </summary>
 public sealed class SyncedPhoneLibrary : IDisposable
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
     private const int BatchCommitSize = 200;
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(SyncedPhoneLibrary));
     private static readonly TimeSpan WatcherDebounce = TimeSpan.FromMilliseconds(300);
@@ -44,6 +58,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
     private readonly MediaInspector _inspector;
     private readonly ImageRenderer _renderer;
     private readonly Action<string> _recycleBin;
+    private readonly Func<IWorkloadGovernor> _getGovernor;
+    private readonly PeopleStore? _peopleStore;
     private readonly string _cacheRoot;
     private readonly string _imagesRoot;
     private readonly string _originalsRoot;
@@ -51,11 +67,14 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly SemaphoreSlim _renderGate = new(4, 4);
+    private readonly SemaphoreSlim _renderWake = new(0, 1);
     private readonly ConcurrentDictionary<long, Lazy<Task<bool>>> _inFlight = new();
     private readonly ConcurrentDictionary<string, byte> _indexingDirs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _reconciledDirs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _debounce = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _stop = new();
+    private Task _renderBackground = Task.CompletedTask;
+    private int _renderStarted;
     private volatile bool _disposed;
 
     private readonly Action<SyncDirectoryChange> _directoryChangedHandler;
@@ -74,7 +93,9 @@ public sealed class SyncedPhoneLibrary : IDisposable
         Func<PhotoLibrary?> getLibrary,
         MediaInspector inspector,
         ImageRenderer renderer,
-        Action<string>? sendToRecycleBin = null)
+        Action<string>? sendToRecycleBin = null,
+        Func<IWorkloadGovernor>? getGovernor = null,
+        PeopleStore? peopleStore = null)
     {
         _getSettings = getSettings;
         _getDevices = getDevices;
@@ -83,6 +104,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
         _inspector = inspector;
         _renderer = renderer;
         _recycleBin = sendToRecycleBin ?? RecycleBin.Send;
+        _getGovernor = getGovernor ?? (static () => new FixedGovernor());
+        _peopleStore = peopleStore;
 
         _cacheRoot = Path.Combine(Path.GetFullPath(cacheDirectory), "PhoneSync");
         _imagesRoot = Path.Combine(_cacheRoot, "Images");
@@ -108,9 +131,24 @@ public sealed class SyncedPhoneLibrary : IDisposable
     /// <summary>Raised when synced phone sources, counts, status, or indexed items change.</summary>
     public event Action? Changed;
 
+    /// <summary>Raised when background or on-demand thumbnails/previews for synced phone items finish rendering.</summary>
+    public event Action? ImagesRendered;
+
+    /// <summary>Raised when synced phone items are deleted (never raised when moved into the main library with AI migration).</summary>
+    public event Action<IReadOnlyCollection<long>>? MediaRemoved;
+
+    /// <summary>Raised when synced phone items are renamed in place (publicId -&gt; new face path key).</summary>
+    public event Action<IReadOnlyDictionary<long, string>>? MediaRenamed;
+
+    /// <summary>Paused together with main library background generation (on-demand requests are still served).</summary>
+    public bool Paused { get; set; }
+
     public static bool IsSyncedId(long publicId) => publicId < 0;
 
     public static long ToPublicId(long rowId) => -rowId;
+
+    /// <summary>Stable path key used in People.json and PeopleService for synced phone photos (never collides with library rel_path).</summary>
+    public static string FacePathOf(string dirKey, string fileName) => $"phone://{dirKey}/{fileName}";
 
     public static bool TryToRowId(long publicId, out long rowId)
     {
@@ -157,7 +195,25 @@ public sealed class SyncedPhoneLibrary : IDisposable
     {
         if (_disposed)
             return;
-        _ = Task.Run(() => ReconcileAllAsync(_stop.Token), _stop.Token);
+        _ = Task.Run(async () =>
+        {
+            await ReconcileAllAsync(_stop.Token);
+            WakeRender();
+        }, _stop.Token);
+        if (Interlocked.Exchange(ref _renderStarted, 1) == 0)
+            _renderBackground = Task.Run(() => BackgroundRenderLoopAsync(_stop.Token));
+    }
+
+    public void WakeRender()
+    {
+        try
+        {
+            if (_renderWake.CurrentCount == 0)
+                _renderWake.Release();
+        }
+        catch (Exception ex) when (ex is SemaphoreFullException or ObjectDisposedException)
+        {
+        }
     }
 
     public void ReloadSources()
@@ -165,7 +221,11 @@ public sealed class SyncedPhoneLibrary : IDisposable
         if (_disposed)
             return;
         NotifyChanged();
-        _ = Task.Run(() => ReconcileAllAsync(_stop.Token), _stop.Token);
+        _ = Task.Run(async () =>
+        {
+            await ReconcileAllAsync(_stop.Token);
+            WakeRender();
+        }, _stop.Token);
     }
 
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
@@ -175,6 +235,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
         await ReconcileAllAsync(linked.Token);
         NotifyChanged();
+        WakeRender();
     }
 
     public void Dispose()
@@ -188,7 +249,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
         foreach (var pair in _debounce)
             pair.Value.Cancel();
         _debounce.Clear();
+        try { _renderBackground.Wait(TimeSpan.FromSeconds(5)); }
+        catch { /* Best effort */ }
         _stop.Dispose();
+        _renderWake.Dispose();
         _writeLock.Dispose();
         _renderGate.Dispose();
         using var conn = new SqliteConnection(_connectionString);
@@ -392,6 +456,157 @@ public sealed class SyncedPhoneLibrary : IDisposable
         return row is null ? null : row.FullPath;
     }
 
+    public MediaRecord? GetMediaRecord(long publicId)
+    {
+        if (!TryToRowId(publicId, out var rowId))
+            return null;
+        return GetRow(rowId)?.ToMediaRecord();
+    }
+
+    /// <summary>
+    /// All rendered synced phone items in configured directories outside the main photo library root,
+    /// newest first. Directories inside PhotoLibrary.Root are excluded so AI never double-indexes them.
+    /// </summary>
+    public IReadOnlyList<SyncedAiMedia> GetRenderedExternalMedia()
+    {
+        var dirKeys = GetActiveExternalDirKeys();
+        if (dirKeys.Count == 0)
+            return [];
+
+        using var connection = OpenConnection();
+        var rows = connection.Query<AiCandidateRow>("""
+            SELECT id AS Id, dir_key AS DirKey, file_name AS FileName, thumb_stamp AS ThumbStamp,
+                   image_rev AS ImageRev, hdr AS Hdr, taken_at AS TakenAt
+            FROM synced_media
+            WHERE width > 0 AND thumb_stamp = mtime AND thumb_error IS NULL
+            ORDER BY taken_at DESC, id DESC
+            """);
+
+        var result = new List<SyncedAiMedia>();
+        foreach (var r in rows)
+        {
+            if (!dirKeys.Contains(r.DirKey))
+                continue;
+            result.Add(new SyncedAiMedia(
+                ToPublicId(r.Id),
+                r.ThumbStamp,
+                (int)r.ImageRev,
+                r.Hdr != 0,
+                r.TakenAt,
+                FacePathOf(r.DirKey, r.FileName),
+                PathOf(r.Id, ImageVariant.Thumb, false),
+                PathOf(r.Id, ImageVariant.Preview, r.Hdr != 0)));
+        }
+
+        return result;
+    }
+
+    /// <summary>All negative public IDs currently indexed in synced_media whose directory lies outside the main photo library.</summary>
+    public HashSet<long> GetAllExternalPublicIds()
+    {
+        using var connection = OpenConnection();
+        var rows = connection.Query<(long Id, string DirPath)>("SELECT id, dir_path FROM synced_media WHERE width > 0");
+        var result = new HashSet<long>();
+        foreach (var (id, dirPath) in rows)
+        {
+            if (!IsInsideLibraryRoot(dirPath))
+                result.Add(ToPublicId(id));
+        }
+
+        return result;
+    }
+
+    /// <summary>Maps negative public IDs to their PeopleStore face path keys.</summary>
+    public Dictionary<long, string> GetFacePaths(IReadOnlyCollection<long> publicIds)
+    {
+        var rowIds = new List<long>(publicIds.Count);
+        foreach (var id in publicIds)
+        {
+            if (TryToRowId(id, out var rowId))
+                rowIds.Add(rowId);
+        }
+
+        var map = new Dictionary<long, string>(rowIds.Count);
+        if (rowIds.Count == 0)
+            return map;
+
+        using var connection = OpenConnection();
+        foreach (var chunk in rowIds.Distinct().Chunk(500))
+        {
+            foreach (var (id, dirKey, fileName) in connection.Query<(long, string, string)>(
+                         $"SELECT id, dir_key, file_name FROM synced_media WHERE id IN ({string.Join(',', chunk)})"))
+            {
+                map[ToPublicId(id)] = FacePathOf(dirKey, fileName);
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>Negative public IDs of external synced items whose taken_at matches all given date prefixes (e.g. "2026", "2026-12").</summary>
+    public HashSet<long> FindExternalPublicIdsByDates(IReadOnlyList<string> dates)
+    {
+        var result = new HashSet<long>();
+        if (dates.Count == 0)
+            return result;
+        var dirKeys = GetActiveExternalDirKeys();
+        if (dirKeys.Count == 0)
+            return result;
+
+        var where = string.Join(" AND ", dates.Select((_, i) => $"taken_at LIKE @d{i}"));
+        var parameters = new DynamicParameters();
+        for (var i = 0; i < dates.Count; i++)
+            parameters.Add($"d{i}", dates[i] + "%");
+
+        using var connection = OpenConnection();
+        foreach (var (id, dirKey) in connection.Query<(long, string)>(
+                     $"SELECT id, dir_key FROM synced_media WHERE width > 0 AND {where}", parameters))
+        {
+            if (dirKeys.Contains(dirKey))
+                result.Add(ToPublicId(id));
+        }
+
+        return result;
+    }
+
+    /// <summary>Renders thumbnails and previews immediately for the specified (or all pending external) synced items.</summary>
+    public async Task<int> RenderExternalMediaAsync(IReadOnlyList<long>? publicIds = null, CancellationToken cancellationToken = default)
+    {
+        var dirKeys = GetActiveExternalDirKeys();
+        if (dirKeys.Count == 0)
+            return 0;
+
+        List<SyncedMediaRow> rows;
+        using (var connection = OpenConnection())
+        {
+            if (publicIds is { Count: > 0 })
+            {
+                var rowIds = publicIds.Where(IsSyncedId).Select(id => -id).Distinct().ToList();
+                rows = [];
+                foreach (var chunk in rowIds.Chunk(500))
+                    rows.AddRange(connection.Query<SyncedMediaRow>($"SELECT {RowColumns} FROM synced_media WHERE id IN ({string.Join(',', chunk)}) AND width > 0"));
+            }
+            else
+            {
+                rows = connection.Query<SyncedMediaRow>(
+                    $"SELECT {RowColumns} FROM synced_media WHERE width > 0 AND thumb_stamp != mtime AND thumb_error IS NULL ORDER BY taken_at DESC, id DESC")
+                    .AsList();
+            }
+        }
+
+        var rendered = 0;
+        foreach (var row in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!dirKeys.Contains(row.DirKey) || !File.Exists(row.FullPath))
+                continue;
+            if (await EnsureRenderedAsync(row, cancellationToken))
+                rendered++;
+        }
+
+        return rendered;
+    }
+
     #endregion
 
     #region Images & Video
@@ -501,9 +716,14 @@ public sealed class SyncedPhoneLibrary : IDisposable
             var hdrThumbPath = row.Hdr ? PathOf(row.Id, ImageVariant.HdrThumb, true) : null;
             var record = row.ToMediaRecord();
             await Task.Run(() => _renderer.RenderPreviewAndThumb(record, row.FullPath, previewPath, thumbPath, hdrThumbPath), _stop.Token);
-            using var connection = OpenConnection();
-            connection.Execute("UPDATE synced_media SET thumb_stamp = @mtime WHERE id = @id AND mtime = @mtime",
-                new { id = row.Id, mtime = row.Mtime });
+            using (var connection = OpenConnection())
+            {
+                connection.Execute(
+                    "UPDATE synced_media SET thumb_stamp = @mtime, thumb_error = NULL WHERE id = @id AND mtime = @mtime AND edit_count = @editCount",
+                    new { id = row.Id, mtime = row.Mtime, editCount = row.EditCount });
+            }
+            if (!_disposed)
+                ImagesRendered?.Invoke();
             return true;
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
@@ -513,11 +733,82 @@ public sealed class SyncedPhoneLibrary : IDisposable
         catch (Exception ex)
         {
             Log.ZLogWarning($"Could not render synced phone media {row.FullPath}: {ex.Message}");
+            try
+            {
+                var err = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+                using var connection = OpenConnection();
+                connection.Execute(
+                    "UPDATE synced_media SET thumb_stamp = @mtime, thumb_error = @err WHERE id = @id AND mtime = @mtime AND edit_count = @editCount",
+                    new { id = row.Id, mtime = row.Mtime, editCount = row.EditCount, err });
+            }
+            catch { /* Best effort */ }
             return false;
         }
         finally
         {
             _renderGate.Release();
+        }
+    }
+
+    private async Task BackgroundRenderLoopAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var allowed = Paused ? 0 : _getGovernor().AllowedParallelism(4);
+                if (allowed == 0)
+                {
+                    await WaitRenderWakeAsync(TimeSpan.FromSeconds(5), cancellationToken);
+                    continue;
+                }
+
+                var dirKeys = GetActiveExternalDirKeys();
+                List<SyncedMediaRow> pending = [];
+                if (dirKeys.Count > 0)
+                {
+                    using var connection = OpenConnection();
+                    pending = connection.Query<SyncedMediaRow>(
+                        $"SELECT {RowColumns} FROM synced_media WHERE width > 0 AND thumb_stamp != mtime AND thumb_error IS NULL ORDER BY taken_at DESC, id DESC LIMIT 64")
+                        .Where(r => dirKeys.Contains(r.DirKey))
+                        .ToList();
+                }
+
+                if (pending.Count == 0)
+                {
+                    await WaitRenderWakeAsync(TimeSpan.FromMinutes(2), cancellationToken);
+                    continue;
+                }
+
+                foreach (var row in pending)
+                {
+                    if (cancellationToken.IsCancellationRequested || Paused || _getGovernor().AllowedParallelism(1) == 0)
+                        break;
+                    if (!File.Exists(row.FullPath))
+                        continue;
+                    await EnsureRenderedAsync(row, cancellationToken);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning(ex, $"Background rendering of synced phone media failed");
+                await WaitRenderWakeAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+        }
+    }
+
+    private async Task WaitRenderWakeAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _renderWake.WaitAsync(timeout, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
         }
     }
 
@@ -532,6 +823,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
             return new DeleteMediaResponse([]);
 
         var deletedPublicIds = new List<long>(rowIds.Count);
+        var deletedFacePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var touchedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         await _writeLock.WaitAsync(cancellationToken);
@@ -549,6 +841,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                     _recycleBin(row.FullPath);
                 removedRowIds.Add(row.Id);
                 deletedPublicIds.Add(ToPublicId(row.Id));
+                deletedFacePaths.Add(FacePathOf(row.DirKey, row.FileName));
                 touchedDirs.Add(row.DirPath);
             }
 
@@ -570,6 +863,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
         if (deletedPublicIds.Count > 0)
         {
+            _peopleStore?.RemovePaths(deletedFacePaths);
+            MediaRemoved?.Invoke(deletedPublicIds);
             RefreshExternalDirectories(touchedDirs);
             await ReconcileInsideLibraryIfNeededAsync(touchedDirs, cancellationToken);
             NotifyChanged();
@@ -584,6 +879,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
             return null;
         var trimmed = LibraryManager.ValidateSegment(newName, 200, "文件名", isFolder: false);
         string? touchedDir = null;
+        string? oldFacePath = null;
+        string? newFacePath = null;
         RenameMediaResponse? response = null;
 
         await _writeLock.WaitAsync(cancellationToken);
@@ -624,6 +921,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
                     new { id = row.Id, finalName, mtime = info.LastWriteTimeUtc.Ticks, size = info.Length });
             }
 
+            oldFacePath = FacePathOf(row.DirKey, row.FileName);
+            newFacePath = FacePathOf(row.DirKey, finalName);
             touchedDir = row.DirPath;
             var updatedItem = GetMediaItems([publicId]).First();
             var updatedDetail = GetMediaDetail(publicId)!;
@@ -636,6 +935,11 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
         if (touchedDir is not null)
         {
+            if (oldFacePath is not null && newFacePath is not null)
+            {
+                _peopleStore?.RenamePaths(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [oldFacePath] = newFacePath });
+                MediaRenamed?.Invoke(new Dictionary<long, string> { [publicId] = newFacePath });
+            }
             RefreshExternalDirectories([touchedDir]);
             await ReconcileInsideLibraryIfNeededAsync([touchedDir], cancellationToken);
             NotifyChanged();
@@ -649,7 +953,12 @@ public sealed class SyncedPhoneLibrary : IDisposable
         PhotoLibrary library,
         long? targetFolderId,
         string? targetRelativePath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ImageService? images = null,
+        ContentSearch? content = null,
+        PeopleService? people = null,
+        PeopleStore? peopleStore = null,
+        LibraryManager? libraryManager = null)
     {
         var rowIds = publicIds.Where(IsSyncedId).Select(id => -id).Distinct().ToList();
         if (rowIds.Count == 0)
@@ -657,127 +966,523 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
         string targetRel;
         long resolvedFolderId;
-        string targetDirFull;
-        var touchedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var movedNames = new List<string>(rowIds.Count);
-        var removedRowIds = new List<long>(rowIds.Count);
+        await library.AcquireWriteLockAsync(cancellationToken);
+        try
+        {
+            using var libConn = library.Database.Open();
+            if (targetRelativePath is not null)
+            {
+                targetRel = LibraryManager.NormalizeRelativeFolderPath(targetRelativePath);
+                EnsureInsideLibraryRoot(library, library.ToFullPath(targetRel));
+                Directory.CreateDirectory(library.ToFullPath(targetRel));
+                resolvedFolderId = library.EnsureFolderPath(libConn, targetRel);
+            }
+            else if (targetFolderId is { } folderId)
+            {
+                resolvedFolderId = folderId == 0
+                    ? libConn.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? library.EnsureFolderPath(libConn, "")
+                    : folderId;
+                targetRel = libConn.ExecuteScalar<string?>("SELECT rel_path FROM folders WHERE id = @id", new { id = resolvedFolderId })
+                    ?? throw new KeyNotFoundException("目标文件夹不存在。");
+                EnsureInsideLibraryRoot(library, library.ToFullPath(targetRel));
+                Directory.CreateDirectory(library.ToFullPath(targetRel));
+            }
+            else
+            {
+                throw new ArgumentException("请指定目标文件夹。");
+            }
+        }
+        finally
+        {
+            library.ReleaseWriteLock();
+        }
 
+        var result = await MoveRowsToLibraryCoreAsync(
+            rowIds,
+            library,
+            _ => targetRel,
+            autoRenameOnConflict: false,
+            images,
+            content,
+            people,
+            peopleStore ?? _peopleStore,
+            libraryManager,
+            cancellationToken);
+        if (result is null)
+            return null;
+
+        return new MoveMediaResponse(resolvedFolderId, targetRel.Replace('\\', '/'), result.Moved);
+    }
+
+    public async Task<OrganizePhonePhotosResponse?> OrganizeToDefaultAsync(
+        IReadOnlyList<long> publicIds,
+        PhotoLibrary library,
+        string defaultDirectory,
+        ImageService? images = null,
+        ContentSearch? content = null,
+        PeopleService? people = null,
+        PeopleStore? peopleStore = null,
+        LibraryManager? libraryManager = null,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedDefault = PhotoOrganizeRules.NormalizeDefaultDirectory(defaultDirectory);
+        if (normalizedDefault.Length == 0)
+            throw new InvalidOperationException("尚未指定默认整理目录，请先设置默认整理目录。");
+
+        var rowIds = publicIds.Where(IsSyncedId).Select(id => -id).Distinct().ToList();
+        if (rowIds.Count == 0)
+            return null;
+
+        var result = await MoveRowsToLibraryCoreAsync(
+            rowIds,
+            library,
+            row => PhotoOrganizeRules.ResolveTargetRelativePath(library.Root, normalizedDefault, row.TakenAt).Replace('/', '\\'),
+            autoRenameOnConflict: true,
+            images,
+            content,
+            people,
+            peopleStore ?? _peopleStore,
+            libraryManager,
+            cancellationToken);
+        if (result is null)
+            return null;
+
+        return new OrganizePhonePhotosResponse(
+            normalizedDefault,
+            result.TargetPaths,
+            result.Moved,
+            result.MigratedContentVectors,
+            result.MigratedFacePhotos);
+    }
+
+    private sealed record MoveCoreResult(
+        IReadOnlyList<string> TargetPaths,
+        IReadOnlyList<MediaItem> Moved,
+        int MigratedContentVectors,
+        int MigratedFacePhotos);
+
+    private sealed record PlannedExternalMove(
+        SyncedMediaRow Row,
+        string TargetRelWindows,
+        string DestFileName,
+        string DestFull,
+        bool IsDuplicate);
+
+    private sealed record MovedLibraryRow(long Id, long Mtime, long ImageRev, long Hdr);
+
+    private async Task<MoveCoreResult?> MoveRowsToLibraryCoreAsync(
+        IReadOnlyList<long> rowIds,
+        PhotoLibrary library,
+        Func<SyncedMediaRow, string> resolveTargetRelWindows,
+        bool autoRenameOnConflict,
+        ImageService? images,
+        ContentSearch? content,
+        PeopleService? people,
+        PeopleStore? peopleStore,
+        LibraryManager? libraryManager,
+        CancellationToken cancellationToken)
+    {
+        List<SyncedMediaRow> rows;
         await _writeLock.WaitAsync(cancellationToken);
         try
         {
-            List<SyncedMediaRow> rows;
-            using (var connection = OpenConnection())
-            {
-                rows = [];
-                foreach (var chunk in rowIds.Chunk(500))
-                    rows.AddRange(connection.Query<SyncedMediaRow>($"SELECT {RowColumns} FROM synced_media WHERE id IN ({string.Join(',', chunk)}) AND width > 0"));
-            }
-            if (rows.Count == 0)
-                return null;
-
-            await library.AcquireWriteLockAsync(cancellationToken);
-            try
-            {
-                using var libConn = library.Database.Open();
-                if (targetRelativePath is not null)
-                {
-                    targetRel = LibraryManager.NormalizeRelativeFolderPath(targetRelativePath);
-                    targetDirFull = EnsureInsideLibraryRoot(library, library.ToFullPath(targetRel));
-                    Directory.CreateDirectory(targetDirFull);
-                    resolvedFolderId = library.EnsureFolderPath(libConn, targetRel);
-                }
-                else if (targetFolderId is { } folderId)
-                {
-                    resolvedFolderId = folderId == 0
-                        ? libConn.ExecuteScalar<long?>("SELECT id FROM folders WHERE rel_path = ''") ?? library.EnsureFolderPath(libConn, "")
-                        : folderId;
-                    targetRel = libConn.ExecuteScalar<string?>("SELECT rel_path FROM folders WHERE id = @id", new { id = resolvedFolderId })
-                        ?? throw new KeyNotFoundException("目标文件夹不存在。");
-                    targetDirFull = EnsureInsideLibraryRoot(library, library.ToFullPath(targetRel));
-                    Directory.CreateDirectory(targetDirFull);
-                }
-                else
-                {
-                    throw new ArgumentException("请指定目标文件夹。");
-                }
-            }
-            finally
-            {
-                library.ReleaseWriteLock();
-            }
-
-            var planned = new List<(SyncedMediaRow Row, string DestFull)>(rows.Count);
-            var plannedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in rows)
-            {
-                if (!File.Exists(row.FullPath))
-                    throw new IOException($"源文件已不存在：{row.FileName}");
-                var destFull = EnsureInsideLibraryRoot(library, Path.Combine(targetDirFull, row.FileName));
-                if (!plannedNames.Add(row.FileName) || File.Exists(destFull) || Directory.Exists(destFull))
-                    throw new IOException($"目标文件夹中已存在同名文件“{row.FileName}”。");
-                planned.Add((row, destFull));
-            }
-
-            var completed = new List<(string From, string To)>(planned.Count);
-            try
-            {
-                foreach (var (row, destFull) in planned)
-                {
-                    File.Move(row.FullPath, destFull);
-                    completed.Add((row.FullPath, destFull));
-                    removedRowIds.Add(row.Id);
-                    touchedDirs.Add(row.DirPath);
-                    movedNames.Add(row.FileName);
-                }
-            }
-            catch
-            {
-                for (var i = completed.Count - 1; i >= 0; i--)
-                {
-                    try
-                    {
-                        if (File.Exists(completed[i].To) && !File.Exists(completed[i].From))
-                            File.Move(completed[i].To, completed[i].From);
-                    }
-                    catch { /* Best-effort rollback */ }
-                }
-                throw;
-            }
-
-            using (var connection = OpenConnection())
-            using (var tx = connection.BeginTransaction())
-            {
-                foreach (var chunk in removedRowIds.Chunk(500))
-                    connection.Execute($"DELETE FROM synced_media WHERE id IN ({string.Join(',', chunk)})", transaction: tx);
-                tx.Commit();
-            }
-
-            foreach (var rid in removedRowIds)
-                DeleteCachedFiles(rid);
+            using var connection = OpenConnection();
+            rows = [];
+            foreach (var chunk in rowIds.Chunk(500))
+                rows.AddRange(connection.Query<SyncedMediaRow>($"SELECT {RowColumns} FROM synced_media WHERE id IN ({string.Join(',', chunk)}) AND width > 0"));
         }
         finally
         {
             _writeLock.Release();
         }
 
-        await library.ReconcileAsync([targetRel], cancellationToken, honorPause: false);
+        if (rows.Count == 0)
+            return null;
+
+        var touchedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var targetPathsSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var targetPathsOrdered = new List<string>();
+        var movedItems = new List<MediaItem>(rows.Count);
+        var removedRowIds = new List<long>(rows.Count);
+        var migratedVectors = 0;
+        var migratedFacePhotos = 0;
+
+        // Partition rows that are already inside PhotoLibrary.Root (and already indexed in PhotoLibrary)
+        // so we can relocate them in-place via LibraryManager without creating duplicates or re-running AI.
+        var externalRows = new List<SyncedMediaRow>(rows.Count);
+        var insideByTarget = new Dictionary<string, List<(SyncedMediaRow Row, long LibId)>>(StringComparer.OrdinalIgnoreCase);
+
+        if (libraryManager is not null)
+        {
+            using var libConn = library.Database.Open();
+            foreach (var row in rows)
+            {
+                if (TryGetRelativePathInsideLibrary(library, row.FullPath, out var existingRel))
+                {
+                    var existingLibId = libConn.ExecuteScalar<long?>(
+                        "SELECT id FROM media WHERE rel_path = @existingRel COLLATE NOCASE AND width > 0",
+                        new { existingRel });
+                    if (existingLibId is { } libId)
+                    {
+                        var targetRel = LibraryManager.NormalizeRelativeFolderPath(resolveTargetRelWindows(row));
+                        if (!insideByTarget.TryGetValue(targetRel, out var list))
+                            insideByTarget[targetRel] = list = [];
+                        list.Add((row, libId));
+                        continue;
+                    }
+                }
+                externalRows.Add(row);
+            }
+        }
+        else
+        {
+            externalRows.AddRange(rows);
+        }
+
+        foreach (var (targetRel, group) in insideByTarget)
+        {
+            var moved = await libraryManager!.MoveMediaAsync(
+                group.Select(g => g.LibId).ToList(),
+                targetFolderId: null,
+                targetRelativePath: targetRel,
+                cancellationToken);
+            if (moved is not null)
+            {
+                if (targetPathsSet.Add(moved.TargetPath))
+                    targetPathsOrdered.Add(moved.TargetPath);
+                movedItems.AddRange(moved.Moved);
+            }
+            foreach (var (row, _) in group)
+            {
+                removedRowIds.Add(row.Id);
+                touchedDirs.Add(row.DirPath);
+            }
+        }
+
+        if (externalRows.Count > 0)
+        {
+            await _writeLock.WaitAsync(cancellationToken);
+            var completedOnDisk = new List<(string From, string To)>(externalRows.Count);
+            var newlyMovedPublicIds = new List<long>(externalRows.Count);
+            var duplicateOldPublicIds = new List<long>();
+            try
+            {
+                var planned = new List<PlannedExternalMove>(externalRows.Count);
+                var plannedDestPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var row in externalRows)
+                {
+                    if (!File.Exists(row.FullPath))
+                        throw new IOException($"源文件已不存在：{row.FileName}");
+
+                    var targetRel = LibraryManager.NormalizeRelativeFolderPath(resolveTargetRelWindows(row));
+                    var targetDirFull = EnsureInsideLibraryRoot(library, library.ToFullPath(targetRel));
+                    Directory.CreateDirectory(targetDirFull);
+
+                    var (destName, destFull, isDuplicate) = await PlanDestinationAsync(
+                        row.FullPath,
+                        targetDirFull,
+                        row.FileName,
+                        autoRenameOnConflict,
+                        plannedDestPaths,
+                        cancellationToken);
+                    EnsureInsideLibraryRoot(library, destFull);
+                    planned.Add(new PlannedExternalMove(row, targetRel, destName, destFull, isDuplicate));
+                }
+
+                try
+                {
+                    foreach (var p in planned)
+                    {
+                        if (p.IsDuplicate)
+                        {
+                            if (File.Exists(p.Row.FullPath))
+                                _recycleBin(p.Row.FullPath);
+                        }
+                        else
+                        {
+                            File.Move(p.Row.FullPath, p.DestFull);
+                            completedOnDisk.Add((p.Row.FullPath, p.DestFull));
+                        }
+                        removedRowIds.Add(p.Row.Id);
+                        touchedDirs.Add(p.Row.DirPath);
+                        var displayTarget = p.TargetRelWindows.Replace('\\', '/');
+                        if (targetPathsSet.Add(displayTarget))
+                            targetPathsOrdered.Add(displayTarget);
+                    }
+                }
+                catch
+                {
+                    for (var i = completedOnDisk.Count - 1; i >= 0; i--)
+                    {
+                        try
+                        {
+                            if (File.Exists(completedOnDisk[i].To) && !File.Exists(completedOnDisk[i].From))
+                                File.Move(completedOnDisk[i].To, completedOnDisk[i].From);
+                        }
+                        catch { /* Best-effort rollback */ }
+                    }
+                    throw;
+                }
+
+                // Atomically index moved files into PhotoLibrary and migrate cached images + AI data
+                // under PhotoLibrary's write lock BEFORE firing library.Changed so background AI loops
+                // never see an unmigrated row or re-run recognition.
+                var migrations = new List<AiMediaMigration>(planned.Count);
+                var movedIds = new List<long>(planned.Count);
+
+                await library.AcquireWriteLockAsync(cancellationToken);
+                try
+                {
+                    using var libConn = library.Database.Open();
+                    var folderIds = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var p in planned)
+                    {
+                        if (!folderIds.TryGetValue(p.TargetRelWindows, out var folderId))
+                        {
+                            folderId = library.EnsureFolderPath(libConn, p.TargetRelWindows);
+                            folderIds[p.TargetRelWindows] = folderId;
+                        }
+
+                        var newRelWindows = PhotoLibrary.CombineRelPath(p.TargetRelWindows, p.DestFileName);
+                        MovedLibraryRow? libRow;
+                        if (p.IsDuplicate)
+                        {
+                            libRow = libConn.QuerySingleOrDefault<MovedLibraryRow>(
+                                "SELECT id AS Id, mtime AS Mtime, image_rev AS ImageRev, hdr AS Hdr FROM media WHERE rel_path = @newRelWindows COLLATE NOCASE",
+                                new { newRelWindows });
+                            if (libRow is null && File.Exists(p.DestFull))
+                                libRow = UpsertMovedFileIntoLibrary(libConn, library, folderId, p.TargetRelWindows, newRelWindows, p.DestFull);
+                        }
+                        else
+                        {
+                            libRow = UpsertMovedFileIntoLibrary(libConn, library, folderId, p.TargetRelWindows, newRelWindows, p.DestFull);
+                        }
+
+                        if (libRow is null)
+                            continue;
+
+                        movedIds.Add(libRow.Id);
+
+                        if (!p.IsDuplicate)
+                        {
+                            var migratedImages = images is not null && TryMigrateCachedImages(p.Row, libRow, images);
+                            if (migratedImages)
+                            {
+                                libConn.Execute(
+                                    "UPDATE media SET thumb_stamp = @Mtime, thumb_error = NULL WHERE id = @Id",
+                                    new { libRow.Id, libRow.Mtime });
+                            }
+
+                            migrations.Add(new AiMediaMigration(
+                                OldMediaId: ToPublicId(p.Row.Id),
+                                NewMediaId: libRow.Id,
+                                OldFacePath: FacePathOf(p.Row.DirKey, p.Row.FileName),
+                                NewRelPath: newRelWindows,
+                                NewThumbStamp: libRow.Mtime,
+                                NewImageRev: (int)libRow.ImageRev));
+                            newlyMovedPublicIds.Add(ToPublicId(p.Row.Id));
+                        }
+                        else
+                        {
+                            // Duplicate already existed in main library: migrate AI only if the target doesn't have it yet,
+                            // otherwise forget the duplicate's negative-ID AI entries cleanly.
+                            var targetHasContent = libConn.ExecuteScalar<long>("SELECT COUNT(*) FROM content_vectors WHERE media_id = @Id", new { libRow.Id }) > 0;
+                            var targetHasFaces = libConn.ExecuteScalar<long>("SELECT COUNT(*) FROM face_scans WHERE media_id = @Id", new { libRow.Id }) > 0;
+                            if (!targetHasContent || !targetHasFaces)
+                            {
+                                migrations.Add(new AiMediaMigration(
+                                    OldMediaId: ToPublicId(p.Row.Id),
+                                    NewMediaId: libRow.Id,
+                                    OldFacePath: FacePathOf(p.Row.DirKey, p.Row.FileName),
+                                    NewRelPath: newRelWindows,
+                                    NewThumbStamp: libRow.Mtime,
+                                    NewImageRev: (int)libRow.ImageRev));
+                            }
+                            else
+                            {
+                                duplicateOldPublicIds.Add(ToPublicId(p.Row.Id));
+                            }
+                        }
+                    }
+
+                    if (migrations.Count > 0)
+                    {
+                        migratedVectors = content is not null
+                            ? content.MigrateMedia(migrations)
+                            : ContentSearch.MigrateMediaInDatabase(libConn, migrations);
+                        migratedFacePhotos = people is not null
+                            ? people.MigrateMedia(migrations)
+                            : PeopleService.MigrateMediaInDatabase(libConn, peopleStore, migrations);
+                    }
+
+                    PhotoLibrary.RefreshFolderStatistics(libConn);
+                    library.Database.Reads.Invalidate();
+                }
+                finally
+                {
+                    library.ReleaseWriteLock();
+                }
+
+                library.NotifyChanged();
+                if (movedIds.Count > 0)
+                    movedItems.AddRange(library.GetMediaItems(movedIds));
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+
+            if (duplicateOldPublicIds.Count > 0)
+                MediaRemoved?.Invoke(duplicateOldPublicIds);
+        }
+
+        if (removedRowIds.Count > 0)
+        {
+            await _writeLock.WaitAsync(cancellationToken);
+            try
+            {
+                using var connection = OpenConnection();
+                using var tx = connection.BeginTransaction();
+                foreach (var chunk in removedRowIds.Chunk(500))
+                    connection.Execute($"DELETE FROM synced_media WHERE id IN ({string.Join(',', chunk)})", transaction: tx);
+                tx.Commit();
+
+                foreach (var rid in removedRowIds)
+                    DeleteCachedFiles(rid);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+
         await ReconcileInsideLibraryIfNeededAsync(touchedDirs, cancellationToken);
         RefreshExternalDirectories(touchedDirs);
         NotifyChanged();
 
-        var movedItems = new List<MediaItem>(movedNames.Count);
-        if (library.GetFolderMedia(resolvedFolderId, recursive: false, favoritesOnly: false) is { } folderItems)
+        return new MoveCoreResult(targetPathsOrdered, movedItems, migratedVectors, migratedFacePhotos);
+    }
+
+    private MovedLibraryRow? UpsertMovedFileIntoLibrary(
+        SqliteConnection libConn,
+        PhotoLibrary library,
+        long folderId,
+        string targetRelWindows,
+        string newRelWindows,
+        string destFull)
+    {
+        if (!MediaTypes.TryGetFormat(Path.GetFileName(destFull), out var format))
+            return null;
+        var fileInfo = new FileInfo(destFull);
+        var mtime = fileInfo.LastWriteTimeUtc.Ticks;
+        var pending = new PhotoLibrary.PendingFile(
+            newRelWindows,
+            destFull,
+            folderId,
+            targetRelWindows,
+            format,
+            fileInfo.Length,
+            mtime,
+            Companion: null);
+        var info = _inspector.Inspect(destFull, format);
+        var mediaRow = MediaRow.Create(pending, info, library.FolderDate(targetRelWindows));
+        libConn.Execute(MediaRow.UpsertSql, mediaRow);
+        return libConn.QuerySingleOrDefault<MovedLibraryRow>(
+            "SELECT id AS Id, mtime AS Mtime, image_rev AS ImageRev, hdr AS Hdr FROM media WHERE rel_path = @newRelWindows COLLATE NOCASE",
+            new { newRelWindows });
+    }
+
+    private bool TryMigrateCachedImages(SyncedMediaRow sourceRow, MovedLibraryRow targetRow, ImageService images)
+    {
+        if (sourceRow.ThumbStamp != sourceRow.Mtime)
+            return false;
+
+        var srcThumb = PathOf(sourceRow.Id, ImageVariant.Thumb, false);
+        var srcPreview = PathOf(sourceRow.Id, ImageVariant.Preview, sourceRow.Hdr);
+        var srcHdrThumb = sourceRow.Hdr ? PathOf(sourceRow.Id, ImageVariant.HdrThumb, true) : null;
+
+        if (!File.Exists(srcThumb) || !File.Exists(srcPreview))
+            return false;
+        var targetHdr = targetRow.Hdr != 0;
+        if (targetHdr && (!sourceRow.Hdr || srcHdrThumb is null || !File.Exists(srcHdrThumb)))
+            return false;
+
+        try
         {
-            // Match newly indexed items by detail or return the folder's newly added items.
-            var wanted = new HashSet<string>(movedNames, StringComparer.OrdinalIgnoreCase);
-            foreach (var item in folderItems)
+            CopyCachedFile(srcThumb, images.ThumbPathOf(targetRow.Id));
+            CopyCachedFile(srcPreview, images.PreviewPathOf(targetRow.Id, targetHdr));
+            if (targetHdr && srcHdrThumb is not null)
+                CopyCachedFile(srcHdrThumb, images.PathOf(new MediaRecord { Id = targetRow.Id, Hdr = true }, ImageVariant.HdrThumb));
+
+            var srcOriginal = OriginalPathOf(sourceRow.Id);
+            if (File.Exists(srcOriginal))
+                CopyCachedFile(srcOriginal, images.OriginalPathOf(targetRow.Id));
+
+            return true;
+        }
+        catch (IOException ex)
+        {
+            Log.ZLogWarning($"Could not migrate cached images for synced media {sourceRow.Id} -> {targetRow.Id}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static void CopyCachedFile(string source, string destination)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Copy(source, destination, overwrite: true);
+    }
+
+    private static async Task<(string FileName, string FullPath, bool IsDuplicate)> PlanDestinationAsync(
+        string sourceFull,
+        string targetDirFull,
+        string desiredName,
+        bool autoRenameOnConflict,
+        HashSet<string> plannedDestPaths,
+        CancellationToken cancellationToken)
+    {
+        var firstFull = Path.Combine(targetDirFull, desiredName);
+        if (!autoRenameOnConflict)
+        {
+            if (!plannedDestPaths.Add(firstFull) || File.Exists(firstFull) || Directory.Exists(firstFull))
+                throw new IOException($"目标文件夹中已存在同名文件“{desiredName}”。");
+            return (desiredName, firstFull, false);
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(desiredName);
+        var ext = Path.GetExtension(desiredName);
+        var srcSize = new FileInfo(sourceFull).Length;
+        string? srcHash = null;
+
+        for (var attempt = 1; attempt <= 9999; attempt++)
+        {
+            var candidateName = attempt == 1 ? desiredName : $"{stem}_{attempt}{ext}";
+            var candidateFull = Path.Combine(targetDirFull, candidateName);
+            if (!plannedDestPaths.Contains(candidateFull) && !File.Exists(candidateFull) && !Directory.Exists(candidateFull))
             {
-                if (library.GetMediaDetail(item.Id) is { } detail && wanted.Contains(detail.FileName))
-                    movedItems.Add(item);
+                plannedDestPaths.Add(candidateFull);
+                return (candidateName, candidateFull, false);
+            }
+
+            if (File.Exists(candidateFull) && new FileInfo(candidateFull).Length == srcSize)
+            {
+                srcHash ??= await ComputeSha256Async(sourceFull, cancellationToken);
+                var existingHash = await ComputeSha256Async(candidateFull, cancellationToken);
+                if (string.Equals(srcHash, existingHash, StringComparison.OrdinalIgnoreCase))
+                    return (candidateName, candidateFull, true);
             }
         }
 
-        return new MoveMediaResponse(resolvedFolderId, targetRel.Replace('\\', '/'), movedItems);
+        throw new IOException($"目标目录中存在过多同名文件，无法整理“{desiredName}”。");
+    }
+
+    private static async Task<string> ComputeSha256Async(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.Asynchronous);
+        var bytes = await SHA256.HashDataAsync(stream, cancellationToken);
+        return Convert.ToHexString(bytes);
     }
 
     public async Task<MediaItem?> RotateAsync(long publicId, int clockwiseDegrees, CancellationToken cancellationToken = default)
@@ -816,7 +1521,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 connection.Execute("""
                     UPDATE synced_media
                     SET orientation = @orientation, width = @width, height = @height, size = @size,
-                        edit_count = edit_count + 1, thumb_stamp = 0
+                        edit_count = edit_count + 1, image_rev = image_rev + 1, thumb_stamp = 0, thumb_error = NULL
                     WHERE id = @id
                     """, new
                 {
@@ -841,6 +1546,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
         {
             RefreshExternalDirectories([touchedDir]);
             NotifyChanged();
+            WakeRender();
         }
 
         return updated;
@@ -935,10 +1641,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 pending.Add(new PendingSyncFile(file.Name, file.FullName, format, file.Length, mtime));
             }
 
-            var removedIds = existing.Values
+            var removedRows = existing.Values
                 .Where(r => !seen.Contains(r.FileName))
-                .Select(r => r.Id)
                 .ToList();
+            var removedIds = removedRows.Select(r => r.Id).ToList();
 
             if (removedIds.Count > 0)
             {
@@ -958,6 +1664,9 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
                 foreach (var rid in removedIds)
                     DeleteCachedFiles(rid);
+                var removedFacePaths = removedRows.Select(r => FacePathOf(dirKey, r.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                _peopleStore?.RemovePaths(removedFacePaths);
+                MediaRemoved?.Invoke(removedIds.Select(ToPublicId).ToList());
                 anyChanges = true;
             }
 
@@ -1034,7 +1743,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
         {
             _indexingDirs.TryRemove(dirKey, out _);
             if (anyChanges)
+            {
                 NotifyChanged();
+                WakeRender();
+            }
         }
     }
 
@@ -1062,13 +1774,13 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
     private async Task<bool> RemoveDirectoryRowsAsync(string dirKey, CancellationToken cancellationToken)
     {
-        List<long> ids;
+        List<(long Id, string FileName)> removed;
         await _writeLock.WaitAsync(cancellationToken);
         try
         {
             using var connection = OpenConnection();
-            ids = connection.Query<long>("SELECT id FROM synced_media WHERE dir_key = @dirKey", new { dirKey }).AsList();
-            if (ids.Count == 0)
+            removed = connection.Query<(long, string)>("SELECT id, file_name FROM synced_media WHERE dir_key = @dirKey", new { dirKey }).AsList();
+            if (removed.Count == 0)
                 return false;
             connection.Execute("DELETE FROM synced_media WHERE dir_key = @dirKey", new { dirKey });
         }
@@ -1077,8 +1789,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
             _writeLock.Release();
         }
 
-        foreach (var id in ids)
+        foreach (var (id, _) in removed)
             DeleteCachedFiles(id);
+        _peopleStore?.RemovePaths(removed.Select(r => FacePathOf(dirKey, r.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        MediaRemoved?.Invoke(removed.Select(r => ToPublicId(r.Id)).ToList());
         return true;
     }
 
@@ -1320,6 +2034,14 @@ public sealed class SyncedPhoneLibrary : IDisposable
         if (version == SchemaVersion)
             return;
 
+        if (version == 1)
+        {
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute("ALTER TABLE synced_media ADD COLUMN thumb_error TEXT; PRAGMA user_version = 2;", transaction: upgrade);
+            upgrade.Commit();
+            return;
+        }
+
         connection.Execute("""
             DROP TABLE IF EXISTS synced_media;
             CREATE TABLE synced_media (
@@ -1350,6 +2072,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 audio_codec   TEXT,
                 hdr           INTEGER NOT NULL,
                 thumb_stamp   INTEGER NOT NULL DEFAULT 0,
+                thumb_error   TEXT,
                 edit_count    INTEGER NOT NULL DEFAULT 0,
                 image_rev     INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(dir_key, file_name)
@@ -1357,6 +2080,47 @@ public sealed class SyncedPhoneLibrary : IDisposable
             CREATE INDEX synced_media_dir_taken ON synced_media(dir_key, taken_at DESC, id DESC);
             """);
         connection.Execute($"PRAGMA user_version = {SchemaVersion};");
+    }
+
+    private HashSet<string> GetActiveExternalDirKeys()
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var dev in ResolveConfiguredDevices())
+        {
+            foreach (var cat in dev.Categories)
+            {
+                if (!IsInsideLibraryRoot(cat.Directory))
+                    keys.Add(cat.DirKey);
+            }
+        }
+
+        return keys;
+    }
+
+    private bool IsInsideLibraryRoot(string directory)
+    {
+        var library = _getLibrary();
+        if (library is null || string.IsNullOrWhiteSpace(directory))
+            return false;
+        var libraryRoot = Path.GetFullPath(library.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var full = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return string.Equals(full, libraryRoot, StringComparison.OrdinalIgnoreCase)
+               || full.StartsWith(libraryRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryGetRelativePathInsideLibrary(PhotoLibrary library, string fullPath, out string relPath)
+    {
+        var libraryRoot = Path.GetFullPath(library.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rootPrefix = libraryRoot + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(fullPath);
+        if (full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            relPath = full[rootPrefix.Length..];
+            return true;
+        }
+
+        relPath = "";
+        return false;
     }
 
     private SqliteConnection OpenConnection()
@@ -1544,6 +2308,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
     internal sealed record CoverRow(long Id, long Version, bool Hdr, int ImageRev);
 
+    internal sealed record AiCandidateRow(long Id, string DirKey, string FileName, long ThumbStamp, long ImageRev, long Hdr, string TakenAt);
+
     internal sealed record ExistingRow(long Id, string FileName, long Size, long Mtime);
 
     private sealed record PendingSyncFile(string FileName, string FullPath, MediaFormat Format, long Size, long Mtime);
@@ -1578,6 +2344,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
             latitude = excluded.latitude, longitude = excluded.longitude, video_codec = excluded.video_codec,
             audio_codec = excluded.audio_codec,
             thumb_stamp = CASE WHEN synced_media.hdr = excluded.hdr THEN synced_media.thumb_stamp ELSE 0 END,
+            thumb_error = NULL,
             hdr = excluded.hdr
         """;
 

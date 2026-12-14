@@ -364,3 +364,23 @@ public sealed record PhonePhotoDaysResponse(
     int TotalCount,
     bool Indexing,
     IReadOnlyList<DayBucket> Days);
+
+/// <summary>Default target directory setting for organizing synced phone photos into the main library.</summary>
+public sealed record PhoneOrganizeConfigResponse(
+    bool Configured,
+    string DefaultDirectory,
+    string DisplayPath);
+
+/// <summary>Updates the server's default directory for organizing synced phone photos ("." for library root, "" to clear, or a relative path).</summary>
+public sealed record UpdatePhoneOrganizeConfigRequest(string DefaultDirectory);
+
+/// <summary>Requests organizing one or more synced phone photos into the configured default directory.</summary>
+public sealed record OrganizePhonePhotosRequest(IReadOnlyList<long> Ids);
+
+/// <summary>Result of organizing one or more synced phone photos into the default directory.</summary>
+public sealed record OrganizePhonePhotosResponse(
+    string DefaultDirectory,
+    IReadOnlyList<string> TargetPaths,
+    IReadOnlyList<MediaItem> Moved,
+    int MigratedContentVectors,
+    int MigratedFacePhotos);

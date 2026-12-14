@@ -27,7 +27,8 @@ public static class Dialogs
         string message,
         IReadOnlyList<FolderOption> folders,
         string initialPath = "",
-        long? excludeSubtreeId = null)
+        long? excludeSubtreeId = null,
+        string okText = "移动")
     {
         FolderPickResult? result = null;
         var excluded = CollectExcluded(folders, excludeSubtreeId);
@@ -102,7 +103,7 @@ public static class Dialogs
                 Confirm();
         };
 
-        var ok = new Button { Content = "移动", Name = "DialogOkButton", IsDefault = true };
+        var ok = new Button { Content = okText, Name = "DialogOkButton", IsDefault = true };
         ok.Classes.Add("primary");
         var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
         ok.Click += (_, _) => Confirm();

@@ -199,6 +199,25 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         }
     }
 
+    public async Task<PhoneOrganizeConfigResponse> GetPhoneOrganizeConfigAsync(CancellationToken cancellationToken = default) =>
+        await GetAsync("/api/v1/phone-photos/organize-config", ApiJsonContext.Default.PhoneOrganizeConfigResponse, cancellationToken)
+        ?? new PhoneOrganizeConfigResponse(false, "", "未指定");
+
+    public async Task<PhoneOrganizeConfigResponse> UpdatePhoneOrganizeConfigAsync(string defaultDirectory, CancellationToken cancellationToken = default)
+    {
+        using var response = await Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Put, host + "/api/v1/phone-photos/organize-config")
+        {
+            Content = JsonContent.Create(new UpdatePhoneOrganizeConfigRequest(defaultDirectory), ApiJsonContext.Default.UpdatePhoneOrganizeConfigRequest),
+        }, cancellationToken: cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new PhotoSourceException(await ReadErrorMessageAsync(response));
+        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.PhoneOrganizeConfigResponse, cancellationToken)
+            ?? new PhoneOrganizeConfigResponse(false, "", "未指定");
+    }
+
+    public Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
+        PostAsync("/api/v1/phone-photos/organize", new OrganizePhonePhotosRequest(ids), ApiJsonContext.Default.OrganizePhonePhotosRequest, ApiJsonContext.Default.OrganizePhonePhotosResponse, cancellationToken);
+
     public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
         GetAsync($"/api/v1/media/{id}", ApiJsonContext.Default.MediaDetail, cancellationToken);
 
