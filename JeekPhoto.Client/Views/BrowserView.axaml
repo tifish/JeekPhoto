@@ -14,6 +14,7 @@
         <DataTemplate DataType="vm:PeopleViewModel"><views:PeopleView /></DataTemplate>
         <DataTemplate DataType="vm:PersonPageViewModel"><views:PersonPageView /></DataTemplate>
         <DataTemplate DataType="vm:SearchViewModel"><views:SearchView /></DataTemplate>
+        <DataTemplate DataType="vm:PhonePhotosViewModel"><views:PhonePhotosView /></DataTemplate>
         <DataTemplate DataType="vm:OfflineViewModel"><views:OfflineView /></DataTemplate>
         <DataTemplate DataType="vm:OfflineSetPageViewModel"><views:OfflineSetPageView /></DataTemplate>
         <DataTemplate DataType="vm:SettingsViewModel">
@@ -194,10 +195,23 @@
                                 <TextBlock Text="搜索" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton Classes="Tab" x:Name="PhonePhotosTab" GroupName="Tabs"
+                                     IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=PhonePhotos, Mode=OneWay}"
+                                     Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.PhonePhotos}"
+                                     ToolTip.Tip="{Binding PhonePhotosTooltip}">
+                            <StackPanel Spacing="3">
+                                <Grid Width="24" Height="21" HorizontalAlignment="Center">
+                                    <PathIcon Data="{x:Static views:Icons.Phone}" Width="21" Height="21" HorizontalAlignment="Center" />
+                                    <Ellipse Width="7" Height="7" Fill="#3B82F6" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                             Margin="0,-1,-1,0" IsVisible="{Binding IsPhoneSyncActive}" />
+                                </Grid>
+                                <TextBlock Text="手机照片" FontSize="11.5" HorizontalAlignment="Center" />
+                            </StackPanel>
+                        </RadioButton>
                         <RadioButton Classes="Tab" x:Name="OfflineTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Offline, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Offline}"
-                                     ToolTip.Tip="离线内容（Ctrl+5）">
+                                     ToolTip.Tip="离线内容（Ctrl+6）">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Offline}" Width="21" Height="21" HorizontalAlignment="Center" />
                                 <TextBlock Text="离线" FontSize="11.5" HorizontalAlignment="Center" />

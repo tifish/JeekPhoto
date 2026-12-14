@@ -1,0 +1,132 @@
+<views:PageView xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:views="using:JeekPhoto.Client.Views"
+                xmlns:vm="using:JeekPhoto.Client.ViewModels"
+                xmlns:c="using:JeekPhoto.Client.Controls"
+                x:Class="JeekPhoto.Client.Views.PhonePhotosView"
+                x:DataType="vm:PhonePhotosViewModel">
+    <views:PageView.Styles>
+        <Style Selector="Button.Chip">
+            <Setter Property="Background" Value="{DynamicResource SurfaceElevatedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHairlineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="11,4.5" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.Chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceCardHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        </Style>
+        <Style Selector="Button.Chip.selected">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </views:PageView.Styles>
+
+    <Grid>
+        <DockPanel>
+            <views:SelectionBar DockPanel.Dock="Top" />
+
+            <!-- Sticky device & category switcher bar -->
+            <Border DockPanel.Dock="Top" x:Name="PhoneSubBar"
+                    Background="{DynamicResource SurfaceRailBrush}"
+                    BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1"
+                    Padding="16,8" IsVisible="{Binding HasDevices}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Border Classes="badge" Classes.badgeInfo="{Binding IsStatusActive}"
+                                IsVisible="{Binding StatusBadge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <TextBlock x:Name="StatusBadgeText" Text="{Binding StatusBadge}"
+                                       FontSize="12" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </Border>
+                        <Button x:Name="OpenSyncSettingsButton" Content="同步设置…" FontSize="12.5" Padding="10,4.5"
+                                Command="{Binding OpenSyncSettingsCommand}"
+                                IsVisible="{Binding HasSyncAction}" />
+                    </StackPanel>
+
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Synced phones -->
+                        <ItemsControl x:Name="DeviceList" ItemsSource="{Binding Devices}" VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:PhoneDeviceTab">
+                                    <Button Classes="Chip" Classes.selected="{Binding IsSelected}"
+                                            Margin="0,2,6,2"
+                                            ToolTip.Tip="{Binding TooltipText}"
+                                            Click="OnDeviceChipClicked" Tag="{Binding DeviceId}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <PathIcon Data="{x:Static views:Icons.Phone}" Width="14" Height="14" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center" />
+                                            <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrush}"
+                                                     IsVisible="{Binding SyncActive}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Divider between devices and categories -->
+                        <Border Width="1" Height="18" Background="{DynamicResource BorderSubtleBrush}"
+                                Margin="6,0,12,0" VerticalAlignment="Center"
+                                IsVisible="{Binding Categories.Count}" />
+
+                        <!-- Categories (照片 / 截图) -->
+                        <ItemsControl x:Name="CategoryList" ItemsSource="{Binding Categories}" VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:PhoneCategoryTab">
+                                    <Button Classes="Chip" Classes.selected="{Binding IsSelected}"
+                                            Margin="0,2"
+                                            Click="OnCategoryChipClicked" Tag="{Binding Category}">
+                                        <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center" />
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
+
+            <ScrollViewer x:Name="ScrollerControl" HorizontalScrollBarVisibility="Disabled">
+                <c:MediaGrid x:Name="Grid" Margin="20,6,20,28" Sections="{Binding Sections}" Session="{Binding Session}"
+                             CellSize="{Binding Browser.CellSize}" CanSelect="{Binding CanSelect}"
+                             Selection="{Binding Selection}" SelectionVersion="{Binding SelectionVersion}" />
+            </ScrollViewer>
+        </DockPanel>
+
+        <!-- Empty state -->
+        <StackPanel x:Name="EmptyStatePanel"
+                    IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+            <PathIcon Data="{x:Static views:Icons.Phone}" Width="42" Height="42"
+                      Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+            <TextBlock x:Name="EmptyStateText" Text="{Binding EmptyText}"
+                       Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="480" LineHeight="22" />
+            <Button x:Name="ConfigureSyncButton" Content="前往配置同步目录" Classes="primary"
+                    HorizontalAlignment="Center" Padding="14,7" FontSize="13"
+                    Command="{Binding OpenSyncSettingsCommand}"
+                    IsVisible="{Binding ShowConfigureSyncAction}" />
+        </StackPanel>
+
+        <!-- Error card -->
+        <Border IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="500">
+            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+        </Border>
+    </Grid>
+</views:PageView>

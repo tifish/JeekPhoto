@@ -382,6 +382,7 @@ internal static class DebugMcpServer
                 Directory.CreateDirectory(Path.Combine(directory, "Screenshots"));
                 Server.Sync.SetSyncRootForTesting(directory);
             }
+            Server.SyncedPhones.ReloadSources();
             return ToolText(new JsonObject
             {
                 ["syncRoot"] = Server.Sync.SyncRootOverride,
@@ -391,6 +392,80 @@ internal static class DebugMcpServer
             return ToolText("Only available in Debug builds.", isError: true);
 #endif
         }));
+        host.AddTool("phone_photos_test_sources", async args =>
+        {
+#if DEBUG
+            if (args["reset"]?.GetValue<bool>() == true)
+            {
+                Server.SyncedPhones.SetTestDevicesForTesting(null);
+                await Server.SyncedPhones.RefreshAsync();
+            }
+            else if (args["empty"]?.GetValue<bool>() == true)
+            {
+                Server.SyncedPhones.SetTestDevicesForTesting([]);
+            }
+            else if (args["devices"] is JsonArray deviceNodes)
+            {
+                var list = new List<JeekPhoto.Core.Sync.SyncedPhoneTestDevice>(deviceNodes.Count);
+                foreach (var node in deviceNodes)
+                {
+                    if (node is not JsonObject obj)
+                        continue;
+                    var deviceId = obj["deviceId"]?.GetValue<string>() ?? throw new ArgumentException("deviceId is required.");
+                    var deviceName = obj["deviceName"]?.GetValue<string>() ?? deviceId;
+                    var photosDir = obj["photosDirectory"]?.GetValue<string>();
+                    var screenshotsDir = obj["screenshotsDirectory"]?.GetValue<string>();
+                    var syncEnabled = obj["syncEnabled"]?.GetValue<bool>() ?? true;
+                    var syncActive = obj["syncActive"]?.GetValue<bool>() ?? false;
+                    var statusText = obj["statusText"]?.GetValue<string>() ?? "";
+                    list.Add(new JeekPhoto.Core.Sync.SyncedPhoneTestDevice(deviceId, deviceName, photosDir, screenshotsDir, syncEnabled, syncActive, statusText));
+                }
+                Server.SyncedPhones.SetTestDevicesForTesting(list);
+                await Server.SyncedPhones.RefreshAsync();
+            }
+            else if (args["refresh"]?.GetValue<bool>() == true)
+            {
+                await Server.SyncedPhones.RefreshAsync();
+            }
+
+            var sources = Server.SyncedPhones.GetSources();
+            var devicesJson = new JsonArray();
+            foreach (var d in sources.Devices)
+            {
+                var catsJson = new JsonArray();
+                foreach (var c in d.Categories)
+                {
+                    catsJson.Add(new JsonObject
+                    {
+                        ["category"] = c.Category.ToString(),
+                        ["label"] = c.Label,
+                        ["mediaCount"] = c.MediaCount,
+                        ["directoryExists"] = c.DirectoryExists,
+                        ["revision"] = c.Revision,
+                        ["coverId"] = c.CoverId,
+                    });
+                }
+                devicesJson.Add(new JsonObject
+                {
+                    ["deviceId"] = d.DeviceId,
+                    ["deviceName"] = d.DeviceName,
+                    ["syncEnabled"] = d.SyncEnabled,
+                    ["syncActive"] = d.SyncActive,
+                    ["statusText"] = d.StatusText,
+                    ["totalCount"] = d.TotalCount,
+                    ["categories"] = catsJson,
+                });
+            }
+            return ToolText(new JsonObject
+            {
+                ["overridden"] = Server.SyncedPhones.IsTestDevicesOverridden,
+                ["deviceCount"] = sources.Devices.Count,
+                ["devices"] = devicesJson,
+            }.ToJsonString(PrettyOptions));
+#else
+            return ToolText("Only available in Debug builds.", isError: true);
+#endif
+        });
         host.AddTool("sync_status", _ => Task.FromResult(ToolText(new JsonObject
         {
             ["defaultSyncDirectory"] = Server.Settings.SyncDirectory,
@@ -783,6 +858,72 @@ internal static class DebugMcpServer
             {
                 case "status":
                     break;
+                case "select_tab":
+                {
+                    var tabName = args["tab"]?.GetValue<string>() ?? throw new ArgumentException("tab is required.");
+                    if (!Enum.TryParse<JeekPhoto.Client.ViewModels.BrowserTab>(tabName, ignoreCase: true, out var targetTab))
+                        throw new ArgumentException($"Unknown tab '{tabName}'.");
+                    browser.SelectTab(targetTab);
+                    if (browser.Page is { } page)
+                        await page.LoadAsync(silent: false);
+                    break;
+                }
+                case "select_phone_device":
+                {
+                    var deviceId = args["deviceId"]?.GetValue<string>() ?? throw new ArgumentException("deviceId is required.");
+                    if (browser.Tab != JeekPhoto.Client.ViewModels.BrowserTab.PhonePhotos)
+                        browser.SelectTab(JeekPhoto.Client.ViewModels.BrowserTab.PhonePhotos);
+                    var pp = browser.Page as JeekPhoto.Client.ViewModels.PhonePhotosViewModel
+                        ?? throw new InvalidOperationException("PhonePhotos page is not active.");
+                    if (pp.RawDevices.Count == 0)
+                        await pp.LoadAsync(silent: false);
+                    pp.SelectDevice(deviceId);
+                    await pp.LoadAsync(silent: false);
+                    break;
+                }
+                case "select_phone_category":
+                {
+                    var catName = args["category"]?.GetValue<string>() ?? throw new ArgumentException("category is required.");
+                    if (!Enum.TryParse<JeekPhoto.Core.Api.SyncCategory>(catName, ignoreCase: true, out var cat))
+                        throw new ArgumentException($"Unknown category '{catName}'.");
+                    if (browser.Tab != JeekPhoto.Client.ViewModels.BrowserTab.PhonePhotos)
+                        browser.SelectTab(JeekPhoto.Client.ViewModels.BrowserTab.PhonePhotos);
+                    var pp = browser.Page as JeekPhoto.Client.ViewModels.PhonePhotosViewModel
+                        ?? throw new InvalidOperationException("PhonePhotos page is not active.");
+                    if (pp.RawDevices.Count == 0)
+                        await pp.LoadAsync(silent: false);
+                    pp.SelectCategory(cat);
+                    await pp.LoadAsync(silent: false);
+                    break;
+                }
+                case "open_phone_media":
+                {
+                    var index = args["index"]?.GetValue<int>() ?? 0;
+                    var pp = browser.Page as JeekPhoto.Client.ViewModels.PhonePhotosViewModel
+                        ?? throw new InvalidOperationException("PhonePhotos page is not active.");
+                    if (pp.Count == 0)
+                        await pp.LoadAsync(silent: false);
+                    if (index < 0 || index >= pp.Count)
+                        throw new ArgumentOutOfRangeException(nameof(index), $"Index {index} out of range (count={pp.Count}).");
+                    if (pp.Sections.Count > 0 && pp.Sections[0].Tag is string firstDay)
+                        await pp.LoadDayAsync(firstDay);
+                    if (pp.ItemAt(index) is null)
+                    {
+                        foreach (var sec in pp.Sections)
+                        {
+                            if (index >= sec.Offset && index < sec.Offset + sec.Count && sec.Tag is string day)
+                            {
+                                await pp.LoadDayAsync(day);
+                                break;
+                            }
+                        }
+                    }
+                    browser.OpenViewer(pp, index);
+                    break;
+                }
+                case "refresh":
+                    await browser.RefreshCommand.ExecuteAsync(null);
+                    break;
                 case "open_media":
                 {
                     var mediaId = args["mediaId"]?.GetValue<long>() ?? throw new ArgumentException("mediaId is required.");
@@ -852,19 +993,73 @@ internal static class DebugMcpServer
             var win32Focus = GetWin32Focus();
             var rootHwnd = win.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
             var snapshot = player?.GetPlaybackSnapshot();
+            var phoneTab = FindDescendantByName(win, "PhonePhotosTab") as RadioButton;
+            JsonObject? phonePhotosObj = null;
+            if (browser.Page is JeekPhoto.Client.ViewModels.PhonePhotosViewModel phonePage)
+            {
+                var devArr = new JsonArray();
+                foreach (var d in phonePage.Devices)
+                {
+                    devArr.Add(new JsonObject
+                    {
+                        ["deviceId"] = d.DeviceId,
+                        ["deviceName"] = d.DeviceName,
+                        ["totalCount"] = d.TotalCount,
+                        ["syncActive"] = d.SyncActive,
+                        ["statusText"] = d.StatusText,
+                        ["isSelected"] = d.IsSelected,
+                    });
+                }
+                var catArr = new JsonArray();
+                foreach (var c in phonePage.Categories)
+                {
+                    catArr.Add(new JsonObject
+                    {
+                        ["category"] = c.Category.ToString(),
+                        ["label"] = c.Label,
+                        ["mediaCount"] = c.MediaCount,
+                        ["directoryExists"] = c.DirectoryExists,
+                        ["isSelected"] = c.IsSelected,
+                    });
+                }
+                phonePhotosObj = new JsonObject
+                {
+                    ["hasDevices"] = phonePage.HasDevices,
+                    ["selectedDeviceId"] = phonePage.SelectedDeviceId,
+                    ["selectedDeviceName"] = phonePage.SelectedDeviceName,
+                    ["selectedCategory"] = phonePage.SelectedCategory.ToString(),
+                    ["totalCount"] = phonePage.TotalCount,
+                    ["indexing"] = phonePage.Indexing,
+                    ["statusBadge"] = phonePage.StatusBadge,
+                    ["emptyText"] = phonePage.EmptyText,
+                    ["error"] = phonePage.Error,
+                    ["showConfigureSyncAction"] = phonePage.ShowConfigureSyncAction,
+                    ["dayCount"] = phonePage.Sections.Count,
+                    ["devices"] = devArr,
+                    ["categories"] = catArr,
+                };
+            }
 
             return new JsonObject
             {
                 ["tab"] = browser.Tab.ToString(),
                 ["pageTitle"] = browser.Page?.Title,
+                ["pageSubtitle"] = browser.Page?.Subtitle,
                 ["canGoBack"] = browser.CanGoBack,
                 ["cellSize"] = browser.CellSize,
                 ["selectionCount"] = browser.Page?.Selection.Count ?? 0,
+                ["phonePhotosTabVisible"] = phoneTab?.IsVisible,
+                ["phonePhotosTabChecked"] = phoneTab?.IsChecked,
+                ["phonePhotosTooltip"] = browser.PhonePhotosTooltip,
+                ["syncedPhoneCount"] = browser.SyncedPhoneCount,
+                ["isPhoneSyncActive"] = browser.IsPhoneSyncActive,
+                ["phonePhotos"] = phonePhotosObj,
                 ["windowState"] = win.WindowState.ToString(),
                 ["viewerOpen"] = viewer is not null,
                 ["index"] = viewer?.Index,
                 ["count"] = viewer?.List.Count,
                 ["itemId"] = viewer?.Item?.Id,
+                ["isLibraryItem"] = viewer?.IsLibraryItem,
                 ["kind"] = viewer?.Item?.Kind.ToString(),
                 ["isVideo"] = viewer?.IsVideo,
                 ["playing"] = viewer?.Playing,

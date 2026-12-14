@@ -126,6 +126,9 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private bool _isFavorite;
 
     [ObservableProperty]
+    private bool _isLibraryItem = true;
+
+    [ObservableProperty]
     private bool _canLoadOriginal;
 
     [ObservableProperty]
@@ -201,6 +204,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             VideoPlayer.WarmUp();
         IsPhoto = !IsVideo;
         IsHdrPhoto = item.Hdr && !IsVideo;
+        IsLibraryItem = item.Id > 0;
         IsFavorite = item.Favorite;
         CanLoadOriginal = WantsOriginal(item);
         ContentSize = new Size(Math.Max(1, item.Width), Math.Max(1, item.Height));
@@ -422,7 +426,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ToggleFavoriteAsync()
     {
-        if (Item is { } item)
+        if (Item is { Id: > 0 } item)
             await _browser.SetFavoriteAsync(item, !IsFavorite);
     }
 

@@ -67,13 +67,26 @@ public static class DebugMcpContract
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
             }),
         Tool("viewer_probe",
-            "Inspect or drive the desktop browser and photo/video viewer in Browser (or RemoteBrowser): browser tab/page/grid size/window state, open a folder item in the viewer, start/pause playback, inspect zoom/info/favorite/volume/mute, visibility, and focus.",
+            "Inspect or drive the desktop browser and photo/video viewer in Browser (or RemoteBrowser): browser tab/page/grid size/nav rail/synced phone photos/window state, switch tabs/devices/categories, open a folder or synced phone item in the viewer, start/pause playback, inspect zoom/info/favorite/volume/mute, visibility, and focus.",
             new()
             {
-                ["action"] = Prop("string", "status (default), open_media, open_folder_media, play, click_play, next, previous, close."),
+                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, open_phone_media, refresh, open_media, open_folder_media, play, click_play, next, previous, close."),
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
+                ["tab"] = Prop("string", "Tab name for select_tab (Folders, Timeline, People, Search, PhonePhotos, Offline, Settings)."),
+                ["deviceId"] = Prop("string", "Device id for select_phone_device."),
+                ["category"] = Prop("string", "Category for select_phone_category (Photos or Screenshots)."),
+                ["index"] = Prop("integer", "0-based item index for open_phone_media."),
                 ["folderId"] = Prop("integer", "Folder id for open_folder_media."),
                 ["mediaId"] = Prop("integer", "Media id for open_media or open_folder_media."),
+            }),
+        Tool("phone_photos_test_sources",
+            "Inspect or temporarily override synced phone photo sources in memory (Debug builds only, never modifies Settings.json) to test empty state, single phone, multi-phone, and incremental sync refresh.",
+            new()
+            {
+                ["empty"] = Prop("boolean", "Set true to override with 0 synced phones (test empty state)."),
+                ["reset"] = Prop("boolean", "Set true to clear override and restore real Settings.json sources."),
+                ["refresh"] = Prop("boolean", "Set true to force reconcile of current synced phone directories."),
+                ["devices"] = Prop("array", "Array of {deviceId, deviceName, photosDirectory, screenshotsDirectory, syncEnabled, syncActive, statusText}."),
             }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +

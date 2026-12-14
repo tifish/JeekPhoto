@@ -62,12 +62,42 @@ public sealed class PhotoServer : IAsyncDisposable
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
         Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory);
+        SyncedPhones = CreateSyncedPhoneLibrary(CacheDirectory);
+        Devices.Changed += OnDevicesChanged;
         MeshSync = new MeshSyncService(this, paths.MeshJournalFile);
         Api = new PhotoService(this);
     }
 
     /// <summary>Bidirectional phone-to-PC photo and screenshot sync.</summary>
     public PhotoSyncService Sync { get; }
+
+    /// <summary>Index and on-demand media serving for phone photos synced to this PC.</summary>
+    public SyncedPhoneLibrary SyncedPhones { get; private set; }
+
+    /// <summary>Raised when synced phone sources, status, or indexed items change.</summary>
+    public event Action? PhonePhotosChanged;
+
+    private SyncedPhoneLibrary CreateSyncedPhoneLibrary(string cacheDirectory)
+    {
+        var lib = new SyncedPhoneLibrary(
+            cacheDirectory,
+            () => Settings,
+            Devices.List,
+            Sync,
+            () => Library,
+            new MediaInspector(Ffmpeg),
+            new ImageRenderer(Ffmpeg));
+        lib.Changed += OnSyncedPhonesChanged;
+        return lib;
+    }
+
+    private void OnSyncedPhonesChanged() => PhonePhotosChanged?.Invoke();
+
+    private void OnDevicesChanged()
+    {
+        Sync.ReloadWatchers(Devices.List());
+        SyncedPhones.ReloadSources();
+    }
 
     /// <summary>Whether the zero-idle-traffic UDP LAN auto-discovery responder is listening.</summary>
     public bool IsLanDiscoveryListening => _lanDiscovery?.IsListening ?? false;
@@ -276,6 +306,7 @@ public sealed class PhotoServer : IAsyncDisposable
     {
         StartLibrary();
         Sync.ReloadWatchers(Devices.List());
+        SyncedPhones.StartBackgroundScan();
         if (Settings.ServerEnabled)
         {
             StartLanDiscovery();
@@ -294,11 +325,25 @@ public sealed class PhotoServer : IAsyncDisposable
         var wasEnabled = Settings.ServerEnabled;
         var nowEnabled = settings.ServerEnabled;
         var portChanged = settings.Port != Settings.Port;
+        var cacheChanged = !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
         var restartLibrary = !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase)
-                             || !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
+                             || cacheChanged;
         Settings = settings.Clone();
         Settings.Save(_paths);
         Sync.ReloadWatchers(Devices.List());
+        if (cacheChanged)
+        {
+            var oldSynced = SyncedPhones;
+            oldSynced.Changed -= OnSyncedPhonesChanged;
+            SyncedPhones = CreateSyncedPhoneLibrary(CacheDirectory);
+            oldSynced.Dispose();
+            SyncedPhones.StartBackgroundScan();
+            PhonePhotosChanged?.Invoke();
+        }
+        else
+        {
+            SyncedPhones.ReloadSources();
+        }
         if (restartLibrary)
         {
             await StopLibraryAsync();
@@ -626,6 +671,7 @@ public sealed class PhotoServer : IAsyncDisposable
         PeopleApi.Map(web, this);
         ImportApi.Map(web, this);
         SyncApi.Map(web, this);
+        PhonePhotosApi.Map(web, this);
         AppUpdateApi.Map(web, this);
         DownloadPageApi.Map(web, this);
         if (exposeOpenApi)
@@ -675,10 +721,13 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Devices.Changed -= OnDevicesChanged;
         MeshSync.Dispose();
         StopLanDiscovery();
         await StopWebAsync();
         await StopLibraryAsync();
+        SyncedPhones.Changed -= OnSyncedPhonesChanged;
+        SyncedPhones.Dispose();
         Sync.Dispose();
         Certificate.Dispose();
     }

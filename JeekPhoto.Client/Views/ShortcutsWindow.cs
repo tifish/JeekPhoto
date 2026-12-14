@@ -14,7 +14,7 @@ public static class ShortcutsWindow
     [
         ("浏览",
         [
-            ("Ctrl+1 … Ctrl+5", "切换文件夹、时间、人物、搜索、离线"),
+            ("Ctrl+1 … Ctrl+6", "切换文件夹、时间、人物、搜索、手机照片、离线"),
             ("Ctrl+F 或 /", "跳转到搜索框（框内按 ↓ 或 Alt+S 进入结果）"),
             ("Alt+← / Alt+A / Backspace", "返回上一页"),
             ("F5 或 Ctrl+R", "刷新当前页面"),

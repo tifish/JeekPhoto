@@ -175,6 +175,30 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     public async Task<IReadOnlyList<MediaItem>> GetMonthMediaAsync(string month, bool favorites, CancellationToken cancellationToken = default) =>
         (await GetAsync($"/api/v1/timeline/months/{month}{Favorites(favorites)}", ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items ?? [];
 
+    public async Task<PhonePhotoSourcesResponse> GetPhonePhotoSourcesAsync(CancellationToken cancellationToken = default) =>
+        await GetAsync("/api/v1/phone-photos", ApiJsonContext.Default.PhonePhotoSourcesResponse, cancellationToken)
+        ?? new PhonePhotoSourcesResponse([]);
+
+    public Task<PhonePhotoDaysResponse?> GetPhonePhotoDaysAsync(string deviceId, SyncCategory category, CancellationToken cancellationToken = default) =>
+        GetAsync($"/api/v1/phone-photos/{Uri.EscapeDataString(deviceId)}/days?category={category}", ApiJsonContext.Default.PhonePhotoDaysResponse, cancellationToken);
+
+    public async Task<IReadOnlyList<MediaItem>> GetPhonePhotoMonthMediaAsync(string deviceId, SyncCategory category, string month, CancellationToken cancellationToken = default) =>
+        (await GetAsync($"/api/v1/phone-photos/{Uri.EscapeDataString(deviceId)}/media?category={category}&month={Uri.EscapeDataString(month)}", ApiJsonContext.Default.MediaListResponse, cancellationToken))?.Items ?? [];
+
+    public async Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await Connection.SendAsync(
+                host => new HttpRequestMessage(HttpMethod.Post, $"{host}/api/v1/phone-photos/refresh"),
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Refresh is best-effort; callers follow up with GetPhonePhotoSourcesAsync.
+        }
+    }
+
     public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
         GetAsync($"/api/v1/media/{id}", ApiJsonContext.Default.MediaDetail, cancellationToken);
 

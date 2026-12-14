@@ -332,3 +332,35 @@ public sealed record ImportFromSyncRequest(
 public sealed record ImportFromSyncResponse(
     bool Matched,
     ImportPhotoResponse? ImportResult = null);
+
+/// <summary>One synced category (Photos or Screenshots) of a phone stored on this PC.</summary>
+public sealed record PhonePhotoCategory(
+    SyncCategory Category,
+    string Label,
+    int MediaCount,
+    bool DirectoryExists,
+    long Revision,
+    long? CoverId = null,
+    long CoverVersion = 0,
+    bool CoverHdr = false,
+    int CoverImageRev = 0);
+
+/// <summary>One paired or configured phone whose synced photos are available on this PC.</summary>
+public sealed record PhonePhotoSource(
+    string DeviceId,
+    string DeviceName,
+    bool SyncEnabled,
+    bool SyncActive,
+    string StatusText,
+    int TotalCount,
+    IReadOnlyList<PhonePhotoCategory> Categories);
+
+public sealed record PhonePhotoSourcesResponse(IReadOnlyList<PhonePhotoSource> Devices);
+
+public sealed record PhonePhotoDaysResponse(
+    string DeviceId,
+    string DeviceName,
+    SyncCategory Category,
+    int TotalCount,
+    bool Indexing,
+    IReadOnlyList<DayBucket> Days);

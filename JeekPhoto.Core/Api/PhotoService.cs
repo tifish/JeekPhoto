@@ -2,6 +2,7 @@ using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Media;
 using JeekPhoto.Core.People;
+using JeekPhoto.Core.Sync;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using NetVips;
@@ -26,6 +27,8 @@ public sealed class PhotoService(PhotoServer server)
 
     private PhotoLibrary? Library => server.Library;
 
+    private SyncedPhoneLibrary SyncedPhones => server.SyncedPhones;
+
     public FolderDetail? GetFolder(long id, bool favorites) => Library?.GetFolder(id, favorites);
 
     public IReadOnlyList<FolderOption> GetAllFolders() => Library?.GetAllFolders() ?? [];
@@ -36,20 +39,76 @@ public sealed class PhotoService(PhotoServer server)
 
     public IReadOnlyList<MediaItem> GetMonthMedia(string month, bool favorites) => Library?.GetMonthMedia(month, favorites) ?? [];
 
-    public MediaDetail? GetMediaDetail(long id) => Library?.GetMediaDetail(id);
+    public PhonePhotoSourcesResponse GetPhonePhotoSources() => SyncedPhones.GetSources();
 
-    public IReadOnlyList<MediaItem> LookupMedia(IReadOnlyList<long> ids) => Library?.GetMediaItems(ids) ?? [];
+    public PhonePhotoDaysResponse? GetPhonePhotoDays(string deviceId, SyncCategory category) => SyncedPhones.GetDays(deviceId, category);
 
-    public MediaItem? SetFavorite(long id, bool favorite) => Library?.SetFavorite(id, favorite);
+    public IReadOnlyList<MediaItem>? GetPhonePhotoMonthMedia(string deviceId, SyncCategory category, string month) =>
+        SyncedPhones.GetMonthMedia(deviceId, category, month);
+
+    public IReadOnlyList<MediaItem>? GetPhonePhotoAllMedia(string deviceId, SyncCategory category) =>
+        SyncedPhones.GetAllMedia(deviceId, category);
+
+    public Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default) =>
+        SyncedPhones.RefreshAsync(cancellationToken);
+
+    public MediaDetail? GetMediaDetail(long id) =>
+        SyncedPhoneLibrary.IsSyncedId(id) ? SyncedPhones.GetMediaDetail(id) : Library?.GetMediaDetail(id);
+
+    public IReadOnlyList<MediaItem> LookupMedia(IReadOnlyList<long> ids)
+    {
+        var libIds = ids.Where(id => id > 0).ToList();
+        var syncedIds = ids.Where(SyncedPhoneLibrary.IsSyncedId).ToList();
+        if (syncedIds.Count == 0)
+            return Library?.GetMediaItems(libIds) ?? [];
+        if (libIds.Count == 0)
+            return SyncedPhones.GetMediaItems(syncedIds);
+        var combined = new List<MediaItem>(ids.Count);
+        if (Library is { } library)
+            combined.AddRange(library.GetMediaItems(libIds));
+        combined.AddRange(SyncedPhones.GetMediaItems(syncedIds));
+        return combined;
+    }
+
+    public MediaItem? SetFavorite(long id, bool favorite) =>
+        SyncedPhoneLibrary.IsSyncedId(id) ? null : Library?.SetFavorite(id, favorite);
 
     public Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName, CancellationToken cancellationToken = default) =>
-        server.Manager is { } manager ? manager.RenameMediaAsync(id, newName, cancellationToken) : Task.FromResult<RenameMediaResponse?>(null);
+        SyncedPhoneLibrary.IsSyncedId(id)
+            ? SyncedPhones.RenameMediaAsync(id, newName, cancellationToken)
+            : server.Manager is { } manager ? manager.RenameMediaAsync(id, newName, cancellationToken) : Task.FromResult<RenameMediaResponse?>(null);
 
-    public Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath, CancellationToken cancellationToken = default) =>
-        server.Manager is { } manager ? manager.MoveMediaAsync(ids, targetFolderId, targetRelativePath, cancellationToken) : Task.FromResult<MoveMediaResponse?>(null);
+    public async Task<MoveMediaResponse?> MoveMediaAsync(IReadOnlyList<long> ids, long? targetFolderId, string? targetRelativePath, CancellationToken cancellationToken = default)
+    {
+        var libIds = ids.Where(id => id > 0).ToList();
+        var syncedIds = ids.Where(SyncedPhoneLibrary.IsSyncedId).ToList();
+        if (syncedIds.Count == 0)
+            return server.Manager is { } manager ? await manager.MoveMediaAsync(libIds, targetFolderId, targetRelativePath, cancellationToken) : null;
+        if (Library is not { } library)
+            return null;
+        if (libIds.Count == 0)
+            return await SyncedPhones.MoveToLibraryAsync(syncedIds, library, targetFolderId, targetRelativePath, cancellationToken);
 
-    public Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
-        server.Manager is { } manager ? manager.DeleteMediaAsync(ids, cancellationToken) : Task.FromResult(new DeleteMediaResponse([]));
+        var libMoved = server.Manager is { } m ? await m.MoveMediaAsync(libIds, targetFolderId, targetRelativePath, cancellationToken) : null;
+        var syncedMoved = await SyncedPhones.MoveToLibraryAsync(syncedIds, library, libMoved?.TargetFolderId ?? targetFolderId, libMoved is null ? targetRelativePath : null, cancellationToken);
+        if (libMoved is null)
+            return syncedMoved;
+        if (syncedMoved is null)
+            return libMoved;
+        return new MoveMediaResponse(libMoved.TargetFolderId, libMoved.TargetPath, [.. libMoved.Moved, .. syncedMoved.Moved]);
+    }
+
+    public async Task<DeleteMediaResponse> DeleteMediaAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default)
+    {
+        var libIds = ids.Where(id => id > 0).ToList();
+        var syncedIds = ids.Where(SyncedPhoneLibrary.IsSyncedId).ToList();
+        var deleted = new List<long>(ids.Count);
+        if (libIds.Count > 0 && server.Manager is { } manager)
+            deleted.AddRange((await manager.DeleteMediaAsync(libIds, cancellationToken)).DeletedIds);
+        if (syncedIds.Count > 0)
+            deleted.AddRange((await SyncedPhones.DeleteMediaAsync(syncedIds, cancellationToken)).DeletedIds);
+        return new DeleteMediaResponse(deleted);
+    }
 
     public Task<FolderSummary?> RenameFolderAsync(long id, string newName, CancellationToken cancellationToken = default) =>
         server.Manager is { } manager ? manager.RenameFolderAsync(id, newName, cancellationToken) : Task.FromResult<FolderSummary?>(null);
@@ -69,10 +128,12 @@ public sealed class PhotoService(PhotoServer server)
     {
         if (degrees % 90 != 0)
             throw new ArgumentException("Degrees must be a multiple of 90.", nameof(degrees));
-        if (server.Rotator is not { } rotator)
-            return null;
         try
         {
+            if (SyncedPhoneLibrary.IsSyncedId(id))
+                return await SyncedPhones.RotateAsync(id, degrees, cancellationToken);
+            if (server.Rotator is not { } rotator)
+                return null;
             return await rotator.RotateAsync(id, degrees, cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -210,6 +271,8 @@ public sealed class PhotoService(PhotoServer server)
     /// <summary>A thumbnail or preview, generated first when needed. HDR thumbnails fall back to the plain one for SDR photos.</summary>
     public async Task<MediaFile?> GetImageAsync(long id, ImageVariant variant, CancellationToken cancellationToken)
     {
+        if (SyncedPhoneLibrary.IsSyncedId(id))
+            return await SyncedPhones.GetImageAsync(id, variant, cancellationToken);
         if (Library?.GetMediaRecord(id) is not { Width: > 0 } media || server.Images is not { } images)
             return null;
         if (variant == ImageVariant.HdrThumb && !media.Hdr)
@@ -226,6 +289,8 @@ public sealed class PhotoService(PhotoServer server)
     /// </summary>
     public async Task<MediaFile?> GetOriginalAsync(long id, bool jpeg, CancellationToken cancellationToken = default)
     {
+        if (SyncedPhoneLibrary.IsSyncedId(id))
+            return await SyncedPhones.GetOriginalAsync(id, jpeg, cancellationToken);
         if (Library is not { } library || library.GetMediaRecord(id) is not { Width: > 0 } media || server.Images is not { } images)
             return null;
         var fullPath = library.ToFullPath(media.RelPath);
@@ -258,6 +323,8 @@ public sealed class PhotoService(PhotoServer server)
     /// </summary>
     public VideoFile? GetVideo(long id)
     {
+        if (SyncedPhoneLibrary.IsSyncedId(id))
+            return SyncedPhones.GetVideo(id);
         if (Library is not { } library || library.GetMediaRecord(id) is not { Kind: (int)MediaKind.Video, Width: > 0 } media
             || server.Videos is not { } videos)
         {
@@ -275,9 +342,11 @@ public sealed class PhotoService(PhotoServer server)
             : new VideoFile(null, videos.Request(media));
     }
 
-    /// <summary>The file in the photo library, for opening it on this computer.</summary>
+    /// <summary>The file in the photo library or synced phone folder, for opening it on this computer.</summary>
     public string? GetFullPath(long id) =>
-        Library is { } library && library.GetMediaRecord(id) is { } media ? library.ToFullPath(media.RelPath) : null;
+        SyncedPhoneLibrary.IsSyncedId(id)
+            ? SyncedPhones.GetFullPath(id)
+            : Library is { } library && library.GetMediaRecord(id) is { } media ? library.ToFullPath(media.RelPath) : null;
 
     internal static string ContentType(MediaFormat format) => MediaTypes.ContentTypeOf(format);
 

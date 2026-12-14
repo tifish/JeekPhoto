@@ -75,6 +75,13 @@ public interface IPhotoSource : IDisposable
     /// <summary>Raised on any thread when <see cref="Status"/> changes.</summary>
     event Action? StatusChanged;
 
+    /// <summary>Raised on any thread when synced phone photo sources, status, or items change.</summary>
+    event Action? PhonePhotosChanged
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>Tries the server's addresses again now.</summary>
     void Reconnect();
 
@@ -87,6 +94,14 @@ public interface IPhotoSource : IDisposable
     Task<IReadOnlyList<DayBucket>> GetDaysAsync(bool favorites, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MediaItem>> GetMonthMediaAsync(string month, bool favorites, CancellationToken cancellationToken = default);
+
+    Task<PhonePhotoSourcesResponse> GetPhonePhotoSourcesAsync(CancellationToken cancellationToken = default);
+
+    Task<PhonePhotoDaysResponse?> GetPhonePhotoDaysAsync(string deviceId, SyncCategory category, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<MediaItem>> GetPhonePhotoMonthMediaAsync(string deviceId, SyncCategory category, string month, CancellationToken cancellationToken = default);
+
+    Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default);
 
     Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default);
 

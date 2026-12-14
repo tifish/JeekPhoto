@@ -42,13 +42,15 @@ internal static class GridActions
         var browser = page.Browser;
         var latest = browser.Session.Updates.Latest(item);
         var items = new List<Control>();
-        if (page is not FolderPageViewModel)
+        var isLibraryItem = item.Id > 0;
+        if (isLibraryItem && page is not FolderPageViewModel)
             items.Add(MenuItem("在文件夹中显示", () => _ = browser.ShowInFolderAsync(item)));
-        if (page is not TimelineViewModel)
+        if (isLibraryItem && page is not TimelineViewModel)
             items.Add(MenuItem("在时间线中显示", () => browser.ShowInTimeline(item)));
         if (page.CanSelect)
             items.Add(MenuItem(page.Selection.Contains(item.Id) ? "取消选择" : "选择", () => page.ToggleSelection(item)));
-        items.Add(MenuItem(latest.Favorite ? "取消收藏" : "收藏", () => _ = browser.SetFavoriteAsync(item, !latest.Favorite)));
+        if (isLibraryItem)
+            items.Add(MenuItem(latest.Favorite ? "取消收藏" : "收藏", () => _ = browser.SetFavoriteAsync(item, !latest.Favorite)));
         if (page is not OfflineSetPageViewModel)
         {
             items.Add(new Separator());

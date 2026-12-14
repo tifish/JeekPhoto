@@ -2387,6 +2387,142 @@
         }
       }
     },
+    "/api/v1/phone-photos": {
+      "get": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Lists phones whose synced photos/screenshots directories are configured on this PC, with counts and status.",
+        "operationId": "getPhonePhotoSources",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePhotoSourcesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/phone-photos/{deviceId}/days": {
+      "get": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Item count per day (newest first) for one synced phone category.",
+        "operationId": "getPhonePhotoDays",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePhotoDaysResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/phone-photos/{deviceId}/media": {
+      "get": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Items of one synced phone category, optionally limited to one month (yyyy-MM), newest first.",
+        "operationId": "getPhonePhotoMedia",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SyncCategory"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/v1/phone-photos/refresh": {
+      "post": {
+        "tags": [
+          "PhonePhotos"
+        ],
+        "summary": "Reconciles all configured synced phone directories and returns updated sources.",
+        "operationId": "refreshPhonePhotos",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePhotoSourcesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/app": {
       "get": {
         "tags": [
@@ -3729,6 +3865,145 @@
           }
         }
       },
+      "PhonePhotoCategory": {
+        "required": [
+          "category",
+          "label",
+          "mediaCount",
+          "directoryExists",
+          "revision",
+          "coverVersion",
+          "coverHdr",
+          "coverImageRev"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "label": {
+            "type": "string"
+          },
+          "mediaCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "directoryExists": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "coverId": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "coverVersion": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          },
+          "coverHdr": {
+            "type": "boolean",
+            "default": false
+          },
+          "coverImageRev": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
+          }
+        }
+      },
+      "PhonePhotoDaysResponse": {
+        "required": [
+          "deviceId",
+          "deviceName",
+          "category",
+          "totalCount",
+          "indexing",
+          "days"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/SyncCategory"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "indexing": {
+            "type": "boolean"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayBucket"
+            }
+          }
+        }
+      },
+      "PhonePhotoSource": {
+        "required": [
+          "deviceId",
+          "deviceName",
+          "syncEnabled",
+          "syncActive",
+          "statusText",
+          "totalCount",
+          "categories"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "syncEnabled": {
+            "type": "boolean"
+          },
+          "syncActive": {
+            "type": "boolean"
+          },
+          "statusText": {
+            "type": "string"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhonePhotoCategory"
+            }
+          }
+        }
+      },
+      "PhonePhotoSourcesResponse": {
+        "required": [
+          "devices"
+        ],
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhonePhotoSource"
+            }
+          }
+        }
+      },
       "ProblemDetails": {
         "type": "object",
         "properties": {
@@ -4551,6 +4826,9 @@
     },
     {
       "name": "Sync"
+    },
+    {
+      "name": "PhonePhotos"
     },
     {
       "name": "App"

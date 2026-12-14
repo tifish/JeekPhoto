@@ -163,7 +163,8 @@
                                 IsEnabled="{Binding !Rotating}" ToolTip.Tip="向右旋转（R）">
                             <PathIcon Data="{x:Static views:Icons.RotateRight}" />
                         </Button>
-                        <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}" ToolTip.Tip="收藏（F）">
+                        <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}"
+                                IsVisible="{Binding IsLibraryItem}" ToolTip.Tip="收藏（F）">
                             <PathIcon Data="{Binding IsFavorite, Converter={x:Static views:FavoriteIcon.Instance}}"
                                       Foreground="{Binding IsFavorite, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </Button>
@@ -175,9 +176,9 @@
                             <PathIcon Data="{x:Static views:Icons.More}" />
                             <Button.Flyout>
                                 <MenuFlyout>
-                                    <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" />
-                                    <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" />
-                                    <Separator />
+                                    <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" IsVisible="{Binding IsLibraryItem}" />
+                                    <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" IsVisible="{Binding IsLibraryItem}" />
+                                    <Separator IsVisible="{Binding IsLibraryItem}" />
                                     <MenuItem Header="重命名… (F2)" Command="{Binding RenameCommand}" />
                                     <MenuItem Header="移动到…" Command="{Binding MoveCommand}" />
                                     <MenuItem Header="移入回收站… (Del / Ctrl+X)" Command="{Binding DeleteCommand}" />

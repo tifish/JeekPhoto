@@ -13,6 +13,7 @@ public enum BrowserTab
     Timeline,
     People,
     Search,
+    PhonePhotos,
     Offline,
     Settings,
 }
@@ -28,9 +29,11 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private readonly Dictionary<bool, TimelineViewModel> _timelines = [];
     private PeopleViewModel? _people;
     private SearchViewModel? _search;
+    private PhonePhotosViewModel? _phonePhotos;
     private OfflineViewModel? _offlinePage;
 
     private readonly Action _statusHandler;
+    private readonly Action _phoneChangedHandler;
     private bool _disposed;
 
     public BrowserViewModel(BrowserSession session)
@@ -41,12 +44,19 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             if (!_disposed)
                 OnStatusChanged();
         });
+        _phoneChangedHandler = () => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed)
+                _ = RefreshPhoneSummaryAsync();
+        });
         session.Source.StatusChanged += _statusHandler;
+        session.Source.PhonePhotosChanged += _phoneChangedHandler;
         CellSize = session.Settings.CellSize;
         var tab = Enum.TryParse<BrowserTab>(session.Settings.LastTab, out var last) && last != BrowserTab.Settings ? last : BrowserTab.Folders;
         if (tab == BrowserTab.Offline && session.Source.IsLocal)
             tab = BrowserTab.Folders;
         SelectTab(tab);
+        _ = RefreshPhoneSummaryAsync();
     }
 
     public BrowserSession Session { get; }
@@ -91,6 +101,43 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _offline;
+
+    [ObservableProperty]
+    private int _syncedPhoneCount;
+
+    [ObservableProperty]
+    private bool _isPhoneSyncActive;
+
+    [ObservableProperty]
+    private string _phonePhotosTooltip = "手机照片（Ctrl+5）";
+
+    internal void UpdatePhonePhotoSummary(IReadOnlyList<PhonePhotoSource> devices)
+    {
+        SyncedPhoneCount = devices.Count;
+        IsPhoneSyncActive = devices.Any(d => d.SyncActive);
+        if (devices.Count == 0)
+        {
+            PhonePhotosTooltip = "手机照片（Ctrl+5）\n尚未配置已同步到本机的手机目录";
+            return;
+        }
+        var total = devices.Sum(d => d.TotalCount);
+        var names = string.Join("、", devices.Select(d => d.DeviceName));
+        PhonePhotosTooltip = $"手机照片（Ctrl+5）\n{names} · 共 {total:N0} 项";
+    }
+
+    private async Task RefreshPhoneSummaryAsync()
+    {
+        try
+        {
+            var response = await Session.Source.GetPhonePhotoSourcesAsync();
+            if (!_disposed)
+                UpdatePhonePhotoSummary(response.Devices);
+        }
+        catch (Exception)
+        {
+            // Best-effort nav tooltip summary.
+        }
+    }
 
     /// <summary>A newer version of this program to install, offered in the top bar (the PC client's self-update).</summary>
     [ObservableProperty]
@@ -166,6 +213,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         if (status == ConnectionStatus.Connected)
         {
             Session.Images.RetryFailed();
+            _ = RefreshPhoneSummaryAsync();
             // Pages that failed, or show the offline copy, come again from the server.
             foreach (var page in Stack.Where(p => p.Error is not null))
                 _ = page.LoadAsync(silent: true);
@@ -196,6 +244,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         BrowserTab.Timeline => Timeline(FavoritesOnly),
         BrowserTab.People => _people ??= Loaded(new PeopleViewModel(this)),
         BrowserTab.Search => _search ??= new SearchViewModel(this),
+        BrowserTab.PhonePhotos => _phonePhotos ??= Loaded(new PhonePhotosViewModel(this)),
         BrowserTab.Offline => _offlinePage ??= new OfflineViewModel(this),
         _ => new SettingsViewModel(this),
     };
@@ -225,7 +274,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         Page = Stack[^1];
         CanGoBack = Stack.Count > 1;
         CanFilterFavorites = Page is FolderPageViewModel or TimelineViewModel;
-        CanResizeGrid = Page is FolderPageViewModel or TimelineViewModel or PersonPageViewModel or SearchViewModel or OfflineSetPageViewModel;
+        CanResizeGrid = Page is FolderPageViewModel or TimelineViewModel or PersonPageViewModel or SearchViewModel or PhonePhotosViewModel or OfflineSetPageViewModel;
         Page.OnShown();
         if (Page.ConsumeDirty())
             _ = Page.LoadAsync(silent: true);
@@ -434,7 +483,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             var folders = await Session.Source.GetAllFoldersAsync();
             var label = items.Count == 1 ? "这 1 项" : $"选中的 {items.Count} 项";
             var initial = "";
-            if (await Session.Source.GetMediaDetailAsync(items[0].Id) is { } detail)
+            if (items[0].Id > 0 && await Session.Source.GetMediaDetailAsync(items[0].Id) is { } detail)
             {
                 var norm = detail.Path.Replace('\\', '/');
                 var slash = norm.LastIndexOf('/');
@@ -608,6 +657,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
         if (_people is not null && !ReferenceEquals(_people, Page))
             _people.MarkDirty();
+        if (_phonePhotos is not null && !ReferenceEquals(_phonePhotos, Page))
+            _phonePhotos.MarkDirty();
     }
 
     private static MediaItem Copy(MediaItem item, bool favorite) => new()
@@ -631,6 +682,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     {
         Session.Updates.Clear();
         Page?.ConsumeDirty();
+        if (Page is PhonePhotosViewModel phonePhotos)
+            return phonePhotos.RefreshAndLoadAsync();
         return Page?.LoadAsync(silent: false) ?? Task.CompletedTask;
     }
 
@@ -640,6 +693,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             return;
         _disposed = true;
         Session.Source.StatusChanged -= _statusHandler;
+        Session.Source.PhonePhotosChanged -= _phoneChangedHandler;
+        _phonePhotos?.Dispose();
         Viewer?.Dispose();
         Session.Dispose();
     }

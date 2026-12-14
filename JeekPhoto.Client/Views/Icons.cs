@@ -95,4 +95,7 @@ public static class Icons
 
     public static readonly Geometry Devices = Geometry.Parse(
         "M4 6h14V4H4a2 2 0 0 0-2 2v11H0v3h12v-3H4V6zm17 2h-6a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1zm-1 9h-4v-7h4v7z");
+
+    public static readonly Geometry Phone = Geometry.Parse(
+        "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z");
 }

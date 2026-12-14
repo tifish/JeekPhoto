@@ -112,7 +112,10 @@ public partial class BrowserView : UserControl
             case Key.D4 or Key.NumPad4 when ctrl && browsing:
                 ShowSearch(vm);
                 break;
-            case Key.D5 or Key.NumPad5 when ctrl && browsing && vm.IsRemote:
+            case Key.D5 or Key.NumPad5 when ctrl && browsing:
+                vm.SelectTab(BrowserTab.PhonePhotos);
+                break;
+            case Key.D6 or Key.NumPad6 when ctrl && browsing && vm.IsRemote:
                 vm.SelectTab(BrowserTab.Offline);
                 break;
             case Key.OemComma or Key.S when ctrl && browsing && (vm.IsRemote || vm.SettingsAction is not null):

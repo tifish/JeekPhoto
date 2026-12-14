@@ -13,6 +13,12 @@ public sealed class BrowserSettings
     /// <summary>The page shown at start: the last one chosen.</summary>
     public string LastTab { get; set; } = "Folders";
 
+    /// <summary>Last selected synced phone device id in the PhonePhotos tab.</summary>
+    public string LastPhoneDeviceId { get; set; } = "";
+
+    /// <summary>Last selected synced phone category ("Photos" or "Screenshots").</summary>
+    public string LastPhoneCategory { get; set; } = "Photos";
+
     public List<string> SearchHistory { get; set; } = [];
 }
 

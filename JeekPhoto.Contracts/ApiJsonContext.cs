@@ -75,4 +75,8 @@ namespace JeekPhoto.Core.Api;
 [JsonSerializable(typeof(SyncProgressReport))]
 [JsonSerializable(typeof(ImportFromSyncRequest))]
 [JsonSerializable(typeof(ImportFromSyncResponse))]
+[JsonSerializable(typeof(PhonePhotoCategory))]
+[JsonSerializable(typeof(PhonePhotoSource))]
+[JsonSerializable(typeof(PhonePhotoSourcesResponse))]
+[JsonSerializable(typeof(PhonePhotoDaysResponse))]
 public partial class ApiJsonContext : JsonSerializerContext;

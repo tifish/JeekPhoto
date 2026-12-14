@@ -10,11 +10,21 @@ namespace JeekPhoto.Services;
 /// process through <see cref="PhotoService"/>. Images are the cache's files and the originals
 /// the library's own, opened directly; videos play from the original file in any format.
 /// </summary>
-public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
+public sealed class LocalPhotoSource : IPhotoSource
 {
-    private PhotoService Api => server.Api;
+    private readonly PhotoServer _server;
+    private readonly Action _phonePhotosChangedHandler;
 
-    public string Name => server.Settings.ServerName;
+    public LocalPhotoSource(PhotoServer server)
+    {
+        _server = server;
+        _phonePhotosChangedHandler = () => PhonePhotosChanged?.Invoke();
+        _server.PhonePhotosChanged += _phonePhotosChangedHandler;
+    }
+
+    private PhotoService Api => _server.Api;
+
+    public string Name => _server.Settings.ServerName;
 
     public bool IsLocal => true;
 
@@ -25,6 +35,8 @@ public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
         add { }
         remove { }
     }
+
+    public event Action? PhonePhotosChanged;
 
     public void Reconnect()
     {
@@ -47,6 +59,18 @@ public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
 
     public Task<IReadOnlyList<MediaItem>> GetMonthMediaAsync(string month, bool favorites, CancellationToken cancellationToken = default) =>
         Run(() => Api.GetMonthMedia(month, favorites), cancellationToken);
+
+    public Task<PhonePhotoSourcesResponse> GetPhonePhotoSourcesAsync(CancellationToken cancellationToken = default) =>
+        Run(Api.GetPhonePhotoSources, cancellationToken);
+
+    public Task<PhonePhotoDaysResponse?> GetPhonePhotoDaysAsync(string deviceId, SyncCategory category, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetPhonePhotoDays(deviceId, category), cancellationToken);
+
+    public Task<IReadOnlyList<MediaItem>> GetPhonePhotoMonthMediaAsync(string deviceId, SyncCategory category, string month, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetPhonePhotoMonthMedia(deviceId, category, month) ?? [], cancellationToken);
+
+    public Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default) =>
+        Api.RefreshPhonePhotosAsync(cancellationToken);
 
     public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
         Run(() => Api.GetMediaDetail(id), cancellationToken);
@@ -146,5 +170,6 @@ public sealed class LocalPhotoSource(PhotoServer server) : IPhotoSource
 
     public void Dispose()
     {
+        _server.PhonePhotosChanged -= _phonePhotosChangedHandler;
     }
 }
