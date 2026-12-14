@@ -66,20 +66,29 @@ public sealed class PhotoService(PhotoServer server)
     public Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default) =>
         SyncedPhones.RefreshAsync(cancellationToken);
 
-    public PhoneOrganizeConfigResponse GetPhoneOrganizeConfig() =>
-        PhotoOrganizeRules.BuildConfigResponse(server.Settings.DefaultOrganizeDirectory);
+    public ServerStatus GetStatus() => server.GetStatus();
 
-    public PhoneOrganizeConfigResponse UpdatePhoneOrganizeConfig(string? defaultDirectory) =>
-        server.UpdateDefaultOrganizeDirectory(defaultDirectory);
-
-    public async Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default)
+    public ImportFoldersResponse GetImportFolders(string year, string? prefix)
     {
-        if (Library is not { } library)
-            return null;
-        return await SyncedPhones.OrganizeToDefaultAsync(
+        var root = server.ResolveImportRoot();
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            throw new DirectoryNotFoundException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
+        return PhotoImporter.ListExistingFolders(root, year, prefix);
+    }
+
+    public async Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(
+        IReadOnlyList<long> ids,
+        string? year = null,
+        string? folderName = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!server.IsPhotoRootConfigured || Library is not { HasValidRoot: true } library)
+            throw new InvalidOperationException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
+        return await SyncedPhones.OrganizeToLibraryAsync(
             ids,
             library,
-            server.Settings.DefaultOrganizeDirectory,
+            year,
+            folderName,
             server.Images,
             server.Content,
             server.People,

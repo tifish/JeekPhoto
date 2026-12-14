@@ -465,7 +465,7 @@ public sealed class PhotoSyncService : IDisposable
         if (IsSyncRootOverridden)
             return;
         var library = _getLibrary();
-        if (library is null)
+        if (library is null || string.IsNullOrWhiteSpace(library.Root))
             return;
 
         var libraryRoot = Path.GetFullPath(library.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

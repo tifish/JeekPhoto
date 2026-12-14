@@ -2624,72 +2624,12 @@
         }
       }
     },
-    "/api/v1/phone-photos/organize-config": {
-      "get": {
-        "tags": [
-          "PhonePhotos"
-        ],
-        "summary": "Gets the default target directory inside the photo library used when organizing synced phone photos.",
-        "operationId": "getPhoneOrganizeConfig",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PhoneOrganizeConfigResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "PhonePhotos"
-        ],
-        "summary": "Sets or clears the default target directory inside the photo library for organizing synced phone photos.",
-        "operationId": "updatePhoneOrganizeConfig",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdatePhoneOrganizeConfigRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PhoneOrganizeConfigResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/phone-photos/organize": {
       "post": {
         "tags": [
           "PhonePhotos"
         ],
-        "summary": "Organizes synced phone photos into the configured default library directory while migrating cached images and AI recognition data in place.",
+        "summary": "Organizes synced phone photos into the server's photo directory (Year/FolderName) while migrating cached images and AI recognition data in place.",
         "operationId": "organizePhonePhotos",
         "requestBody": {
           "content": {
@@ -4022,12 +3962,19 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          "year": {
+            "type": "string",
+            "nullable": true
+          },
+          "folderName": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
       "OrganizePhonePhotosResponse": {
         "required": [
-          "defaultDirectory",
           "targetPaths",
           "moved",
           "migratedContentVectors",
@@ -4035,9 +3982,6 @@
         ],
         "type": "object",
         "properties": {
-          "defaultDirectory": {
-            "type": "string"
-          },
           "targetPaths": {
             "type": "array",
             "items": {
@@ -4241,25 +4185,6 @@
           "coverVersion": {
             "type": "integer",
             "format": "int64"
-          }
-        }
-      },
-      "PhoneOrganizeConfigResponse": {
-        "required": [
-          "configured",
-          "defaultDirectory",
-          "displayPath"
-        ],
-        "type": "object",
-        "properties": {
-          "configured": {
-            "type": "boolean"
-          },
-          "defaultDirectory": {
-            "type": "string"
-          },
-          "displayPath": {
-            "type": "string"
           }
         }
       },
@@ -4566,7 +4491,8 @@
           "facesGrouping",
           "faceDevice",
           "offeredAppVersion",
-          "serverEnabled"
+          "serverEnabled",
+          "photoRootConfigured"
         ],
         "type": "object",
         "properties": {
@@ -4700,6 +4626,10 @@
             "nullable": true
           },
           "serverEnabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "photoRootConfigured": {
             "type": "boolean",
             "default": true
           }
@@ -5173,17 +5103,6 @@
             "type": "integer",
             "format": "int64",
             "default": 0
-          }
-        }
-      },
-      "UpdatePhoneOrganizeConfigRequest": {
-        "required": [
-          "defaultDirectory"
-        ],
-        "type": "object",
-        "properties": {
-          "defaultDirectory": {
-            "type": "string"
           }
         }
       },

@@ -178,5 +178,6 @@ namespace JeekPhoto.Core
         string? OfferedAppVersion,
         IReadOnlyList<string>? LanHosts = null,
         string? PublicHost = null,
-        bool ServerEnabled = true);
+        bool ServerEnabled = true,
+        bool PhotoRootConfigured = true);
 }

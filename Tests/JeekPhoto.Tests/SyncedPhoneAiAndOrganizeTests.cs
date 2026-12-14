@@ -63,37 +63,92 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
     }
 
     [Fact]
-    public void Organize_rules_normalize_and_resolve_matching_mobile_archive_convention()
+    public void Organize_naming_and_form_state_match_mobile_rules()
     {
+        // ServerSettings must have no leftover DefaultOrganizeDirectory property.
+        Assert.Null(typeof(ServerSettings).GetProperty("DefaultOrganizeDirectory"));
+
+        var today = new DateOnly(2026, 12, 14);
+
+        // Single day
+        var single = PhoneOrganizeNaming.ComputeDefaults(["2026-12-10T09:00:00", "2026-12-10T18:30:00"], today);
+        Assert.Equal("2026", single.Year);
+        Assert.Equal("1210", single.DatePrefix);
+        Assert.Equal("2026年12月10日", single.DaySummary);
+
+        // Multi-day same year
+        var multi = PhoneOrganizeNaming.ComputeDefaults(["2026-12-10T09:00:00", "2026-12-12T18:00:00"], today);
+        Assert.Equal("2026", multi.Year);
+        Assert.Equal("1210~1212", multi.DatePrefix);
+        Assert.Equal("2026年12月10日 ~ 12月12日", multi.DaySummary);
+
+        // Cross-year
+        var cross = PhoneOrganizeNaming.ComputeDefaults(["2025-12-30T09:00:00", "2026-01-02T10:00:00"], today);
+        Assert.Equal("2026", cross.Year);
+        Assert.Equal("0102", cross.DatePrefix);
+        Assert.Equal("2025年12月30日 ~ 2026年1月2日", cross.DaySummary);
+
+        // Unknown date
+        var unknown = PhoneOrganizeNaming.ComputeDefaults(["", null], today);
+        Assert.Equal("2026", unknown.Year);
+        Assert.Equal("", unknown.DatePrefix);
+        Assert.Equal("日期未知", unknown.DaySummary);
+
+        // Folder naming & sanitization (matches Android's sanitizeFolderPart: invalid chars -> space, collapsed)
+        Assert.Equal("1210.成都.宽窄 巷子", PhoneOrganizeNaming.BuildFolderName("1210", " 成都/ ", "  宽窄:巷子.. "));
+        Assert.Equal("1210~1212.川西", PhoneOrganizeNaming.BuildFolderName("1210~1212", "川西", ""));
+
+        // Auto-selection: single-day prefers non-range over range; multi-day requires exact range prefix.
+        var existing = new[] { "1210~1212.周末", "1210.日常" };
+        Assert.Equal("1210.日常", PhoneOrganizeNaming.SelectAutoExistingFolder("1210", existing));
+        Assert.Equal("1210~1212.周末", PhoneOrganizeNaming.SelectAutoExistingFolder("1210~1212", existing));
+        Assert.Null(PhoneOrganizeNaming.SelectAutoExistingFolder("1210~1211", existing));
+        Assert.Null(PhoneOrganizeNaming.SelectAutoExistingFolder("", existing));
+
+        // Validation rules match mobile / Windows path constraints.
+        Assert.Null(PhoneOrganizeNaming.ValidateYear("2026"));
+        Assert.NotNull(PhoneOrganizeNaming.ValidateYear("20"));
+        Assert.NotNull(PhoneOrganizeNaming.ValidateYear("1899"));
+        Assert.Null(PhoneOrganizeNaming.ValidateFolderName("1210.成都"));
+        Assert.NotNull(PhoneOrganizeNaming.ValidateFolderName(""));
+        Assert.NotNull(PhoneOrganizeNaming.ValidateFolderName(".hidden"));
+        Assert.NotNull(PhoneOrganizeNaming.ValidateFolderName("CON.trip"));
+        Assert.NotNull(PhoneOrganizeNaming.ValidateFolderName("bad/name"));
+
+        // Form state auto-selects existing folder, clears auto-select when user edits location/note, and switches on chip click.
+        var form = OrganizeFolderFormState.Create(single);
+        Assert.Equal("1210", form.FolderName);
+        Assert.Equal("1210", form.QueryPrefix);
+
+        form = form.OnExistingFoldersLoaded(existing);
+        Assert.Equal("1210.日常", form.AutoSelectedFolder);
+        Assert.Equal("1210.日常", form.FolderName);
+        Assert.True(form.MatchesExisting);
+
+        form = form.OnLocationChanged("成都");
+        Assert.Null(form.AutoSelectedFolder);
+        Assert.Equal("1210.成都", form.FolderName);
+        Assert.False(form.MatchesExisting);
+
+        form = form.OnNoteChanged("博物馆");
+        Assert.Equal("1210.成都.博物馆", form.FolderName);
+
+        form = form.OnExistingFolderClicked("1210~1212.周末");
+        Assert.Equal("1210~1212.周末", form.FolderName);
+        Assert.True(form.MatchesExisting);
+
+        // Server-side auto & explicit target resolution directly under PhotoRoot.
         var root = Path.Combine(_dir, "RulesLib");
         Directory.CreateDirectory(Path.Combine(root, "2026", "1210.日常"));
         Directory.CreateDirectory(Path.Combine(root, "2026", "1210~1212.周末"));
-        Directory.CreateDirectory(Path.Combine(root, "手机整理", "2026", "1215.聚餐"));
 
-        Assert.Equal("", PhotoOrganizeRules.NormalizeDefaultDirectory(""));
-        Assert.Equal("", PhotoOrganizeRules.NormalizeDefaultDirectory("   "));
-        Assert.Equal(".", PhotoOrganizeRules.NormalizeDefaultDirectory("."));
-        Assert.Equal(".", PhotoOrganizeRules.NormalizeDefaultDirectory("/"));
-        Assert.Equal("手机整理/日常", PhotoOrganizeRules.NormalizeDefaultDirectory(@" 手机整理\日常\ "));
-        Assert.Throws<ArgumentException>(() => PhotoOrganizeRules.NormalizeDefaultDirectory("../escape"));
-
-        // Unconfigured rejects organize.
-        Assert.Throws<InvalidOperationException>(() => PhotoOrganizeRules.ResolveTargetRelativePath(root, "", "2026-12-10T09:00:00"));
-
-        // Library root "." reuses non-range existing same-day folder over range folder.
-        Assert.Equal("2026/1210.日常", PhotoOrganizeRules.ResolveTargetRelativePath(root, ".", "2026-12-10T09:00:00"));
-        Assert.Equal("2026/1211", PhotoOrganizeRules.ResolveTargetRelativePath(root, ".", "2026-12-11T09:00:00"));
-
-        // Year directory places MMDD directly inside year without duplicating YYYY/YYYY.
-        Assert.Equal("2026/1210.日常", PhotoOrganizeRules.ResolveTargetRelativePath(root, "2026", "2026-12-10T09:00:00"));
-        Assert.Equal("2026/1212", PhotoOrganizeRules.ResolveTargetRelativePath(root, "2026", "2026-12-12T09:00:00"));
-
-        // Specific dated album places directly inside that album.
-        Assert.Equal("2026/0808.川西", PhotoOrganizeRules.ResolveTargetRelativePath(root, "2026/0808.川西", "2026-12-10T09:00:00"));
-
-        // General directory archives under <dir>/<YYYY>/<existing-or-MMDD>.
-        Assert.Equal("手机整理/2026/1215.聚餐", PhotoOrganizeRules.ResolveTargetRelativePath(root, "手机整理", "2026-12-15T18:00:00"));
-        Assert.Equal("手机整理/2026/1216", PhotoOrganizeRules.ResolveTargetRelativePath(root, "手机整理", "2026-12-16T18:00:00"));
+        Assert.Throws<InvalidOperationException>(() => PhotoOrganizeRules.ResolveAutoTargetRelativePath("", "2026-12-10T09:00:00"));
+        Assert.Throws<InvalidOperationException>(() => PhotoOrganizeRules.ResolveAutoTargetRelativePath(Path.Combine(_dir, "Missing"), "2026-12-10T09:00:00"));
+        Assert.Equal("2026/1210.日常", PhotoOrganizeRules.ResolveAutoTargetRelativePath(root, "2026-12-10T09:00:00"));
+        Assert.Equal("2026/1211", PhotoOrganizeRules.ResolveAutoTargetRelativePath(root, "2026-12-11T09:00:00"));
+        Assert.Equal("2026/1210.成都.春熙路", PhotoOrganizeRules.ResolveExplicitTargetRelativePath("2026", "1210.成都.春熙路"));
+        Assert.Throws<ArgumentException>(() => PhotoOrganizeRules.ResolveExplicitTargetRelativePath("bad", "1210"));
+        Assert.Throws<ArgumentException>(() => PhotoOrganizeRules.ResolveExplicitTargetRelativePath("2026", "../escape"));
     }
 
     [Fact]
@@ -209,7 +264,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
     }
 
     [Fact]
-    public async Task Organizing_phone_photo_to_default_directory_migrates_ai_and_people_without_rescan()
+    public async Task Organizing_phone_photo_to_photo_root_blocks_unconfigured_and_migrates_ai_and_people_without_rescan()
     {
         var photoRoot = Path.Combine(_dir, "Photo");
         Directory.CreateDirectory(Path.Combine(photoRoot, "2026", "1210.川西"));
@@ -224,7 +279,6 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         {
             PhotoRoot = photoRoot,
             CacheDirectory = cacheDir,
-            DefaultOrganizeDirectory = "", // Initially unspecified!
             DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "vivo1", PhotosDirectory = cam }],
         };
         var devices = new List<PairedDevice> { Phone("vivo1", "vivo") };
@@ -234,7 +288,12 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         var renderer = new ImageRenderer(ffmpeg);
         var db = new LibraryDatabase(Path.Combine(cacheDir, "Index.db"));
         var peopleStore = new PeopleStore(Path.Combine(dataDir, "People.json"));
+        using var unconfiguredLibrary = new PhotoLibrary("", db, inspector);
+        Assert.False(unconfiguredLibrary.HasValidRoot);
+        await unconfiguredLibrary.ScanAsync(); // Must not throw when PhotoRoot is empty.
+
         using var library = new PhotoLibrary(photoRoot, db, inspector);
+        Assert.True(library.HasValidRoot);
         await library.ScanAsync();
 
         using var sync = new PhotoSyncService(() => settings, Path.Combine(dataDir, "SyncState.json"), () => library, Path.Combine(dataDir, "SyncIndex"));
@@ -252,9 +311,10 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
             var dec10 = items.Single(i => i.TakenAt.StartsWith("2026-12-10"));
             var dec11 = items.Single(i => i.TakenAt.StartsWith("2026-12-11"));
 
-            // Unspecified default directory must be blocked cleanly.
+            // Unconfigured PhotoRoot must be blocked cleanly without moving anything.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                synced.OrganizeToDefaultAsync([dec10.Id], library, settings.DefaultOrganizeDirectory, images, content, people, peopleStore, manager));
+                synced.OrganizeToLibraryAsync([dec10.Id], unconfiguredLibrary, null, null, images, content, people, peopleStore, manager));
+            Assert.True(File.Exists(Path.Combine(cam, "IMG_20261210_080000.jpg")));
 
             // Seed AI data (CLIP vector + Face + Named person) on dec10.
             var aiDec10 = synced.GetRenderedExternalMedia().Single(x => x.PublicId == dec10.Id);
@@ -279,9 +339,8 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
             Assert.NotNull(namedBefore);
             Assert.Contains(dec10.Id, namedBefore!.MediaIds);
 
-            // Configure default organize directory to "." (library root, matching mobile Year/MMDD rule) and organize both photos.
-            settings.DefaultOrganizeDirectory = PhotoOrganizeRules.NormalizeDefaultDirectory(".");
-            var result = await synced.OrganizeToDefaultAsync([dec10.Id, dec11.Id], library, settings.DefaultOrganizeDirectory, images, content, people, peopleStore, manager);
+            // Organize dec10 + dec11 directly into PhotoRoot (reusing existing 2026/1210.川西 and creating 2026/1211).
+            var result = await synced.OrganizeToLibraryAsync([dec10.Id, dec11.Id], library, null, null, images, content, people, peopleStore, manager);
             Assert.NotNull(result);
             Assert.Equal(2, result!.Moved.Count);
             Assert.Equal(1, result.MigratedContentVectors);
@@ -442,16 +501,19 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
     }
 
     [Fact]
-    public async Task Organize_handles_name_conflicts_and_move_to_library_migrates_ai_data()
+    public async Task Organize_handles_explicit_mobile_target_name_conflicts_duplicates_and_move_to_library_ai_migration()
     {
         var photoRoot = Path.Combine(_dir, "Photo");
-        var existingConflictDir = Path.Combine(photoRoot, "手机整理", "2026", "1210");
-        WriteTestJpeg(Path.Combine(existingConflictDir, "IMG_DUP.jpg"), new DateTime(2026, 12, 10, 8, 0, 0), 10, 20, 30);
+        var existingTargetDir = Path.Combine(photoRoot, "2026", "1210.成都.聚餐");
+        WriteTestJpeg(Path.Combine(existingTargetDir, "IMG_DUP.jpg"), new DateTime(2026, 12, 10, 8, 0, 0), 10, 20, 30);
+        WriteTestJpeg(Path.Combine(existingTargetDir, "IMG_SAME.jpg"), new DateTime(2026, 12, 10, 8, 5, 0), 50, 120, 180);
 
         var cam = Path.Combine(_dir, "PhoneSync", "Cam");
         // Different pixel content with the same filename -> must auto-rename to IMG_DUP_2.jpg, never overwrite.
         WriteTestJpeg(Path.Combine(cam, "IMG_DUP.jpg"), new DateTime(2026, 12, 10, 9, 0, 0), 240, 200, 10);
-        // Second photo to test explicit MoveToLibraryAsync AI migration.
+        // Byte-identical file with the same filename -> deduplicated (recycled without creating IMG_SAME_2.jpg).
+        File.Copy(Path.Combine(existingTargetDir, "IMG_SAME.jpg"), Path.Combine(cam, "IMG_SAME.jpg"));
+        // Third photo to test explicit MoveToLibraryAsync AI migration.
         WriteTestJpeg(Path.Combine(cam, "IMG_MOVE.jpg"), new DateTime(2026, 12, 10, 10, 0, 0), 100, 150, 200);
 
         var cacheDir = Path.Combine(_dir, "Cache");
@@ -461,10 +523,10 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         {
             PhotoRoot = photoRoot,
             CacheDirectory = cacheDir,
-            DefaultOrganizeDirectory = "手机整理",
             DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "p1", PhotosDirectory = cam }],
         };
         var devices = new List<PairedDevice> { Phone("p1", "Phone") };
+        var recycled = new List<string>();
 
         var ffmpeg = new FfmpegTools(_dir);
         var inspector = new MediaInspector(ffmpeg);
@@ -475,7 +537,16 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         await library.ScanAsync();
 
         using var sync = new PhotoSyncService(() => settings, Path.Combine(dataDir, "SyncState.json"), () => library, Path.Combine(dataDir, "SyncIndex"));
-        using var synced = new SyncedPhoneLibrary(cacheDir, () => settings, () => devices, sync, () => library, inspector, renderer, peopleStore: peopleStore);
+        using var synced = new SyncedPhoneLibrary(
+            cacheDir,
+            () => settings,
+            () => devices,
+            sync,
+            () => library,
+            inspector,
+            renderer,
+            sendToRecycleBin: p => { recycled.Add(p); if (File.Exists(p)) File.Delete(p); },
+            peopleStore: peopleStore);
         using var images = new ImageService(cacheDir, library, renderer, new FixedGovernor(), () => 2);
         using var content = new ContentSearch(Path.Combine(_dir, "NoModels"), library, images, new FixedGovernor(), synced);
         using var people = new PeopleService(Path.Combine(_dir, "NoModels"), peopleStore, library, images, new FixedGovernor(), synced);
@@ -486,6 +557,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
             await synced.RenderExternalMediaAsync();
             var aiItems = synced.GetRenderedExternalMedia();
             var dupAi = aiItems.Single(x => x.FacePath.EndsWith("/IMG_DUP.jpg", StringComparison.OrdinalIgnoreCase));
+            var sameAi = aiItems.Single(x => x.FacePath.EndsWith("/IMG_SAME.jpg", StringComparison.OrdinalIgnoreCase));
             var moveAi = aiItems.Single(x => x.FacePath.EndsWith("/IMG_MOVE.jpg", StringComparison.OrdinalIgnoreCase));
 
             using (var conn = db.Open())
@@ -507,16 +579,19 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
             content.Load();
             people.Load();
 
-            // 1. Organize IMG_DUP.jpg into "手机整理" -> auto-renamed to 手机整理/2026/1210/IMG_DUP_2.jpg with AI migrated.
-            var org = await synced.OrganizeToDefaultAsync([dupAi.PublicId], library, settings.DefaultOrganizeDirectory, images, content, people, peopleStore, manager);
+            // 1. Organize IMG_DUP.jpg and IMG_SAME.jpg into explicit mobile-style target 2026/1210.成都.聚餐:
+            //    - IMG_DUP.jpg (different bytes) -> auto-renamed to IMG_DUP_2.jpg with AI migrated.
+            //    - IMG_SAME.jpg (identical bytes) -> deduplicated (recycled, no IMG_SAME_2.jpg).
+            var org = await synced.OrganizeToLibraryAsync([dupAi.PublicId, sameAi.PublicId], library, "2026", "1210.成都.聚餐", images, content, people, peopleStore, manager);
             Assert.NotNull(org);
-            Assert.Equal(["手机整理/2026/1210"], org!.TargetPaths);
+            Assert.Equal(["2026/1210.成都.聚餐"], org!.TargetPaths);
             Assert.Equal(1, org.MigratedContentVectors);
             Assert.Equal(1, org.MigratedFacePhotos);
-            var renamedFile = Path.Combine(existingConflictDir, "IMG_DUP_2.jpg");
-            Assert.True(File.Exists(renamedFile));
-            Assert.True(File.Exists(Path.Combine(existingConflictDir, "IMG_DUP.jpg")));
-            var newDupId = Assert.Single(org.Moved).Id;
+            Assert.True(File.Exists(Path.Combine(existingTargetDir, "IMG_DUP_2.jpg")));
+            Assert.True(File.Exists(Path.Combine(existingTargetDir, "IMG_DUP.jpg")));
+            Assert.False(File.Exists(Path.Combine(existingTargetDir, "IMG_SAME_2.jpg")));
+            Assert.Contains(recycled, p => p.EndsWith("IMG_SAME.jpg", StringComparison.OrdinalIgnoreCase));
+            var newDupId = org.Moved.First(m => library.GetMediaRecord(m.Id)!.RelPath.EndsWith("IMG_DUP_2.jpg", StringComparison.OrdinalIgnoreCase)).Id;
             Assert.True(content.HasVector(newDupId));
             Assert.False(content.IsPending(newDupId));
             Assert.False(people.IsPending(newDupId));
@@ -531,5 +606,393 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
             Assert.False(people.IsPending(newMoveId));
             Assert.Single(people.GetFaceIdsForMedia(newMoveId));
         }
+    }
+
+    [Fact]
+    public async Task PhotoServer_blocks_organize_when_photo_root_unconfigured_and_continues_after_setting_photo_root()
+    {
+        var appDir = Path.Combine(_dir, "App");
+        var photoRoot = Path.Combine(_dir, "NewPhotoRoot");
+        var cam = Path.Combine(_dir, "PhoneSync", "PixelCam");
+        Directory.CreateDirectory(appDir);
+        Directory.CreateDirectory(photoRoot);
+        Directory.CreateDirectory(Path.Combine(photoRoot, "2026", "1210.旅行"));
+        WriteTestJpeg(Path.Combine(cam, "IMG_20261210_120000.jpg"), new DateTime(2026, 12, 10, 12, 0, 0), 180, 90, 60);
+
+        var paths = new AppPaths(appDir);
+        var initialSettings = new ServerSettings
+        {
+            PhotoRoot = "", // Unconfigured!
+            ServerEnabled = false,
+        };
+        initialSettings.Save(paths);
+
+        await using var server = new PhotoServer(paths, initialSettings, defaultPort: 0);
+        var (phoneDev, _) = server.Devices.AddOrAuthorize(null, "Pixel 10", role: "phone", defaultSyncEnabled: true);
+        initialSettings.DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = phoneDev.Id, PhotosDirectory = cam }];
+        await server.ApplySettingsAsync(initialSettings);
+        var initialSettingsJson = await File.ReadAllTextAsync(paths.SettingsFile);
+
+        await server.StartAsync();
+        await server.SyncedPhones.RefreshAsync();
+
+        // Status reports PhotoRootConfigured = false; organize and import folder lookup are blocked.
+        Assert.False(server.IsPhotoRootConfigured);
+        Assert.False(server.GetStatus().PhotoRootConfigured);
+        var syncedItems = server.Api.GetPhonePhotoAllMedia(phoneDev.Id, SyncCategory.Photos);
+        Assert.NotNull(syncedItems);
+        var item = Assert.Single(syncedItems!);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => server.Api.OrganizePhonePhotosAsync([item.Id], "2026", "1210.旅行"));
+        Assert.Throws<DirectoryNotFoundException>(() => server.Api.GetImportFolders("2026", "1210"));
+
+        // Non-polluting Debug test override: sets PhotoRoot in memory, allows organizing, and leaves Settings.json untouched on reset!
+        await server.SetPhotoRootForTestingAsync(photoRoot);
+        Assert.True(server.IsPhotoRootConfigured);
+        Assert.True(server.GetStatus().PhotoRootConfigured);
+        Assert.Equal(initialSettingsJson, await File.ReadAllTextAsync(paths.SettingsFile));
+
+        var folders = server.Api.GetImportFolders("2026", "1210");
+        Assert.Equal(["1210.旅行"], folders.ExistingFolders);
+
+        var org = await server.Api.OrganizePhonePhotosAsync([item.Id], "2026", "1210.旅行");
+        Assert.NotNull(org);
+        Assert.Equal(["2026/1210.旅行"], org!.TargetPaths);
+        Assert.True(File.Exists(Path.Combine(photoRoot, "2026", "1210.旅行", "IMG_20261210_120000.jpg")));
+        Assert.False(File.Exists(Path.Combine(cam, "IMG_20261210_120000.jpg")));
+
+        await server.ResetPhotoRootTestAsync();
+        Assert.False(server.IsPhotoRootConfigured);
+        Assert.Equal(initialSettingsJson, await File.ReadAllTextAsync(paths.SettingsFile));
+    }
+
+    [Fact]
+    public async Task Organize_deletes_synced_media_before_library_notify_and_cleans_duplicate_people_paths()
+    {
+        var photoRoot = Path.Combine(_dir, "Photo");
+        var targetDir = Path.Combine(photoRoot, "2026", "1210.聚会");
+        WriteTestJpeg(Path.Combine(targetDir, "IMG_DUP_EXISTING.jpg"), new DateTime(2026, 12, 10, 8, 0, 0), 50, 120, 180);
+
+        var cam = Path.Combine(_dir, "PhoneSync", "Cam");
+        WriteTestJpeg(Path.Combine(cam, "IMG_MIGRATE.jpg"), new DateTime(2026, 12, 10, 9, 0, 0), 210, 140, 70);
+        File.Copy(Path.Combine(targetDir, "IMG_DUP_EXISTING.jpg"), Path.Combine(cam, "IMG_DUP_EXISTING.jpg"));
+
+        var cacheDir = Path.Combine(_dir, "Cache");
+        var dataDir = Path.Combine(_dir, "Data");
+        Directory.CreateDirectory(dataDir);
+        var settings = new ServerSettings
+        {
+            PhotoRoot = photoRoot,
+            CacheDirectory = cacheDir,
+            DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "p1", PhotosDirectory = cam }],
+        };
+        var devices = new List<PairedDevice> { Phone("p1", "Phone") };
+        var recycled = new List<string>();
+
+        var ffmpeg = new FfmpegTools(_dir);
+        var inspector = new MediaInspector(ffmpeg);
+        var renderer = new ImageRenderer(ffmpeg);
+        var db = new LibraryDatabase(Path.Combine(cacheDir, "Index.db"));
+        var peopleStore = new PeopleStore(Path.Combine(dataDir, "People.json"));
+        using var library = new PhotoLibrary(photoRoot, db, inspector);
+        await library.ScanAsync();
+
+        using var sync = new PhotoSyncService(() => settings, Path.Combine(dataDir, "SyncState.json"), () => library, Path.Combine(dataDir, "SyncIndex"));
+        using var synced = new SyncedPhoneLibrary(
+            cacheDir,
+            () => settings,
+            () => devices,
+            sync,
+            () => library,
+            inspector,
+            renderer,
+            sendToRecycleBin: p => { recycled.Add(p); if (File.Exists(p)) File.Delete(p); },
+            peopleStore: peopleStore);
+        using var images = new ImageService(cacheDir, library, renderer, new FixedGovernor(), () => 2);
+        using var content = new ContentSearch(Path.Combine(_dir, "NoModels"), library, images, new FixedGovernor(), synced);
+        using var people = new PeopleService(Path.Combine(_dir, "NoModels"), peopleStore, library, images, new FixedGovernor(), synced);
+        var manager = new LibraryManager(library, null, peopleStore, () => people);
+
+        using (db)
+        {
+            await synced.RefreshAsync();
+            await synced.RenderExternalMediaAsync();
+
+            var existingLibId = library.Database.Open().ExecuteScalar<long>(
+                "SELECT id FROM media WHERE rel_path = '2026\\1210.聚会\\IMG_DUP_EXISTING.jpg' COLLATE NOCASE");
+            var existingRecord = library.GetMediaRecord(existingLibId)!;
+            var aiItems = synced.GetRenderedExternalMedia();
+            var migrateAi = aiItems.Single(x => x.FacePath.EndsWith("/IMG_MIGRATE.jpg", StringComparison.OrdinalIgnoreCase));
+            var dupAi = aiItems.Single(x => x.FacePath.EndsWith("/IMG_DUP_EXISTING.jpg", StringComparison.OrdinalIgnoreCase));
+
+            using (var conn = db.Open())
+            {
+                // Pre-populate AI records for the existing main-library duplicate target so targetHasContent && targetHasFaces == true.
+                conn.Execute("UPDATE media SET thumb_stamp = mtime WHERE id = @Id", new { Id = existingLibId });
+                conn.Execute(
+                    "INSERT INTO content_vectors(media_id, thumb_stamp, image_rev, vector) VALUES (@Id, @Stamp, @Rev, @Vec)",
+                    new { Id = existingLibId, Stamp = existingRecord.Mtime, Rev = existingRecord.ImageRev, Vec = MakeNormalizedVectorBytes(ClipModel.Dimensions, 3) });
+                var existingFaceId = conn.ExecuteScalar<long>(
+                    "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@MediaId, 0.1, 0.1, 0.2, 0.2, 0.95, 80, @Emb, 1) RETURNING id",
+                    new { MediaId = existingLibId, Emb = MakeNormalizedVectorBytes(FaceModel.Dimensions, 3) });
+                conn.Execute("UPDATE faces SET cluster = @fid WHERE id = @fid", new { fid = existingFaceId });
+                conn.Execute(
+                    "INSERT INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@Id, @Stamp, @Rev, 1)",
+                    new { Id = existingLibId, Stamp = existingRecord.Mtime, Rev = existingRecord.ImageRev });
+
+                // Pre-populate AI records for both synced phone photos (negative IDs).
+                foreach (var (ai, hot) in new[] { (migrateAi, 7), (dupAi, 11) })
+                {
+                    conn.Execute(
+                        "INSERT INTO content_vectors(media_id, thumb_stamp, image_rev, vector) VALUES (@Id, @Stamp, @Rev, @Vec)",
+                        new { Id = ai.PublicId, Stamp = ai.ThumbStamp, Rev = ai.ImageRev, Vec = MakeNormalizedVectorBytes(ClipModel.Dimensions, hot) });
+                    var fid = conn.ExecuteScalar<long>(
+                        "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@MediaId, 0.2, 0.2, 0.3, 0.3, 0.95, 80, @Emb, 1) RETURNING id",
+                        new { MediaId = ai.PublicId, Emb = MakeNormalizedVectorBytes(FaceModel.Dimensions, hot) });
+                    conn.Execute("UPDATE faces SET cluster = @fid WHERE id = @fid", new { fid });
+                    conn.Execute(
+                        "INSERT INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@Id, @Stamp, @Rev, 1)",
+                        new { Id = ai.PublicId, Stamp = ai.ThumbStamp, Rev = ai.ImageRev });
+                }
+            }
+
+            peopleStore.Update(list =>
+            {
+                list.Add(new PersonRecord
+                {
+                    Id = "person-hong",
+                    Name = "小红",
+                    Faces = [new FaceRef(migrateAi.FacePath, 0.2f, 0.2f, 0.3f, 0.3f)],
+                });
+                list.Add(new PersonRecord
+                {
+                    Id = "person-ming",
+                    Name = "小明",
+                    Faces =
+                    [
+                        new FaceRef(existingRecord.RelPath, 0.1f, 0.1f, 0.2f, 0.2f),
+                        new FaceRef(dupAi.FacePath, 0.2f, 0.2f, 0.3f, 0.3f),
+                    ],
+                });
+                return true;
+            });
+
+            content.Load();
+            people.Load();
+
+            Assert.True(File.Exists(migrateAi.ThumbPath));
+            Assert.True(File.Exists(migrateAi.PreviewPath));
+
+            var notifyObserved = false;
+            Exception? notifyCheckError = null;
+            library.Changed += () =>
+            {
+                notifyObserved = true;
+                try
+                {
+                    // At the exact instant library.NotifyChanged() wakes ContentSearch & PeopleService,
+                    // synced_media must ALREADY have dropped the old negative IDs, old cache must be cleaned,
+                    // and neither old nor new IDs may be pending AI re-scan.
+                    var externalIds = synced.GetAllExternalPublicIds();
+                    Assert.DoesNotContain(migrateAi.PublicId, externalIds);
+                    Assert.DoesNotContain(dupAi.PublicId, externalIds);
+                    Assert.Empty(synced.GetRenderedExternalMedia());
+                    Assert.Equal(0, content.CountPending());
+                    Assert.Equal(0, people.CountPending());
+                    Assert.False(File.Exists(migrateAi.ThumbPath));
+                    Assert.False(File.Exists(migrateAi.PreviewPath));
+                    Assert.False(File.Exists(dupAi.ThumbPath));
+                    Assert.False(File.Exists(dupAi.PreviewPath));
+                }
+                catch (Exception ex)
+                {
+                    notifyCheckError = ex;
+                }
+            };
+
+            var org = await synced.OrganizeToLibraryAsync(
+                [migrateAi.PublicId, dupAi.PublicId],
+                library,
+                "2026",
+                "1210.聚会",
+                images,
+                content,
+                people,
+                peopleStore,
+                manager);
+
+            Assert.NotNull(org);
+            Assert.True(notifyObserved);
+            Assert.Null(notifyCheckError);
+
+            var newMigrateId = org!.Moved.Single(m => m.Id != existingLibId).Id;
+            Assert.True(content.HasVector(newMigrateId));
+            Assert.False(content.HasVector(migrateAi.PublicId));
+            Assert.False(content.HasVector(dupAi.PublicId));
+            Assert.True(content.HasVector(existingLibId));
+            Assert.Single(people.GetFaceIdsForMedia(newMigrateId));
+            Assert.Empty(people.GetFaceIdsForMedia(migrateAi.PublicId));
+            Assert.Empty(people.GetFaceIdsForMedia(dupAi.PublicId));
+            Assert.Single(people.GetFaceIdsForMedia(existingLibId));
+
+            // No orphan negative-ID AI rows in SQLite.
+            using (var conn = db.Open())
+            {
+                Assert.Equal(0, conn.ExecuteScalar<long>("SELECT COUNT(*) FROM content_vectors WHERE media_id < 0"));
+                Assert.Equal(0, conn.ExecuteScalar<long>("SELECT COUNT(*) FROM faces WHERE media_id < 0"));
+                Assert.Equal(0, conn.ExecuteScalar<long>("SELECT COUNT(*) FROM face_scans WHERE media_id < 0"));
+            }
+
+            // People.json: migrated item updated to new rel_path, duplicate's stale phone:// path removed!
+            var snapshot = peopleStore.Snapshot();
+            var hong = snapshot.Single(p => p.Id == "person-hong");
+            Assert.Single(hong.Faces);
+            Assert.Equal("2026\\1210.聚会\\IMG_MIGRATE.jpg", hong.Faces[0].Path);
+
+            var ming = snapshot.Single(p => p.Id == "person-ming");
+            Assert.Single(ming.Faces);
+            Assert.Equal(existingRecord.RelPath, ming.Faces[0].Path);
+            Assert.DoesNotContain(ming.Faces, f => f.Path.StartsWith("phone://", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    [Fact]
+    public async Task Switching_cache_directory_and_disposing_synced_library_produces_no_unobserved_task_exceptions()
+    {
+        var cam = Path.Combine(_dir, "PhoneSync", "DisposeRaceCam");
+        for (var i = 0; i < 16; i++)
+            WriteTestJpeg(Path.Combine(cam, $"IMG_{i:D3}.jpg"), new DateTime(2026, 12, 10, 9, i, 0), (byte)(40 + i * 10), 120, 80);
+
+        var unobserved = new System.Collections.Concurrent.ConcurrentBag<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            unobserved.Add(e.Exception);
+            e.SetObserved();
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            var dataDir = Path.Combine(_dir, "Data");
+            Directory.CreateDirectory(dataDir);
+            var settings = new ServerSettings
+            {
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "p1", PhotosDirectory = cam }],
+            };
+            var devices = new List<PairedDevice> { Phone("p1", "Phone") };
+            var ffmpeg = new FfmpegTools(_dir);
+            var inspector = new MediaInspector(ffmpeg);
+            var renderer = new ImageRenderer(ffmpeg);
+            using var sync = new PhotoSyncService(() => settings, Path.Combine(dataDir, "SyncState.json"), () => null, Path.Combine(dataDir, "SyncIndex"));
+
+            for (var i = 0; i < 6; i++)
+            {
+                var cacheDir = Path.Combine(_dir, $"Cache_{i}");
+                var synced = new SyncedPhoneLibrary(
+                    cacheDir,
+                    () => settings,
+                    () => devices,
+                    sync,
+                    () => null,
+                    inspector,
+                    renderer,
+                    _ => { });
+                synced.StartBackgroundScan();
+                synced.ReloadSources();
+                _ = synced.GetSources();
+                await Task.Delay(5);
+                synced.Dispose();
+            }
+
+            // Also exercise PhotoServer cache-directory switching (SetPhotoRootForTestingAsync / ResetPhotoRootTestAsync).
+            var appDir = Path.Combine(_dir, "ServerApp");
+            var photoRoot = Path.Combine(_dir, "ServerPhotoRoot");
+            Directory.CreateDirectory(appDir);
+            Directory.CreateDirectory(photoRoot);
+            var paths = new AppPaths(appDir);
+            var serverSettings = new ServerSettings { PhotoRoot = "", ServerEnabled = false };
+            serverSettings.Save(paths);
+            await using (var server = new PhotoServer(paths, serverSettings, defaultPort: 0))
+            {
+                await server.StartAsync();
+                server.SyncedPhones.SetTestDevicesForTesting([new SyncedPhoneTestDevice("p1", "Phone", cam)]);
+                for (var i = 0; i < 3; i++)
+                {
+                    await server.SetPhotoRootForTestingAsync(photoRoot);
+                    await server.ResetPhotoRootTestAsync();
+                }
+            }
+
+            // Force finalization so any unobserved faulted tasks surface immediately.
+            for (var i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.Delay(20);
+            }
+
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    [Fact]
+    public async Task Test_devices_override_and_concurrent_reconcile_return_deterministic_counts()
+    {
+        var dataDir = Path.Combine(_dir, "Data");
+        var cacheDir = Path.Combine(_dir, "Cache");
+        Directory.CreateDirectory(dataDir);
+        var settings = new ServerSettings();
+        var devices = new List<PairedDevice>();
+        var ffmpeg = new FfmpegTools(_dir);
+        var inspector = new MediaInspector(ffmpeg);
+        var renderer = new ImageRenderer(ffmpeg);
+        using var sync = new PhotoSyncService(() => settings, Path.Combine(dataDir, "SyncState.json"), () => null, Path.Combine(dataDir, "SyncIndex"));
+        using var synced = new SyncedPhoneLibrary(
+            cacheDir,
+            () => settings,
+            () => devices,
+            sync,
+            () => null,
+            inspector,
+            renderer,
+            _ => { });
+
+        for (var round = 0; round < 5; round++)
+        {
+            var cam = Path.Combine(_dir, $"TestSources_{round}");
+            for (var i = 0; i < 10; i++)
+                WriteTestJpeg(Path.Combine(cam, $"IMG_{i:D2}.jpg"), new DateTime(2026, 12, 10, 10, i, 0), (byte)(80 + i * 10), 100, 140);
+
+            // Even when SetTestDevicesForTesting triggers a background ReloadSources right before RefreshAsync,
+            // ReconcileDirectoryAsync must wait for the in-flight scan instead of returning early with totalCount = 0.
+            synced.SetTestDevicesForTesting([new SyncedPhoneTestDevice($"dev-{round}", $"Phone {round}", cam)], triggerReload: true);
+            await synced.RefreshAsync();
+            var sources = synced.GetSources();
+            var dev = Assert.Single(sources.Devices);
+            Assert.Equal(10, dev.TotalCount);
+        }
+
+        // Passing triggerReload: false followed by RefreshAsync (used by phone_photos_test_sources) is also deterministic.
+        var directCam = Path.Combine(_dir, "TestSources_Direct");
+        for (var i = 0; i < 8; i++)
+            WriteTestJpeg(Path.Combine(directCam, $"SHOT_{i:D2}.jpg"), new DateTime(2026, 12, 11, 11, i, 0), 90, 160, 200);
+        synced.SetTestDevicesForTesting([new SyncedPhoneTestDevice("dev-direct", "Direct Phone", directCam)], triggerReload: false);
+        await synced.RefreshAsync();
+        Assert.Equal(8, Assert.Single(synced.GetSources().Devices).TotalCount);
+
+        // Concurrent direct ReconcileDirectoryAsync callers must all observe the completed scan.
+        var concurrentCam = Path.Combine(_dir, "TestSources_Concurrent");
+        for (var i = 0; i < 6; i++)
+            WriteTestJpeg(Path.Combine(concurrentCam, $"CONC_{i:D2}.jpg"), new DateTime(2026, 12, 12, 12, i, 0), 150, 90, 170);
+        synced.SetTestDevicesForTesting([new SyncedPhoneTestDevice("dev-conc", "Concurrent Phone", concurrentCam)], triggerReload: false);
+        var t1 = synced.ReconcileDirectoryAsync(concurrentCam);
+        var t2 = synced.ReconcileDirectoryAsync(concurrentCam);
+        var t3 = synced.ReconcileDirectoryAsync(concurrentCam);
+        await Task.WhenAll(t1, t2, t3);
+        Assert.Equal(6, Assert.Single(synced.GetSources().Devices).TotalCount);
     }
 }

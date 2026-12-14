@@ -57,6 +57,9 @@ public sealed record MediaSection(string? Header, IMediaList List, int Offset, i
     /// <summary>Shown at the edge while scrolling past this section (the month or day).</summary>
     public string? ScrollLabel { get; init; }
 
+    /// <summary>Optional pill button drawn on the right of the section header (e.g. "整理到照片库" or "全选当天").</summary>
+    public string? ActionLabel { get; init; }
+
     public MediaItem? ItemAt(int index) => List.ItemAt(Offset + index);
 }
 

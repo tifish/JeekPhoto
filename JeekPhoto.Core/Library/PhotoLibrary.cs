@@ -26,7 +26,7 @@ public sealed partial class PhotoLibrary : IDisposable
 
     public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector, FavoriteStore? favorites = null)
     {
-        Root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        Root = string.IsNullOrWhiteSpace(root) ? "" : Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
         Database = database;
         _inspector = inspector;
         if (favorites is not null)
@@ -34,6 +34,9 @@ public sealed partial class PhotoLibrary : IDisposable
     }
 
     public string Root { get; }
+
+    /// <summary>True when a non-empty photo library directory is configured and currently exists on disk.</summary>
+    public bool HasValidRoot => !string.IsNullOrWhiteSpace(Root) && System.IO.Directory.Exists(Root);
 
     public LibraryDatabase Database { get; }
 
@@ -73,6 +76,11 @@ public sealed partial class PhotoLibrary : IDisposable
         State.Begin(relativeDirectories is null);
         try
         {
+            if (string.IsNullOrWhiteSpace(Root))
+            {
+                State.Finish(0, 0, 0, "尚未指定照片目录");
+                return;
+            }
             if (!System.IO.Directory.Exists(Root))
                 throw new DirectoryNotFoundException($"Photo root not found: {Root}");
 
@@ -355,7 +363,12 @@ public sealed partial class PhotoLibrary : IDisposable
 
     internal static string ParentRelPath(string relPath) => ParentOf(relPath);
 
-    public string ToFullPath(string relPath) => relPath.Length == 0 ? Root : Path.Combine(Root, relPath);
+    public string ToFullPath(string relPath)
+    {
+        if (string.IsNullOrWhiteSpace(Root))
+            throw new InvalidOperationException("尚未指定照片目录。");
+        return relPath.Length == 0 ? Root : Path.Combine(Root, relPath);
+    }
 
     #endregion
 

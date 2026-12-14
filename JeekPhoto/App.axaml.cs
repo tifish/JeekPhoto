@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using JeekPhoto.Client;
 using JeekPhoto.Client.ViewModels;
@@ -476,10 +477,32 @@ public partial class App : Application
                     Update = Host.Updater.Available is { } available && !AppVersion.IsDev
                         ? CreateBrowserUpdateAction(available)
                         : null,
+                    ApplyPhotoRootDirectory = async dir =>
+                    {
+                        if (!Directory.Exists(dir))
+                            throw new DirectoryNotFoundException($"照片目录不存在：{dir}");
+                        var updated = Host.Server.Settings.Clone();
+                        updated.PhotoRoot = dir;
+                        await Task.Run(() => Host.ApplySettingsAsync(updated));
+                    },
                 };
                 window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
                 {
                     Icon = AppWindowIcon,
+                };
+                vm.PickPhotoRootDirectory = async title =>
+                {
+                    var current = Host.Server.Settings.PhotoRoot;
+                    var start = !string.IsNullOrWhiteSpace(current) && Directory.Exists(current)
+                        ? await window.StorageProvider.TryGetFolderFromPathAsync(current)
+                        : null;
+                    var picked = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+                    {
+                        Title = title,
+                        AllowMultiple = false,
+                        SuggestedStartLocation = start,
+                    });
+                    return picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
                 };
             }
             finally

@@ -32,6 +32,9 @@ public sealed class MediaGridEventArgs(MediaSection section, int index, MediaIte
 
     /// <summary>True when the user clicked directly on the cell's corner selection check badge.</summary>
     public bool FromCheckBadge { get; init; }
+
+    /// <summary>True when the user clicked the right-side action pill on a section header.</summary>
+    public bool FromHeaderAction { get; init; }
 }
 
 /// <summary>
@@ -83,6 +86,10 @@ public sealed partial class MediaGrid : Control
     private static readonly IBrush HeaderBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xF3, 0xF8));
     private static readonly IBrush HeaderCountBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
     private static readonly IBrush HeaderHoverBrush = new SolidColorBrush(Color.FromArgb(0x18, 0x82, 0xB4, 0xFF));
+    private static readonly IBrush HeaderActionBgBrush = new SolidColorBrush(Color.FromArgb(0x1C, 0x3B, 0x82, 0xF6));
+    private static readonly IBrush HeaderActionHoverBgBrush = new SolidColorBrush(Color.FromArgb(0x34, 0x3B, 0x82, 0xF6));
+    private static readonly IPen HeaderActionBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x55, 0x3B, 0x82, 0xF6)), 1);
+    private static readonly IBrush HeaderActionTextBrush = new SolidColorBrush(Color.FromRgb(0x93, 0xC5, 0xFD));
     private static readonly IBrush LabelBrush = new SolidColorBrush(Color.FromArgb(0xEE, 0x1A, 0x1E, 0x28));
     private static readonly IPen LabelBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), 1);
     internal static readonly IBrush FavoriteBrush = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
@@ -106,6 +113,7 @@ public sealed partial class MediaGrid : Control
     private (int Section, int Index)? _hover;
     private bool _hoverOnCheck;
     private int _hoverHeader = -1;
+    private bool _hoverHeaderAction;
     private int? _selectionAnchorFlat;
     private (int Section, int Index, Point At, MouseButton Button)? _pressed;
     private readonly DragSelectionTracker<long> _dragTracker = new();
@@ -441,7 +449,7 @@ public sealed partial class MediaGrid : Control
                         var mainText = Text(header[..split], 14.5, HeaderBrush, HeaderFace);
                         var subText = Text(header[(split + 2)..], 12.5, HeaderCountBrush, TextFace);
                         var totalW = mainText.Width + 10 + subText.Width;
-                        if (_hoverHeader == s && HeaderInvoked is not null)
+                        if (_hoverHeader == s && !_hoverHeaderAction && HeaderInvoked is not null)
                         {
                             var pill = new Rect(0, top + 9, totalW + 16, mainText.Height + 10);
                             context.DrawRectangle(HeaderHoverBrush, null, pill, 6, 6);
@@ -452,12 +460,21 @@ public sealed partial class MediaGrid : Control
                     else
                     {
                         var text = Text(header, 14.5, HeaderBrush, HeaderFace);
-                        if (_hoverHeader == s && HeaderInvoked is not null)
+                        if (_hoverHeader == s && !_hoverHeaderAction && HeaderInvoked is not null)
                         {
                             var pill = new Rect(0, top + 9, text.Width + 16, text.Height + 10);
                             context.DrawRectangle(HeaderHoverBrush, null, pill, 6, 6);
                         }
                         context.DrawText(text, new Point(6, top + 14));
+                    }
+
+                    if (!string.IsNullOrEmpty(section.ActionLabel))
+                    {
+                        var actionText = Text(section.ActionLabel, 12.5, HeaderActionTextBrush, BadgeFace);
+                        var actionRect = HeaderActionRect(top, actionText);
+                        var hoveredAction = _hoverHeader == s && _hoverHeaderAction;
+                        context.DrawRectangle(hoveredAction ? HeaderActionHoverBgBrush : HeaderActionBgBrush, HeaderActionBorderPen, actionRect, 12, 12);
+                        context.DrawText(actionText, new Point(actionRect.X + 12, actionRect.Y + (actionRect.Height - actionText.Height) / 2));
                     }
                 }
                 top += HeaderHeight;
@@ -629,12 +646,14 @@ public sealed partial class MediaGrid : Control
         var hit = HitTest(point);
         var hover = hit is { Index: >= 0 } ? hit : null;
         var hoverHeader = hit is { Index: -1 } ? hit.Value.Section : -1;
+        var hoverHeaderAction = hoverHeader >= 0 && IsInHeaderAction(hoverHeader, point);
         var hoverOnCheck = hover is { } h && IsInCheckBadge(h.Section, h.Index, point);
-        if (hover != _hover || hoverOnCheck != _hoverOnCheck || hoverHeader != _hoverHeader)
+        if (hover != _hover || hoverOnCheck != _hoverOnCheck || hoverHeader != _hoverHeader || hoverHeaderAction != _hoverHeaderAction)
         {
             _hover = hover;
             _hoverOnCheck = hoverOnCheck;
             _hoverHeader = hoverHeader;
+            _hoverHeaderAction = hoverHeaderAction;
             InvalidateVisual();
         }
 
@@ -649,11 +668,12 @@ public sealed partial class MediaGrid : Control
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        if (_hover is not null || _hoverOnCheck || _hoverHeader >= 0)
+        if (_hover is not null || _hoverOnCheck || _hoverHeader >= 0 || _hoverHeaderAction)
         {
             _hover = null;
             _hoverOnCheck = false;
             _hoverHeader = -1;
+            _hoverHeaderAction = false;
             InvalidateVisual();
         }
     }
@@ -766,9 +786,11 @@ public sealed partial class MediaGrid : Control
         _pressed = null;
         var section = sections[hit.Section];
         var fromCheck = hit.Index >= 0 && button == MouseButton.Left && IsInCheckBadge(hit.Section, hit.Index, point);
+        var fromHeaderAction = hit.Index < 0 && button == MouseButton.Left && IsInHeaderAction(hit.Section, point);
         var args = new MediaGridEventArgs(section, hit.Index, hit.Index >= 0 ? section.ItemAt(hit.Index) : null, modifiers, point)
         {
             FromCheckBadge = fromCheck,
+            FromHeaderAction = fromHeaderAction,
         };
         if (hit.Index < 0)
         {
@@ -795,6 +817,26 @@ public sealed partial class MediaGrid : Control
         }
 
         return true;
+    }
+
+    private Rect HeaderActionRect(double headerTop, FormattedText actionText)
+    {
+        var pillW = actionText.Width + 24;
+        var pillH = Math.Max(26, actionText.Height + 8);
+        var x = Math.Max(140, _width - pillW - 4);
+        var y = headerTop + (HeaderHeight - pillH) / 2;
+        return new Rect(x, y, pillW, pillH);
+    }
+
+    private bool IsInHeaderAction(int sectionIndex, Point point)
+    {
+        if (Sections is not { } sections || sectionIndex < 0 || sectionIndex >= sections.Count || sectionIndex >= _tops.Length)
+            return false;
+        var label = sections[sectionIndex].ActionLabel;
+        if (string.IsNullOrEmpty(label))
+            return false;
+        var actionText = Text(label, 12.5, HeaderActionTextBrush, BadgeFace);
+        return HeaderActionRect(_tops[sectionIndex], actionText).Contains(point);
     }
 
     private void SelectFlatRange(int anchorFlat, int targetFlat)

@@ -15,8 +15,19 @@ public partial class PhonePhotosView : PageView
         ChainFocus(Grid);
         Grid.HeaderInvoked += async (_, e) =>
         {
-            if (Page is PhonePhotosViewModel { Browser.CanKeepOffline: true } vm && e.Section.Tag is string day)
+            if (Page is not PhonePhotosViewModel vm || e.Section.Tag is not string day)
+                return;
+            if (e.FromHeaderAction)
+            {
+                if (vm.HasSelection)
+                    await vm.ToggleSelectDayAsync(day);
+                else
+                    await vm.OrganizeDayAsync(day);
+            }
+            else if (vm.Browser.CanKeepOffline)
+            {
                 await vm.KeepDayOfflineAsync(day);
+            }
         };
     }
 

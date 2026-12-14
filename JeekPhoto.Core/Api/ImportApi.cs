@@ -18,8 +18,7 @@ internal static class ImportApi
             {
                 try
                 {
-                    var root = server.ResolveImportRoot();
-                    return TypedResults.Ok(PhotoImporter.ListExistingFolders(root, year, prefix));
+                    return TypedResults.Ok(server.Api.GetImportFolders(year, prefix));
                 }
                 catch (ArgumentException ex)
                 {

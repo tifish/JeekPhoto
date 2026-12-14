@@ -669,6 +669,8 @@ public sealed class LibraryManager(
 
     private string EnsureInsideRoot(string fullPath)
     {
+        if (string.IsNullOrWhiteSpace(library.Root))
+            throw new InvalidOperationException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
         var full = Path.GetFullPath(fullPath);
         var rootWithSep = library.Root.EndsWith(Path.DirectorySeparatorChar) ? library.Root : library.Root + Path.DirectorySeparatorChar;
         if (!full.Equals(library.Root, StringComparison.OrdinalIgnoreCase) && !full.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))

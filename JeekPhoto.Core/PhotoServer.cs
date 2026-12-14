@@ -97,16 +97,6 @@ public sealed class PhotoServer : IAsyncDisposable
         return lib;
     }
 
-    /// <summary>Updates and persists the default library folder used when organizing synced phone photos from desktop.</summary>
-    public PhoneOrganizeConfigResponse UpdateDefaultOrganizeDirectory(string? directory)
-    {
-        var normalized = PhotoOrganizeRules.NormalizeDefaultDirectory(directory);
-        Settings.DefaultOrganizeDirectory = normalized;
-        Settings.Save(_paths);
-        PhonePhotosChanged?.Invoke();
-        return PhotoOrganizeRules.BuildConfigResponse(normalized);
-    }
-
     private void OnSyncedPhonesChanged() => PhonePhotosChanged?.Invoke();
 
     private void OnDevicesChanged()
@@ -214,6 +204,10 @@ public sealed class PhotoServer : IAsyncDisposable
         AppUpdates = new AppUpdates(directory ?? _paths.AndroidDirectory);
 
     private string? _importRootOverride;
+    private bool _photoRootTestActive;
+    private string? _savedPhotoRootForTest;
+    private string? _savedCacheDirectoryForTest;
+    private string? _testCacheDirectory;
 
     /// <summary>Redirect phone photo imports to an isolated test directory so D:\Photo is untouched during tests.</summary>
     public void SetImportRootForTesting(string? directory) =>
@@ -221,12 +215,75 @@ public sealed class PhotoServer : IAsyncDisposable
 
     public bool IsImportRootOverridden => _importRootOverride is not null;
 
+    public bool IsPhotoRootTestActive => _photoRootTestActive;
+
+    /// <summary>
+    /// Temporarily overrides PhotoRoot (with an isolated temp CacheDirectory so real Index.db and Settings.json
+    /// are never touched) and restarts Library for Debug tests. Pass empty/null to simulate unconfigured PhotoRoot.
+    /// </summary>
+    public async Task SetPhotoRootForTestingAsync(string? directory)
+    {
+        var entering = !_photoRootTestActive;
+        if (entering)
+        {
+            _savedPhotoRootForTest = Settings.PhotoRoot;
+            _savedCacheDirectoryForTest = Settings.CacheDirectory;
+            _testCacheDirectory = Path.Combine(Path.GetTempPath(), $"JeekPhotoRootTest_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(_testCacheDirectory);
+            _photoRootTestActive = true;
+        }
+
+        var next = Settings.Clone();
+        next.PhotoRoot = directory?.Trim() ?? "";
+        next.CacheDirectory = _testCacheDirectory!;
+        await ApplySettingsAsync(next);
+        if (entering)
+            await SyncedPhones.RefreshAsync();
+    }
+
+    /// <summary>Restores the real PhotoRoot and CacheDirectory after a Debug test without modifying Settings.json.</summary>
+    public async Task ResetPhotoRootTestAsync()
+    {
+        if (!_photoRootTestActive)
+            return;
+        var restoreRoot = _savedPhotoRootForTest ?? "";
+        var restoreCache = _savedCacheDirectoryForTest ?? "";
+        var tempCache = _testCacheDirectory;
+        var next = Settings.Clone();
+        next.PhotoRoot = restoreRoot;
+        next.CacheDirectory = restoreCache;
+        try
+        {
+            await ApplySettingsAsync(next);
+        }
+        finally
+        {
+            _photoRootTestActive = false;
+            _savedPhotoRootForTest = null;
+            _savedCacheDirectoryForTest = null;
+            _testCacheDirectory = null;
+            if (!string.IsNullOrWhiteSpace(tempCache) && Directory.Exists(tempCache))
+            {
+                try
+                {
+                    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                    Directory.Delete(tempCache, recursive: true);
+                }
+                catch { /* best-effort temp cleanup */ }
+            }
+        }
+    }
+
     public string ResolveImportRoot() => _importRootOverride ?? Library?.Root ?? Settings.PhotoRoot;
 #else
     public bool IsImportRootOverridden => false;
 
     public string ResolveImportRoot() => Library?.Root ?? Settings.PhotoRoot;
 #endif
+
+    /// <summary>True when a photo library directory is configured and currently exists on disk.</summary>
+    public bool IsPhotoRootConfigured =>
+        !string.IsNullOrWhiteSpace(Settings.PhotoRoot) && Directory.Exists(Settings.PhotoRoot);
 
     /// <summary>The standalone PC client offered for download and self-update.</summary>
     public WindowsClientUpdates WindowsClient { get; }
@@ -363,25 +420,42 @@ public sealed class PhotoServer : IAsyncDisposable
         var restartLibrary = !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase)
                              || cacheChanged;
         Settings = settings.Clone();
+#if DEBUG
+        if (!_photoRootTestActive)
+            Settings.Save(_paths);
+#else
         Settings.Save(_paths);
+#endif
         Sync.ReloadWatchers(Devices.List());
+        if (restartLibrary)
+            await StopLibraryAsync();
+
         if (cacheChanged)
         {
             var oldSynced = SyncedPhones;
+#if DEBUG
+            var preservedTestDevices = oldSynced.GetTestDevicesForTesting();
+#endif
             oldSynced.Changed -= OnSyncedPhonesChanged;
             SyncedPhones = CreateSyncedPhoneLibrary(CacheDirectory);
+#if DEBUG
+            if (preservedTestDevices is not null)
+                SyncedPhones.SetTestDevicesForTesting(preservedTestDevices, triggerReload: false);
+#endif
             oldSynced.Dispose();
+        }
+
+        if (restartLibrary)
+            StartLibrary();
+
+        if (cacheChanged)
+        {
             SyncedPhones.StartBackgroundScan();
             PhonePhotosChanged?.Invoke();
         }
         else
         {
             SyncedPhones.ReloadSources();
-        }
-        if (restartLibrary)
-        {
-            await StopLibraryAsync();
-            StartLibrary();
         }
 
         if (!nowEnabled)
@@ -460,7 +534,8 @@ public sealed class PhotoServer : IAsyncDisposable
             OfferedAppVersion(),
             addresses.LanHosts,
             addresses.PublicHost,
-            Settings.ServerEnabled);
+            Settings.ServerEnabled,
+            IsPhotoRootConfigured);
     }
 
     private string? OfferedAppVersion() => AppUpdates.Current()?.Release.VersionCode.ToString();

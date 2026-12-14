@@ -70,6 +70,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     private readonly DispatcherTimer? _remotePollTimer;
 
     private IReadOnlyList<PhonePhotoSource> _rawDevices = [];
+    private IReadOnlyList<DayBucket> _allDays = [];
     private IReadOnlyList<DayBucket> _dayList = [];
     private int[] _starts = [];
     private int _count;
@@ -86,7 +87,6 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         Title = "手机照片";
         _phoneChangedHandler = () => Dispatcher.UIThread.Post(OnSourcePhonePhotosChanged);
         Source.PhonePhotosChanged += _phoneChangedHandler;
-        Browser.PropertyChanged += OnBrowserPropertyChanged;
 
         if (!Source.IsLocal)
         {
@@ -107,18 +107,27 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     public bool HasSyncAction => Browser.SyncAction is not null;
 
-    public string DefaultOrganizeButtonText => Browser.DefaultOrganizeConfigured
-        ? $"默认目录：{Browser.DefaultOrganizeDisplayPath}"
-        : "设置默认整理目录…";
+    [ObservableProperty]
+    private bool _onlyBusyDays;
 
-    private void OnBrowserPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    [ObservableProperty]
+    private bool _showClearBusyFilterAction;
+
+    [RelayCommand]
+    private void ToggleBusyDays()
     {
-        if (e.PropertyName is nameof(BrowserViewModel.DefaultOrganizeConfigured) or nameof(BrowserViewModel.DefaultOrganizeDisplayPath))
-            OnPropertyChanged(nameof(DefaultOrganizeButtonText));
+        OnlyBusyDays = !OnlyBusyDays;
+        ApplyDayFilterAndEmptyState();
     }
 
     [RelayCommand]
-    private Task ConfigureDefaultOrganizeDirectoryAsync() => Browser.ConfigureDefaultOrganizeDirectoryAsync();
+    private void ClearBusyDaysFilter()
+    {
+        if (!OnlyBusyDays)
+            return;
+        OnlyBusyDays = false;
+        ApplyDayFilterAndEmptyState();
+    }
 
     [ObservableProperty]
     private bool _hasDevices;
@@ -162,13 +171,49 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     {
         var list = new List<PageAction>
         {
-            new("整理到默认目录", OrganizeSelectionAsync),
+            new("整理到照片库", OrganizeSelectionAsync),
             new("移动到照片库…", MoveSelectionAsync),
             new("删除", DeleteSelectionAsync, IsDanger: true),
         };
         if (Browser.CanKeepOffline)
             list.Add(new("离线保存", KeepSelectionOfflineAsync));
         return list;
+    }
+
+    protected override void SelectionChanged()
+    {
+        base.SelectionChanged();
+        if (_dayList.Count > 0)
+            RebuildSections();
+    }
+
+    public async Task OrganizeDayAsync(string day)
+    {
+        var items = await LoadDayAsync(day);
+        if (items is null || items.Count == 0)
+            return;
+        if (await Browser.OrganizePhonePhotosAsync(items))
+            ClearSelection();
+    }
+
+    public async Task ToggleSelectDayAsync(string day)
+    {
+        var items = await LoadDayAsync(day);
+        if (items is null || items.Count == 0)
+            return;
+        var allSelected = items.All(i => Selection.Contains(i.Id));
+        var next = new HashSet<long>(Selection);
+        if (allSelected)
+        {
+            foreach (var item in items)
+                next.Remove(item.Id);
+        }
+        else
+        {
+            foreach (var item in items)
+                next.Add(item.Id);
+        }
+        SetSelection(next);
     }
 
     private List<MediaItem> SelectedItems() =>
@@ -283,7 +328,6 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         try
         {
             var response = await Source.GetPhonePhotoSourcesAsync();
-            _ = Browser.RefreshPhoneOrganizeConfigAsync();
             if (_disposed || version != _loadVersion)
                 return;
 
@@ -381,7 +425,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         var sameSource = string.Equals(_loadedDeviceId, device.DeviceId, StringComparison.Ordinal)
                          && _loadedCategory == category;
         var currentRevision = categoryMeta?.Revision ?? 0;
-        var daysChanged = !sameSource || !_dayList.SequenceEqual(response.Days, DayComparer.Instance);
+        var daysChanged = !sameSource || !_allDays.SequenceEqual(response.Days, DayComparer.Instance);
         var revisionChanged = !sameSource || _loadedRevision != currentRevision;
 
         _loadedDeviceId = device.DeviceId;
@@ -397,22 +441,45 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
                 _days.Clear();
                 _loadedMonthGenerations.Clear();
             }
-            SetDays(response.Days);
+            _allDays = response.Days;
+            ApplyDayFilterAndEmptyState(categoryMeta, response.Indexing);
             ItemsChanged?.Invoke();
         }
         else
         {
             Subtitle = BuildSubtitle(device, categoryMeta, response.TotalCount);
+            UpdateEmptyState(categoryMeta, response.Indexing);
         }
+    }
 
-        if (response.Days.Count == 0)
+    private void ApplyDayFilterAndEmptyState(PhonePhotoCategory? categoryMeta = null, bool? indexing = null)
+    {
+        var filtered = OnlyBusyDays
+            ? _allDays.Where(d => d.Count >= 10).ToList()
+            : _allDays;
+        SetDays(filtered);
+        var device = _rawDevices.FirstOrDefault(d => string.Equals(d.DeviceId, SelectedDeviceId, StringComparison.Ordinal));
+        categoryMeta ??= device?.Categories.FirstOrDefault(c => c.Category == SelectedCategory);
+        UpdateEmptyState(categoryMeta, indexing ?? Indexing);
+        ItemsChanged?.Invoke();
+    }
+
+    private void UpdateEmptyState(PhonePhotoCategory? categoryMeta, bool indexing)
+    {
+        ShowClearBusyFilterAction = false;
+        if (_allDays.Count == 0)
         {
             if (categoryMeta is { DirectoryExists: false })
                 EmptyText = "同步目录不存在或当前不可访问，请检查磁盘或在“同步”设置中重新配置。";
-            else if (response.Indexing)
+            else if (indexing)
                 EmptyText = "正在扫描已同步的手机照片…";
             else
                 EmptyText = "该分类暂无已同步照片。\n在手机端开启同步后，新照片会自动出现在这里。";
+        }
+        else if (_dayList.Count == 0 && OnlyBusyDays)
+        {
+            EmptyText = "没有单日 ≥10 张照片的日期。";
+            ShowClearBusyFilterAction = true;
         }
         else
         {
@@ -490,12 +557,14 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         _requested.Clear();
         _days.Clear();
         _loadedMonthGenerations.Clear();
+        _allDays = [];
         _dayList = [];
         _starts = [];
         _count = 0;
         _loadedDeviceId = null;
         _loadedCategory = null;
         _loadedRevision = -1;
+        ShowClearBusyFilterAction = false;
         Sections = [];
         ItemsChanged?.Invoke();
     }
@@ -505,23 +574,45 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         _dayList = days;
         _starts = new int[days.Count];
         var total = 0;
-        var sections = new List<MediaSection>(days.Count);
         for (var i = 0; i < days.Count; i++)
         {
             _starts[i] = total;
-            var day = days[i];
-            sections.Add(new MediaSection($"{Format.Day(day.Day)}  {day.Count} 项", this, total, day.Count)
-            {
-                Tag = day.Day,
-                ScrollLabel = Format.Month(MonthOf(day.Day)),
-            });
-            total += day.Count;
+            total += days[i].Count;
         }
 
         _count = total;
         var device = _rawDevices.FirstOrDefault(d => string.Equals(d.DeviceId, SelectedDeviceId, StringComparison.Ordinal));
         var cat = device?.Categories.FirstOrDefault(c => c.Category == SelectedCategory);
         Subtitle = device is not null ? BuildSubtitle(device, cat, total) : $"{total:N0} 项";
+        RebuildSections();
+    }
+
+    private void RebuildSections()
+    {
+        var selecting = HasSelection;
+        var sections = new List<MediaSection>(_dayList.Count);
+        for (var i = 0; i < _dayList.Count; i++)
+        {
+            var day = _dayList[i];
+            string actionLabel;
+            if (selecting)
+            {
+                var loaded = _days.TryGetValue(day.Day, out var items) && items.Count > 0 && items.All(item => Selection.Contains(item.Id));
+                actionLabel = loaded ? "取消全选" : "全选当天";
+            }
+            else
+            {
+                actionLabel = "整理到照片库";
+            }
+
+            sections.Add(new MediaSection($"{Format.Day(day.Day)}  {day.Count} 项", this, _starts[i], day.Count)
+            {
+                Tag = day.Day,
+                ScrollLabel = Format.Month(MonthOf(day.Day)),
+                ActionLabel = actionLabel,
+            });
+        }
+
         Sections = sections;
     }
 
@@ -647,7 +738,6 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
             return;
         _disposed = true;
         Source.PhonePhotosChanged -= _phoneChangedHandler;
-        Browser.PropertyChanged -= OnBrowserPropertyChanged;
         _remotePollTimer?.Stop();
     }
 

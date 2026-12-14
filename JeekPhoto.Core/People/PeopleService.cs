@@ -1063,8 +1063,11 @@ public sealed class PeopleService : IDisposable
         return migrated;
     }
 
-    private void Forget(IReadOnlyCollection<long> mediaIds)
+    internal void Forget(IReadOnlyCollection<long> mediaIds)
     {
+        if (mediaIds.Count == 0)
+            return;
+
         lock (_gate)
         {
             foreach (var id in mediaIds)
@@ -1072,14 +1075,20 @@ public sealed class PeopleService : IDisposable
         }
 
         using (var connection = _library.Database.Open())
-        using (var transaction = connection.BeginTransaction())
-        {
-            foreach (var chunk in mediaIds.Chunk(500))
-                connection.Execute($"DELETE FROM faces WHERE media_id IN ({string.Join(',', chunk)}); DELETE FROM face_scans WHERE media_id IN ({string.Join(',', chunk)});", transaction: transaction);
-            transaction.Commit();
-        }
+            ForgetInDatabase(connection, mediaIds);
 
         Reassign();
+    }
+
+    internal static void ForgetInDatabase(SqliteConnection connection, IReadOnlyCollection<long> mediaIds)
+    {
+        if (mediaIds.Count == 0)
+            return;
+
+        using var transaction = connection.BeginTransaction();
+        foreach (var chunk in mediaIds.Chunk(500))
+            connection.Execute($"DELETE FROM faces WHERE media_id IN ({string.Join(',', chunk)}); DELETE FROM face_scans WHERE media_id IN ({string.Join(',', chunk)});", transaction: transaction);
+        transaction.Commit();
     }
 
     private async Task WaitAsync(TimeSpan timeout, CancellationToken cancellationToken)

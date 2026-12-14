@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using JeekPhoto.Client.ViewModels;
+using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Media;
 
@@ -199,24 +200,35 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         }
     }
 
-    public async Task<PhoneOrganizeConfigResponse> GetPhoneOrganizeConfigAsync(CancellationToken cancellationToken = default) =>
-        await GetAsync("/api/v1/phone-photos/organize-config", ApiJsonContext.Default.PhoneOrganizeConfigResponse, cancellationToken)
-        ?? new PhoneOrganizeConfigResponse(false, "", "未指定");
-
-    public async Task<PhoneOrganizeConfigResponse> UpdatePhoneOrganizeConfigAsync(string defaultDirectory, CancellationToken cancellationToken = default)
+    public async Task<ServerStatus?> GetStatusAsync(CancellationToken cancellationToken = default)
     {
-        using var response = await Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Put, host + "/api/v1/phone-photos/organize-config")
-        {
-            Content = JsonContent.Create(new UpdatePhoneOrganizeConfigRequest(defaultDirectory), ApiJsonContext.Default.UpdatePhoneOrganizeConfigRequest),
-        }, cancellationToken: cancellationToken);
+        using var response = await Connection.SendAsync(
+            host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/status"),
+            cancellationToken: cancellationToken);
         if (!response.IsSuccessStatusCode)
-            throw new PhotoSourceException(await ReadErrorMessageAsync(response));
-        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.PhoneOrganizeConfigResponse, cancellationToken)
-            ?? new PhoneOrganizeConfigResponse(false, "", "未指定");
+            return null;
+        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.ServerStatus, cancellationToken);
     }
 
-    public Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
-        PostAsync("/api/v1/phone-photos/organize", new OrganizePhonePhotosRequest(ids), ApiJsonContext.Default.OrganizePhonePhotosRequest, ApiJsonContext.Default.OrganizePhonePhotosResponse, cancellationToken);
+    public async Task<ImportFoldersResponse> GetImportFoldersAsync(string year, string? prefix = null, CancellationToken cancellationToken = default)
+    {
+        var query = $"/api/v1/imports/folders?year={Uri.EscapeDataString(year)}" +
+                    (string.IsNullOrWhiteSpace(prefix) ? "" : $"&prefix={Uri.EscapeDataString(prefix)}");
+        using var response = await Connection.SendAsync(
+            host => new HttpRequestMessage(HttpMethod.Get, host + query),
+            cancellationToken: cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return new ImportFoldersResponse(year, []);
+        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.ImportFoldersResponse, cancellationToken)
+            ?? new ImportFoldersResponse(year, []);
+    }
+
+    public Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(
+        IReadOnlyList<long> ids,
+        string? year = null,
+        string? folderName = null,
+        CancellationToken cancellationToken = default) =>
+        PostAsync("/api/v1/phone-photos/organize", new OrganizePhonePhotosRequest(ids, year, folderName), ApiJsonContext.Default.OrganizePhonePhotosRequest, ApiJsonContext.Default.OrganizePhonePhotosResponse, cancellationToken);
 
     public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
         GetAsync($"/api/v1/media/{id}", ApiJsonContext.Default.MediaDetail, cancellationToken);

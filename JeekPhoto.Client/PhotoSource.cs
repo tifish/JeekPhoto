@@ -1,4 +1,5 @@
 using JeekPhoto.Client.Remote;
+using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Media;
 
@@ -103,11 +104,15 @@ public interface IPhotoSource : IDisposable
 
     Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default);
 
-    Task<PhoneOrganizeConfigResponse> GetPhoneOrganizeConfigAsync(CancellationToken cancellationToken = default);
+    Task<ServerStatus?> GetStatusAsync(CancellationToken cancellationToken = default);
 
-    Task<PhoneOrganizeConfigResponse> UpdatePhoneOrganizeConfigAsync(string defaultDirectory, CancellationToken cancellationToken = default);
+    Task<ImportFoldersResponse> GetImportFoldersAsync(string year, string? prefix = null, CancellationToken cancellationToken = default);
 
-    Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default);
+    Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(
+        IReadOnlyList<long> ids,
+        string? year = null,
+        string? folderName = null,
+        CancellationToken cancellationToken = default);
 
     Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default);
 

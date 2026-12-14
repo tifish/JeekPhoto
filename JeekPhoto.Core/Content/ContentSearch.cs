@@ -561,8 +561,11 @@ public sealed partial class ContentSearch : IDisposable
         return moved;
     }
 
-    private void Forget(IReadOnlyCollection<long> ids)
+    internal void Forget(IReadOnlyCollection<long> ids)
     {
+        if (ids.Count == 0)
+            return;
+
         lock (_vectorsLock)
         {
             foreach (var id in ids)
@@ -570,6 +573,14 @@ public sealed partial class ContentSearch : IDisposable
         }
 
         using var connection = _library.Database.Open();
+        ForgetInDatabase(connection, ids);
+    }
+
+    internal static void ForgetInDatabase(SqliteConnection connection, IReadOnlyCollection<long> ids)
+    {
+        if (ids.Count == 0)
+            return;
+
         using var transaction = connection.BeginTransaction();
         foreach (var chunk in ids.Chunk(500))
             connection.Execute($"DELETE FROM content_vectors WHERE media_id IN ({string.Join(',', chunk)})", transaction: transaction);

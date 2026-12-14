@@ -45,9 +45,10 @@
                                        FontSize="12" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Border>
-                        <Button x:Name="DefaultOrganizeDirButton" Content="{Binding DefaultOrganizeButtonText}" FontSize="12.5" Padding="10,4.5"
-                                Command="{Binding ConfigureDefaultOrganizeDirectoryCommand}"
-                                ToolTip.Tip="设置手机照片一键整理到照片库时的默认目标目录" />
+                        <Button x:Name="BusyDaysFilterButton" Classes="Chip" Classes.selected="{Binding OnlyBusyDays}"
+                                Content="单日 ≥10 张"
+                                Command="{Binding ToggleBusyDaysCommand}"
+                                ToolTip.Tip="只显示单日达到 10 张及以上的日期，便于快速整理外出拍摄的照片" />
                         <Button x:Name="OpenSyncSettingsButton" Content="同步设置…" FontSize="12.5" Padding="10,4.5"
                                 Command="{Binding OpenSyncSettingsCommand}"
                                 IsVisible="{Binding HasSyncAction}" />
@@ -120,6 +121,10 @@
             <TextBlock x:Name="EmptyStateText" Text="{Binding EmptyText}"
                        Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"
                        TextAlignment="Center" TextWrapping="Wrap" MaxWidth="480" LineHeight="22" />
+            <Button x:Name="ClearBusyFilterButton" Content="显示全部" Classes="primary"
+                    HorizontalAlignment="Center" Padding="14,7" FontSize="13"
+                    Command="{Binding ClearBusyDaysFilterCommand}"
+                    IsVisible="{Binding ShowClearBusyFilterAction}" />
             <Button x:Name="ConfigureSyncButton" Content="前往配置同步目录" Classes="primary"
                     HorizontalAlignment="Center" Padding="14,7" FontSize="13"
                     Command="{Binding OpenSyncSettingsCommand}"

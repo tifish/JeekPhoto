@@ -72,14 +72,18 @@ public sealed class LocalPhotoSource : IPhotoSource
     public Task RefreshPhonePhotosAsync(CancellationToken cancellationToken = default) =>
         Api.RefreshPhonePhotosAsync(cancellationToken);
 
-    public Task<PhoneOrganizeConfigResponse> GetPhoneOrganizeConfigAsync(CancellationToken cancellationToken = default) =>
-        Run(Api.GetPhoneOrganizeConfig, cancellationToken);
+    public Task<ServerStatus?> GetStatusAsync(CancellationToken cancellationToken = default) =>
+        Run<ServerStatus?>(Api.GetStatus, cancellationToken);
 
-    public Task<PhoneOrganizeConfigResponse> UpdatePhoneOrganizeConfigAsync(string defaultDirectory, CancellationToken cancellationToken = default) =>
-        RunMutation(() => Task.FromResult(Api.UpdatePhoneOrganizeConfig(defaultDirectory)));
+    public Task<ImportFoldersResponse> GetImportFoldersAsync(string year, string? prefix = null, CancellationToken cancellationToken = default) =>
+        Run(() => Api.GetImportFolders(year, prefix), cancellationToken);
 
-    public Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(IReadOnlyList<long> ids, CancellationToken cancellationToken = default) =>
-        RunMutation(() => Api.OrganizePhonePhotosAsync(ids, cancellationToken));
+    public Task<OrganizePhonePhotosResponse?> OrganizePhonePhotosAsync(
+        IReadOnlyList<long> ids,
+        string? year = null,
+        string? folderName = null,
+        CancellationToken cancellationToken = default) =>
+        RunMutation(() => Api.OrganizePhonePhotosAsync(ids, year, folderName, cancellationToken));
 
     public Task<MediaDetail?> GetMediaDetailAsync(long id, CancellationToken cancellationToken = default) =>
         Run(() => Api.GetMediaDetail(id), cancellationToken);

@@ -164,10 +164,10 @@
                             <PathIcon Data="{x:Static views:Icons.RotateRight}" />
                         </Button>
                         <Button Classes="Bar" x:Name="OrganizeButton" Command="{Binding OrganizeCommand}"
-                                IsVisible="{Binding IsPhonePhoto}" Padding="10,0" ToolTip.Tip="整理到默认目录">
+                                IsVisible="{Binding IsPhonePhoto}" Padding="10,0" ToolTip.Tip="整理到照片库">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Data="{x:Static views:Icons.Organize}" Width="18" Height="18" VerticalAlignment="Center" />
-                                <TextBlock Text="整理到默认目录" FontSize="12.5" VerticalAlignment="Center" />
+                                <TextBlock Text="整理到照片库" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}"
@@ -186,7 +186,7 @@
                                     <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <Separator IsVisible="{Binding IsLibraryItem}" />
-                                    <MenuItem Header="整理到默认目录" Command="{Binding OrganizeCommand}" IsVisible="{Binding IsPhonePhoto}" />
+                                    <MenuItem Header="整理到照片库…" Command="{Binding OrganizeCommand}" IsVisible="{Binding IsPhonePhoto}" />
                                     <MenuItem Header="重命名… (F2)" Command="{Binding RenameCommand}" />
                                     <MenuItem Header="移动到…" Command="{Binding MoveCommand}" />
                                     <MenuItem Header="移入回收站… (Del / Ctrl+X)" Command="{Binding DeleteCommand}" />

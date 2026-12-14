@@ -55,7 +55,7 @@ internal static class GridActions
         {
             items.Add(new Separator());
             if (!isLibraryItem)
-                items.Add(MenuItem("整理到默认目录", () => _ = browser.OrganizePhonePhotosAsync([item])));
+                items.Add(MenuItem("整理到照片库…", () => _ = browser.OrganizePhonePhotosAsync([item])));
             items.Add(MenuItem("重命名…", () => _ = browser.RenameMediaAsync(item)));
             items.Add(MenuItem("移动到…", () => _ = browser.MoveMediaAsync([item])));
             items.Add(MenuItem("移入回收站…", () => _ = browser.DeleteMediaAsync([item])));

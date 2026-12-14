@@ -107,7 +107,7 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
         SelectionChanged();
     }
 
-    protected void SelectionChanged()
+    protected virtual void SelectionChanged()
     {
         SelectionVersion++;
         OnPropertyChanged(nameof(HasSelection));
