@@ -85,7 +85,7 @@ data class PairingConfig(
 
 enum class HomeTab { FOLDERS, TIMELINE, PEOPLE, SEARCH, LOCAL_PHOTOS }
 
-class Settings(private val context: Context) {
+class Settings(private val context: Context) : LanPairingStore {
     private object Keys {
         val serverName = stringPreferencesKey("server_name")
         val hosts = stringPreferencesKey("hosts")
@@ -136,13 +136,13 @@ class Settings(private val context: Context) {
 
     val pairing: Flow<PairingConfig?> = data.map { it.toPairing() }
 
-    suspend fun currentPairing(): PairingConfig? = data.first().toPairing()
+    override suspend fun currentPairing(): PairingConfig? = data.first().toPairing()
 
     val meshServers: Flow<List<MeshServerEntry>> = data.map { prefs ->
         decodeMeshServers(prefs[Keys.meshServers])
     }
 
-    suspend fun currentMeshServers(): List<MeshServerEntry> = meshServers.first()
+    override suspend fun currentMeshServers(): List<MeshServerEntry> = meshServers.first()
 
     suspend fun currentMeshRevoked(): Map<String, Long> = decodeMeshRevoked(data.first()[Keys.meshRevoked])
 
@@ -486,9 +486,9 @@ class Settings(private val context: Context) {
         decodeIgnoredLanServers(prefs[Keys.ignoredLanServers])
     }
 
-    suspend fun currentIgnoredLanServers(): List<IgnoredLanServer> = ignoredLanServers.first()
+    override suspend fun currentIgnoredLanServers(): List<IgnoredLanServer> = ignoredLanServers.first()
 
-    suspend fun ignoreLanServer(server: com.tinyfish.jeekphoto.net.DiscoveredLanServer) {
+    override suspend fun ignoreLanServer(server: com.tinyfish.jeekphoto.net.DiscoveredLanServer) {
         context.dataStore.edit { prefs ->
             val current = decodeIgnoredLanServers(prefs[Keys.ignoredLanServers])
                 .filterNot { it.matches(server.serverId, server.fingerprint) }
@@ -502,7 +502,7 @@ class Settings(private val context: Context) {
         }
     }
 
-    suspend fun clearIgnoredLanServers() {
+    override suspend fun clearIgnoredLanServers() {
         context.dataStore.edit { it.remove(Keys.ignoredLanServers) }
     }
 

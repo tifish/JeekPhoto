@@ -427,11 +427,11 @@ fun SettingsScreen(
                     Text("局域网自动发现", style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (ignoredLanServers.isEmpty()) {
-                            "回到 App 时自动检测局域网内未配对的电脑（冷却时间内不重复检测）。"
+                            "已配对时回前台不再自动搜索局域网，可点击下方按钮手动扫描其他未配对电脑。"
                         } else {
                             val names = ignoredLanServers.mapNotNull { it.name.takeIf(String::isNotBlank) }.distinct()
                             val summary = if (names.isEmpty()) "" else "（${names.joinToString("、")}）"
-                            "已忽略 ${ignoredLanServers.size} 台局域网电脑$summary，不再自动弹出连接询问。"
+                            "已忽略 ${ignoredLanServers.size} 台局域网电脑$summary，不再弹出连接询问。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

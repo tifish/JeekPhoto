@@ -122,14 +122,24 @@ class LanDiscoveryCooldownGate(
     }
 }
 
+/** Persistence abstraction used by [LanPairingCoordinator], implemented by [Settings]. */
+interface LanPairingStore {
+    suspend fun currentPairing(): PairingConfig?
+    suspend fun currentMeshServers(): List<MeshServerEntry>
+    suspend fun currentIgnoredLanServers(): List<IgnoredLanServer>
+    suspend fun ignoreLanServer(server: DiscoveredLanServer)
+    suspend fun clearIgnoredLanServers()
+}
+
 /**
- * Coordinates foreground-triggered LAN server discovery (with cooldown throttling),
+ * Coordinates foreground-triggered LAN server discovery (unpaired only, with cooldown throttling),
  * ignored-server persistence, and 2-digit confirmation pairing.
  */
 class LanPairingCoordinator(
     private val scope: CoroutineScope,
-    private val settings: Settings,
+    private val store: LanPairingStore,
     private val isLanNetworkAvailable: () -> Boolean,
+    private val isPaired: () -> Boolean,
     private val onPaired: suspend (PairingOutcome) -> Unit,
     private val discover: suspend (timeoutMs: Int, port: Int, target: InetAddress?) -> List<DiscoveredLanServer> =
         { timeoutMs, port, target -> LanDiscovery.discoverLanServers(timeoutMs, port, target) },
@@ -202,9 +212,14 @@ class LanPairingCoordinator(
 
     /**
      * Triggered when the user switches to / resumes the app.
-     * Runs a single LAN discovery check and enforces [cooldownMs] before checking again automatically.
+     * Skips automatic discovery immediately when already paired; otherwise runs a single LAN
+     * discovery check and enforces [cooldownMs] before checking again automatically.
      */
     fun onAppForegrounded(): Boolean {
+        if (isPaired()) {
+            lastSkipReason = "already_paired"
+            return false
+        }
         if (_uiState.value !is LanPairingUiState.Idle) {
             lastSkipReason = "busy"
             return false
@@ -222,7 +237,7 @@ class LanPairingCoordinator(
         return true
     }
 
-    /** Manually triggered from Settings / PairScreen; bypasses cooldown. */
+    /** Manually triggered from Settings / PairScreen; bypasses cooldown and paired skip. */
     fun scanManually() {
         if (_uiState.value !is LanPairingUiState.Idle && _uiState.value !is LanPairingUiState.ResultError) {
             return
@@ -238,10 +253,14 @@ class LanPairingCoordinator(
     /** Clears all remembered ignored servers, resets cooldown, and immediately scans LAN again. */
     fun resetIgnoredAndRescan() {
         scope.launch {
-            settings.clearIgnoredLanServers()
+            store.clearIgnoredLanServers()
             resetCooldown()
             scanManually()
         }
+    }
+
+    internal suspend fun awaitScanForTesting() {
+        scanJob?.join()
     }
 
     private fun launchDiscovery(manual: Boolean) {
@@ -256,9 +275,13 @@ class LanPairingCoordinator(
                 }
                 val port = if (targetAddr != null) debugTargetPort else LanDiscovery.DEFAULT_PORT
                 val discovered = discover(1000, port, targetAddr)
-                val currentPairing = settings.currentPairing()
-                val meshServers = settings.currentMeshServers()
-                val ignored = settings.currentIgnoredLanServers()
+                val currentPairing = store.currentPairing()
+                if (!manual && currentPairing != null) {
+                    lastSkipReason = "already_paired"
+                    return@launch
+                }
+                val meshServers = store.currentMeshServers()
+                val ignored = store.currentIgnoredLanServers()
                 val eligible = filterDiscoverableLanServers(discovered, currentPairing, meshServers, ignored)
 
                 if (eligible.isNotEmpty()) {
@@ -290,7 +313,7 @@ class LanPairingCoordinator(
     fun rejectPrompt(server: DiscoveredLanServer) {
         _uiState.value = LanPairingUiState.Idle
         scope.launch {
-            settings.ignoreLanServer(server)
+            store.ignoreLanServer(server)
         }
     }
 
@@ -303,7 +326,7 @@ class LanPairingCoordinator(
             var startedSession: ActiveLanPairingSession? = null
             try {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android 设备" }
-                val existingDeviceId = settings.currentPairing()?.deviceId
+                val existingDeviceId = store.currentPairing()?.deviceId
                 val session = LanPairingClient.startPairing(server, deviceName, existingDeviceId)
                 startedSession = session
                 activeSession = session

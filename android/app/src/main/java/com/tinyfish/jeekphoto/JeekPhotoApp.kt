@@ -76,12 +76,13 @@ class JeekPhotoApp : Application() {
     /** Bidirectional phone-to-PC photo and screenshot sync state and scheduler. */
     val photoSync: PhotoSyncStore by lazy { PhotoSyncStore(this) }
 
-    /** Foreground-triggered LAN auto-discovery (with cooldown) and 2-digit confirmation pairing. */
+    /** Foreground-triggered LAN auto-discovery (unpaired only, with cooldown) and 2-digit confirmation pairing. */
     val lanPairing: com.tinyfish.jeekphoto.data.LanPairingCoordinator by lazy {
         com.tinyfish.jeekphoto.data.LanPairingCoordinator(
             scope = scope,
-            settings = settings,
+            store = settings,
             isLanNetworkAvailable = ::isLanPreferredNetwork,
+            isPaired = { connection.value != null },
             onPaired = ::pairWith,
         )
     }
