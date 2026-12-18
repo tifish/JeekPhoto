@@ -59,11 +59,12 @@ jobs:
           ./gradlew :jeektools-update:lintDebug :jeektools-update:testDebugUnitTest :jeektools-sync:testDebugUnitTest :app:testDebugUnitTest
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: failure()
         with:
           name: android-reports
           path: android/app/build/reports/
           if-no-files-found: ignore
+          retention-days: 3
 
   build:
     runs-on: ubuntu-latest
@@ -120,11 +121,12 @@ jobs:
           ./gradlew :app:assembleRelease
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: failure()
         with:
           name: android-release-reports
           path: android/app/build/reports/
           if-no-files-found: ignore
+          retention-days: 3
 
       - name: Prepare release
         if: env.PUBLISH == 'true'
@@ -167,6 +169,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -210,3 +213,13 @@ jobs:
             --make-latest true \
             --file "JeekPhoto-android.apk" \
             --file "android-latest.json"
+
+      - name: Delete workflow artifacts
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[] | select(.name == "android-release") | .id') || true
+          for id in $ids; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done

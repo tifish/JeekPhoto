@@ -177,12 +177,13 @@ jobs:
           ls -lh "../../$ZIP"
 
       - uses: actions/upload-artifact@v7
-        if: matrix.target != 'Test'
+        if: matrix.target != 'Test' && needs.prepare.outputs.publish == 'true'
         with:
           name: ${{ matrix.target == 'JeekPhoto' && 'JeekPhoto-desktop' || 'JeekPhotoViewer' }}
           path: ${{ env.ZIP }}
           compression-level: 0
           if-no-files-found: error
+          retention-days: 1
 
   release:
     needs: [prepare, build]
@@ -191,6 +192,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write
     env:
       LAST_RELEASE_COMMIT: ${{ needs.prepare.outputs.last }}
     steps:
@@ -285,3 +287,13 @@ jobs:
             --file "desktop-latest.json" \
             --file "viewer-latest.json" \
             --file "install.cmd"
+
+      - name: Delete workflow artifacts
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[] | select(.name == "JeekPhoto-desktop" or .name == "JeekPhotoViewer") | .id') || true
+          for id in $ids; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" || true
+          done
