@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core.Api;
@@ -22,11 +23,11 @@ public partial class FolderPageView : PageView
         {
             if (Vm is not { } vm || e.Card.Tag is not FolderSummary folder || folder.Id <= 0)
                 return;
-            var rename = new MenuItem { Header = "重命名文件夹…" };
+            var rename = new MenuItem { Header = Localizer.Get(LocKeys.Folder_CtxRename) };
             rename.Click += (_, _) => _ = vm.Browser.RenameFolderAsync(folder);
-            var move = new MenuItem { Header = "移动文件夹…" };
+            var move = new MenuItem { Header = Localizer.Get(LocKeys.Folder_CtxMove) };
             move.Click += (_, _) => _ = vm.Browser.MoveFolderAsync(folder);
-            var delete = new MenuItem { Header = "移入回收站…" };
+            var delete = new MenuItem { Header = Localizer.Get(LocKeys.Common_MoveToRecycleBinEllipsis) };
             delete.Click += (_, _) => _ = vm.Browser.DeleteFolderAsync(folder);
             var menu = new ContextMenu { ItemsSource = new Control[] { rename, move, new Separator(), delete } };
             GridActions.Open(menu, Folders, e.FromKeyboard ? e.Position : null);

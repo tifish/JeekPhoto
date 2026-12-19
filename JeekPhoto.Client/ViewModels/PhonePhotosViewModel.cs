@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
 
@@ -50,7 +51,7 @@ public sealed partial class PhoneCategoryTab : ObservableObject
     public int MediaCount { get; }
     public bool DirectoryExists { get; }
     public long Revision { get; }
-    public string DisplayText => $"{Label} · {MediaCount:N0}";
+    public string DisplayText => $"{AppLocalization.CategoryLabel(Category)} · {MediaCount:N0}";
 
     [ObservableProperty]
     private bool _isSelected;
@@ -84,7 +85,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     public PhonePhotosViewModel(BrowserViewModel browser) : base(browser)
     {
-        Title = "手机照片";
+        Title = Localizer.Get(LocKeys.Nav_PhonePhotosTitle);
         _phoneChangedHandler = () => Dispatcher.UIThread.Post(OnSourcePhonePhotosChanged);
         Source.PhonePhotosChanged += _phoneChangedHandler;
 
@@ -171,12 +172,12 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     {
         var list = new List<PageAction>
         {
-            new("整理到照片库", OrganizeSelectionAsync),
-            new("移动到照片库…", MoveSelectionAsync),
-            new("删除", DeleteSelectionAsync, IsDanger: true),
+            new(Localizer.Get(LocKeys.Phone_OrganizeToLibrary), OrganizeSelectionAsync),
+            new(Localizer.Get(LocKeys.Phone_MoveToLibraryEllipsis), MoveSelectionAsync),
+            new(Localizer.Get(LocKeys.Common_Delete), DeleteSelectionAsync, IsDanger: true),
         };
         if (Browser.CanKeepOffline)
-            list.Add(new("离线保存", KeepSelectionOfflineAsync));
+            list.Add(new(Localizer.Get(LocKeys.Common_KeepOffline), KeepSelectionOfflineAsync));
         return list;
     }
 
@@ -244,8 +245,8 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
             return;
         var days = items.Select(i => i.TakenAt.Length >= 10 ? i.TakenAt[..10] : i.TakenAt).Distinct().Order().ToList();
         var range = days.Count == 1 ? Format.Day(days[0]) : $"{Format.Day(days[0])} ~ {Format.Day(days[^1])}";
-        var prefix = string.IsNullOrEmpty(SelectedDeviceName) ? "手机照片" : SelectedDeviceName;
-        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, $"{prefix} 选中的 {items.Count} 项", range, items);
+        var prefix = string.IsNullOrEmpty(SelectedDeviceName) ? Localizer.Get(LocKeys.Nav_PhonePhotosTitle) : SelectedDeviceName;
+        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, Localizer.Get(LocKeys.Selection_OfflineTitle, prefix, items.Count), range, items);
         ClearSelection();
     }
 
@@ -254,7 +255,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         var items = await LoadDayAsync(day);
         if (items is null || items.Count == 0)
             return;
-        var prefix = string.IsNullOrEmpty(SelectedDeviceName) ? "手机照片" : SelectedDeviceName;
+        var prefix = string.IsNullOrEmpty(SelectedDeviceName) ? Localizer.Get(LocKeys.Nav_PhonePhotosTitle) : SelectedDeviceName;
         await Browser.KeepOfflineAsync(Remote.OfflineKind.Day, $"{prefix} · {Format.Day(day)}", "", items);
     }
 
@@ -350,8 +351,8 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
                 Subtitle = "";
                 ClearGrid();
                 EmptyText = Source.IsLocal
-                    ? "还没有已同步到本机的手机照片。\n请先在“同步”中为已配对手机配置同步目录，并在手机端开启照片同步。"
-                    : "服务器尚未配置或同步手机照片。\n请在电脑主机的“同步”设置中为手机配置同步目录。";
+                    ? Localizer.Get(LocKeys.Phone_EmptyLocal)
+                    : Localizer.Get(LocKeys.Phone_EmptyRemote);
                 return;
             }
 
@@ -414,7 +415,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
             TotalCount = 0;
             Indexing = false;
             Subtitle = "";
-            EmptyText = "该同步分类暂不可用，请刷新或检查同步配置。";
+            EmptyText = Localizer.Get(LocKeys.Phone_CategoryUnavailable);
             return;
         }
 
@@ -470,15 +471,15 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         if (_allDays.Count == 0)
         {
             if (categoryMeta is { DirectoryExists: false })
-                EmptyText = "同步目录不存在或当前不可访问，请检查磁盘或在“同步”设置中重新配置。";
+                EmptyText = Localizer.Get(LocKeys.Phone_DirMissing);
             else if (indexing)
-                EmptyText = "正在扫描已同步的手机照片…";
+                EmptyText = Localizer.Get(LocKeys.Phone_Scanning);
             else
-                EmptyText = "该分类暂无已同步照片。\n在手机端开启同步后，新照片会自动出现在这里。";
+                EmptyText = Localizer.Get(LocKeys.Phone_CategoryEmpty);
         }
         else if (_dayList.Count == 0 && OnlyBusyDays)
         {
-            EmptyText = "没有单日 ≥10 张照片的日期。";
+            EmptyText = Localizer.Get(LocKeys.Phone_NoBusyDays);
             ShowClearBusyFilterAction = true;
         }
         else
@@ -525,12 +526,12 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     {
         if (device.SyncActive)
         {
-            StatusBadge = string.IsNullOrWhiteSpace(device.StatusText) ? "正在同步…" : device.StatusText;
+            StatusBadge = string.IsNullOrWhiteSpace(device.StatusText) ? Localizer.Get(LocKeys.Phone_StatusSyncing) : device.StatusText;
             IsStatusActive = true;
         }
         else if (indexing)
         {
-            StatusBadge = "正在扫描索引…";
+            StatusBadge = Localizer.Get(LocKeys.Phone_StatusIndexing);
             IsStatusActive = true;
         }
         else if (!string.IsNullOrWhiteSpace(device.StatusText))
@@ -547,8 +548,8 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     private static string BuildSubtitle(PhonePhotoSource device, PhonePhotoCategory? category, int count)
     {
-        var catLabel = category?.Label ?? "照片";
-        return $"{device.DeviceName} · {catLabel} · {count:N0} 项";
+        var catLabel = category is not null ? AppLocalization.CategoryLabel(category.Category) : Localizer.Get(LocKeys.Sync_CatPhotos);
+        return Localizer.Get(LocKeys.Phone_Subtitle, device.DeviceName, catLabel, count);
     }
 
     private void ClearGrid()
@@ -583,8 +584,31 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         _count = total;
         var device = _rawDevices.FirstOrDefault(d => string.Equals(d.DeviceId, SelectedDeviceId, StringComparison.Ordinal));
         var cat = device?.Categories.FirstOrDefault(c => c.Category == SelectedCategory);
-        Subtitle = device is not null ? BuildSubtitle(device, cat, total) : $"{total:N0} 项";
+        Subtitle = device is not null ? BuildSubtitle(device, cat, total) : Localizer.Get(LocKeys.Folder_CountItems, total);
         RebuildSections();
+    }
+
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        Title = Localizer.Get(LocKeys.Nav_PhonePhotosTitle);
+        var device = _rawDevices.FirstOrDefault(d => string.Equals(d.DeviceId, SelectedDeviceId, StringComparison.Ordinal));
+        if (device is not null)
+        {
+            ApplyDeviceAndCategoryLists(device);
+            var cat = device.Categories.FirstOrDefault(c => c.Category == SelectedCategory);
+            Subtitle = BuildSubtitle(device, cat, _count);
+            UpdateStatusBadge(device, Indexing);
+            UpdateEmptyState(cat, Indexing);
+            if (_dayList.Count > 0)
+                RebuildSections();
+        }
+        else if (!HasDevices && EmptyText is not null)
+        {
+            EmptyText = Source.IsLocal
+                ? Localizer.Get(LocKeys.Phone_EmptyLocal)
+                : Localizer.Get(LocKeys.Phone_EmptyRemote);
+        }
     }
 
     private void RebuildSections()
@@ -598,14 +622,14 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
             if (selecting)
             {
                 var loaded = _days.TryGetValue(day.Day, out var items) && items.Count > 0 && items.All(item => Selection.Contains(item.Id));
-                actionLabel = loaded ? "取消全选" : "全选当天";
+                actionLabel = loaded ? Localizer.Get(LocKeys.Phone_DeselectDay) : Localizer.Get(LocKeys.Phone_SelectDay);
             }
             else
             {
-                actionLabel = "整理到照片库";
+                actionLabel = Localizer.Get(LocKeys.Phone_OrganizeToLibrary);
             }
 
-            sections.Add(new MediaSection($"{Format.Day(day.Day)}  {day.Count} 项", this, _starts[i], day.Count)
+            sections.Add(new MediaSection(Localizer.Get(LocKeys.Timeline_DayHeader, Format.Day(day.Day), day.Count), this, _starts[i], day.Count)
             {
                 Tag = day.Day,
                 ScrollLabel = Format.Month(MonthOf(day.Day)),

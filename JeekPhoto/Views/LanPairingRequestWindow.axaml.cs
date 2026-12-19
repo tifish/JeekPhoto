@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 
@@ -33,7 +35,7 @@ public partial class LanPairingRequestWindow : Window
         DisplayedChoices = session.Choices;
 
         DeviceNameText.Text = session.DeviceName;
-        AddressText.Text = $"来源地址：{session.RemoteAddress}";
+        AddressText.Text = Localizer.Get(LocKeys.LanPair_SourceAddress, session.RemoteAddress);
         SetChoiceButton(ChoiceButton0, session.Choices.Count > 0 ? session.Choices[0] : "");
         SetChoiceButton(ChoiceButton1, session.Choices.Count > 1 ? session.Choices[1] : "");
         SetChoiceButton(ChoiceButton2, session.Choices.Count > 2 ? session.Choices[2] : "");
@@ -92,10 +94,10 @@ public partial class LanPairingRequestWindow : Window
 
         DisableChoices();
         StatusText.Text = result.Reason == LanPairingService.ReasonWrongCode
-            ? "数字不匹配，已拒绝本次连接请求。"
+            ? Localizer.Get(LocKeys.LanPair_WrongCode)
             : result.Status == LanPairingService.StatusExpired
-                ? "配对请求已过期。"
-                : "连接请求已取消。";
+                ? Localizer.Get(LocKeys.LanPair_Expired)
+                : Localizer.Get(LocKeys.LanPair_Cancelled);
         StatusText.IsVisible = true;
         RejectButton.IsVisible = false;
         CloseButton.IsVisible = true;
@@ -134,8 +136,8 @@ public partial class LanPairingRequestWindow : Window
             _decided = true;
             _timer.Stop();
             DisableChoices();
-            ExpiryText.Text = "已过期";
-            StatusText.Text = "配对请求已超时过期。";
+            ExpiryText.Text = Localizer.Get(LocKeys.LanPair_ExpiredBadge);
+            StatusText.Text = Localizer.Get(LocKeys.LanPair_ExpiredTimeout);
             StatusText.IsVisible = true;
             RejectButton.IsVisible = false;
             CloseButton.IsVisible = true;
@@ -148,7 +150,7 @@ public partial class LanPairingRequestWindow : Window
     private void UpdateExpiryText()
     {
         var seconds = Math.Max(0, (int)Math.Ceiling((Session.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds));
-        ExpiryText.Text = $"剩余 {seconds} 秒";
+        ExpiryText.Text = Localizer.Get(LocKeys.LanPair_RemainingSec, seconds);
     }
 
     private void OnSessionUpdated(LanPairingSessionSnapshot updated)
@@ -172,8 +174,8 @@ public partial class LanPairingRequestWindow : Window
                 _decided = true;
                 _timer.Stop();
                 DisableChoices();
-                ExpiryText.Text = "已过期";
-                StatusText.Text = "配对请求已超时过期。";
+                ExpiryText.Text = Localizer.Get(LocKeys.LanPair_ExpiredBadge);
+                StatusText.Text = Localizer.Get(LocKeys.LanPair_ExpiredTimeout);
                 StatusText.IsVisible = true;
                 RejectButton.IsVisible = false;
                 CloseButton.IsVisible = true;

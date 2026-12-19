@@ -1,5 +1,6 @@
 <views:PageView xmlns="https://github.com/avaloniaui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:loc="using:Jeek.Avalonia.Localization"
                 xmlns:views="using:JeekPhoto.Client.Views"
                 xmlns:vm="using:JeekPhoto.Client.ViewModels"
                 xmlns:c="using:JeekPhoto.Client.Controls"
@@ -12,7 +13,7 @@
                         IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <TextBlock x:Name="ActivityText" Text="{Binding Activity}" Foreground="{DynamicResource AccentTextBrush}" FontSize="12.5" />
                 </Border>
-                <TextBlock Text="右键离线集合可删除；删除时会自动保留其他离线集合仍在引用的照片。"
+                <TextBlock Text="{loc:Localize Offline_Hint}"
                            Classes="muted" IsVisible="{Binding Cards.Count}" />
                 <c:CardGrid x:Name="SetsGrid" Cards="{Binding Cards}" Session="{Binding Session}" MinCardWidth="196" />
             </StackPanel>

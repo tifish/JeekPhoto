@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Jeek.Avalonia.Localization"
              xmlns:vm="using:JeekPhoto.Client.ViewModels"
              xmlns:views="using:JeekPhoto.Client.Views"
              xmlns:r="using:JeekPhoto.Client.Remote"
@@ -134,18 +135,18 @@
                         <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="14,4,14,8" />
                         <Button Classes="NavAction" x:Name="SyncButton" Click="OnSyncClicked"
                                 IsVisible="{Binding SyncAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="同步（手机照片同步 / 多台电脑同步）">
+                                ToolTip.Tip="{loc:Localize Nav_SyncTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Sync}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="同步" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Sync}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Classes="NavAction" x:Name="LocalSettingsButton" Click="OnSettingsClicked"
                                 IsVisible="{Binding SettingsAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="设置（Ctrl+, 或 Ctrl+S）">
+                                ToolTip.Tip="{loc:Localize Nav_SettingsTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Settings}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="设置" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Settings}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <RadioButton Classes="Tab" x:Name="SettingsTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
@@ -153,7 +154,7 @@
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Settings}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Settings}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="设置" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Settings}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                     </StackPanel>
@@ -162,37 +163,37 @@
                         <RadioButton Classes="Tab" x:Name="FoldersTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Folders, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Folders}"
-                                     ToolTip.Tip="文件夹（Ctrl+1）">
+                                     ToolTip.Tip="{loc:Localize Nav_FoldersTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Folder}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="文件夹" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Folders}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="TimelineTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Timeline, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Timeline}"
-                                     ToolTip.Tip="时间线（Ctrl+2）">
+                                     ToolTip.Tip="{loc:Localize Nav_TimelineTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Timeline}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="时间" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Timeline}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="PeopleTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=People, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.People}"
-                                     ToolTip.Tip="人物（Ctrl+3）">
+                                     ToolTip.Tip="{loc:Localize Nav_PeopleTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.People}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="人物" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_People}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="SearchTab" GroupName="Tabs"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Search, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Search}"
-                                     ToolTip.Tip="搜索（Ctrl+4 或 Ctrl+F）">
+                                     ToolTip.Tip="{loc:Localize Nav_SearchTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Search}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="搜索" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Search}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="PhonePhotosTab" GroupName="Tabs"
@@ -205,16 +206,16 @@
                                     <Ellipse Width="7" Height="7" Fill="#3B82F6" HorizontalAlignment="Right" VerticalAlignment="Top"
                                              Margin="0,-1,-1,0" IsVisible="{Binding IsPhoneSyncActive}" />
                                 </Grid>
-                                <TextBlock Text="手机照片" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_PhonePhotos}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton Classes="Tab" x:Name="OfflineTab" GroupName="Tabs" IsVisible="{Binding IsRemote}"
                                      IsChecked="{Binding Tab, Converter={x:Static views:EnumEquals.Instance}, ConverterParameter=Offline, Mode=OneWay}"
                                      Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:BrowserTab.Offline}"
-                                     ToolTip.Tip="离线内容（Ctrl+6）">
+                                     ToolTip.Tip="{loc:Localize Nav_OfflineTip}">
                             <StackPanel Spacing="3">
                                 <PathIcon Data="{x:Static views:Icons.Offline}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="离线" FontSize="11.5" HorizontalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Nav_Offline}" FontSize="11.5" HorizontalAlignment="Center" />
                             </StackPanel>
                         </RadioButton>
                     </StackPanel>
@@ -226,7 +227,7 @@
                     BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1">
                 <DockPanel>
                     <Button DockPanel.Dock="Left" Classes="Icon" x:Name="BackButton" Margin="0,0,10,0"
-                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="返回（Alt+← 或 Alt+A）">
+                            Command="{Binding GoBackCommand}" IsVisible="{Binding CanGoBack}" ToolTip.Tip="{loc:Localize TopBar_BackTip}">
                         <PathIcon Data="{x:Static views:Icons.Back}" />
                     </Button>
 
@@ -239,7 +240,7 @@
                                 <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#FDE68A" FontSize="12" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
-                        <Button x:Name="ReconnectButton" Content="重新连接" Classes="primary" Padding="10,5" FontSize="12.5" Margin="0,0,6,0"
+                        <Button x:Name="ReconnectButton" Content="{loc:Localize TopBar_Reconnect}" Classes="primary" Padding="10,5" FontSize="12.5" Margin="0,0,6,0"
                                 Command="{Binding ReconnectCommand}" IsVisible="{Binding Offline}" />
                         <Button x:Name="UpdateButton" Content="{Binding Update.Label}" Click="OnUpdateClicked" Classes="primary"
                                 Padding="11,5" FontSize="12.5" Margin="0,0,6,0"
@@ -248,7 +249,7 @@
                         <!-- Favorites filter -->
                         <ToggleButton Classes="Icon" x:Name="FavoritesFilter" IsChecked="{Binding FavoritesOnly, Mode=OneWay}"
                                       Command="{Binding ToggleFavoritesCommand}"
-                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="只看收藏（Ctrl+Shift+F）">
+                                      IsVisible="{Binding CanFilterFavorites}" ToolTip.Tip="{loc:Localize TopBar_FavoritesFilterTip}">
                             <PathIcon Data="{Binding FavoritesOnly, Converter={x:Static views:FavoriteIcon.Instance}}"
                                       Foreground="{Binding FavoritesOnly, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </ToggleButton>
@@ -259,17 +260,17 @@
                                 IsVisible="{Binding CanResizeGrid}">
                             <StackPanel Orientation="Horizontal" Spacing="1">
                                 <Button Classes="Icon" x:Name="SmallerButton" Width="28" Height="28" CornerRadius="6"
-                                        Click="OnSmallerClicked" ToolTip.Tip="缩小缩略图（Ctrl+-、Z 或 Ctrl+滚轮）">
+                                        Click="OnSmallerClicked" ToolTip.Tip="{loc:Localize TopBar_SmallerTip}">
                                     <PathIcon Data="{x:Static views:Icons.Smaller}" Width="16" Height="16" />
                                 </Button>
                                 <Button Classes="Icon" x:Name="LargerButton" Width="28" Height="28" CornerRadius="6"
-                                        Click="OnLargerClicked" ToolTip.Tip="放大缩略图（Ctrl+=、X 或 Ctrl+滚轮）">
+                                        Click="OnLargerClicked" ToolTip.Tip="{loc:Localize TopBar_LargerTip}">
                                     <PathIcon Data="{x:Static views:Icons.Larger}" Width="16" Height="16" />
                                 </Button>
                             </StackPanel>
                         </Border>
 
-                        <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="刷新（F5 或 Ctrl+R）">
+                        <Button Classes="Icon" x:Name="RefreshButton" Command="{Binding RefreshCommand}" ToolTip.Tip="{loc:Localize TopBar_RefreshTip}">
                             <PathIcon Data="{x:Static views:Icons.Refresh}" />
                         </Button>
 
@@ -277,15 +278,15 @@
 
                         <Button Classes="Icon" x:Name="MobileDownloadButton" Click="OnMobileDownloadClicked"
                                 IsVisible="{Binding MobileDownloadAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="扫码下载手机端 (Android)">
+                                ToolTip.Tip="{loc:Localize TopBar_MobileDownloadTip}">
                             <PathIcon Data="{x:Static views:Icons.MobileDownload}" />
                         </Button>
                         <Button Classes="Icon" x:Name="AboutButton" Click="OnAboutClicked"
                                 IsVisible="{Binding AboutAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="关于与检查更新">
+                                ToolTip.Tip="{loc:Localize TopBar_AboutTip}">
                             <PathIcon Data="{x:Static views:Icons.Info}" />
                         </Button>
-                        <Button Classes="Icon" x:Name="ShortcutsButton" Click="OnShortcutsClicked" ToolTip.Tip="键盘快捷键（F1）">
+                        <Button Classes="Icon" x:Name="ShortcutsButton" Click="OnShortcutsClicked" ToolTip.Tip="{loc:Localize TopBar_ShortcutsTip}">
                             <PathIcon Data="{x:Static views:Icons.Keyboard}" />
                         </Button>
                     </StackPanel>

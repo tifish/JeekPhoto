@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Cryptography;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core;
@@ -116,7 +118,7 @@ internal sealed class ViewerUpdater
             Available = serverRelease;
             AvailableOnline = null;
             if (_browser is not null)
-                _browser.Update = new PageAction($"更新到 v{serverRelease.VersionCode}", () => InstallFromServerAsync(serverRelease, progress: null));
+                _browser.Update = new PageAction(Localizer.Get(LocKeys.Update_ActionLabelV, serverRelease.VersionCode), () => InstallFromServerAsync(serverRelease, progress: null));
             return serverRelease;
         }
 
@@ -125,11 +127,21 @@ internal sealed class ViewerUpdater
             Available = null;
             AvailableOnline = onlineRelease;
             if (_browser is not null)
-                _browser.Update = new PageAction($"更新到 {onlineRelease.Manifest.DisplayVersion}", () => InstallFromOnlineAsync(onlineRelease, progress: null));
+                _browser.Update = new PageAction(Localizer.Get(LocKeys.Update_ActionLabel, onlineRelease.Manifest.DisplayVersion), () => InstallFromOnlineAsync(onlineRelease, progress: null));
             return new AppRelease("JeekPhotoViewer", onlineRelease.Manifest.Version, onlineRelease.Manifest.DisplayVersion, onlineRelease.Manifest.Size, onlineRelease.Manifest.Sha256 ?? "");
         }
 
         return null;
+    }
+
+    public void RefreshActionLabel()
+    {
+        if (_browser?.Update is null)
+            return;
+        if (Available is { } serverRelease)
+            _browser.Update = _browser.Update with { Label = Localizer.Get(LocKeys.Update_ActionLabelV, serverRelease.VersionCode) };
+        else if (AvailableOnline is { } onlineRelease)
+            _browser.Update = _browser.Update with { Label = Localizer.Get(LocKeys.Update_ActionLabel, onlineRelease.Manifest.DisplayVersion) };
     }
 
     /// <summary>Installs the offered release (the update button; Debug MCP).</summary>
@@ -150,14 +162,14 @@ internal sealed class ViewerUpdater
         var target = AppContext.BaseDirectory;
         if (!SelfUpdateApplier.IsDirectoryWritable(target))
         {
-            var msg = $"不能写入 {target}，请手动下载最新版本覆盖安装。";
+            var msg = Localizer.Get(LocKeys.Update_DirNotWritable, target);
             _browser?.ShowToast(msg);
             throw new InvalidOperationException(msg);
         }
 
         try
         {
-            _browser?.ShowToast($"正在下载 {check.Manifest.DisplayVersion}…");
+            _browser?.ShowToast(Localizer.Get(LocKeys.Update_DownloadingToast, check.Manifest.DisplayVersion));
             var (stagedExe, winner) = await _onlineClient.DownloadAndStageAsync(check, progress, cancellationToken);
             Log.ZLogInformation($"Updating JeekPhotoViewer to v{check.Manifest.Version} from {winner.Name}; exiting");
             await PrepareForExitAsync();
@@ -167,7 +179,7 @@ internal sealed class ViewerUpdater
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Online update failed");
-            _browser?.ShowToast($"更新失败：{ex.Message}");
+            _browser?.ShowToast(Localizer.Get(LocKeys.About_UpdateFailed, ex.Message));
             throw;
         }
     }
@@ -175,12 +187,12 @@ internal sealed class ViewerUpdater
     private async Task InstallFromServerAsync(AppRelease release, IProgress<UpdateDownloadProgress>? progress, CancellationToken cancellationToken = default)
     {
         if (_source is null)
-            throw new InvalidOperationException("未连接服务器。");
+            throw new InvalidOperationException(Localizer.Get(LocKeys.Update_NotConnected));
 
         var target = AppContext.BaseDirectory;
         if (!SelfUpdateApplier.IsDirectoryWritable(target))
         {
-            var msg = $"不能写入 {target}，请在浏览器里从服务器的下载页下载新版本。";
+            var msg = Localizer.Get(LocKeys.Update_ViewerDirNotWritable, target);
             _browser?.ShowToast(msg);
             throw new InvalidOperationException(msg);
         }
@@ -192,7 +204,7 @@ internal sealed class ViewerUpdater
                 Directory.Delete(work, recursive: true);
             Directory.CreateDirectory(work);
             var zip = Path.Combine(work, "JeekPhotoViewer.zip");
-            _browser?.ShowToast($"正在下载 {release.Size / 1024.0 / 1024:0} MB…");
+            _browser?.ShowToast(Localizer.Get(LocKeys.Update_DownloadingMbToast, release.Size / 1024.0 / 1024));
             using (var response = await _source.Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + "/api/v1/app/windows/zip"),
                        HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
@@ -209,7 +221,7 @@ internal sealed class ViewerUpdater
                     await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     received += read;
                     var elapsed = sw.Elapsed.TotalSeconds;
-                    progress?.Report(new UpdateDownloadProgress("已配对服务器", 1, 1, received, totalBytes, elapsed > 0.05 ? received / elapsed : 0));
+                    progress?.Report(new UpdateDownloadProgress("paired", 1, 1, received, totalBytes, elapsed > 0.05 ? received / elapsed : 0));
                 }
             }
 
@@ -218,7 +230,7 @@ internal sealed class ViewerUpdater
                 sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken));
             if (!sha256.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
             {
-                const string msg = "下载的文件校验失败，请稍后再试。";
+                var msg = Localizer.Get(LocKeys.Update_HashMismatch);
                 _browser?.ShowToast(msg);
                 throw new InvalidOperationException(msg);
             }
@@ -228,7 +240,7 @@ internal sealed class ViewerUpdater
             var stagedExe = Directory.EnumerateFiles(unpacked, "JeekPhotoViewer.exe", SearchOption.AllDirectories).FirstOrDefault();
             if (stagedExe is null)
             {
-                const string msg = "安装包不完整。";
+                var msg = Localizer.Get(LocKeys.Update_IncompletePackage);
                 _browser?.ShowToast(msg);
                 throw new InvalidOperationException(msg);
             }
@@ -241,7 +253,7 @@ internal sealed class ViewerUpdater
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Update failed");
-            _browser?.ShowToast($"更新失败：{ex.Message}");
+            _browser?.ShowToast(Localizer.Get(LocKeys.About_UpdateFailed, ex.Message));
             throw;
         }
     }

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekTools;
@@ -191,8 +192,8 @@ public sealed class ServerConnection : IDisposable
                 _host = null;
                 SetStatus(ConnectionStatus.Offline);
                 if (_tokenRevoked)
-                    throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
-                throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
+                    throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
+                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
             }
 
             _host = winner;
@@ -438,8 +439,8 @@ public sealed class ServerConnection : IDisposable
         if (_host is null && _status == ConnectionStatus.Offline)
         {
             if (_tokenRevoked)
-                throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
-            throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
+                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
         }
         var host = _host ?? await SelectHostAsync(force: false, cancellationToken);
         var (response, retryable) = await TrySendToAsync(host, build, completion, cancellationToken);
@@ -448,7 +449,7 @@ public sealed class ServerConnection : IDisposable
         if (!retryable)
         {
             Reconnect();
-            throw new PhotoSourceException($"无法连接服务器 {_config.ServerName}");
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
         }
 
         var next = await SelectHostAsync(force: true, cancellationToken);
@@ -473,7 +474,7 @@ public sealed class ServerConnection : IDisposable
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 response.Dispose();
-                throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
+                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
             }
 
             return (response, retryable);
@@ -496,7 +497,7 @@ public sealed class ServerConnection : IDisposable
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             response.Dispose();
-            throw new PhotoSourceException("服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。");
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
         }
 
         return response;

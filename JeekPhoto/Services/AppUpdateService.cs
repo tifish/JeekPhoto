@@ -1,3 +1,5 @@
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekTools;
 using JeekTools.Update;
@@ -102,7 +104,7 @@ public sealed class AppUpdateService
     {
         var targetDir = AppContext.BaseDirectory;
         if (!SelfUpdateApplier.IsDirectoryWritable(targetDir))
-            throw new InvalidOperationException($"无法写入程序目录 {targetDir}，请手动下载最新版本覆盖安装。");
+            throw new InvalidOperationException(Localizer.Get(LocKeys.Update_DirNotWritable, targetDir));
 
         var (stagedExe, winner) = await _client.DownloadAndStageAsync(check, progress, cancellationToken).ConfigureAwait(false);
         Log.ZLogInformation($"Downloaded JeekPhoto v{check.Manifest.Version} from {winner.Name}; preparing self-update");

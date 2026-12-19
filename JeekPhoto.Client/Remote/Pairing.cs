@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Core.Api;
 using JeekTools.Sync;
 
@@ -30,7 +31,7 @@ public static class Pairing
                     ApiJsonContext.Default.PairRequest,
                     cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Forbidden)
-                    throw new PhotoSourceException("配对码已失效或已被使用，请在电脑上重新生成。");
+                    throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_CodeExpired));
                 if (!response.IsSuccessStatusCode)
                 {
                     lastError = new HttpRequestException($"HTTP {(int)response.StatusCode} from {host}");
@@ -76,7 +77,7 @@ public static class Pairing
             }
         }
 
-        throw new PhotoSourceException($"连接不上服务器（{string.Join("、", link.Hosts)}）：{lastError?.Message ?? "未知错误"}");
+        throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_ConnectFailed, string.Join(AppLocalization.ListSeparator, link.Hosts), lastError?.Message ?? Localizer.Get(LocKeys.Common_UnknownError)));
     }
 
     /// <summary>
@@ -90,9 +91,9 @@ public static class Pairing
         CancellationToken cancellationToken = default)
     {
         if (!MeshTrust.IsValidHex64(current.MeshKey))
-            throw new PhotoSourceException("尚未获得网内共享密钥，请先重新配对一次。");
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshNoKey));
         if (!MeshTrust.IsValidHex64(target.Fingerprint) || target.AllHosts.Count == 0)
-            throw new PhotoSourceException("目标服务器缺少有效地址或证书指纹。");
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshInvalidTarget));
 
         var deviceId = MeshTrust.IsValidDeviceId(current.DeviceId) ? current.DeviceId : MeshTrust.GenerateIdHex();
         var orderedHosts = target.AllHosts
@@ -115,7 +116,7 @@ public static class Pairing
                     ApiJsonContext.Default.MeshChallengeRequest,
                     cancellationToken);
                 if (challengeResp.StatusCode == HttpStatusCode.Forbidden)
-                    throw new PhotoSourceException("目标服务器已吊销本机访问权限。");
+                    throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshRevoked));
                 if (!challengeResp.IsSuccessStatusCode)
                 {
                     lastError = new HttpRequestException($"HTTP {(int)challengeResp.StatusCode} from {host}");
@@ -132,7 +133,7 @@ public static class Pairing
                     ApiJsonContext.Default.MeshAuthRequest,
                     cancellationToken);
                 if (authResp.StatusCode == HttpStatusCode.Forbidden)
-                    throw new PhotoSourceException("网内自动授权被拒绝，请检查设备是否处于同一同步网络。");
+                    throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshAuthDenied));
                 if (!authResp.IsSuccessStatusCode)
                 {
                     lastError = new HttpRequestException($"HTTP {(int)authResp.StatusCode} from {host}");
@@ -154,6 +155,7 @@ public static class Pairing
                     DeviceId = authed.DeviceId,
                     ServerDeviceId = authed.ServerDeviceId,
                     CacheLimitGb = current.CacheLimitGb,
+                    Language = current.Language,
                     MeshId = current.MeshId,
                     MeshKey = current.MeshKey,
                     MeshServers = [.. current.MeshServers],
@@ -176,6 +178,6 @@ public static class Pairing
             }
         }
 
-        throw new PhotoSourceException($"无法连接 {target.Name}：{lastError?.Message ?? "未知错误"}");
+        throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshConnectFailed, target.Name, lastError?.Message ?? Localizer.Get(LocKeys.Common_UnknownError)));
     }
 }

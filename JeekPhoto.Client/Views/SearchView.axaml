@@ -1,5 +1,6 @@
 <views:PageView xmlns="https://github.com/avaloniaui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:loc="using:Jeek.Avalonia.Localization"
                 xmlns:views="using:JeekPhoto.Client.Views"
                 xmlns:vm="using:JeekPhoto.Client.ViewModels"
                 xmlns:c="using:JeekPhoto.Client.Controls"
@@ -17,25 +18,25 @@
                                 <PathIcon Grid.Column="0" Data="{x:Static views:Icons.Search}" Width="18" Height="18"
                                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1" x:Name="QueryBox" Classes="searchInput" Text="{Binding Query}"
-                                         PlaceholderText="搜索文件夹、文件名、日期、相机，或描述画面：海边 2015、妈妈 生日蛋糕"
+                                         PlaceholderText="{loc:Localize Search_Placeholder}"
                                          KeyDown="OnQueryKeyDown" />
                                 <Button Grid.Column="2" x:Name="ClearQueryButton" Classes="Icon" Width="28" Height="28" CornerRadius="6"
-                                        Click="OnClearQueryClicked" ToolTip.Tip="清空输入"
+                                        Click="OnClearQueryClicked" ToolTip.Tip="{loc:Localize Search_ClearInputTip}"
                                         IsVisible="{Binding Query, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                     <PathIcon Data="{x:Static views:Icons.Close}" Width="15" Height="15" />
                                 </Button>
                             </Grid>
                         </Border>
-                        <Button Grid.Column="1" x:Name="SearchButton" Content="搜索" Classes="primary"
+                        <Button Grid.Column="1" x:Name="SearchButton" Content="{loc:Localize Nav_Search}" Classes="primary"
                                 Padding="20,9" Command="{Binding SearchCommand}" />
                     </Grid>
 
                     <StackPanel Spacing="6" IsVisible="{Binding History.Count}">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" x:Name="ClearHistoryButton" Content="清空历史" Classes="subtle"
+                            <Button DockPanel.Dock="Right" x:Name="ClearHistoryButton" Content="{loc:Localize Search_ClearHistory}" Classes="subtle"
                                     Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Padding="6,2"
                                     Command="{Binding ClearHistoryCommand}" />
-                            <TextBlock Text="最近搜索" Classes="caption" VerticalAlignment="Center" />
+                            <TextBlock Text="{loc:Localize Search_Recent}" Classes="caption" VerticalAlignment="Center" />
                         </DockPanel>
                         <ItemsControl x:Name="HistoryList" ItemsSource="{Binding History}">
                             <ItemsControl.ItemsPanel>
@@ -71,8 +72,8 @@
         <StackPanel IsVisible="{Binding ShowInitialHint}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10"
                     IsHitTestVisible="False">
             <PathIcon Data="{x:Static views:Icons.Search}" Width="42" Height="42" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-            <TextBlock Text="输入关键词按 Enter 搜索照片库" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14.5" HorizontalAlignment="Center" />
-            <TextBlock Text="支持人名、文件夹名、年份日期、相机型号以及自然语言画面描述" Foreground="{DynamicResource TextMutedBrush}" FontSize="12.5" HorizontalAlignment="Center" />
+            <TextBlock Text="{loc:Localize Search_InitialTitle}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14.5" HorizontalAlignment="Center" />
+            <TextBlock Text="{loc:Localize Search_InitialSubtitle}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12.5" HorizontalAlignment="Center" />
         </StackPanel>
 
         <StackPanel IsVisible="{Binding EmptyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"

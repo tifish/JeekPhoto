@@ -108,6 +108,14 @@ public static class DebugMcpContract
                 ["year"] = Prop("string", "For organize: optional 4-digit target year under PhotoRoot."),
                 ["folderName"] = Prop("string", "For organize: optional target folder name under PhotoRoot/<year>."),
             }),
+        Tool("set_language",
+            "Get or live-switch the desktop UI language ('', 'auto', 'en', or 'zh'). Optionally opens the Settings tab.",
+            new()
+            {
+                ["language"] = Prop("string", "Language code: '' / 'auto', 'en', or 'zh'. Omit to read current state."),
+                ["showSettings"] = Prop("boolean", "Open the Management window on the Settings tab."),
+                ["persist"] = Prop("boolean", "Also save the language to Settings.json (default false)."),
+            }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
             "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. With picture=true it gets a " +

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
 
@@ -34,6 +35,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
 
     private readonly Action _statusHandler;
     private readonly Action _phoneChangedHandler;
+    private readonly EventHandler _languageChangedHandler;
+    private IReadOnlyList<PhonePhotoSource> _lastPhoneDevices = [];
     private bool _disposed;
 
     public BrowserViewModel(BrowserSession session)
@@ -49,8 +52,14 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             if (!_disposed)
                 _ = RefreshPhoneSummaryAsync();
         });
+        _languageChangedHandler = (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed)
+                OnLanguageChanged();
+        });
         session.Source.StatusChanged += _statusHandler;
         session.Source.PhonePhotosChanged += _phoneChangedHandler;
+        Localizer.LanguageChanged += _languageChangedHandler;
         CellSize = session.Settings.CellSize;
         var tab = Enum.TryParse<BrowserTab>(session.Settings.LastTab, out var last) && last != BrowserTab.Settings ? last : BrowserTab.Folders;
         if (tab == BrowserTab.Offline && session.Source.IsLocal)
@@ -109,20 +118,48 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private bool _isPhoneSyncActive;
 
     [ObservableProperty]
-    private string _phonePhotosTooltip = "手机照片（Ctrl+5）";
+    private string _phonePhotosTooltip = Localizer.Get(LocKeys.Nav_PhonePhotosTipDefault);
 
     internal void UpdatePhonePhotoSummary(IReadOnlyList<PhonePhotoSource> devices)
     {
+        _lastPhoneDevices = devices;
         SyncedPhoneCount = devices.Count;
         IsPhoneSyncActive = devices.Any(d => d.SyncActive);
         if (devices.Count == 0)
         {
-            PhonePhotosTooltip = "手机照片（Ctrl+5）\n尚未配置已同步到本机的手机目录";
+            PhonePhotosTooltip = Localizer.Get(LocKeys.Nav_PhonePhotosTipUnconfigured);
             return;
         }
         var total = devices.Sum(d => d.TotalCount);
-        var names = string.Join("、", devices.Select(d => d.DeviceName));
-        PhonePhotosTooltip = $"手机照片（Ctrl+5）\n{names} · 共 {total:N0} 项";
+        var names = string.Join(AppLocalization.ListSeparator, devices.Select(d => d.DeviceName));
+        PhonePhotosTooltip = Localizer.Get(LocKeys.Nav_PhonePhotosTipSummary, names, total);
+    }
+
+    private void OnLanguageChanged()
+    {
+        UpdatePhonePhotoSummary(_lastPhoneDevices);
+        OnStatusChanged();
+        var visited = new HashSet<PageViewModel>(ReferenceEqualityComparer.Instance);
+        foreach (var p in Stack)
+        {
+            if (visited.Add(p))
+                p.OnLanguageChanged();
+        }
+        foreach (var p in _folders.Values)
+        {
+            if (visited.Add(p))
+                p.OnLanguageChanged();
+        }
+        foreach (var p in _timelines.Values)
+        {
+            if (visited.Add(p))
+                p.OnLanguageChanged();
+        }
+        if (_people is not null && visited.Add(_people)) _people.OnLanguageChanged();
+        if (_search is not null && visited.Add(_search)) _search.OnLanguageChanged();
+        if (_phonePhotos is not null && visited.Add(_phonePhotos)) _phonePhotos.OnLanguageChanged();
+        if (_offlinePage is not null && visited.Add(_offlinePage)) _offlinePage.OnLanguageChanged();
+        Viewer?.OnLanguageChanged();
     }
 
     private async Task RefreshPhoneSummaryAsync()
@@ -193,10 +230,10 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     {
         if (Session.Source.Offline is not { } store || items.Count == 0)
             return;
-        if (!await Confirm("离线保存", $"把“{title}”的 {OfflineViewModel.Describe(items)} 下载到这台电脑上，没有网络时也能看？", "下载"))
+        if (!await Confirm(Localizer.Get(LocKeys.Common_KeepOffline), Localizer.Get(LocKeys.Browser_KeepOfflineConfirm, title, OfflineViewModel.Describe(items)), Localizer.Get(LocKeys.Common_Download)))
             return;
         store.Add(kind, title, subtitle, items);
-        ShowToast($"已开始离线保存“{title}”，进度在“离线”页。");
+        ShowToast(Localizer.Get(LocKeys.Browser_KeepOfflineStarted, title));
     }
 
     /// <summary>A short message at the bottom (rotation failed, saved offline...), cleared after a few seconds.</summary>
@@ -223,8 +260,8 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         StatusText = status switch
         {
             ConnectionStatus.Connected => "",
-            ConnectionStatus.Connecting => "正在连接…",
-            _ => $"无法连接服务器 {Name}",
+            ConnectionStatus.Connecting => Localizer.Get(LocKeys.Browser_Connecting),
+            _ => Localizer.Get(LocKeys.Browser_CannotConnect, Name),
         };
         if (status == ConnectionStatus.Connected)
         {
@@ -449,7 +486,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Session.Updates.Put(latest, favoriteChanged: true);
-            ShowToast(favorite ? $"收藏失败：{ex.Message}" : $"取消收藏失败：{ex.Message}");
+            ShowToast(favorite ? Localizer.Get(LocKeys.Browser_FavoriteFailed, ex.Message) : Localizer.Get(LocKeys.Browser_UnfavoriteFailed, ex.Message));
             return false;
         }
     }
@@ -462,29 +499,29 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             var detail = await Session.Source.GetMediaDetailAsync(item.Id);
             if (detail is null)
             {
-                ShowToast("找不到这个文件。");
+                ShowToast(Localizer.Get(LocKeys.Browser_FileNotFound));
                 return null;
             }
 
-            var newName = await Prompt("重命名文件", "输入新文件名（保留原扩展名或省略扩展名自动保留）：", detail.FileName, "重命名");
+            var newName = await Prompt(Localizer.Get(LocKeys.Browser_RenameFileTitle), Localizer.Get(LocKeys.Browser_RenameFilePrompt), detail.FileName, Localizer.Get(LocKeys.Common_Rename));
             if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), detail.FileName, StringComparison.Ordinal))
                 return null;
 
             var renamed = await Session.Source.RenameMediaAsync(item.Id, newName.Trim());
             if (renamed is null)
             {
-                ShowToast("找不到这个文件。");
+                ShowToast(Localizer.Get(LocKeys.Browser_FileNotFound));
                 return null;
             }
 
             Session.Updates.Put(renamed.Item);
-            ShowToast($"已重命名为“{renamed.Detail.FileName}”。");
+            ShowToast(Localizer.Get(LocKeys.Browser_RenamedToast, renamed.Detail.FileName));
             await ReloadAfterMutationAsync();
             return renamed;
         }
         catch (Exception ex)
         {
-            ShowToast($"重命名失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_RenameFailed, ex.Message));
             return null;
         }
     }
@@ -497,7 +534,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         try
         {
             var folders = await Session.Source.GetAllFoldersAsync();
-            var label = items.Count == 1 ? "这 1 项" : $"选中的 {items.Count} 项";
+            var label = items.Count == 1 ? Localizer.Get(LocKeys.Browser_SingleItemLabel) : Localizer.Get(LocKeys.Browser_SelectedItemsLabel, items.Count);
             var initial = "";
             if (items[0].Id > 0 && await Session.Source.GetMediaDetailAsync(items[0].Id) is { } detail)
             {
@@ -507,25 +544,25 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                     initial = norm[..slash];
             }
 
-            var picked = await PickFolder("移动到文件夹", $"选择要将{label}移动到的目标文件夹（也可输入新路径）：", folders, initial, null, "移动");
+            var picked = await PickFolder(Localizer.Get(LocKeys.Browser_MoveToFolderTitle), Localizer.Get(LocKeys.Browser_MoveToFolderPrompt, label), folders, initial, null, Localizer.Get(LocKeys.Common_Move));
             if (picked is null)
                 return false;
 
             var moved = await Session.Source.MoveMediaAsync(items.Select(i => i.Id).ToList(), picked.FolderId, picked.RelativePath);
             if (moved is null)
             {
-                ShowToast("找不到要移动的文件。");
+                ShowToast(Localizer.Get(LocKeys.Browser_MoveNotFound));
                 return false;
             }
 
-            var destLabel = string.IsNullOrEmpty(moved.TargetPath) ? "根目录" : moved.TargetPath;
-            ShowToast($"已将 {moved.Moved.Count} 项移动到“{destLabel}”。");
+            var destLabel = string.IsNullOrEmpty(moved.TargetPath) ? Localizer.Get(LocKeys.Common_RootFolder) : moved.TargetPath;
+            ShowToast(Localizer.Get(LocKeys.Browser_MovedToast, moved.Moved.Count, destLabel));
             await ReloadAfterMutationAsync();
             return true;
         }
         catch (Exception ex)
         {
-            ShowToast($"移动失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_MoveFailed, ex.Message));
             return false;
         }
     }
@@ -544,13 +581,13 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         if (Session.Source.IsLocal && PickPhotoRootDirectory is not null && ApplyPhotoRootDirectory is not null)
         {
             var proceed = await Confirm(
-                "设置照片目录",
-                "尚未指定有效的照片目录。\n整理手机照片时，照片将按“年份/日期”规则归档到电脑的照片目录中。请先选择照片目录，保存后将立即继续整理。",
-                "选择照片目录…");
+                Localizer.Get(LocKeys.Browser_SetPhotoRootTitle),
+                Localizer.Get(LocKeys.Browser_SetPhotoRootPrompt),
+                Localizer.Get(LocKeys.Browser_ChoosePhotoRootBtn));
             if (!proceed)
                 return false;
 
-            var chosen = await PickPhotoRootDirectory("选择照片目录");
+            var chosen = await PickPhotoRootDirectory(Localizer.Get(LocKeys.Browser_ChoosePhotoRootDialogTitle));
             if (string.IsNullOrWhiteSpace(chosen))
                 return false;
 
@@ -558,19 +595,19 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             var updated = await Session.Source.GetStatusAsync();
             if (updated is { PhotoRootConfigured: false })
             {
-                ShowToast("所选照片目录不可用，请重新选择有效的文件夹。");
+                ShowToast(Localizer.Get(LocKeys.Browser_PhotoRootInvalidToast));
                 return false;
             }
 
-            ShowToast("照片目录已设置，继续整理手机照片…");
+            ShowToast(Localizer.Get(LocKeys.Browser_PhotoRootSetToast));
             return true;
         }
 
         await Notify(
-            "服务端未设置照片目录",
-            "服务端尚未指定有效的照片目录，无法整理手机照片。\n请在运行 JeekPhoto 服务的电脑上打开“管理窗口 → 设置”，指定“照片目录”并保存后再试。",
-            "知道了");
-        ShowToast("服务端尚未指定照片目录，请先在服务端设置。");
+            Localizer.Get(LocKeys.Browser_ServerNoPhotoRootTitle),
+            Localizer.Get(LocKeys.Browser_ServerNoPhotoRootMessage),
+            Localizer.Get(LocKeys.Common_GotIt));
+        ShowToast(Localizer.Get(LocKeys.Browser_ServerNoPhotoRootToast));
         return false;
     }
 
@@ -602,23 +639,23 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                 picked.FolderName);
             if (organized is null || organized.Moved.Count == 0)
             {
-                ShowToast("找不到要整理的手机照片。");
+                ShowToast(Localizer.Get(LocKeys.Browser_OrganizeNotFound));
                 return false;
             }
 
             var targetDesc = organized.TargetPaths.Count switch
             {
                 0 => $"{picked.Year}/{picked.FolderName}",
-                1 => string.IsNullOrEmpty(organized.TargetPaths[0]) ? "根目录" : organized.TargetPaths[0],
-                _ => $"{organized.TargetPaths[0]} 等 {organized.TargetPaths.Count} 个目录",
+                1 => string.IsNullOrEmpty(organized.TargetPaths[0]) ? Localizer.Get(LocKeys.Common_RootFolder) : organized.TargetPaths[0],
+                _ => Localizer.Get(LocKeys.Browser_OrganizeMultiTarget, organized.TargetPaths[0], organized.TargetPaths.Count),
             };
-            ShowToast($"已将 {organized.Moved.Count} 项整理到“{targetDesc}”。");
+            ShowToast(Localizer.Get(LocKeys.Browser_OrganizedToast, organized.Moved.Count, targetDesc));
             await ReloadAfterMutationAsync();
             return true;
         }
         catch (Exception ex)
         {
-            ShowToast($"整理失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_OrganizeFailed, ex.Message));
             return false;
         }
     }
@@ -628,19 +665,19 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     {
         if (items.Count == 0)
             return false;
-        var label = items.Count == 1 ? "这 1 项照片/视频" : $"选中的 {items.Count} 项照片/视频";
-        if (!await Confirm("移入回收站", $"将{label}移入电脑的回收站？（可在 Windows 回收站中恢复）", "删除"))
+        var label = items.Count == 1 ? Localizer.Get(LocKeys.Browser_DeleteSingleLabel) : Localizer.Get(LocKeys.Browser_DeleteMultiLabel, items.Count);
+        if (!await Confirm(Localizer.Get(LocKeys.Browser_MoveToRecycleBinTitle), Localizer.Get(LocKeys.Browser_MoveToRecycleBinPrompt, label), Localizer.Get(LocKeys.Common_Delete)))
             return false;
         try
         {
             var deleted = await Session.Source.DeleteMediaAsync(items.Select(i => i.Id).ToList());
-            ShowToast($"已将 {deleted.DeletedIds.Count} 项移入回收站。");
+            ShowToast(Localizer.Get(LocKeys.Browser_MovedToRecycleBinToast, deleted.DeletedIds.Count));
             await ReloadAfterMutationAsync();
             return deleted.DeletedIds.Count > 0;
         }
         catch (Exception ex)
         {
-            ShowToast($"删除失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_DeleteFailed, ex.Message));
             return false;
         }
     }
@@ -650,7 +687,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     {
         if (folder.Id <= 0)
             return false;
-        var newName = await Prompt("重命名文件夹", "输入新的文件夹名称：", folder.Name, "重命名");
+        var newName = await Prompt(Localizer.Get(LocKeys.Browser_RenameFolderTitle), Localizer.Get(LocKeys.Browser_RenameFolderPrompt), folder.Name, Localizer.Get(LocKeys.Common_Rename));
         if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), folder.Name, StringComparison.Ordinal))
             return false;
         try
@@ -658,17 +695,17 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             var updated = await Session.Source.RenameFolderAsync(folder.Id, newName.Trim());
             if (updated is null)
             {
-                ShowToast("找不到这个文件夹。");
+                ShowToast(Localizer.Get(LocKeys.Browser_FolderNotFound));
                 return false;
             }
 
-            ShowToast($"文件夹已重命名为“{updated.Name}”。");
+            ShowToast(Localizer.Get(LocKeys.Browser_FolderRenamedToast, updated.Name));
             await ReloadAfterMutationAsync();
             return true;
         }
         catch (Exception ex)
         {
-            ShowToast($"重命名失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_RenameFailed, ex.Message));
             return false;
         }
     }
@@ -690,24 +727,24 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                     parentRel = self.RelPath[..slash];
             }
 
-            var picked = await PickFolder("移动文件夹", $"选择“{folder.Name}”的新上级文件夹（留空为根目录）：", folders, parentRel, folder.Id, "移动");
+            var picked = await PickFolder(Localizer.Get(LocKeys.Browser_MoveFolderTitle), Localizer.Get(LocKeys.Browser_MoveFolderPrompt, folder.Name), folders, parentRel, folder.Id, Localizer.Get(LocKeys.Common_Move));
             if (picked is null)
                 return false;
 
             var updated = await Session.Source.MoveFolderAsync(folder.Id, picked.FolderId, picked.RelativePath);
             if (updated is null)
             {
-                ShowToast("找不到这个文件夹。");
+                ShowToast(Localizer.Get(LocKeys.Browser_FolderNotFound));
                 return false;
             }
 
-            ShowToast($"已移动文件夹“{updated.Name}”。");
+            ShowToast(Localizer.Get(LocKeys.Browser_FolderMovedToast, updated.Name));
             await ReloadAfterMutationAsync();
             return true;
         }
         catch (Exception ex)
         {
-            ShowToast($"移动失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_MoveFailed, ex.Message));
             return false;
         }
     }
@@ -717,24 +754,24 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     {
         if (folder.Id <= 0)
             return false;
-        if (!await Confirm("删除文件夹", $"将文件夹“{folder.Name}”（共 {folder.TotalCount:N0} 项）移入电脑的回收站？", "删除"))
+        if (!await Confirm(Localizer.Get(LocKeys.Browser_DeleteFolderTitle), Localizer.Get(LocKeys.Browser_DeleteFolderPrompt, folder.Name, folder.TotalCount), Localizer.Get(LocKeys.Common_Delete)))
             return false;
         try
         {
             var deleted = await Session.Source.DeleteFolderAsync(folder.Id);
             if (deleted is null)
             {
-                ShowToast("找不到这个文件夹。");
+                ShowToast(Localizer.Get(LocKeys.Browser_FolderNotFound));
                 return false;
             }
 
-            ShowToast($"已将文件夹“{folder.Name}”移入回收站。");
+            ShowToast(Localizer.Get(LocKeys.Browser_FolderDeletedToast, folder.Name));
             await ReloadAfterMutationAsync(removedFolderId: folder.Id);
             return true;
         }
         catch (Exception ex)
         {
-            ShowToast($"删除失败：{ex.Message}");
+            ShowToast(Localizer.Get(LocKeys.Browser_DeleteFailed, ex.Message));
             return false;
         }
     }
@@ -803,6 +840,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         _disposed = true;
         Session.Source.StatusChanged -= _statusHandler;
         Session.Source.PhonePhotosChanged -= _phoneChangedHandler;
+        Localizer.LanguageChanged -= _languageChangedHandler;
         _phonePhotos?.Dispose();
         Viewer?.Dispose();
         Session.Dispose();

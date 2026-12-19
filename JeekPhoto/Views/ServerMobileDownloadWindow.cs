@@ -6,6 +6,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Services;
 using JeekTools.Update;
@@ -77,7 +79,7 @@ public sealed class ServerMobileDownloadWindow : Window
     private ServerMobileDownloadWindow(AppHost host, Window? owner, WindowIcon? icon)
     {
         _host = host;
-        Title = "扫码下载手机端 (Android)";
+        Title = Localizer.Get(LocKeys.MobileDl_Title);
         Width = 480;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -89,7 +91,7 @@ public sealed class ServerMobileDownloadWindow : Window
         _headline = new TextBlock
         {
             Name = "HeadlineText",
-            Text = "正在准备本机下载服务…",
+            Text = Localizer.Get(LocKeys.ServerDl_Preparing),
             FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap,
@@ -129,7 +131,7 @@ public sealed class ServerMobileDownloadWindow : Window
         _startServiceButton = new Button
         {
             Name = "StartServiceButton",
-            Content = "开启 PC 服务端口",
+            Content = Localizer.Get(LocKeys.ServerDl_StartServiceBtn),
         };
         _startServiceButton.Classes.Add("primary");
         _startServiceButton.Click += async (_, _) => await OnActionButtonClickedAsync();
@@ -192,14 +194,14 @@ public sealed class ServerMobileDownloadWindow : Window
             TextWrapping = TextWrapping.NoWrap,
         };
 
-        _refreshApkButton = new Button { Name = "RefreshApkButton", Content = "检查更新手机安装包" };
+        _refreshApkButton = new Button { Name = "RefreshApkButton", Content = Localizer.Get(LocKeys.ServerDl_RefreshApkBtn) };
         _refreshApkButton.Click += (_, _) => StartSync(forceShowProgress: true);
 
-        _copyButton = new Button { Name = "CopyButton", Content = "复制链接" };
+        _copyButton = new Button { Name = "CopyButton", Content = Localizer.Get(LocKeys.Common_CopyLink) };
         _copyButton.Classes.Add("primary");
         _copyButton.Click += async (_, _) => await CopyActiveUrlAsync();
 
-        _openBrowserButton = new Button { Name = "OpenBrowserButton", Content = "浏览器打开" };
+        _openBrowserButton = new Button { Name = "OpenBrowserButton", Content = Localizer.Get(LocKeys.Common_OpenInBrowser) };
         _openBrowserButton.Click += (_, _) => OpenActiveUrl();
 
         var qrActions = new WrapPanel
@@ -232,7 +234,7 @@ public sealed class ServerMobileDownloadWindow : Window
         _closeButton = new Button
         {
             Name = "CloseButton",
-            Content = "关闭",
+            Content = Localizer.Get(LocKeys.Common_Close),
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 8, 0, 0),
         };
@@ -298,11 +300,11 @@ public sealed class ServerMobileDownloadWindow : Window
             _qrSection.IsVisible = false;
             _serviceBlockedSection.IsVisible = true;
             _startServiceButton.IsEnabled = true;
-            _startServiceButton.Content = "开启 PC 服务端口";
-            _headline.Text = server.Settings.ServerEnabled ? "PC 服务端口启动失败" : "PC 服务端口未开启";
+            _startServiceButton.Content = Localizer.Get(LocKeys.ServerDl_StartServiceBtn);
+            _headline.Text = server.Settings.ServerEnabled ? Localizer.Get(LocKeys.ServerDl_StartFailedHeadline) : Localizer.Get(LocKeys.ServerDl_StoppedHeadline);
             _statusNote.Text = server.Settings.ServerEnabled && !string.IsNullOrWhiteSpace(server.ListenError)
-                ? $"端口 {server.Port} 未运行：{server.ListenError}"
-                : "当前已手工关闭 PC 服务端口。开启后手机可直接扫码从本机下载安装，已配对手机也会自动从本机更新。";
+                ? Localizer.Get(LocKeys.ServerDl_PortNotRunning, server.Port, server.ListenError)
+                : Localizer.Get(LocKeys.ServerDl_StoppedNote);
             ClearQr();
             return;
         }
@@ -315,18 +317,18 @@ public sealed class ServerMobileDownloadWindow : Window
             if (syncing)
             {
                 _serviceBlockedSection.IsVisible = false;
-                _headline.Text = "正在下载最新手机端安装包到本机…";
-                _statusNote.Text = "下载完成后将自动生成本机扫码地址，手机无需访问外网即可直接从电脑安装。";
+                _headline.Text = Localizer.Get(LocKeys.ServerDl_SyncingHeadline);
+                _statusNote.Text = Localizer.Get(LocKeys.ServerDl_SyncingNote);
             }
             else
             {
                 _serviceBlockedSection.IsVisible = true;
                 _startServiceButton.IsEnabled = true;
-                _startServiceButton.Content = "重试下载安装包";
-                _headline.Text = "本机尚未缓存手机端安装包";
+                _startServiceButton.Content = Localizer.Get(LocKeys.ServerDl_RetryApkBtn);
+                _headline.Text = Localizer.Get(LocKeys.ServerDl_MissingApkHeadline);
                 _statusNote.Text = string.IsNullOrWhiteSpace(_host.Updater.CompanionApk.LastError)
-                    ? "点击下方按钮下载最新手机端安装包。"
-                    : $"自动下载手机端安装包失败：{_host.Updater.CompanionApk.LastError}";
+                    ? Localizer.Get(LocKeys.ServerDl_MissingApkPrompt)
+                    : Localizer.Get(LocKeys.ServerDl_MissingApkError, _host.Updater.CompanionApk.LastError);
             }
             ClearQr();
             return;
@@ -337,9 +339,9 @@ public sealed class ServerMobileDownloadWindow : Window
             var (link, publicUrl, lanUrls) = server.CreateDownloadLink();
             var options = new List<EndpointOption>();
             foreach (var lan in lanUrls)
-                options.Add(new EndpointOption($"局域网：{lan}", lan));
+                options.Add(new EndpointOption(Localizer.Get(LocKeys.ServerDl_LanEndpoint, lan), lan));
             if (publicUrl is { Length: > 0 })
-                options.Add(new EndpointOption($"外网临时链接（有效期至 {link.ExpiresAt:MM-dd HH:mm}）：{publicUrl}", publicUrl));
+                options.Add(new EndpointOption(Localizer.Get(LocKeys.ServerDl_PublicEndpoint, $"{link.ExpiresAt:MM-dd HH:mm}", publicUrl), publicUrl));
             _endpoints = options;
         }
 
@@ -348,8 +350,8 @@ public sealed class ServerMobileDownloadWindow : Window
             _phase = "no_address";
             _qrSection.IsVisible = false;
             _serviceBlockedSection.IsVisible = false;
-            _headline.Text = "未检测到可用下载地址";
-            _statusNote.Text = "请确认电脑已连接局域网，或在设置中配置内网地址 / 对外域名。";
+            _headline.Text = Localizer.Get(LocKeys.ServerDl_NoAddressHeadline);
+            _statusNote.Text = Localizer.Get(LocKeys.ServerDl_NoAddressNote);
             ClearQr();
             return;
         }
@@ -357,10 +359,10 @@ public sealed class ServerMobileDownloadWindow : Window
         _serviceBlockedSection.IsVisible = false;
         _phase = "ready";
         _progressBar.IsVisible = syncing;
-        _headline.Text = $"直接从本机 PC 服务扫码安装（端口 {server.Port}）";
+        _headline.Text = Localizer.Get(LocKeys.ServerDl_ReadyHeadline, server.Port);
         _statusNote.Text = syncing
-            ? "正在后台检查手机端安装包是否有更新…"
-            : "手机与电脑连在同一局域网时，扫码即可直接从本机下载安装；配对后手机更新也会默认直接从本机获取。";
+            ? Localizer.Get(LocKeys.ServerDl_CheckingNote)
+            : Localizer.Get(LocKeys.ServerDl_ReadyNote);
 
         var previousUrl = _activeUrl;
         _updatingSelector = true;
@@ -388,7 +390,7 @@ public sealed class ServerMobileDownloadWindow : Window
         if (!_host.Server.Settings.ServerEnabled || !_host.Server.IsRunning)
         {
             _startServiceButton.IsEnabled = false;
-            _startServiceButton.Content = "正在开启…";
+            _startServiceButton.Content = Localizer.Get(LocKeys.ServerDl_StartingServiceBtn);
             try
             {
                 await Task.Run(() => _host.SetServerEnabledAsync(true));
@@ -398,9 +400,9 @@ public sealed class ServerMobileDownloadWindow : Window
             }
             catch (Exception ex)
             {
-                _statusNote.Text = $"开启 PC 服务端口失败：{ex.Message}";
+                _statusNote.Text = Localizer.Get(LocKeys.ServerDl_EnableFailed, ex.Message);
                 _startServiceButton.IsEnabled = true;
-                _startServiceButton.Content = "开启 PC 服务端口";
+                _startServiceButton.Content = Localizer.Get(LocKeys.ServerDl_StartServiceBtn);
             }
         }
         else
@@ -430,12 +432,12 @@ public sealed class ServerMobileDownloadWindow : Window
                 _progressBar.IsIndeterminate = false;
                 _progressBar.Value = Math.Clamp((double)p.ReceivedBytes / p.TotalBytes.Value, 0, 1);
                 var pct = (double)p.ReceivedBytes / p.TotalBytes.Value;
-                _statusNote.Text = $"正在从 {CompanionDownloadResolver.SourceDisplayName(p.SourceName)} 同步最新手机安装包… {pct:P0}（{FormatSpeed(p.BytesPerSecond)}）";
+                _statusNote.Text = Localizer.Get(LocKeys.ServerDl_SyncProgressPct, AppLocalization.SourceDisplayName(p.SourceName), pct, FormatSpeed(p.BytesPerSecond));
             }
             else
             {
                 _progressBar.IsIndeterminate = true;
-                _statusNote.Text = $"正在从 {CompanionDownloadResolver.SourceDisplayName(p.SourceName)} 同步最新手机安装包…";
+                _statusNote.Text = Localizer.Get(LocKeys.ServerDl_SyncProgressIndet, AppLocalization.SourceDisplayName(p.SourceName));
             }
         });
 
@@ -454,7 +456,7 @@ public sealed class ServerMobileDownloadWindow : Window
                 _progressBar.IsVisible = false;
                 RefreshView(regenerateLinks: false);
                 if (result.Downloaded)
-                    _statusNote.Text = $"已自动更新本地手机端安装包到 {result.Release.VersionName}，手机扫码即可直接安装。";
+                    _statusNote.Text = Localizer.Get(LocKeys.ServerDl_SyncUpdated, result.Release.VersionName);
             });
         }
         catch (OperationCanceledException)
@@ -469,7 +471,7 @@ public sealed class ServerMobileDownloadWindow : Window
                 _progressBar.IsVisible = false;
                 RefreshView(regenerateLinks: false);
                 if (_host.Server.AppUpdates.Current() is not null)
-                    _statusNote.Text = $"检查线上最新版本失败（{ex.Message}），当前仍可扫码下载本机已缓存的安装包。";
+                    _statusNote.Text = Localizer.Get(LocKeys.ServerDl_SyncFailedKeepCache, ex.Message);
             });
         }
     }
@@ -481,7 +483,7 @@ public sealed class ServerMobileDownloadWindow : Window
 
         _activeUrl = option.Url;
         _urlBox.Text = option.Url;
-        _sourceSummary.Text = "请使用手机浏览器或扫码工具扫描二维码，直接从本机 PC 服务下载安装 Android 版 JeekPhoto，装好后再扫配对二维码。";
+        _sourceSummary.Text = Localizer.Get(LocKeys.ServerDl_QrSummary);
 
         ClearQr();
         using var ms = new MemoryStream(CompanionDownloadResolver.EncodeQrPng(option.Url));
@@ -495,8 +497,8 @@ public sealed class ServerMobileDownloadWindow : Window
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null) return;
         await clipboard.SetTextAsync(_activeUrl);
-        _copyButton.Content = "已复制";
-        DispatcherTimer.RunOnce(() => _copyButton.Content = "复制链接", TimeSpan.FromSeconds(1.5));
+        _copyButton.Content = Localizer.Get(LocKeys.Common_Copied);
+        DispatcherTimer.RunOnce(() => _copyButton.Content = Localizer.Get(LocKeys.Common_CopyLink), TimeSpan.FromSeconds(1.5));
     }
 
     private void OpenActiveUrl()
@@ -514,7 +516,7 @@ public sealed class ServerMobileDownloadWindow : Window
         }
         var label = string.IsNullOrWhiteSpace(release.VersionName) ? $"v{release.VersionCode}" : release.VersionName;
         var sizeText = release.Size > 0 ? $" · {release.Size / (1024.0 * 1024.0):0.0} MB" : "";
-        _versionBadge.Text = $"本机提供版本：{label}{sizeText}";
+        _versionBadge.Text = Localizer.Get(LocKeys.ServerDl_VersionBadge, label, sizeText);
         _versionBadge.IsVisible = true;
     }
 

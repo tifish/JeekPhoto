@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Content;
 using JeekPhoto.Core.People;
@@ -31,8 +33,8 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
     // Faces first: a few hundred MB, while Chinese-CLIP needs PyTorch and about 2 GB of downloads.
     private IEnumerable<Model> Models =>
     [
-        new("人物模型", "Faces.py", paths.FaceModelDirectory, FaceModel.IsInstalled),
-        new("画面识别模型", "ChineseClip.py", paths.ContentModelDirectory, ClipModel.IsInstalled),
+        new(Localizer.Get(LocKeys.Model_FaceName), "Faces.py", paths.FaceModelDirectory, FaceModel.IsInstalled),
+        new(Localizer.Get(LocKeys.Model_ContentName), "ChineseClip.py", paths.ContentModelDirectory, ClipModel.IsInstalled),
     ];
 
     private readonly Lock _gate = new();
@@ -67,12 +69,12 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
             }
             catch (OperationCanceledException)
             {
-                _message = "已取消安装模型。";
+                _message = Localizer.Get(LocKeys.Model_Cancelled);
             }
             catch (Exception ex)
             {
                 Log.ZLogError(ex, $"Installing models failed");
-                _message = $"安装模型失败：{ex.Message}";
+                _message = Localizer.Get(LocKeys.Model_Failed, ex.Message);
             }
             finally
             {
@@ -98,17 +100,17 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
     {
         var missing = Models.Where(m => !m.IsInstalled(m.Directory)).ToList();
         if (missing.Count == 0)
-            return "模型都已安装。";
+            return Localizer.Get(LocKeys.Model_AlreadyInstalled);
         var uv = await FindOrDownloadUvAsync(token);
         foreach (var model in missing)
         {
             var error = await RunScriptAsync(uv, model, token);
             if (error is not null)
-                return $"{model.Name}安装失败：{error}";
+                return Localizer.Get(LocKeys.Model_SingleFailed, model.Name, error);
             server.ReloadModels();
         }
 
-        return $"已安装{string.Join("、", missing.Select(m => m.Name))}。";
+        return Localizer.Get(LocKeys.Model_Installed, string.Join(AppLocalization.ListSeparator, missing.Select(m => m.Name)));
     }
 
     private async Task<string> FindOrDownloadUvAsync(CancellationToken token)
@@ -121,7 +123,7 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
             return onPath;
         if (!File.Exists(UvPath))
         {
-            _message = "正在下载 uv（用来准备 Python）…";
+            _message = Localizer.Get(LocKeys.Model_DownloadingUv);
             await DownloadUvAsync(token);
         }
 
@@ -138,7 +140,7 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
         var bytes = await client.GetByteArrayAsync(url, token);
         using var zip = new ZipArchive(new MemoryStream(bytes));
         var entry = zip.Entries.FirstOrDefault(e => e.Name.Equals("uv.exe", StringComparison.OrdinalIgnoreCase))
-                    ?? throw new InvalidDataException("uv 安装包里没有 uv.exe");
+                    ?? throw new InvalidDataException(Localizer.Get(LocKeys.Model_UvMissingExe));
         Directory.CreateDirectory(Path.GetDirectoryName(UvPath)!);
         var partial = UvPath + ".partial";
         entry.ExtractToFile(partial, overwrite: true);
@@ -152,7 +154,7 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
     /// </summary>
     private async Task<string?> RunScriptAsync(string uv, Model model, CancellationToken token)
     {
-        _message = $"{model.Name}：正在准备 Python 和依赖包…";
+        _message = Localizer.Get(LocKeys.Model_PreparingPython, model.Name);
         var partial = model.Directory + ".partial";
         if (Directory.Exists(partial))
             Directory.Delete(partial, recursive: true);
@@ -196,11 +198,11 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
         start.Environment["UV_NO_PROGRESS"] = "1";
 
         Log.ZLogInformation($"Running {uv} {string.Join(' ', start.ArgumentList)}");
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 uv");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException(Localizer.Get(LocKeys.Model_CannotStartUv));
         var tail = new Queue<string>();
         void OnLine(string line, bool complete)
         {
-            _message = $"{model.Name}：{line}";
+            _message = Localizer.Get(LocKeys.Model_LineProgress, model.Name, line);
             if (!complete)
                 return;
             Log.ZLogInformation($"{model.Script}: {line}");
@@ -230,11 +232,11 @@ public sealed class ModelInstaller(AppPaths paths, PhotoServer server)
         {
             Log.ZLogWarning($"{model.Script} exited with {process.ExitCode}");
             lock (tail)
-                return tail.Count > 0 ? tail.Last() : $"退出码 {process.ExitCode}";
+                return tail.Count > 0 ? tail.Last() : Localizer.Get(LocKeys.Model_ExitCode, process.ExitCode);
         }
 
         if (!model.IsInstalled(partial))
-            return "脚本没有写出模型文件";
+            return Localizer.Get(LocKeys.Model_NoOutput);
         if (Directory.Exists(model.Directory))
             Directory.Delete(model.Directory, recursive: true);
         Directory.Move(partial, model.Directory);

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Core.Api;
 
 namespace JeekPhoto.Client.Views;
@@ -16,16 +17,16 @@ public sealed record OrganizePickResult(string Year, string FolderName);
 /// <summary>Small modal dialogs: confirming a destructive action, asking for a name, choosing a folder.</summary>
 public static class Dialogs
 {
-    public static async Task<bool> ConfirmAsync(Visual owner, string title, string message, string okText = "确定") =>
-        await ShowAsync(owner, title, message, okText, null) is not null;
+    public static async Task<bool> ConfirmAsync(Visual owner, string title, string message, string? okText = null) =>
+        await ShowAsync(owner, title, message, okText ?? Localizer.Get(LocKeys.Common_Ok), null) is not null;
 
     /// <summary>Shows a single-button notice dialog (used for remote guidance when an action must happen on the server PC).</summary>
-    public static async Task NotifyAsync(Visual owner, string title, string message, string okText = "知道了") =>
-        await ShowAsync(owner, title, message, okText, null, showCancel: false);
+    public static async Task NotifyAsync(Visual owner, string title, string message, string? okText = null) =>
+        await ShowAsync(owner, title, message, okText ?? Localizer.Get(LocKeys.Common_GotIt), null, showCancel: false);
 
     /// <summary>A line of text, or null when cancelled.</summary>
-    public static Task<string?> PromptAsync(Visual owner, string title, string message, string initial = "", string okText = "确定") =>
-        ShowAsync(owner, title, message, okText, initial);
+    public static Task<string?> PromptAsync(Visual owner, string title, string message, string initial = "", string? okText = null) =>
+        ShowAsync(owner, title, message, okText ?? Localizer.Get(LocKeys.Common_Ok), initial);
 
     /// <summary>
     /// Mobile-consistent dialog for organizing synced phone photos into the server's photo directory
@@ -45,7 +46,7 @@ public static class Dialogs
         var parentWindow = TopLevel.GetTopLevel(owner) as Window;
         var dialog = new Window
         {
-            Title = "整理到照片库",
+            Title = Localizer.Get(LocKeys.Organize_Title),
             Width = 500,
             SizeToContent = SizeToContent.Height,
             MaxHeight = 640,
@@ -56,9 +57,10 @@ public static class Dialogs
         };
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
 
+        var daySummary = AppLocalization.FormatOrganizeDaySummary(items.Select(i => i.TakenAt));
         var summaryText = new TextBlock
         {
-            Text = $"{defaults.DaySummary} · {items.Count} 项",
+            Text = Localizer.Get(LocKeys.Organize_Summary, daySummary, items.Count),
             Opacity = 0.78,
             FontSize = 13,
         };
@@ -95,13 +97,13 @@ public static class Dialogs
         var locationBox = new TextBox
         {
             Name = "OrganizeLocationBox",
-            PlaceholderText = "可选，例如 成都",
+            PlaceholderText = Localizer.Get(LocKeys.Organize_LocationPlaceholder),
             Text = form.Location,
         };
         var noteBox = new TextBox
         {
             Name = "OrganizeNoteBox",
-            PlaceholderText = "可选，例如 博物馆、爬山",
+            PlaceholderText = Localizer.Get(LocKeys.Organize_NotePlaceholder),
             Text = form.Note,
         };
         var yearBox = new TextBox
@@ -123,9 +125,9 @@ public static class Dialogs
             FontSize = 13,
         };
 
-        var ok = new Button { Content = "整理到照片库", Name = "DialogOkButton", IsDefault = true };
+        var ok = new Button { Content = Localizer.Get(LocKeys.Organize_Title), Name = "DialogOkButton", IsDefault = true };
         ok.Classes.Add("primary");
-        var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
+        var cancel = new Button { Content = Localizer.Get(LocKeys.Common_Cancel), Name = "DialogCancelButton", IsCancel = true };
 
         void SyncUi()
         {
@@ -146,8 +148,8 @@ public static class Dialogs
             {
                 autoNoticeBanner.IsVisible = true;
                 autoNoticeText.Text = form.ExistingFolders.Count > 1
-                    ? $"照片库已有 {form.ExistingFolders.Count} 个该日期目录，已自动选择「{selected}」，可点选切换或自行修改。"
-                    : $"照片库已有该日期目录，已自动选择「{selected}」，也可自行修改。";
+                    ? Localizer.Get(LocKeys.Organize_AutoSelectedMulti, form.ExistingFolders.Count, selected)
+                    : Localizer.Get(LocKeys.Organize_AutoSelectedSingle, selected);
             }
             else
             {
@@ -159,10 +161,10 @@ public static class Dialogs
             if (form.ExistingFolders.Count > 0)
             {
                 existingHeader.Text = !form.MatchesExisting
-                    ? "照片库已有同日目录（点击选用）"
+                    ? Localizer.Get(LocKeys.Organize_ExistingPick)
                     : form.ExistingFolders.Count > 1
-                        ? "照片库已有同日目录（点击切换）"
-                        : "照片库已有同日目录";
+                        ? Localizer.Get(LocKeys.Organize_ExistingSwitch)
+                        : Localizer.Get(LocKeys.Organize_ExistingSingle);
                 foreach (var existing in form.ExistingFolders)
                 {
                     var isSelected = string.Equals(existing, form.TrimmedFolder, StringComparison.OrdinalIgnoreCase);
@@ -191,14 +193,14 @@ public static class Dialogs
             var validationError = yearErr ?? folderErr;
             if (validationError is not null)
             {
-                previewText.Text = validationError;
+                previewText.Text = AppLocalization.LocalizeOrganizeValidation(validationError);
                 previewText.Bind(TextBlock.ForegroundProperty, dialog.GetResourceObservable("DangerTextBrush"));
                 ok.IsEnabled = false;
             }
             else
             {
-                var suffix = form.MatchesExisting ? "（将加入已有目录）" : "";
-                previewText.Text = $"目标目录：{form.TrimmedYear}/{form.TrimmedFolder}{suffix}";
+                var suffix = form.MatchesExisting ? Localizer.Get(LocKeys.Organize_TargetJoining) : "";
+                previewText.Text = Localizer.Get(LocKeys.Organize_TargetPreview, form.TrimmedYear, form.TrimmedFolder, suffix);
                 previewText.Bind(TextBlock.ForegroundProperty, dialog.GetResourceObservable("AccentTextBrush"));
                 ok.IsEnabled = items.Count > 0;
             }
@@ -276,8 +278,8 @@ public static class Dialogs
             RowDefinitions = new RowDefinitions("Auto,Auto"),
             RowSpacing = 4,
         };
-        var yearLabel = new TextBlock { Text = "年份", FontSize = 12.5, Opacity = 0.78 };
-        var folderLabel = new TextBlock { Text = "最终目录名", FontSize = 12.5, Opacity = 0.78 };
+        var yearLabel = new TextBlock { Text = Localizer.Get(LocKeys.Organize_Year), FontSize = 12.5, Opacity = 0.78 };
+        var folderLabel = new TextBlock { Text = Localizer.Get(LocKeys.Organize_FolderName), FontSize = 12.5, Opacity = 0.78 };
         Grid.SetRow(yearLabel, 0); Grid.SetColumn(yearLabel, 0);
         Grid.SetRow(folderLabel, 0); Grid.SetColumn(folderLabel, 1);
         Grid.SetRow(yearBox, 1); Grid.SetColumn(yearBox, 0);
@@ -289,7 +291,7 @@ public static class Dialogs
 
         var hintText = new TextBlock
         {
-            Text = $"确认后将把这 {items.Count} 项移动到照片库对应目录，并自动迁移已有缩略图与 AI 识别/人物信息（同名相同文件自动去重，不同内容自动重命名）。",
+            Text = Localizer.Get(LocKeys.Organize_Hint, items.Count),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Opacity = 0.72,
@@ -302,7 +304,7 @@ public static class Dialogs
             Spacing = 10,
             Children =
             {
-                new TextBlock { Text = "整理到照片库", FontSize = 16, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = Localizer.Get(LocKeys.Organize_Title), FontSize = 16, FontWeight = FontWeight.SemiBold },
                 summaryText,
                 autoNoticeBanner,
                 existingSection,
@@ -311,7 +313,7 @@ public static class Dialogs
                     Spacing = 4,
                     Children =
                     {
-                        new TextBlock { Text = "地点", FontSize = 12.5, Opacity = 0.78 },
+                        new TextBlock { Text = Localizer.Get(LocKeys.Organize_Location), FontSize = 12.5, Opacity = 0.78 },
                         locationBox,
                     },
                 },
@@ -320,7 +322,7 @@ public static class Dialogs
                     Spacing = 4,
                     Children =
                     {
-                        new TextBlock { Text = "说明", FontSize = 12.5, Opacity = 0.78 },
+                        new TextBlock { Text = Localizer.Get(LocKeys.Organize_Note), FontSize = 12.5, Opacity = 0.78 },
                         noteBox,
                     },
                 },
@@ -368,7 +370,7 @@ public static class Dialogs
         IReadOnlyList<FolderOption> folders,
         string initialPath = "",
         long? excludeSubtreeId = null,
-        string okText = "移动")
+        string? okText = null)
     {
         FolderPickResult? result = null;
         var excluded = CollectExcluded(folders, excludeSubtreeId);
@@ -392,12 +394,12 @@ public static class Dialogs
         var pathBox = new TextBox
         {
             Text = initialPath,
-            PlaceholderText = "输入目标路径（留空为根目录，如 2026/0808.旅行）或从下方选择",
+            PlaceholderText = Localizer.Get(LocKeys.FolderPicker_PathPlaceholder),
             Name = "FolderPathBox",
         };
         var searchBox = new TextBox
         {
-            PlaceholderText = "筛选已有文件夹…",
+            PlaceholderText = Localizer.Get(LocKeys.FolderPicker_SearchPlaceholder),
             Name = "FolderSearchBox",
         };
         var list = new ListBox
@@ -443,9 +445,9 @@ public static class Dialogs
                 Confirm();
         };
 
-        var ok = new Button { Content = okText, Name = "DialogOkButton", IsDefault = true };
+        var ok = new Button { Content = okText ?? Localizer.Get(LocKeys.Common_Move), Name = "DialogOkButton", IsDefault = true };
         ok.Classes.Add("primary");
-        var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
+        var cancel = new Button { Content = Localizer.Get(LocKeys.Common_Cancel), Name = "DialogCancelButton", IsCancel = true };
         ok.Click += (_, _) => Confirm();
         cancel.Click += (_, _) => dialog.Close();
 
@@ -494,7 +496,7 @@ public static class Dialogs
     }
 
     private static string DisplayFolder(FolderOption folder) =>
-        string.IsNullOrEmpty(folder.RelPath) ? "（根目录）" : folder.RelPath;
+        string.IsNullOrEmpty(folder.RelPath) ? Localizer.Get(LocKeys.Common_RootFolderParen) : folder.RelPath;
 
     private static HashSet<long> CollectExcluded(IReadOnlyList<FolderOption> folders, long? excludeSubtreeId)
     {
@@ -533,9 +535,14 @@ public static class Dialogs
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
         var box = input is null ? null : new TextBox { Text = input, Name = "PromptBox" };
         var ok = new Button { Content = okText, Name = "DialogOkButton", IsDefault = true };
-        var isDanger = okText.Contains("删除") || okText.Contains("忘记") || okText.Contains("重新配对") || okText.Contains("吊销") || okText.Contains("断开");
+        var isDanger = okText.Contains("删除") || okText.Contains("忘记") || okText.Contains("重新配对") || okText.Contains("吊销") || okText.Contains("断开")
+            || okText.Contains("Delete", StringComparison.OrdinalIgnoreCase)
+            || okText.Contains("Forget", StringComparison.OrdinalIgnoreCase)
+            || okText.Contains("Re-pair", StringComparison.OrdinalIgnoreCase)
+            || okText.Contains("Revoke", StringComparison.OrdinalIgnoreCase)
+            || okText.Contains("Disconnect", StringComparison.OrdinalIgnoreCase);
         ok.Classes.Add(isDanger ? "danger" : "primary");
-        var cancel = new Button { Content = "取消", Name = "DialogCancelButton", IsCancel = true };
+        var cancel = new Button { Content = Localizer.Get(LocKeys.Common_Cancel), Name = "DialogCancelButton", IsCancel = true };
         ok.Click += (_, _) =>
         {
             result = box?.Text ?? "";

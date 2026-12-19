@@ -37,6 +37,9 @@ public sealed class ServerSettings
     /// <summary>Per-device local sync directories configured on this PC.</summary>
     public List<DeviceSyncConfig> DeviceSyncFolders { get; set; } = [];
 
+    /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
+    public string Language { get; set; } = "";
+
     public static ServerSettings Load(AppPaths paths)
     {
         JsonSettingsFile.TryLoad(paths.SettingsFile, CoreJsonContext.Default.ServerSettings, out ServerSettings settings);

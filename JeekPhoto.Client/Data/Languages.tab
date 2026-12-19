@@ -1,0 +1,814 @@
+	en	zh
+en	English	英语
+zh	Chinese	中文
+Lang_Auto	Follow System	跟随系统
+Lang_Label	Language	界面语言
+Lang_Hint	Switches immediately across all open windows.	立即生效，无需重启。
+Common_Ok	OK	确定
+Common_Cancel	Cancel	取消
+Common_Close	Close	关闭
+Common_Save	Save	保存
+Common_Clear	Clear	清除
+Common_Delete	Delete	删除
+Common_GotIt	Got it	知道了
+Common_Browse	Browse…	浏览…
+Common_Copied	Copied	已复制
+Common_CopyLink	Copy Link	复制链接
+Common_OpenInBrowser	Open in Browser	浏览器打开
+Common_RootFolder	Root	根目录
+Common_RootFolderParen	(Root)	（根目录）
+Common_Collapse	Collapse	收起
+Common_Set	Set	设置
+Common_Edit	Edit	修改
+Common_Rename	Rename	重命名
+Common_Move	Move	移动
+Common_Download	Download	下载
+Common_On	On	开
+Common_Off	Off	关
+Common_Allow	Allow	允许
+Common_Pause	Pause	暂停
+Common_UnknownError	Unknown error	未知错误
+Common_NotSet	Not set	未设置
+Common_RenameEllipsis	Rename…	重命名…
+Common_MoveEllipsis	Move…	移动…
+Common_MoveToEllipsis	Move to…	移动到…
+Common_MoveToRecycleBinEllipsis	Move to Recycle Bin…	移入回收站…
+Common_KeepOfflineEllipsis	Keep Offline…	离线保存…
+Common_KeepOffline	Keep Offline	离线保存
+Tray_BrowsePhotos	Browse Photos	浏览照片
+Tray_OpenManagement	Open Management Window	打开管理窗口
+Tray_PhoneSync	Phone Photo Sync	手机照片同步
+Tray_MobileDownload	Scan to Download Mobile App…	扫码下载手机端…
+Tray_PairPhone	Pair Phone…	配对手机…
+Tray_PauseGeneration	Pause Background Generation	暂停后台生成
+Tray_OpenLogs	Open Logs Folder	打开日志目录
+Tray_About	About JeekPhoto…	关于 JeekPhoto…
+Tray_Exit	Exit	退出
+Tray_StatusServiceDisabled	{0} · {1:N0} photos, {2:N0} videos (Server port disabled)	{0} · 照片 {1:N0}，视频 {2:N0}（服务端口已关闭）
+Tray_StatusNotRunning	{0} · Not running: {1}	{0} · 未运行：{1}
+Tray_StatusSyncing	{0} · Syncing {1} ({2})	{0} · 正在同步 {1}（{2}）
+Tray_StatusScanError	{0} · Scan error: {1}	{0} · 扫描出错：{1}
+Tray_StatusPaused	{0} · {1}	{0} · {1}
+Tray_StatusManualPaused	Background processing paused manually	后台处理已手动暂停
+Tray_StatusScanning	{0} · Scanning photos	{0} · 正在扫描照片
+Tray_StatusImagesPending	{0} · Generating thumbnails, {1:N0} remaining	{0} · 生成缩略图，剩余 {1:N0}
+Tray_StatusVideosPending	{0} · Converting videos, {1:N0} remaining	{0} · 转换视频，剩余 {1:N0}
+Tray_StatusContentPending	{0} · Indexing content, {1:N0} remaining	{0} · 识别画面，剩余 {1:N0}
+Tray_StatusFacesPending	{0} · Detecting faces, {1:N0} remaining	{0} · 识别人脸，剩余 {1:N0}
+Tray_StatusFacesGrouping	{0} · Grouping faces	{0} · 正在给人脸分组
+Tray_StatusIdle	{0} · {1:N0} photos, {2:N0} videos	{0} · 照片 {1:N0}，视频 {2:N0}
+Tray_StatusPhoneActiveSuffix	 (Phone accessing)	（手机正在访问）
+Nav_Folders	Folders	文件夹
+Nav_FoldersTip	Folders (Ctrl+1)	文件夹（Ctrl+1）
+Nav_Timeline	Timeline	时间
+Nav_TimelineTip	Timeline (Ctrl+2)	时间线（Ctrl+2）
+Nav_People	People	人物
+Nav_PeopleTip	People (Ctrl+3)	人物（Ctrl+3）
+Nav_Search	Search	搜索
+Nav_SearchTip	Search (Ctrl+4 or Ctrl+F)	搜索（Ctrl+4 或 Ctrl+F）
+Nav_PhonePhotos	Phone	手机照片
+Nav_PhonePhotosTitle	Phone Photos	手机照片
+Nav_PhonePhotosTipDefault	Phone Photos (Ctrl+5)	手机照片（Ctrl+5）
+Nav_PhonePhotosTipUnconfigured	Phone Photos (Ctrl+5)\nNo synced phone folders configured yet	手机照片（Ctrl+5）\n尚未配置已同步到本机的手机目录
+Nav_PhonePhotosTipSummary	Phone Photos (Ctrl+5)\n{0} · {1:N0} items total	手机照片（Ctrl+5）\n{0} · 共 {1:N0} 项
+Nav_Offline	Offline	离线
+Nav_OfflineTip	Offline Content (Ctrl+6)	离线内容（Ctrl+6）
+Nav_Sync	Sync	同步
+Nav_SyncTip	Sync (Phone Photo Sync / Multi-PC Sync)	同步（手机照片同步 / 多台电脑同步）
+Nav_Settings	Settings	设置
+Nav_SettingsTip	Settings (Ctrl+, or Ctrl+S)	设置（Ctrl+, 或 Ctrl+S）
+TopBar_BackTip	Back (Alt+← or Alt+A)	返回（Alt+← 或 Alt+A）
+TopBar_Reconnect	Reconnect	重新连接
+TopBar_FavoritesFilterTip	Favorites only (Ctrl+Shift+F)	只看收藏（Ctrl+Shift+F）
+TopBar_SmallerTip	Smaller thumbnails (Ctrl+-, Z, or Ctrl+Wheel)	缩小缩略图（Ctrl+-、Z 或 Ctrl+滚轮）
+TopBar_LargerTip	Larger thumbnails (Ctrl+=, X, or Ctrl+Wheel)	放大缩略图（Ctrl+=、X 或 Ctrl+滚轮）
+TopBar_RefreshTip	Refresh (F5 or Ctrl+R)	刷新（F5 或 Ctrl+R）
+TopBar_MobileDownloadTip	Scan to Download Mobile App (Android)	扫码下载手机端 (Android)
+TopBar_AboutTip	About & Check for Updates	关于与检查更新
+TopBar_ShortcutsTip	Keyboard Shortcuts (F1)	键盘快捷键（F1）
+Browser_WindowTitle	JeekPhoto · Browse Photos	JeekPhoto · 浏览照片
+Browser_RemoteWindowTitle	JeekPhoto · Remote Browser	JeekPhoto · 远程浏览
+Browser_Connecting	Connecting…	正在连接…
+Browser_CannotConnect	Cannot connect to server {0}	无法连接服务器 {0}
+Browser_PhotoRootNotFound	Photo directory does not exist: {0}	照片目录不存在：{0}
+Browser_KeepOfflineConfirm	Download {1} from "{0}" to this PC so you can view them offline?	把“{0}”的 {1} 下载到这台电脑上，没有网络时也能看？
+Browser_KeepOfflineStarted	Started saving "{0}" offline. Check progress in Offline.	已开始离线保存“{0}”，进度在“离线”页。
+Browser_FavoriteFailed	Failed to favorite: {0}	收藏失败：{0}
+Browser_UnfavoriteFailed	Failed to unfavorite: {0}	取消收藏失败：{0}
+Browser_FileNotFound	File not found.	找不到这个文件。
+Browser_RenameFileTitle	Rename File	重命名文件
+Browser_RenameFilePrompt	Enter new file name (keep extension or omit to keep original):	输入新文件名（保留原扩展名或省略扩展名自动保留）：
+Browser_RenamedToast	Renamed to "{0}".	已重命名为“{0}”。
+Browser_RenameFailed	Rename failed: {0}	重命名失败：{0}
+Browser_SingleItemLabel	this item	这 1 项
+Browser_SelectedItemsLabel	{0} selected items	选中的 {0} 项
+Browser_MoveToFolderTitle	Move to Folder	移动到文件夹
+Browser_MoveToFolderPrompt	Choose destination folder for {0} (or type a new path):	选择要将{0}移动到的目标文件夹（也可输入新路径）：
+Browser_MoveNotFound	No files found to move.	找不到要移动的文件。
+Browser_MovedToast	Moved {0} item(s) to "{1}".	已将 {0} 项移动到“{1}”。
+Browser_MoveFailed	Move failed: {0}	移动失败：{0}
+Browser_SetPhotoRootTitle	Set Photo Directory	设置照片目录
+Browser_SetPhotoRootPrompt	No valid photo directory is configured yet.\nWhen organizing phone photos, they are archived into your PC photo directory by Year/Date. Choose a photo directory to continue organizing immediately.	尚未指定有效的照片目录。\n整理手机照片时，照片将按“年份/日期”规则归档到电脑的照片目录中。请先选择照片目录，保存后将立即继续整理。
+Browser_ChoosePhotoRootBtn	Choose Photo Directory…	选择照片目录…
+Browser_ChoosePhotoRootDialogTitle	Select Photo Directory	选择照片目录
+Browser_PhotoRootInvalidToast	The selected photo directory is unavailable. Please choose a valid folder.	所选照片目录不可用，请重新选择有效的文件夹。
+Browser_PhotoRootSetToast	Photo directory saved. Continuing to organize phone photos…	照片目录已设置，继续整理手机照片…
+Browser_ServerNoPhotoRootTitle	Photo Directory Not Set on Server	服务端未设置照片目录
+Browser_ServerNoPhotoRootMessage	The server does not have a valid photo directory configured yet, so phone photos cannot be organized.\nOpen "Management Window → Settings" on the server PC, set "Photo Directory", save, and try again.	服务端尚未指定有效的照片目录，无法整理手机照片。\n请在运行 JeekPhoto 服务的电脑上打开“管理窗口 → 设置”，指定“照片目录”并保存后再试。
+Browser_ServerNoPhotoRootToast	Photo directory not configured on server. Please set it on the server first.	服务端尚未指定照片目录，请先在服务端设置。
+Browser_OrganizeNotFound	No phone photos found to organize.	找不到要整理的手机照片。
+Browser_OrganizeMultiTarget	{0} and {1} folder(s)	{0} 等 {1} 个目录
+Browser_OrganizedToast	Organized {0} item(s) into "{1}".	已将 {0} 项整理到“{1}”。
+Browser_OrganizeFailed	Organize failed: {0}	整理失败：{0}
+Browser_DeleteSingleLabel	this photo/video	这 1 项照片/视频
+Browser_DeleteMultiLabel	{0} selected photos/videos	选中的 {0} 项照片/视频
+Browser_MoveToRecycleBinTitle	Move to Recycle Bin	移入回收站
+Browser_MoveToRecycleBinPrompt	Move {0} to the computer's Recycle Bin? (You can restore them from Windows Recycle Bin.)	将{0}移入电脑的回收站？（可在 Windows 回收站中恢复）
+Browser_MovedToRecycleBinToast	Moved {0} item(s) to Recycle Bin.	已将 {0} 项移入回收站。
+Browser_DeleteFailed	Delete failed: {0}	删除失败：{0}
+Browser_RenameFolderTitle	Rename Folder	重命名文件夹
+Browser_RenameFolderPrompt	Enter new folder name:	输入新的文件夹名称：
+Browser_FolderNotFound	Folder not found.	找不到这个文件夹。
+Browser_FolderRenamedToast	Folder renamed to "{0}".	文件夹已重命名为“{0}”。
+Browser_MoveFolderTitle	Move Folder	移动文件夹
+Browser_MoveFolderPrompt	Choose a new parent folder for "{0}" (leave empty for root):	选择“{0}”的新上级文件夹（留空为根目录）：
+Browser_FolderMovedToast	Moved folder "{0}".	已移动文件夹“{0}”。
+Browser_DeleteFolderTitle	Delete Folder	删除文件夹
+Browser_DeleteFolderPrompt	Move folder "{0}" ({1:N0} items) to the computer's Recycle Bin?	将文件夹“{0}”（共 {1:N0} 项）移入电脑的回收站？
+Browser_FolderDeletedToast	Moved folder "{0}" to Recycle Bin.	已将文件夹“{0}”移入回收站。
+Page_SelectionCount	{0} selected	已选 {0} 项
+Page_LoadFailed	Failed to load: {0}	加载失败：{0}
+Selection_Clear	Clear Selection	取消选择
+Selection_ClearTip	Clear selection (Esc)	取消选择（Esc）
+Selection_SelectAll	Select All	全选
+Selection_SelectAllTip	Select all / clear selection (Ctrl+A)	全选 / 取消全选（Ctrl+A）
+Selection_Hint	Tip: Shift+Click for range · Drag to multi-select · Esc to clear	提示：Shift+单击连选 · 拖动多选 · Esc 取消
+Selection_ToggleFavorite	Favorite / Unfavorite	收藏/取消收藏
+Selection_FavoritedToast	Added {0} item(s) to Favorites.	已收藏 {0} 项。
+Selection_UnfavoritedToast	Removed {0} item(s) from Favorites.	已取消收藏 {0} 项。
+Selection_OfflineTitle	{0} ({1} selected)	{0} 选中的 {1} 项
+Selection_OfflineTitleShort	{0} selected	选中的 {0} 项
+Folder_NotExists	This folder no longer exists.	这个文件夹已经不存在了。
+Folder_CountItems	{0:N0} items	{0:N0} 项
+Folder_CountFavorites	{0:N0} favorites	{0:N0} 项收藏
+Folder_MediaHeader	{0:N0} photos and videos	{0:N0} 张照片和视频
+Folder_EmptyFavorites	No favorites here yet. Click the star in the viewer to favorite photos.	这里还没有收藏。在大图里点星标收藏照片。
+Folder_Empty	This folder is empty.	这个文件夹是空的。
+Folder_OfflineSuffixFavorites	 (Favorites)	（收藏）
+Folder_CtxRename	Rename Folder…	重命名文件夹…
+Folder_CtxMove	Move Folder…	移动文件夹…
+Timeline_EmptyFavorites	No favorites yet. Click the star in the viewer to favorite photos.	还没有收藏。在大图里点星标收藏照片。
+Timeline_Empty	No photos yet.	还没有照片。
+Timeline_DayHeader	{0}  {1} items	{0}  {1} 项
+People_NoModel	Face recognition model is not installed on the server. Click "Install Models" in the management window on the PC.	服务器上没有安装人脸模型。在电脑的管理窗口里点“安装模型”。
+People_Header	People  {0}	人物  {0}
+People_UnnamedHeader	Unnamed  {0}	未命名  {0}
+People_Unnamed	Unnamed	未命名
+People_Grouping	Regrouping faces…	正在重新给人脸分组…
+People_Pending	{0:N0} photos pending face detection	还有 {0:N0} 张照片没有识别人脸
+People_Empty	No faces detected yet.	还没有识别出人脸。
+People_PhotoCount	{0:N0} photos	{0:N0} 张
+Person_NameEllipsis	Name…	命名…
+Person_RenameEllipsis	Rename…	改名…
+Person_ForgetEllipsis	Forget Person…	忘记这个人…
+Person_SelectHint	Use corner checkboxes, Ctrl+Click, or drag to select photos, then click "Not this person"	勾选角标、Ctrl+单击或拖动选择照片，再点“不是 TA”即可纠正
+Person_NotThisPerson	Not {0}	不是{0}
+Person_GroupChanged	This group has changed (faces were regrouped). Return to People and refresh.	这个组已经变了（人脸重新分过组），请回到人物页刷新。
+Person_GroupChangedShort	This group has changed. Return to People and refresh.	这个组已经变了，请回到人物页刷新。
+Person_NotFound	This person no longer exists.	这个人已经不存在了。
+Person_Empty	No photos.	没有照片。
+Person_NameEmpty	Name cannot be empty.	名字不能为空。
+Person_NameTitle	Name Person	命名
+Person_RenameTitle	Rename Person	改名
+Person_NamePrompt	Who is in these photos? Using an existing name merges them into that person.	这些照片里是谁？名字已经有了就并入那个人。
+Person_RenamePrompt	Enter a new name; using another person's name merges them together.	新的名字；改成另一个人的名字就把两个人合并。
+Person_ForgetTitle	Forget Person	忘记这个人
+Person_ForgetPrompt	Remove the name "{0}"? Their photos will return to unnamed groups.	删掉“{0}”这个名字？TA 的照片回到未命名的组里。
+Person_ForgetBtn	Forget	忘记
+Search_Placeholder	Search folders, filenames, dates, cameras, or describe scenes: beach 2015, mom birthday cake	搜索文件夹、文件名、日期、相机，或描述画面：海边 2015、妈妈 生日蛋糕
+Search_ClearInputTip	Clear input	清空输入
+Search_ClearHistory	Clear History	清空历史
+Search_Recent	Recent Searches	最近搜索
+Search_InitialTitle	Type keywords and press Enter to search your photo library	输入关键词按 Enter 搜索照片库
+Search_InitialSubtitle	Supports people names, folder names, dates, camera models, and natural-language scene descriptions	支持人名、文件夹名、年份日期、相机型号以及自然语言画面描述
+Search_FoldersHeader	Folders  {0}	文件夹  {0}
+Search_MediaMore	 ({0:N0} total, showing latest {1:N0})	（共 {0:N0} 项，显示最新的 {1:N0} 项）
+Search_PhotosHeader	Photos  {0:N0} items{1}	照片  {0:N0} 项{1}
+Search_SimilarHeader	Visual Matches  {0:N0} items, sorted by similarity	画面内容  {0:N0} 项，按相似度排列
+Search_SimilarScrollLabel	Visual Matches	画面内容
+Search_NoResults	No results found.	没有找到。
+Phone_BusyDays	≥10 / day	单日 ≥10 张
+Phone_BusyDaysTip	Only show days with 10 or more items to quickly organize outings	只显示单日达到 10 张及以上的日期，便于快速整理外出拍摄的照片
+Phone_SyncSettings	Sync Settings…	同步设置…
+Phone_ShowAll	Show All	显示全部
+Phone_ConfigureSync	Configure Sync Folders	前往配置同步目录
+Phone_OrganizeToLibrary	Organize to Library	整理到照片库
+Phone_OrganizeToLibraryEllipsis	Organize to Library…	整理到照片库…
+Phone_MoveToLibraryEllipsis	Move to Library…	移动到照片库…
+Phone_EmptyLocal	No phone photos synced to this PC yet.\nConfigure sync folders for paired phones in "Sync", then enable photo sync on your phone.	还没有已同步到本机的手机照片。\n请先在“同步”中为已配对手机配置同步目录，并在手机端开启照片同步。
+Phone_EmptyRemote	No phone photos configured or synced on the server yet.\nConfigure sync folders for phones in "Sync" on the server PC.	服务器尚未配置或同步手机照片。\n请在电脑主机的“同步”设置中为手机配置同步目录。
+Phone_CategoryUnavailable	This sync category is currently unavailable. Refresh or check sync settings.	该同步分类暂不可用，请刷新或检查同步配置。
+Phone_DirMissing	Sync directory does not exist or is currently inaccessible. Check the disk or reconfigure in "Sync".	同步目录不存在或当前不可访问，请检查磁盘或在“同步”设置中重新配置。
+Phone_Scanning	Scanning synced phone photos…	正在扫描已同步的手机照片…
+Phone_CategoryEmpty	No synced photos in this category yet.\nOnce enabled on your phone, new photos will appear here automatically.	该分类暂无已同步照片。\n在手机端开启同步后，新照片会自动出现在这里。
+Phone_NoBusyDays	No days with 10 or more photos.	没有单日 ≥10 张照片的日期。
+Phone_StatusSyncing	Syncing…	正在同步…
+Phone_StatusIndexing	Scanning index…	正在扫描索引…
+Phone_Subtitle	{0} · {1} · {2:N0} items	{0} · {1} · {2:N0} 项
+Phone_DeselectDay	Deselect Day	取消全选
+Phone_SelectDay	Select Day	全选当天
+Offline_Hint	Right-click an offline set to delete it; photos still referenced by other sets are preserved automatically.	右键离线集合可删除；删除时会自动保留其他离线集合仍在引用的照片。
+Offline_DeleteEllipsis	Delete Offline Content…	删除离线内容…
+Offline_DeleteTitle	Delete Offline Content	删除离线内容
+Offline_DeletePrompt	Remove the offline copy of "{0}" from this PC? Photos on the server are unaffected.	从这台电脑上删除“{0}”的离线副本？服务器上的照片不受影响。
+Offline_RemoteOnly	Offline saving is only available for remote browsing.	离线保存只用于远程浏览。
+Offline_Empty	No offline content yet. Click "Keep Offline" in a folder, click a date header in Timeline, or select photos and click "Keep Offline".	还没有离线保存的内容。在文件夹右上角点“离线保存”，或在时间页点日期标题、选择照片后点“离线保存”。
+Offline_Subtitle	{0} set(s), using {1}	{0} 项内容，占用 {1}
+Offline_DownloadedProgress	Downloaded {0:N0} / {1:N0}	已下载 {0:N0} / {1:N0}
+Offline_Describe	{0:N0} items (original photos & videos), approx. {1}	{0:N0} 项（含照片原图和视频），大约 {1}
+Offline_Downloading	Downloading "{0}": {1:N0} / {2:N0}	正在下载“{0}”：{1:N0} / {2:N0}
+Offline_TranscodingAndDownloading	Transcoding & downloading "{0}": {1:N0} / {2:N0} ({3:P0})	正在转码并下载“{0}”：{1:N0} / {2:N0}（{3:P0}）
+Grid_ShowInFolder	Show in Folder	在文件夹中显示
+Grid_ShowInTimeline	Show in Timeline	在时间线中显示
+Grid_Select	Select	选择
+Grid_Deselect	Deselect	取消选择
+Grid_Favorite	Favorite	收藏
+Grid_Unfavorite	Unfavorite	取消收藏
+Grid_ShowInExplorer	Show in Explorer	在资源管理器中显示
+Viewer_PlayTip	Play (Enter or Space)	播放（Enter 或 空格）
+Viewer_ImageFailed	Unable to display this photo	无法显示这张照片
+Viewer_PreviousTip	Previous (← or A)	上一张（← 或 A）
+Viewer_NextTip	Next (→ or D)	下一张（→ 或 D）
+Viewer_CloseTip	Back (Esc)	返回（Esc）
+Viewer_ToolbarPrevTip	Previous (PageUp / Q / Ctrl+← / Ctrl+A)	上一项（PageUp / Q / Ctrl+← / Ctrl+A）
+Viewer_ToolbarNextTip	Next (PageDown / E / Ctrl+→ / Ctrl+D)	下一项（PageDown / E / Ctrl+→ / Ctrl+D）
+Viewer_ZoomTip	Click or double-click to toggle Fit / 1:1 (Keys: 0/C, +/X, -/Z)	点击或双击切换 适应窗口 / 1:1 原比例（快捷键 0/C、+/X、-/Z）
+Viewer_ZoomFit	Fit	适应
+Viewer_Original	Original	原图
+Viewer_OriginalTip	Load original (O or G; auto-loads when zoomed in)	加载原图（O 或 G；放大时自动加载）
+Viewer_RotateLeftTip	Rotate left (Shift+R)	向左旋转（Shift+R）
+Viewer_RotateRightTip	Rotate right (R)	向右旋转（R）
+Viewer_FavoriteTip	Favorite (F)	收藏（F）
+Viewer_InfoTip	Photo Details (I or V)	照片信息（I 或 V）
+Viewer_MoreTip	More actions	更多操作
+Viewer_FullScreenTip	Full Screen (F11 or T)	全屏（F11 或 T）
+Viewer_InfoCloseTip	Close (I or V)	关闭（I 或 V）
+Viewer_DetailsHeader	Details	详细信息
+Viewer_MenuRename	Rename… (F2)	重命名… (F2)
+Viewer_MenuDelete	Move to Recycle Bin… (Del / Ctrl+X)	移入回收站… (Del / Ctrl+X)
+Viewer_MenuOpenDefault	Open with Default App	用默认程序打开
+Viewer_MenuShowInExplorer	Show in Explorer (Ctrl+E)	在资源管理器中显示 (Ctrl+E)
+Viewer_LoadOriginalFailed	Failed to load original: {0}	原图加载失败：{0}
+Viewer_RotateFailed	Rotation failed	旋转失败
+Viewer_RotateFailedReason	Rotation failed: {0}	旋转失败：{0}
+Viewer_OpenFileFailed	Failed to open file: {0}	打开文件失败：{0}
+Viewer_InfoTaken	Date Taken	拍摄时间
+Viewer_InfoFile	File	文件
+Viewer_InfoFolder	Folder	文件夹
+Viewer_InfoPath	Path	路径
+Viewer_InfoSize	Size	大小
+Viewer_InfoFormat	Format	格式
+Viewer_InfoCamera	Camera	相机
+Viewer_InfoLens	Lens	镜头
+Viewer_InfoExposure	Exposure	曝光
+Viewer_InfoLocation	Location	位置
+Viewer_InfoTakenSource	Date Source	时间来源
+Viewer_InfoError	Error	错误
+Viewer_TakenExifOriginal	Date Taken (EXIF)	拍摄时间（EXIF）
+Viewer_TakenExifDigitized	Date Digitized (EXIF)	数字化时间（EXIF）
+Viewer_TakenExifDateTime	Date Modified (EXIF)	修改时间（EXIF）
+Viewer_TakenVideoCreation	Video Creation Time	视频创建时间
+Viewer_TakenFileName	Parsed from Filename	文件名解析
+Viewer_TakenFolderName	Parsed from Folder Name	文件夹名解析
+Viewer_TakenFileModified	File Modified Time	文件修改时间
+Viewer_VideoOpening	Opening…	正在打开…
+Viewer_VideoConvertFailed	Video conversion failed and cannot be played.	这个视频转换失败，不能播放。
+Viewer_VideoConverting	Server is converting this video: {0:P0}	服务器正在转换这个视频：{0:P0}
+Viewer_VideoNotFound	Video not found.	找不到这个视频。
+Viewer_VideoOpenFailed	Failed to open video: {0}	视频打开失败：{0}
+Video_PlayPauseTip	Play / Pause (Space)	播放 / 暂停（空格）
+Video_MuteTip	Mute (M or B)	静音（M 或 B）
+Video_StartFailed	Failed to start player: {0}	播放器启动失败：{0}
+Video_CannotPlay	Unable to play this video	无法播放这个视频
+Organize_Title	Organize to Photo Library	整理到照片库
+Organize_Summary	{0} · {1} item(s)	{0} · {1} 项
+Organize_DateUnknown	Unknown date	日期未知
+Organize_Location	Location	地点
+Organize_LocationPlaceholder	Optional, e.g. Seattle	可选，例如 成都
+Organize_Note	Note	说明
+Organize_NotePlaceholder	Optional, e.g. Museum, Hiking	可选，例如 博物馆、爬山
+Organize_Year	Year	年份
+Organize_FolderName	Folder Name	最终目录名
+Organize_AutoSelectedMulti	{0} folders for this date already exist in the library. "{1}" was selected automatically—click another chip or edit below.	照片库已有 {0} 个该日期目录，已自动选择「{1}」，可点选切换或自行修改。
+Organize_AutoSelectedSingle	A folder for this date already exists in the library. "{0}" was selected automatically, or you can edit it.	照片库已有该日期目录，已自动选择「{0}」，也可自行修改。
+Organize_ExistingPick	Existing folders for this date (click to select)	照片库已有同日目录（点击选用）
+Organize_ExistingSwitch	Existing folders for this date (click to switch)	照片库已有同日目录（点击切换）
+Organize_ExistingSingle	Existing folder for this date	照片库已有同日目录
+Organize_TargetJoining	 (will add to existing folder)	（将加入已有目录）
+Organize_TargetPreview	Destination: {0}/{1}{2}	目标目录：{0}/{1}{2}
+Organize_Hint	Moves these {0} item(s) into the photo library and migrates existing thumbnails and AI/people data (exact duplicates are deduplicated; name conflicts with different content are renamed).	确认后将把这 {0} 项移动到照片库对应目录，并自动迁移已有缩略图与 AI 识别/人物信息（同名相同文件自动去重，不同内容自动重命名）。
+Organize_ErrYear	Year must be a 4-digit number between 1900 and 2100	年份需为 1900–2100 的四位数字
+Organize_ErrFolderEmpty	Please enter a folder name	请输入目录名
+Organize_ErrFolderTooLong	Folder name cannot exceed {0} characters	目录名不能超过 {0} 个字符
+Organize_ErrFolderInvalid	Invalid folder name	目录名无效
+Organize_ErrFolderPrefix	Folder name cannot start with ., $, or @	目录名不能以 .、$、@ 开头
+Organize_ErrFolderSuffix	Folder name cannot end with a dot or space	目录名不能以点或空格结尾
+Organize_ErrFolderChars	Folder name cannot contain / \ : * ? " < > |	目录名不能包含 / \ : * ? " < > |
+Organize_ErrFolderReserved	Folder name cannot use a reserved system name	目录名不能使用系统保留名称
+FolderPicker_PathPlaceholder	Enter target path (leave empty for root, e.g. 2026/0808.Trip) or pick below	输入目标路径（留空为根目录，如 2026/0808.旅行）或从下方选择
+FolderPicker_SearchPlaceholder	Filter existing folders…	筛选已有文件夹…
+Pair_WindowTitle	JeekPhoto · Pair	JeekPhoto · 配对
+Pair_Headline	Connect to Your Home JeekPhoto	连接到家里的 JeekPhoto
+Pair_Subheadline	Pair once to securely access your home photo library anytime	一次配对，随时安全访问家中的照片库
+Pair_Guide	On the computer running JeekPhoto, open Management Window → "Devices → Pair New Device…", click "Copy Pairing Link" and paste it below; or paste/open a QR code screenshot. One-time pairing codes expire in 10 minutes.	在装有 JeekPhoto 的电脑上打开管理窗口「设备 → 配对新设备…」，点击「复制配对链接」后粘贴到下方；也可直接粘贴或打开二维码截图。一次性配对码 10 分钟内有效。
+Pair_Button	Pair	配对
+Pair_PasteBtn	Paste from Clipboard (Link or Screenshot)	从剪贴板粘贴（链接或截图）
+Pair_OpenPictureBtn	Open QR Code Image…	打开二维码图片…
+Pair_ClipboardFailed	Failed to read clipboard: {0}	读取剪贴板失败：{0}
+Pair_ChooseQrTitle	Select QR Code Image	选择二维码图片
+Pair_ReadImageFailed	Failed to read QR code image: {0}	无法读取二维码图片：{0}
+Pair_DeviceName	PC {0}	电脑 {0}
+Pair_InvalidLink	This is not a JeekPhoto pairing link. Copy it from "Devices → Pair New Device…" in the server management window.	这不是 JeekPhoto 的配对链接。在电脑的管理窗口“设备 → 配对新设备…”里复制配对链接。
+Pair_Connecting	Connecting to {0}…	正在连接 {0}…
+Pair_Success	Paired successfully.	配对成功。
+Pair_DecodingQr	Decoding QR code…	正在识别二维码…
+Pair_NoQrFound	No QR code found in the image.	图片里没有找到二维码。
+Pair_CodeExpired	Pairing code has expired or was already used. Please regenerate it on the server PC.	配对码已失效或已被使用，请在电脑上重新生成。
+Pair_ConnectFailed	Cannot reach server ({0}): {1}	连接不上服务器（{0}）：{1}
+Pair_MeshNoKey	No shared mesh key available yet. Please pair once again first.	尚未获得网内共享密钥，请先重新配对一次。
+Pair_MeshInvalidTarget	Target server is missing a valid address or certificate fingerprint.	目标服务器缺少有效地址或证书指纹。
+Pair_MeshRevoked	Target server has revoked access for this PC.	目标服务器已吊销本机访问权限。
+Pair_MeshAuthDenied	Automatic mesh authorization was denied. Verify that both devices belong to the same sync mesh.	网内自动授权被拒绝，请检查设备是否处于同一同步网络。
+Pair_MeshConnectFailed	Cannot connect to {0}: {1}	无法连接 {0}：{1}
+Remote_Unreachable	Cannot connect to server {0}	无法连接服务器 {0}
+Remote_UnsupportedOp	This format does not support this operation	这种格式不支持该操作
+Remote_Conflict	The file was just modified or a name conflict occurred. Please try again.	文件刚刚变过或存在同名冲突，稍后再试
+Remote_ServerError	Server error (HTTP {0})	服务器出错（HTTP {0}）
+Remote_TokenRevoked	The server no longer accepts this PC (pairing was revoked). Please pair again in Settings.	服务器不再接受这台电脑（配对已被吊销），请在设置里重新配对。
+Local_CannotRotate	This format cannot be rotated losslessly	这种格式不能无损旋转
+Local_CannotModify	File cannot be modified: {0}	文件不能修改：{0}
+RemoteSettings_CurrentServer	Current Server	当前服务器
+RemoteSettings_Name	Name	名称
+RemoteSettings_PairedHosts	Paired Hosts	配对地址
+RemoteSettings_Status	Connection	连接状态
+RemoteSettings_Fingerprint	Fingerprint	证书指纹
+RemoteSettings_ManualHost	Manual Address	手动连接地址
+RemoteSettings_ManualHostHint	Use if you set up a domain or changed router port forwarding after pairing, without re-pairing; leave empty to clear.	配对之后才配好域名，或者路由器换了外网端口时填写，不用重新配对；留空即删除。
+RemoteSettings_ManualHostPlaceholder	Domain or IP:port, e.g. photo.example.com:52443	域名或 IP:端口，例如 photo.example.com:52443
+RemoteSettings_LocalCache	Local Cache	本地缓存
+RemoteSettings_CacheLimit	Cache Limit (GB)	缓存上限（GB）
+RemoteSettings_ClearCache	Clear Cache	清空缓存
+RemoteSettings_Save	Save Settings	保存设置
+RemoteSettings_OtherServers	Other Available PCs	可切换的其他电脑
+RemoteSettings_OtherServersHint	Other connected PCs in the same mesh share authorization automatically—click to switch without scanning.	同网络内已互联的其他电脑会自动共享授权，点击即可免扫码切换连接。
+RemoteSettings_SwitchServer	Switch	切换连接
+RemoteSettings_PairingMgmt	Pairing	配对管理
+RemoteSettings_PairingMgmtHint	Re-pair if you need to switch to a different server or if this PC's access was revoked.	需要切换另一台服务器，或当前电脑授权已被吊销时，可重新配对。
+RemoteSettings_Repairellipsis	Re-pair…	重新配对…
+RemoteSettings_ClientVersion	Client Version	客户端版本
+RemoteSettings_Connected	Connected: {0}	已连接：{0}
+RemoteSettings_Disconnected	Disconnected	无法连接
+RemoteSettings_CacheUsed	Used {0} ({1})	已用 {0}（{1}）
+RemoteSettings_DirectPair	Direct pair	直接配对
+RemoteSettings_MeshAuto	Mesh auto-authorized	网内自动授权
+RemoteSettings_MeshIntroduced	Mesh auto-authorized (introduced by {0})	网内自动授权（由 {0} 介绍）
+RemoteSettings_ManualHostNeedsPort	Manual address must include a port, e.g. photo.example.com:52443.	手动地址要带端口，例如 photo.example.com:52443。
+RemoteSettings_CacheLimitRange	Cache limit must be between 0.1 and 10240 GB.	缓存上限须在 0.1 到 10240 GB 之间。
+RemoteSettings_Saved	Saved.	已保存。
+RemoteSettings_ClearingCache	Clearing cache…	正在清空缓存…
+RemoteSettings_CacheCleared	Cache cleared.	已清空缓存。
+RemoteSettings_Switching	Connecting to {0} via mesh authorization…	正在通过网内自动授权连接 {0}…
+RemoteSettings_SwitchFailed	Switch failed: {0}	切换失败：{0}
+RemoteSettings_CurrentVersion	Current version: {0}	当前版本：{0}
+RemoteSettings_RepaireTitle	Re-pair	重新配对
+RemoteSettings_RepairePrompt	Forget the current pairing and pair with a server again?	忘掉现在的配对，重新配对一台服务器？
+RemoteSettings_RepaireBtn	Re-pair	重新配对
+About_Title	About {0}	关于 {0}
+About_SubtitleServer	Private photo library server & local desktop browser	私人照片库服务与本机浏览端
+About_SubtitleViewer	Standalone JeekPhoto desktop client	JeekPhoto 独立电脑浏览客户端
+About_Version	Version: {0}	版本：{0}
+About_DevBuildTime	Dev build time: {0}	开发版编译时间：{0}
+About_Channel	Update channel: Tencent CNB Mirror + GitHub (latest channel)	更新源：腾讯 CNB 镜像 + GitHub（固定 latest 通道）
+About_DevHint	Auto-update is skipped in dev builds. Click below to manually check for the latest release.	开发版默认跳过自动更新，可点击下方按钮手动检查线上最新版。
+About_ReleaseHint	Click "Check for Updates" to check if a newer version is available.	点击“检查更新”检测是否有新版本。
+About_CheckBtn	Check for Updates	检查更新
+About_ApplyBtn	Download & Update	下载并更新
+About_Checking	Checking Tencent CNB and GitHub in parallel…	正在并行检查腾讯 CNB 与 GitHub 更新…
+About_CheckFailed	Update check failed: {0}	检查更新失败：{0}
+About_DownloadingSelect	Selecting faster mirror and downloading update…	正在选择更快的下载源并下载更新包…
+About_DownloadingPct	Downloading from {0}… {1}% ({2:0.0} / {3:0.0} MB)	正在从 {0} 下载… {1}%（{2:0.0} / {3:0.0} MB）
+About_DownloadingSize	Downloading from {0}… {1:0.0} MB	正在从 {0} 下载… {1:0.0} MB
+About_Cancelled	Update cancelled.	已取消更新。
+About_UpdateFailed	Update failed: {0}	更新失败：{0}
+Update_SourceCnb	Tencent CNB Mirror	腾讯 CNB 镜像
+Update_SourcePairedServer	Paired Server	已配对服务器
+Update_ActionLabel	Update to {0}	更新到 {0}
+Update_ActionLabelV	Update to v{0}	更新到 v{0}
+Update_CompanionUpdated	Local Android APK updated automatically to {0}.	本地手机端安装包已自动更新到 {0}。
+Update_CompanionUpToDate	Local Android APK is already up to date ({0}).	本地手机端安装包已是最新 {0}。
+Update_DesktopCheckFailedWithApk	PC update check failed ({0}). {1}	PC 端检查更新失败（{0}）。{1}
+Update_AlreadyLatest	Already up to date (current: {0}). {1}	已是最新版本（当前 {0}）。{1}
+Update_AlreadyLatestSimple	Already up to date (current: {0}).	已是最新版本（当前 {0}）。
+Update_SizeSuffix	, size {0:0.0} MB	，大小 {0:0.0} MB
+Update_DevFound	Latest online release {0} detected (source: {1}{2}). This is a dev build; click below to replace it with the release build.	检测到线上最新版本 {0}（来源：{1}{2}）。当前为开发版，点击下方按钮可覆盖升级到正式版。
+Update_ReleaseFound	New version {0} available (current: {1}, source: {2}{3}).	发现新版本 {0}（当前 {1}，来源：{2}{3}）。
+Update_ViewerFound	New version v{0} available (current: {1}, source: {2}).	发现新版本 v{0}（当前 {1}，来源：{2}）。
+Update_DirNotWritable	Cannot write to {0}. Please download the latest version manually to overwrite.	无法写入程序目录 {0}，请手动下载最新版本覆盖安装。
+Update_ViewerDirNotWritable	Cannot write to {0}. Please download the new version manually from the server's download page.	不能写入 {0}，请在浏览器里从服务器的下载页下载新版本。
+Update_DownloadingToast	Downloading {0}…	正在下载 {0}…
+Update_DownloadingMbToast	Downloading {0:0} MB…	正在下载 {0:0} MB…
+Update_NotConnected	Not connected to server.	未连接服务器。
+Update_HashMismatch	Downloaded file checksum mismatch. Please try again later.	下载的文件校验失败，请稍后再试。
+Update_IncompletePackage	Update package is incomplete.	安装包不完整。
+MobileDl_Title	Scan to Download Mobile App (Android)	扫码下载手机端 (Android)
+MobileDl_ProbingHeadline	Testing Tencent CNB and GitHub download speeds to pick the faster QR link…	正在测试腾讯 CNB 与 GitHub 下载速度，自动选择更快的扫码地址…
+MobileDl_SwitchSource	Switch Mirror	切换下载源
+MobileDl_SwitchTo	Switch to {0}	切换到 {0}
+MobileDl_Reprobe	Retest Speed	重新测速
+MobileDl_LocalPage	LAN / WAN Download Page…	局域网/外网下载页…
+MobileDl_ProbingProgress	Testing download mirrors ({0}/{1} done)…	正在测试下载源速度（已完成 {0}/{1}）…
+MobileDl_AllFailed	Both mirrors failed speed test; showing {0} QR code by default	两个下载源当前均测速失败，已默认展示 {0} 二维码
+MobileDl_SelectedFastest	Selected faster mirror: {0} ({1})	已选择更快的下载源：{0}（{1}）
+MobileDl_CurrentSource	Current mirror: {0}	当前下载源：{0}
+MobileDl_QrSummary	Scan the QR code with your phone browser or scanner to download the Android APK, then scan the pairing QR code after installation.	请使用手机浏览器或扫码工具扫描二维码下载 Android 安装包（APK），装好后再扫配对二维码。
+MobileDl_VersionBadge	Latest Android version: {0}{1}	Android 最新版本：{0}{1}
+MobileDl_RowProbing	Testing…	正在测速…
+MobileDl_RowTimeout	Timed out	连接超时
+MobileDl_RowUnavailableReason	Unavailable ({0})	不可用（{0}）
+MobileDl_RowUnavailable	Unavailable	不可用
+MobileDl_RowSelected	● {0}: {1} (Active)	● {0}：{1}（当前）
+MobileDl_RowOther	○ {0}: {1}	○ {0}：{1}
+ServerDl_Preparing	Preparing local download service…	正在准备本机下载服务…
+ServerDl_StartServiceBtn	Enable PC Server Port	开启 PC 服务端口
+ServerDl_StartingServiceBtn	Enabling…	正在开启…
+ServerDl_RefreshApkBtn	Check Mobile APK Update	检查更新手机安装包
+ServerDl_StartFailedHeadline	PC server port failed to start	PC 服务端口启动失败
+ServerDl_StoppedHeadline	PC server port is disabled	PC 服务端口未开启
+ServerDl_PortNotRunning	Port {0} is not running: {1}	端口 {0} 未运行：{1}
+ServerDl_StoppedNote	The PC server port was disabled manually. Enable it so phones can scan to download directly from this PC and paired phones can self-update locally.	当前已手工关闭 PC 服务端口。开启后手机可直接扫码从本机下载安装，已配对手机也会自动从本机更新。
+ServerDl_SyncingHeadline	Downloading latest Android APK to this PC…	正在下载最新手机端安装包到本机…
+ServerDl_SyncingNote	Once downloaded, a local QR link will be generated automatically so your phone can install directly without internet access.	下载完成后将自动生成本机扫码地址，手机无需访问外网即可直接从电脑安装。
+ServerDl_RetryApkBtn	Retry APK Download	重试下载安装包
+ServerDl_MissingApkHeadline	Android APK is not cached on this PC yet	本机尚未缓存手机端安装包
+ServerDl_MissingApkPrompt	Click below to download the latest Android APK.	点击下方按钮下载最新手机端安装包。
+ServerDl_MissingApkError	Automatic Android APK download failed: {0}	自动下载手机端安装包失败：{0}
+ServerDl_LanEndpoint	LAN: {0}	局域网：{0}
+ServerDl_PublicEndpoint	WAN temporary link (expires {0}): {1}	外网临时链接（有效期至 {0}）：{1}
+ServerDl_NoAddressHeadline	No available download address detected	未检测到可用下载地址
+ServerDl_NoAddressNote	Ensure this PC is connected to your LAN, or configure a LAN host / public domain in Settings.	请确认电脑已连接局域网，或在设置中配置内网地址 / 对外域名。
+ServerDl_ReadyHeadline	Scan to install directly from this PC (port {0})	直接从本机 PC 服务扫码安装（端口 {0}）
+ServerDl_CheckingNote	Checking for Android APK updates in the background…	正在后台检查手机端安装包是否有更新…
+ServerDl_ReadyNote	When your phone and PC are on the same LAN, scan to install directly from this PC. Paired phones also update from this PC automatically.	手机与电脑连在同一局域网时，扫码即可直接从本机下载安装；配对后手机更新也会默认直接从本机获取。
+ServerDl_EnableFailed	Failed to enable PC server port: {0}	开启 PC 服务端口失败：{0}
+ServerDl_SyncProgressPct	Syncing latest Android APK from {0}… {1:P0} ({2})	正在从 {0} 同步最新手机安装包… {1:P0}（{2}）
+ServerDl_SyncProgressIndet	Syncing latest Android APK from {0}…	正在从 {0} 同步最新手机安装包…
+ServerDl_SyncUpdated	Updated local Android APK to {0}. Scan the QR code on your phone to install.	已自动更新本地手机端安装包到 {0}，手机扫码即可直接安装。
+ServerDl_SyncFailedKeepCache	Failed to check online update ({0}); you can still scan to install the cached APK.	检查线上最新版本失败（{0}），当前仍可扫码下载本机已缓存的安装包。
+ServerDl_QrSummary	Scan the QR code with your phone browser or scanner to install JeekPhoto for Android directly from this PC, then scan the pairing QR code.	请使用手机浏览器或扫码工具扫描二维码，直接从本机 PC 服务下载安装 Android 版 JeekPhoto，装好后再扫配对二维码。
+ServerDl_VersionBadge	Served version: {0}{1}	本机提供版本：{0}{1}
+Shortcuts_Title	Keyboard Shortcuts	键盘快捷键
+Shortcuts_Subtitle	Full keyboard & left-hand single-hand navigation and batch management	支持全键盘与全左手单手高速浏览与批量管理
+Shortcuts_GrpBrowse	Browsing	浏览
+Shortcuts_GrpGrid	Thumbnails & Cards	缩略图和卡片
+Shortcuts_GrpViewer	Photo Viewer	大图查看器
+Shortcuts_GrpVideo	Video Playback	视频播放
+Shortcuts_BrowseTabs	Switch between Folders, Timeline, People, Search, Phone Photos, Offline	切换文件夹、时间、人物、搜索、手机照片、离线
+Shortcuts_BrowseSearch	Jump to Search box (press ↓ or Alt+S to enter results)	跳转到搜索框（框内按 ↓ 或 Alt+S 进入结果）
+Shortcuts_BrowseBack	Go back to previous page	返回上一页
+Shortcuts_BrowseRefresh	Refresh current page	刷新当前页面
+Shortcuts_BrowseZoom	Zoom thumbnails in/out (also supports Ctrl+Wheel)	放大、缩小缩略图（也支持 Ctrl+滚轮）
+Shortcuts_BrowseFav	Toggle favorites-only filter (Folders & Timeline)	只看收藏（文件夹和时间线）
+Shortcuts_BrowseSelectAll	Select all / clear selection (Folders & People)	全选 / 取消全选（文件夹与人物页）
+Shortcuts_BrowseSettings	Open Settings	打开设置
+Shortcuts_BrowseFocus	Move focus between navigation, buttons, and content	在导航、按钮和内容之间切换焦点
+Shortcuts_BrowseHelp	Show keyboard shortcuts	显示快捷键列表
+Shortcuts_GridMove	Move cursor across date sections and albums	移动光标，自动跨过日期分组与相册
+Shortcuts_GridHomeEnd	Jump to first / last item	跳转到第一项、最后一项
+Shortcuts_GridPage	Page up / down	上下翻一屏
+Shortcuts_GridOpen	Open current item	打开当前项
+Shortcuts_GridSelect	Select or deselect (opens on card pages; supports Shift+Click & drag-select)	选择或取消选择（卡片页打开；支持 Shift+单击连选与拖动多选）
+Shortcuts_GridMenu	Open context menu (use W / S / F inside menu)	打开右键菜单（菜单内可用 W S F 操作）
+Shortcuts_GridEsc	Clear selection, or go back	取消选择，或返回上一页
+Shortcuts_ViewerPrevNext	Previous / next item (pans when zoomed in)	上一张、下一张（放大后为移动画面）
+Shortcuts_ViewerPage	Previous / next item (works while zoomed in or playing video)	上一张、下一张（放大或播放时也可切换）
+Shortcuts_ViewerHomeEnd	First / last item	第一张、最后一张
+Shortcuts_ViewerZoom	Zoom in / out / fit window (double-click toggles 1:1)	放大、缩小、适应窗口（双击切换 1:1）
+Shortcuts_ViewerPan	Pan image while zoomed in	放大后平移画面
+Shortcuts_ViewerOriginal	Load original photo	加载原图
+Shortcuts_ViewerRotate	Lossless rotate right / left	向右、向左无损旋转
+Shortcuts_ViewerFav	Favorite / unfavorite	收藏 / 取消收藏
+Shortcuts_ViewerInfo	Show or hide details panel	展开或收起详细信息面板
+Shortcuts_ViewerFileOps	Rename file / move to Recycle Bin	重命名文件 / 移入回收站
+Shortcuts_ViewerExplorer	Show in Explorer (local)	在资源管理器中显示（本机）
+Shortcuts_ViewerFullScreen	Toggle full screen	切换全屏
+Shortcuts_ViewerEsc	Exit full screen, or close viewer	退出全屏，或关闭大图
+Shortcuts_VideoPlay	Play / pause	开始播放 / 暂停与继续
+Shortcuts_VideoSeek	Seek back / forward 5s (hold Shift for 30s)	后退、前进 5 秒（按住 Shift 为 30 秒）
+Shortcuts_VideoNav	Previous / next item during playback (or PageUp / Down / Q / E)	播放时切换上一项、下一项（也可用 PageUp / Down 或 Q / E）
+Shortcuts_VideoVol	Adjust volume	调节音量
+Shortcuts_VideoMute	Mute / unmute	静音 / 取消静音
+Shortcuts_KeyOr	 or 	 或 
+Shortcuts_KeyArrows	Arrow keys	方向键
+Shortcuts_KeySpace	Space	空格
+Shortcuts_KeySpaceCheck	Space / Check badge	空格 / 勾选角标
+Shortcuts_KeyMenu	Menu / Shift+F10 / C	菜单键 / Shift+F10 / C
+Main_WindowTitle	JeekPhoto Server	JeekPhoto 照片服务
+Main_TabStatus	Status	状态
+Main_TabDevices	Devices	设备
+Main_TabSync	Sync	同步
+Main_TabSettings	Settings	设置
+Main_HeroTitle	JeekPhoto Control Center	JeekPhoto 服务控制中心
+Main_HeroSubtitle	Private photo library indexing, LAN & remote access, and phone sync management	私人照片库索引、局域网与远程访问、手机同步管理
+Main_QuickBrowse	Browse Photos	浏览照片
+Main_QuickSync	Phone Sync	手机同步
+Main_QuickMobileDl	Scan to Download Mobile…	扫码下载手机端…
+Main_QuickAbout	About & Updates…	关于与检查更新…
+Main_CardNetwork	Network & Security	网络服务与安全
+Main_CopyFingerprint	Copy Fingerprint	复制指纹
+Main_FingerprintLabel	Certificate Fingerprint (SHA-256)	证书指纹（SHA-256）
+Main_CardLibrary	Library & Background Tasks	照片库与后台处理
+Main_CardPackages	Client Distribution Packages	客户端分发包
+Main_DevicesTitle	Paired Devices	已配对设备
+Main_DevicesSubtitle	Any device paired in the same mesh is authorized automatically; lost devices can be revoked individually and synced across all devices.	同网络内任意设备配对后即自动互相授权，丢失时可单独吊销并同步至全部设备。
+Main_PairNewDevice	Pair New Device…	配对新设备…
+Main_NoDevices	No paired phones yet.	还没有配对的手机。
+Main_Revoke	Revoke	吊销
+Main_RevokeDeviceTitle	Revoke Device	吊销设备
+Main_RevokeDevicePrompt	Revoking "{0}" removes its mesh authorization and requires re-pairing. Continue?	吊销“{0}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？
+Main_RevokeMeshTitle	Revoke Authorization	吊销授权
+Main_RevokeMeshPrompt	Revoking "{0}" cancels authorization with that PC and syncs across all devices. Continue?	吊销“{0}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？
+Main_PickPhotoRoot	Select Photo Directory	选择照片目录
+Main_PickCacheDir	Select Cache Directory	选择缓存目录
+Main_PickDefaultSyncDir	Select Default Sync Root Directory	选择默认同步根目录
+Main_PickDevicePhotosDir	Select Photo Sync Folder for "{0}"	选择“{0}”的照片同步目录
+Main_PickDeviceScreenshotsDir	Select Screenshot Sync Folder for "{0}"	选择“{0}”的截图同步目录
+Main_PickDeviceParentDir	Select Sync Parent Folder for "{0}"	选择“{0}”的同步根目录
+Main_VersionText	Current version: {0}	当前版本：{0}
+Main_RoleServer	PC	电脑
+Main_RoleViewer	Viewer	查看器
+Main_RolePhone	Phone	手机
+Main_DeviceRowName	{0} ({1} · {2})	{0}（{1} · {2}）
+Main_DeviceAuthorizedAt	Authorized {0}	授权于 {0}
+Main_DeviceLastSeen	Last seen {0} from {1}	最近访问 {0}，来自 {1}
+Main_DeviceNeverSeen	Never visited	尚未访问
+Main_EndpointDisabled	Network server port is manually disabled (local photo browsing still works normally)	网络服务端口已手动关闭（本地浏览照片仍可正常使用）
+Main_EndpointRunning	HTTPS Port {0} (Running)	HTTPS 端口 {0}（运行中）
+Main_EndpointNotRunning	HTTPS Port {0} not running: {1}	HTTPS 端口 {0} 未运行：{1}
+Main_LanPrefix	LAN: {0}	内网：{0}
+Main_PublicPrefix	WAN: {0}	外网：{0}
+Main_LibrarySummary	{0:N0} photos, {1:N0} videos, {2:N0} folders	照片 {0:N0} 张，视频 {1:N0} 个，目录 {2:N0} 个
+Main_LibraryPausedSuffix	 (Background paused; stats update on resume)	（后台已暂停，统计将在恢复后更新）
+Main_ScanScanning	Scanning: inspected {0:N0} / {1:N0}	正在扫描：已读取 {0:N0} / {1:N0}
+Main_ScanError	Scan error: {0}	扫描出错：{0}
+Main_ScanUpToDate	Index up to date (finished {0})	索引已是最新（{0} 扫描完成）
+Main_ScanWaiting	Waiting to scan	等待扫描
+Main_ScanWaitingPaused	Waiting to scan: {0}	等待扫描：{0}
+Main_AppMobileCached	Mobile App: cached v{0}; phone QR installs and paired phone updates are served directly from this PC	手机 App：已缓存版本 {0}，手机扫码安装与已配对手机更新均直接从本机获取
+Main_AppMobileSyncing	Mobile App: downloading latest Android APK to this PC…	手机 App：正在自动下载最新手机端安装包到本机…
+Main_AppMobileMissing	Mobile App: not cached yet (will auto-download to {0})	手机 App：尚未缓存安装包（将自动下载到 {0}）
+Main_AppWinWaiting	PC Client: waiting to check available package	电脑客户端：等待检查可供下载的安装包
+Main_AppWinReady	PC Client: serving v{0}; other PCs can download from the download page and existing installs auto-update	电脑客户端：提供版本 {0}，其他电脑可从下载页下载，已安装的会自动提示更新
+Main_AppWinMissing	PC Client: no package available yet (Build.cmd outputs to {0})	电脑客户端：没有可供下载的安装包（Build.cmd 生成到 {0}）
+Main_ManualPaused	Paused manually	已手动暂停
+Main_ImagesPending	Thumbnails: {0:N0} pending, {1:N0} generated, {2:N0} failed, {3} worker(s) ({4})	缩略图：待生成 {0:N0}，本次已生成 {1:N0}，失败 {2:N0}，{3} 个线程（{4}）
+Main_ImagesPaused	Thumbnails: {0} (keeping last stats)	缩略图：{0}（保留上次统计）
+Main_ImagesDone	Thumbnails: all generated ({0:N0} generated, {1:N0} failed)	缩略图：全部生成完毕（本次生成 {0:N0}，失败 {1:N0}）
+Main_ContentUnavailable	Content Search: model not installed	画面识别：未安装模型
+Main_ContentPending	Content Search: {0:N0} pending, {1:N0} indexed ({2}, {3})	画面识别：待识别 {0:N0}，已识别 {1:N0}（{2}，{3}）
+Main_ContentPaused	Content Search: {0} (keeping last stats)	画面识别：{0}（保留上次统计）
+Main_ContentDone	Content Search: complete ({0:N0} items searchable by content)	画面识别：全部识别完毕（{0:N0} 项可按内容搜索）
+Main_Waiting	Waiting	等待
+Main_PeopleUnavailable	People: model not installed	人物：未安装模型
+Main_PeoplePendingPart	{0:N0} photos pending ({1}, {2}), 	待识别 {0:N0} 张照片（{1}，{2}），
+Main_PeopleGroupingSuffix	, grouping	，正在分组
+Main_PeopleSummary	People: {0}{1:N0} faces, {2:N0} named, {3:N0} unnamed groups{4}	人物：{0}{1:N0} 张脸，已命名 {2:N0} 人，未命名 {3:N0} 组{4}
+Main_InstallModels	Install Models	安装模型
+Main_ModelsHint	Automatically downloads missing AI models (~2 GB for content search); no pre-installed Python needed.	自动下载缺少的模型（画面识别约 2 GB），不需要事先安装 Python。
+Sync_PhoneTab	Phone Photo Sync	手机照片同步
+Sync_PhoneTabCount	Phone Photo Sync ({0})	手机照片同步（{0}）
+Sync_PcTab	Multi-PC Sync	多台电脑同步
+Sync_PcTabCount	Multi-PC Sync ({0})	多台电脑同步（{0}）
+Sync_NoPhones	No paired phones yet. Click "Pair Phone…" at the top right and scan the QR code on your phone.	还没有配对的手机。请点击右上角“配对手机…”，在手机端扫码完成配对。
+Sync_ConfiguredPhones	Configured Phones	已配置同步的手机
+Sync_PhotosDir	Photos Folder	照片目录
+Sync_ScreenshotsDir	Screenshots Folder	截图目录
+Sync_Status	Sync Status	同步状态
+Sync_PickParentBtn	Pick Parent Folder…	一键选父目录…
+Sync_PickParentHint	"Pick Parent Folder…" automatically fills in Camera and Screenshots subfolders.	“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录。
+Sync_SaveFolders	Save Folders	保存目录
+Sync_SaveAndEnable	Save & Enable Sync	保存并启用同步
+Sync_UnconfiguredHint	Phones without folders assigned will not sync photos; click "Configure Folders" when needed.	未指定目录的手机不会进行照片同步；需要时点“配置目录”即可启用。
+Sync_AttemptedBadge	Attempted sync	曾尝试同步
+Sync_UnconfiguredTitle	Other Paired Phones (unconfigured, {0})	其他已配对手机（未配置同步，{0} 台）
+Sync_UnconfiguredTitleAttempted	Other Paired Phones (unconfigured, {0} · {1} attempted sync)	其他已配对手机（未配置同步，{0} 台 · {1} 台曾尝试同步）
+Sync_ExpandConfig	Expand	展开配置
+Sync_DefaultRootTitle	Default Sync Root Folder (Optional)	默认同步根目录（可选）
+Sync_DefaultRootHint	When set, paired phones without custom folders automatically archive into "<PhoneName>\Camera" and "<PhoneName>\Screenshots" under this folder.	设置后，所有未单独指定目录的已配对手机都会自动归档到此目录下的「<手机名>\Camera」和「<手机名>\Screenshots」。
+Sync_DefaultRootPlaceholder	Leave empty to sync only phones with custom folders above	留空表示仅同步上方单独配置了目录的手机
+Sync_DefaultRootUnset	Not set (only phones with custom folders above will sync)	未设置（仅同步上方单独配置了目录的手机）
+Sync_DefaultRootSet	{0} (other phones save to <PhoneName>\Camera & Screenshots)	{0}（未单独指定的手机自动保存到 <手机名>\Camera 与 Screenshots）
+Sync_PcTitle	Sync Favorites & People Across PCs	多台电脑同步收藏与人物
+Sync_PcSubtitle	Two-way sync for Favorites and People tags only (original photo files are not synced). Connected PCs let phones and viewers switch seamlessly without re-scanning.	仅双向同步「收藏」和「人物」标注（不同步照片原文件）；互联后手机与查看器可免扫码切换电脑。
+Sync_GetPairingLink	Get Pairing Link…	获取本机配对链接…
+Sync_SyncAllPeers	Sync All Now	立即同步全部
+Sync_ConnectPcTitle	Connect Another PC	连接另一台电脑
+Sync_ConnectPcHint	On the other PC, click "Get Pairing Link…", copy it, and paste it below to connect:	在另一台电脑点“获取本机配对链接…”并复制，粘贴到下方即可互联：
+Sync_ConnectPcPlaceholder	Paste pairing link from the other PC (jeekphoto://pair?…)	粘贴对方电脑的配对链接（jeekphoto://pair?...）
+Sync_ConnectPcBtn	Connect PC	连接电脑
+Sync_ConnectedPcsTitle	Connected PCs	已连接的电脑
+Sync_NoConnectedPcs	No other PCs connected yet. If you manage the same photo library on multiple PCs, paste a pairing link above to connect them.	暂未连接其他电脑。如果你在多台电脑上管理同一份照片库，可在上方粘贴配对链接将它们互联。
+Sync_SyncFavPeopleLabel	Sync Favorites & People	同步收藏与人物
+Sync_Endpoints	Addresses	连接地址
+Sync_SyncNow	Sync Now	立即同步
+Sync_DisconnectRevoke	Disconnect & Revoke	断开并吊销
+Sync_MeshAutoDiscovered	Auto-discovered	自动发现
+Sync_MeshIntroducedBy	Auto-discovered · introduced by {0}	自动发现 · 由 {0} 介绍
+Sync_MeshDisabled	Connected only; Favorites & People sync is off	仅互联，未开启收藏与人物同步
+Sync_MeshFailed	Sync failed: {0}	同步失败：{0}
+Sync_MeshLastSynced	Last synced ({0}): {1}	最近同步（{0}）：{1}
+Sync_MeshEnabledWaiting	Enabled, waiting to sync	已开启，等待同步
+Sync_MeshNoEndpoints	No addresses yet	暂无地址
+Sync_MeshPastePrompt	Please paste the pairing link from the other PC (jeekphoto://pair?…).	请先粘贴对方电脑的配对链接（jeekphoto://pair?...）。
+Sync_MeshPairing	Pairing with the other PC and merging mesh…	正在与对方电脑配对并合并同步网络…
+Sync_MeshPaired	Connected to "{0}" and joined the sync mesh.	已与“{0}”连接并加入同一同步网络。
+Sync_MeshPairFailed	Connection failed: {0}	连接失败：{0}
+Sync_MeshSyncingAll	Syncing enabled mesh peers…	正在同步网内已启用的节点…
+Sync_MeshSyncAllDone	Sync complete ({0} peer(s), {1}).	同步完成（{0} 台节点，{1}）。
+Sync_MeshSyncAllPartial	Sync complete: {0} succeeded, {1} failed.	同步完成：成功 {0} 台，失败 {1} 台。
+Sync_MeshSyncError	Sync error: {0}	同步出错：{0}
+Sync_MeshEnabling	Sync enabled; authorizing and syncing…	已启用同步，正在自动授权并同步…
+Sync_MeshSyncedAt	Synced ({0}).	已同步（{0}）。
+Sync_MeshPeerSynced	Peer sync complete ({0}).	节点同步完成（{0}）。
+Sync_MeshPeerFailed	Peer sync failed: {0}	节点同步失败：{0}
+Sync_Idle	Photo Sync: Idle	照片同步：空闲
+Sync_PhoneSummaryUnconfigured	No phone sync folders configured yet.	尚未为手机配置同步目录。
+Sync_CatPhotos	Photos	照片
+Sync_CatScreenshots	Screenshots	截图
+Sync_ScanningPhase	Scanning…	正在扫描…
+Sync_ActiveMain	Photo Sync: Syncing {1} with {0} ({2})	照片同步：正在与 {0} 同步{1}（{2}）
+Sync_ActiveSummary	Syncing {1} with {0} ({2})	正在与 {0} 同步{1}（{2}）
+Sync_ErrorMain	Photo Sync: {0} last failed: {1}	照片同步：{0} 上次出错：{1}
+Sync_ErrorSummary	{0} last failed: {1}	{0} 上次出错：{1}
+Sync_IdleCompleted	Photo Sync: Idle ({0} at {1}: {2})	照片同步：空闲（{0} 最近于 {1}：{2}）
+Sync_ConfiguredSummary	{0} phone(s) configured ({1} allowed) · Set sync direction and Wi-Fi policy on phone	已配置 {0} 台手机（{1} 台允许同步）· 在手机端设置同步方向与 Wi-Fi 策略
+Sync_ReadyMain	Photo Sync: Folders ready; enable sync on your phone to start automatically	照片同步：目录已就绪，在手机端开启同步开关后会自动同步
+Sync_AllPausedMain	Photo Sync: All configured phones are paused	照片同步：已配置手机均已暂停同步
+Sync_ReadySummary	{0} phone(s) configured · Enable sync and choose direction on your phone	已配置 {0} 台手机 · 在手机端开启同步并选择方向后会自动同步
+Sync_AllPausedSummary	{0} phone(s) configured, all currently paused	已配置 {0} 台手机，当前均已暂停同步
+Sync_NoPhonesMain	Photo Sync: No paired phones yet	照片同步：尚未配对手机
+Sync_NoPhonesSummary	No paired phones yet. Click "Pair Phone…" on the right to scan and pair.	尚未配对手机，点击右侧“配对手机…”完成扫码配对。
+Sync_NeedFoldersMain	Photo Sync: No folders assigned to paired phones yet	照片同步：尚未为已配对手机指定同步目录
+Sync_NeedFoldersSummary	Assign folders to the phones below, or set a default sync root folder at the bottom.	在下方为需要同步的手机指定电脑目录，或在底部设置默认同步根目录。
+Sync_RowSeen	Last seen {0}	最近访问 {0}
+Sync_RowPaired	Paired {0}	配对于 {0}
+Sync_RowDefaultSuffix	{0} (default root)	{0}（默认根目录）
+Sync_RowUnsetPhotos	Not set (photos not synced)	未设置（不同步照片）
+Sync_RowUnsetScreenshots	Not set (screenshots not synced)	未设置（不同步截图）
+Sync_BadgeUnconfigured	Unconfigured	未配置
+Sync_BadgePaused	Paused	已暂停
+Sync_BadgeSyncing	Syncing	同步中
+Sync_BadgeError	Error	出错
+Sync_BadgeReady	Ready	已就绪
+Sync_RowNeverSynced	Not synced yet	尚未同步
+Sync_RowSyncingCount	Syncing {0} {1}/{2} {3}	正在同步{0} {1}/{2} {3}
+Sync_RowSyncingPhase	Syncing {0} ({1})	正在同步{0}（{1}）
+Sync_RowLastError	Last error: {0}	上次出错：{0}
+Sync_RowLastSync	Last sync {0}: {1}	最近同步 {0}：{1}
+Sync_DefaultSaved	Default root folder saved ({0})	默认根目录已保存（{0}）
+Sync_DefaultCleared	Default root folder cleared ({0})	已清空默认根目录（{0}）
+Sync_SaveFailed	Save failed: {0}	保存失败：{0}
+Sync_PhotosDirInvalid	Invalid photos folder: {0}	照片目录无效：{0}
+Sync_ScreenshotsDirInvalid	Invalid screenshots folder: {0}	截图目录无效：{0}
+Sync_RowSaved	Folders saved ({0})	目录已保存（{0}）
+Sync_RowCleared	Custom folder config removed ({0})	已移除单独目录配置（{0}）
+Sync_NeedAbsPath	Please use a full absolute path.	请使用完整的绝对路径。
+Sync_DriveNotFound	Drive or root directory does not exist: {0}	磁盘或根目录不存在：{0}
+Sync_EditFolders	Edit Folders	修改目录
+Sync_ConfigureFolders	Configure Folders	配置目录
+Sync_DirPlaceholderDefault	Leave empty to inherit default sync root	留空则沿用默认同步根目录
+Sync_DirPlaceholderNone	Leave empty to skip syncing this category	留空表示不同步此项
+Sync_ResetToDefault	Reset to Default Root	恢复使用默认根目录
+Sync_RemoveFolderConfig	Remove Folder Config	移除目录配置
+Settings_Title	Server Settings	服务设置
+Settings_CardStorage	Storage & Identity	存储与标识
+Settings_PhotoRoot	Photo Folder	照片目录
+Settings_PhotoRootPlaceholder	Select the photo library folder on this PC	请选择电脑上的照片目录
+Settings_CacheDir	Cache Folder	缓存目录
+Settings_ServerName	Server Name	服务器名称
+Settings_CardNetwork	Network & Remote Access	网络与远程访问
+Settings_Port	Listen Port	监听端口
+Settings_PortPlaceholder	Leave empty for default port	留空使用默认端口
+Settings_LanHost	LAN Address	内网地址
+Settings_LanHostDefault	Leave empty to auto-detect local LAN IPs (comma-separated)	留空自动检测本机局域网 IP（可填多个，用逗号分隔）
+Settings_LanHostDetected	Leave empty to auto-detect (current: {0}), or enter IPs / LAN hostnames	留空自动检测（当前：{0}），可手动指定 IP 或内网域名
+Settings_PublicHost	Public Domain	对外域名
+Settings_PublicHostPlaceholder	Dynamic DNS hostname, e.g. photo.example.com	动态域名，例如 photo.example.com
+Settings_PublicPort	Public Port	对外端口
+Settings_PublicPortPlaceholder	Router-mapped port; leave empty to match listen port	路由器映射的端口，留空表示与监听端口相同
+Settings_SaveStorageNetwork	Save Storage & Network Settings	保存存储与网络设置
+Settings_CardSystem	System, Language & Firewall	系统、语言与防火墙
+Settings_ServerEnabled	Enable PC network server port (on by default for phone access, sync, and QR download)	启用 PC 网络服务端口（默认开启，供手机连接、同步和扫码下载；可随时手工关闭）
+Settings_AutoStart	Start automatically on Windows sign-in (auto-restart every minute on crash)	登录 Windows 时自动启动（意外退出后每分钟自动重启）
+Settings_FirewallRetry	Retry Firewall Setup…	重试防火墙配置…
+Settings_FirewallHint	Checked automatically at startup and on port changes; requests admin elevation if needed.	启动和端口变更时自动检查，必要时请求管理员授权。
+Settings_ServerEnabledMsg	Network server port enabled (HTTPS {0}).	已开启网络服务端口（HTTPS {0}）。
+Settings_ServerDisabledMsg	Network server port disabled manually (local photo browsing still works).	已手动关闭网络服务端口（本地照片浏览仍可正常使用）。
+Settings_ServerToggleFailed	Failed to toggle server port: {0}	切换服务端口状态失败：{0}
+Settings_AutoStartOn	Enabled: auto-starts on Windows sign-in and restarts every minute on unexpected exit.	已设置：登录 Windows 后自动启动，意外退出时每分钟自动重启。
+Settings_AutoStartOff	Disabled automatic startup on Windows sign-in.	已取消登录时自动启动。
+Settings_AutoStartFailed	Failed to update setting: {0}	设置失败：{0}
+Settings_AutoStartInitFailed	Failed to configure auto-start: {0}	设置自动启动失败：{0}
+Settings_InvalidPort	Port must be a number between 1 and 65535, or empty for default.	端口必须是 1～65535 之间的数字，留空表示默认值。
+Settings_SavedAt	Saved ({0})	已保存（{0}）
+Firewall_Pending	Firewall: waiting to check	防火墙：等待检查
+Firewall_Ready	Firewall: TCP port {0} inbound is allowed for this app.	防火墙：已允许本程序的 TCP {0} 入站连接。
+Firewall_Checking	Firewall: checking…	防火墙：正在检查…
+Firewall_Repairing	Firewall: configuring automatically…	防火墙：正在自动配置…
+Firewall_AwaitingUser	Firewall: please confirm in the Windows Administrator prompt.	防火墙：请在 Windows 管理员授权窗口中确认。
+Firewall_RepairNeeded	Firewall: TCP port {0} is not open yet. Click Retry Firewall Setup.	防火墙：TCP {0} 尚未放行，请点击重试防火墙配置。
+Firewall_Blocked	Firewall: blocked by a custom or policy rule. Check Windows Firewall. {0}	防火墙：有自定义或策略阻止规则，请在 Windows 防火墙中检查。{0}
+Firewall_Error	Firewall: {0}	防火墙：{0}
+Firewall_WaitingServer	Firewall: waiting for server to start.	防火墙：等待服务启动。
+Firewall_CannotStart	Failed to launch firewall configuration.	无法启动防火墙配置。
+Firewall_ExitCode	Firewall configuration exited with code {0}.	防火墙配置退出码 {0}。
+Firewall_UserCancelled	Administrator prompt cancelled; you can retry in Settings.	已取消管理员授权，可在设置页重试。
+Firewall_MissingScript	Missing firewall setup script.	缺少防火墙配置脚本。
+Firewall_CannotCheck	Failed to check Windows Firewall.	无法检查 Windows 防火墙。
+Firewall_CannotRead	Failed to read firewall check result: {0}	无法读取防火墙检查结果：{0}
+Activity_Probing	Detecting PC activity	正在检测电脑活动
+Activity_Stale	Activity probe unresponsive; background processing paused	活动检测暂时无响应，后台处理已暂停
+Activity_FullScreen	Full-screen app running	全屏程序运行中
+Activity_MediaPlaying	Media playing	媒体正在播放
+Activity_HighCpu	High CPU load	CPU 负载较高
+Activity_HighGpu	High GPU load	GPU 负载较高
+Activity_WaitingStable	Waiting for load to stabilize	等待电脑负载稳定
+Activity_IdleLowLoad	PC idle, low load	电脑空闲，负载较低
+Activity_LoadUnavailable	Load info temporarily unavailable	负载信息暂不可用
+Activity_InUse	PC in use	电脑使用中
+Activity_OtherTasks	Other tasks running	电脑仍有其他任务运行
+Activity_SuffixPaused	{0}, background paused	{0}，后台处理已暂停
+Activity_SuffixFull	{0}, full speed	{0}，全速处理
+Activity_SuffixSlow	{0}, reduced speed	{0}，降速处理
+Model_FaceName	Face Model	人物模型
+Model_ContentName	Content Search Model	画面识别模型
+Model_Cancelled	Model installation cancelled.	已取消安装模型。
+Model_Failed	Model installation failed: {0}	安装模型失败：{0}
+Model_AlreadyInstalled	All models are already installed.	模型都已安装。
+Model_SingleFailed	{0} installation failed: {1}	{0}安装失败：{1}
+Model_Installed	Installed {0}.	已安装{0}。
+Model_DownloadingUv	Downloading uv (to set up Python)…	正在下载 uv（用来准备 Python）…
+Model_UvMissingExe	uv archive does not contain uv.exe	uv 安装包里没有 uv.exe
+Model_PreparingPython	{0}: Preparing Python and packages…	{0}：正在准备 Python 和依赖包…
+Model_CannotStartUv	Failed to start uv	无法启动 uv
+Model_LineProgress	{0}: {1}	{0}：{1}
+Model_ExitCode	Exit code {0}	退出码 {0}
+Model_NoOutput	Script did not produce model files	脚本没有写出模型文件
+PairingWin_Title	Pair New Device	配对新设备
+PairingWin_Guide	Mobile: open JeekPhoto and tap "Scan to Pair" to scan this QR code; or share a screenshot and use "Scan from Image".	手机端：打开 JeekPhoto 点「扫码配对」扫描下方二维码；也可截图发给家人，在 App 里「从图片识别」。
+PairingWin_HostsLabel	Local addresses included in pairing info (tried in order)	配对信息里的本机地址（对方会依次尝试）
+PairingWin_PcGuide	Another PC or Viewer: click "Copy Pairing Link" below and paste it into the other PC's "Multi-PC Sync" or Viewer pairing page.	另一台电脑或查看器：点击下方「复制配对链接」，粘贴到对方电脑的「多台电脑同步」或查看器配对页即可互联。
+PairingWin_ExpireNote	One-time pairing code is valid for 10 minutes and expires immediately after use.	一次性配对码 10 分钟内有效，用后自动失效。
+PairingWin_CopyLink	Copy Pairing Link	复制配对链接
+PairingWin_Regenerate	Regenerate	重新生成
+PairingWin_NoHosts	(No available network addresses)	（没有可用的网络地址）
+PairingWin_Paired	Paired successfully!	配对成功！
+PairingWin_Remaining	Valid for {0}	剩余有效时间 {0}
+PairingWin_Expired	QR code expired; please regenerate	二维码已失效，请重新生成
+PairingWin_CopiedToast	Copied to clipboard	已复制到剪贴板
+DownloadLink_Title	Mobile Download Link	手机下载链接
+DownloadLink_Headline	LAN / WAN Download Page	局域网 / 外网下载页
+DownloadLink_Guide	On a phone without JeekPhoto yet, scan the QR code with your camera or browser to open the download page; after installing, scan the pairing QR code.	还没装 JeekPhoto 的手机，用相机或浏览器扫描下面的二维码打开下载页安装；装好后再扫配对二维码。
+DownloadLink_CertNote	Your browser will warn about the self-signed certificate—choose "Advanced → Proceed". WAN links expire in 24 hours; LAN links work anytime on home Wi-Fi.	浏览器会提示证书不安全（服务器使用自签名证书），选择「高级 → 继续访问」即可。外网链接 24 小时内有效；在家里连 Wi-Fi 时局域网地址一直可用。
+DownloadLink_LanOnly	No public domain configured; QR code uses LAN address (home network only)	没有设置对外域名，二维码是局域网地址，只能在家里打开
+DownloadLink_PublicExpiry	WAN link expires {0}	外网链接有效期到 {0}
+DownloadLink_PublicPrefix	WAN: {0}	外网：{0}
+DownloadLink_LanPrefix	LAN: {0}	局域网：{0}
+LanPair_Title	LAN Pairing Request	局域网配对请求
+LanPair_Headline	Incoming LAN Connection Request	收到局域网连接请求
+LanPair_Subtitle	A device on your LAN wants to connect to this photo server. Verify the 2-digit number shown on the phone screen.	局域网内有设备请求连接到本机照片服务，请核对手机屏幕上的 2 位数字。
+LanPair_PickPrompt	Select the 2-digit number shown on your phone to authorize:	请选择手机上显示的 2 位数字以授权连接：
+LanPair_WrongWarning	Picking the wrong number immediately rejects the request	选错数字将立即拒绝本次请求
+LanPair_Reject	Reject	拒绝
+LanPair_SourceAddress	Source: {0}	来源地址：{0}
+LanPair_WrongCode	Number did not match; connection request rejected.	数字不匹配，已拒绝本次连接请求。
+LanPair_Expired	Pairing request expired.	配对请求已过期。
+LanPair_Cancelled	Connection request cancelled.	连接请求已取消。
+LanPair_ExpiredBadge	Expired	已过期
+LanPair_ExpiredTimeout	Pairing request timed out.	配对请求已超时过期。
+LanPair_RemainingSec	{0}s left	剩余 {0} 秒
+FolderSetup_Title	Set Up Photos & Screenshots Folders	设置照片和截图文件夹
+FolderSetup_Headline	Device Authorized — Set Up Sync Folders	已授权连接，设置同步文件夹
+FolderSetup_Subtitle	"{0}" is authorized. Confirm where photos and screenshots should be saved (defaults to "Photos" and "Screenshots" on your Desktop).	已授权“{0}”连接。请确认照片和截图的保存位置（默认使用桌面上的“照片”和“截图”文件夹）。
+FolderSetup_PhotosLabel	Photos Folder (Phone Camera)	照片文件夹（手机相册）
+FolderSetup_PhotosPlaceholder	Photos folder path on Desktop	桌面上的照片文件夹路径
+FolderSetup_ScreenshotsLabel	Screenshots Folder (Screenshots & Screen Recordings)	截图文件夹（手机截图与录屏）
+FolderSetup_ScreenshotsPlaceholder	Screenshots folder path on Desktop	桌面上的截图文件夹路径
+FolderSetup_Hint	Missing folders are created automatically when saved, and photo/screenshot sync will be enabled for this device. You can change them later in Management Window → "Sync".	保存时将自动创建不存在的目录，并为该设备启用照片和截图同步。后续也可在管理窗口“同步”页修改。
+FolderSetup_ResetDefault	Restore Desktop Defaults	恢复桌面默认
+FolderSetup_Skip	Set Up Later	稍后设置
+FolderSetup_Save	Save & Enable	保存并启用
+FolderSetup_EmptyError	Please enter at least a photos or screenshots folder path, or click "Set Up Later".	请至少填写照片或截图文件夹路径，或点击“稍后设置”。
+FolderSetup_PhotosInvalid	Invalid photos folder: {0}	照片文件夹无效：{0}
+FolderSetup_ScreenshotsInvalid	Invalid screenshots folder: {0}	截图文件夹无效：{0}
+FolderSetup_PickPhotos	Select Photos Folder	选择照片文件夹
+FolderSetup_PickScreenshots	Select Screenshots Folder	选择截图文件夹

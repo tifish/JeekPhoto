@@ -1,5 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Jeek.Avalonia.Localization"
              x:Class="JeekPhoto.App"
              RequestedThemeVariant="Default">
 
@@ -10,16 +11,16 @@
                       Clicked="OnTrayIconClicked">
                 <TrayIcon.Menu>
                     <NativeMenu>
-                        <NativeMenuItem Header="浏览照片" Click="OnBrowseClicked" />
-                        <NativeMenuItem Header="打开管理窗口" Click="OnOpenClicked" />
-                        <NativeMenuItem Header="手机照片同步" Click="OnSyncClicked" />
-                        <NativeMenuItem Header="扫码下载手机端…" Click="OnMobileDownloadClicked" />
-                        <NativeMenuItem Header="配对手机…" Click="OnPairClicked" />
-                        <NativeMenuItem Header="暂停后台生成" ToggleType="CheckBox" Click="OnPauseClicked" />
-                        <NativeMenuItem Header="打开日志目录" Click="OnOpenLogsClicked" />
-                        <NativeMenuItem Header="关于 JeekPhoto…" Click="OnAboutClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_BrowsePhotos}" Click="OnBrowseClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_OpenManagement}" Click="OnOpenClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_PhoneSync}" Click="OnSyncClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_MobileDownload}" Click="OnMobileDownloadClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_PairPhone}" Click="OnPairClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_PauseGeneration}" ToggleType="CheckBox" Click="OnPauseClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_OpenLogs}" Click="OnOpenLogsClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_About}" Click="OnAboutClicked" />
                         <NativeMenuItemSeparator />
-                        <NativeMenuItem Header="退出" Click="OnExitClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_Exit}" Click="OnExitClicked" />
                     </NativeMenu>
                 </TrayIcon.Menu>
             </TrayIcon>

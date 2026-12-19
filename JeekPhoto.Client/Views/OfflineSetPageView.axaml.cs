@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.ViewModels;
 
 namespace JeekPhoto.Client.Views;
@@ -21,7 +22,7 @@ public partial class OfflineSetPageView : PageView
     {
         if (Page is not OfflineSetPageViewModel { } vm)
             return;
-        if (!await Dialogs.ConfirmAsync(this, "删除离线内容", $"从这台电脑上删除“{vm.Set.Title}”的离线副本？服务器上的照片不受影响。", "删除"))
+        if (!await Dialogs.ConfirmAsync(this, Localizer.Get(LocKeys.Offline_DeleteTitle), Localizer.Get(LocKeys.Offline_DeletePrompt, vm.Set.Title), Localizer.Get(LocKeys.Common_Delete)))
             return;
         vm.Session.Source.Offline?.Remove(vm.Set.Id);
         vm.Browser.GoBack();

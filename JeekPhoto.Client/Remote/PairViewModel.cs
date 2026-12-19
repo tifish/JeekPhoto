@@ -1,6 +1,7 @@
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
 
 namespace JeekPhoto.Client.Remote;
 
@@ -25,7 +26,7 @@ public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired) : O
     private string? _status;
 
     /// <summary>The name the server lists this computer under.</summary>
-    public static string DeviceName => $"电脑 {Environment.MachineName}";
+    public static string DeviceName => Localizer.Get(LocKeys.Pair_DeviceName, Environment.MachineName);
 
     private bool CanPair => !Busy;
 
@@ -37,17 +38,17 @@ public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired) : O
     {
         if (PairingLink.Find(text) is not { } link)
         {
-            Error = "这不是 JeekPhoto 的配对链接。在电脑的管理窗口“设备 → 配对新手机…”里复制配对链接。";
+            Error = Localizer.Get(LocKeys.Pair_InvalidLink);
             return;
         }
 
         Busy = true;
         Error = null;
-        Status = $"正在连接 {(link.ServerName.Length > 0 ? link.ServerName : link.Hosts[0])}…";
+        Status = Localizer.Get(LocKeys.Pair_Connecting, link.ServerName.Length > 0 ? link.ServerName : link.Hosts[0]);
         try
         {
             var config = await Pairing.PairAsync(link, DeviceName);
-            Status = "配对成功。";
+            Status = Localizer.Get(LocKeys.Pair_Success);
             await onPaired(config);
         }
         catch (Exception ex)
@@ -68,7 +69,7 @@ public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired) : O
     {
         Busy = true;
         Error = null;
-        Status = "正在识别二维码…";
+        Status = Localizer.Get(LocKeys.Pair_DecodingQr);
         string? text;
         try
         {
@@ -82,7 +83,7 @@ public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired) : O
         if (text is null)
         {
             Status = null;
-            Error = "图片里没有找到二维码。";
+            Error = Localizer.Get(LocKeys.Pair_NoQrFound);
             return;
         }
 

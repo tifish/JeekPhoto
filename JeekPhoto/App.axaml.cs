@@ -6,6 +6,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Client.Views;
@@ -31,7 +32,12 @@ public partial class App : Application
     public string TrayText { get; private set; } = AppVersion.TrayBrandText;
     public AppHost Host { get; private set; } = null!;
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        var savedLanguage = ServerSettings.Load(new JeekPhoto.Core.AppPaths(AppContext.BaseDirectory)).Language;
+        AppLocalization.Initialize(savedLanguage);
+        AvaloniaXamlLoader.Load(this);
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -53,6 +59,7 @@ public partial class App : Application
             if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } trayIcon)
                 trayIcon.ToolTipText = TrayText;
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
+            Localizer.LanguageChanged += OnLanguageChanged;
             Host.Updater.AvailableChanged += OnUpdateAvailableChanged;
             Host.Server.LanPairing.SessionRequested += session => Dispatcher.UIThread.Post(() => ShowLanPairingRequest(session));
             _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
@@ -143,23 +150,45 @@ public partial class App : Application
 
         var brand = AppVersion.TrayBrandText;
         var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
-        TrayText = !status.ServerEnabled ? $"{brand} · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}（服务端口已关闭）"
-            : !status.Listening ? $"{brand} · 未运行：{status.ListenError}"
-            : activeSync is not null ? $"{brand} · 正在同步 {activeSync.DeviceName}（{(activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)}）"
-            : status.LastScanError is { Length: > 0 } error ? $"{brand} · 扫描出错：{error}"
-            : activityPaused ? $"{brand} · {(status.GenerationPaused ? "后台处理已手动暂停" : Host.Governor.Describe())}"
-            : status.Scanning ? $"{brand} · 正在扫描照片"
-            : status.ImagesPending > 0 ? $"{brand} · 生成缩略图，剩余 {status.ImagesPending:N0}"
-            : status.VideosPending > 0 ? $"{brand} · 转换视频，剩余 {status.VideosPending:N0}"
-            : status.ContentPending > 0 ? $"{brand} · 识别画面，剩余 {status.ContentPending:N0}"
-            : status.FacesPending > 0 ? $"{brand} · 识别人脸，剩余 {status.FacesPending:N0}"
-            : status.FacesGrouping ? $"{brand} · 正在给人脸分组"
-            : $"{brand} · 照片 {status.PhotoCount:N0}，视频 {status.VideoCount:N0}";
+        TrayText = !status.ServerEnabled ? Localizer.Get(LocKeys.Tray_StatusServiceDisabled, brand, status.PhotoCount, status.VideoCount)
+            : !status.Listening ? Localizer.Get(LocKeys.Tray_StatusNotRunning, brand, status.ListenError)
+            : activeSync is not null ? Localizer.Get(LocKeys.Tray_StatusSyncing, brand, activeSync.DeviceName, activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)
+            : status.LastScanError is { Length: > 0 } error ? Localizer.Get(LocKeys.Tray_StatusScanError, brand, error)
+            : activityPaused ? Localizer.Get(LocKeys.Tray_StatusPaused, brand, status.GenerationPaused ? Localizer.Get(LocKeys.Tray_StatusManualPaused) : Host.Governor.Describe())
+            : status.Scanning ? Localizer.Get(LocKeys.Tray_StatusScanning, brand)
+            : status.ImagesPending > 0 ? Localizer.Get(LocKeys.Tray_StatusImagesPending, brand, status.ImagesPending)
+            : status.VideosPending > 0 ? Localizer.Get(LocKeys.Tray_StatusVideosPending, brand, status.VideosPending)
+            : status.ContentPending > 0 ? Localizer.Get(LocKeys.Tray_StatusContentPending, brand, status.ContentPending)
+            : status.FacesPending > 0 ? Localizer.Get(LocKeys.Tray_StatusFacesPending, brand, status.FacesPending)
+            : status.FacesGrouping ? Localizer.Get(LocKeys.Tray_StatusFacesGrouping, brand)
+            : Localizer.Get(LocKeys.Tray_StatusIdle, brand, status.PhotoCount, status.VideoCount);
         if (phoneActive)
-            TrayText += "（手机正在访问）";
+            TrayText += Localizer.Get(LocKeys.Tray_StatusPhoneActiveSuffix);
         if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } icon)
             icon.ToolTipText = TrayText;
     }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_exiting)
+            return;
+        _ = UpdateBackgroundStateAsync();
+        if (Browser is { } browser)
+        {
+            browser.Title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle));
+            var vm = browser.Browser;
+            if (vm.SyncAction is { } sync)
+                vm.SyncAction = sync with { Label = Localizer.Get(LocKeys.Nav_Sync) };
+            if (vm.SettingsAction is { } settings)
+                vm.SettingsAction = settings with { Label = Localizer.Get(LocKeys.Nav_Settings) };
+            if (vm.MobileDownloadAction is { } mobile)
+                vm.MobileDownloadAction = mobile with { Label = Localizer.Get(LocKeys.TopBar_MobileDownloadTip) };
+            if (vm.AboutAction is { } about)
+                vm.AboutAction = about with { Label = Localizer.Get(LocKeys.TopBar_AboutTip) };
+            if (Host.Updater.Available is { } available && !AppVersion.IsDev && vm.Update is not null)
+                vm.Update = CreateBrowserUpdateAction(available);
+        }
+    });
 
     public async Task ExitAsync()
     {
@@ -281,7 +310,7 @@ public partial class App : Application
             owner ?? ActiveWindowOrNull(),
             AppWindowIcon,
             appName: "JeekPhoto",
-            subtitle: "私人照片库服务与本机浏览端",
+            subtitle: Localizer.Get(LocKeys.About_SubtitleServer),
             versionDisplay: AppVersion.DisplayText,
             isDev: AppVersion.IsDev,
             buildTimeText: AppVersion.BuildTimeText,
@@ -333,7 +362,7 @@ public partial class App : Application
     }
 
     private PageAction CreateBrowserUpdateAction(UpdateCheckResult check) =>
-        new($"更新到 {check.Manifest.DisplayVersion}", () =>
+        new(Localizer.Get(LocKeys.Update_ActionLabel, check.Manifest.DisplayVersion), () =>
         {
             ShowAbout(Browser);
             return Task.CompletedTask;
@@ -360,26 +389,28 @@ public partial class App : Application
         var companion = await companionTask;
         var apkNote = companion switch
         {
-            { Downloaded: true } => $"本地手机端安装包已自动更新到 {companion.Release.VersionName}。",
-            { Release: var rel } => $"本地手机端安装包已是最新 {rel.VersionName}。",
+            { Downloaded: true } => Localizer.Get(LocKeys.Update_CompanionUpdated, companion.Release.VersionName),
+            { Release: var rel } => Localizer.Get(LocKeys.Update_CompanionUpToDate, rel.VersionName),
             _ => "",
         };
 
         if (desktopError is not null)
         {
             if (companion is not null)
-                return new AboutUpdateInfo(false, $"PC 端检查更新失败（{desktopError.Message}）。{apkNote}", null, null);
+                return new AboutUpdateInfo(false, Localizer.Get(LocKeys.Update_DesktopCheckFailedWithApk, desktopError.Message, apkNote), null, null);
             throw desktopError;
         }
 
         if (check is null)
-            return new AboutUpdateInfo(false, $"已是最新版本（当前 {AppVersion.DisplayText}）。{apkNote}", null, null);
+            return new AboutUpdateInfo(false, string.IsNullOrEmpty(apkNote)
+                ? Localizer.Get(LocKeys.Update_AlreadyLatestSimple, AppVersion.DisplayText)
+                : Localizer.Get(LocKeys.Update_AlreadyLatest, AppVersion.DisplayText, apkNote), null, null);
 
-        var sourceLabel = CompanionDownloadResolver.SourceDisplayName(check.ManifestSource.Name);
-        var sizeText = check.Manifest.Size > 0 ? $"，大小 {check.Manifest.Size / (1024.0 * 1024.0):0.0} MB" : "";
+        var sourceLabel = AppLocalization.SourceDisplayName(check.ManifestSource.Name);
+        var sizeText = check.Manifest.Size > 0 ? Localizer.Get(LocKeys.Update_SizeSuffix, check.Manifest.Size / (1024.0 * 1024.0)) : "";
         var summary = AppVersion.IsDev
-            ? $"检测到线上最新版本 {check.Manifest.DisplayVersion}（来源：{sourceLabel}{sizeText}）。当前为开发版，点击下方按钮可覆盖升级到正式版。"
-            : $"发现新版本 {check.Manifest.DisplayVersion}（当前 {AppVersion.DisplayText}，来源：{sourceLabel}{sizeText}）。";
+            ? Localizer.Get(LocKeys.Update_DevFound, check.Manifest.DisplayVersion, sourceLabel, sizeText)
+            : Localizer.Get(LocKeys.Update_ReleaseFound, check.Manifest.DisplayVersion, AppVersion.DisplayText, sourceLabel, sizeText);
         return new AboutUpdateInfo(
             HasUpdate: true,
             Summary: summary,
@@ -454,22 +485,22 @@ public partial class App : Application
                 var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
                 var vm = new BrowserViewModel(session)
                 {
-                    SyncAction = new PageAction("同步", () =>
+                    SyncAction = new PageAction(Localizer.Get(LocKeys.Nav_Sync), () =>
                     {
                         ShowSync();
                         return Task.CompletedTask;
                     }),
-                    SettingsAction = new PageAction("设置", () =>
+                    SettingsAction = new PageAction(Localizer.Get(LocKeys.Nav_Settings), () =>
                     {
                         ShowSettings();
                         return Task.CompletedTask;
                     }),
-                    MobileDownloadAction = new PageAction("扫码下载手机端", () =>
+                    MobileDownloadAction = new PageAction(Localizer.Get(LocKeys.TopBar_MobileDownloadTip), () =>
                     {
                         ShowMobileDownload(Browser);
                         return Task.CompletedTask;
                     }),
-                    AboutAction = new PageAction("关于与检查更新", () =>
+                    AboutAction = new PageAction(Localizer.Get(LocKeys.TopBar_AboutTip), () =>
                     {
                         ShowAbout(Browser);
                         return Task.CompletedTask;
@@ -480,13 +511,13 @@ public partial class App : Application
                     ApplyPhotoRootDirectory = async dir =>
                     {
                         if (!Directory.Exists(dir))
-                            throw new DirectoryNotFoundException($"照片目录不存在：{dir}");
+                            throw new DirectoryNotFoundException(Localizer.Get(LocKeys.Browser_PhotoRootNotFound, dir));
                         var updated = Host.Server.Settings.Clone();
                         updated.PhotoRoot = dir;
                         await Task.Run(() => Host.ApplySettingsAsync(updated));
                     },
                 };
-                window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle("JeekPhoto · 浏览照片"))
+                window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle)))
                 {
                     Icon = AppWindowIcon,
                 };
@@ -546,7 +577,7 @@ public partial class App : Application
     {
         Host.Server.GenerationPaused = paused;
         item ??= TrayIcon.GetIcons(this)?.FirstOrDefault()?.Menu?.Items.OfType<NativeMenuItem>()
-            .FirstOrDefault(i => i.Header == "暂停后台生成");
+            .FirstOrDefault(i => i.ToggleType != default);
         if (item is not null)
             item.IsChecked = paused;
     }

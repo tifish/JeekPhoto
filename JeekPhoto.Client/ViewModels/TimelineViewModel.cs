@@ -1,5 +1,6 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
 
@@ -25,7 +26,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
     public TimelineViewModel(BrowserViewModel browser, bool favoritesOnly) : base(browser)
     {
         FavoritesOnly = favoritesOnly;
-        Title = "时间";
+        Title = Localizer.Get(LocKeys.Nav_Timeline);
     }
 
     public bool FavoritesOnly { get; }
@@ -38,12 +39,12 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
     {
         var list = new List<PageAction>
         {
-            new("收藏/取消收藏", ToggleFavoriteSelectedAsync),
-            new("移动到…", MoveSelectionAsync),
-            new("删除", DeleteSelectionAsync, IsDanger: true),
+            new(Localizer.Get(LocKeys.Selection_ToggleFavorite), ToggleFavoriteSelectedAsync),
+            new(Localizer.Get(LocKeys.Common_MoveToEllipsis), MoveSelectionAsync),
+            new(Localizer.Get(LocKeys.Common_Delete), DeleteSelectionAsync, IsDanger: true),
         };
         if (Browser.CanKeepOffline)
-            list.Add(new("离线保存", KeepSelectionOfflineAsync));
+            list.Add(new(Localizer.Get(LocKeys.Common_KeepOffline), KeepSelectionOfflineAsync));
         return list;
     }
 
@@ -66,7 +67,9 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         }
 
         if (succeeded > 0 || attempted == 0)
-            Browser.ShowToast(target ? $"已收藏 {(attempted == 0 ? items.Count : succeeded)} 项。" : $"已取消收藏 {(attempted == 0 ? items.Count : succeeded)} 项。");
+            Browser.ShowToast(target
+                ? Localizer.Get(LocKeys.Selection_FavoritedToast, attempted == 0 ? items.Count : succeeded)
+                : Localizer.Get(LocKeys.Selection_UnfavoritedToast, attempted == 0 ? items.Count : succeeded));
         if (succeeded == attempted)
             ClearSelection();
     }
@@ -94,7 +97,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
             return;
         var days = items.Select(i => i.TakenAt.Length >= 10 ? i.TakenAt[..10] : i.TakenAt).Distinct().Order().ToList();
         var range = days.Count == 1 ? Format.Day(days[0]) : $"{Format.Day(days[0])} ~ {Format.Day(days[^1])}";
-        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, $"选中的 {items.Count} 项", range, items);
+        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, Localizer.Get(LocKeys.Selection_OfflineTitleShort, items.Count), range, items);
         ClearSelection();
     }
 
@@ -131,7 +134,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
             _requested.Clear();
             Error = null;
             _loadedChanges = changes;
-            EmptyText = days.Count == 0 ? FavoritesOnly ? "还没有收藏。在大图里点星标收藏照片。" : "还没有照片。" : null;
+            EmptyText = days.Count == 0 ? FavoritesOnly ? Localizer.Get(LocKeys.Timeline_EmptyFavorites) : Localizer.Get(LocKeys.Timeline_Empty) : null;
             ItemsChanged?.Invoke();
         }
         catch (Exception ex)
@@ -156,7 +159,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         {
             _starts[i] = total;
             var day = days[i];
-            sections.Add(new MediaSection($"{Format.Day(day.Day)}  {day.Count} 项", this, total, day.Count)
+            sections.Add(new MediaSection(Localizer.Get(LocKeys.Timeline_DayHeader, Format.Day(day.Day), day.Count), this, total, day.Count)
             {
                 Tag = day.Day,
                 ScrollLabel = Format.Month(MonthOf(day.Day)),
@@ -165,8 +168,18 @@ public sealed partial class TimelineViewModel : PageViewModel, IMediaList
         }
 
         _count = total;
-        Subtitle = $"{total:N0} 项";
+        Subtitle = Localizer.Get(LocKeys.Folder_CountItems, total);
         Sections = sections;
+    }
+
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        Title = Localizer.Get(LocKeys.Nav_Timeline);
+        if (_dayList.Count > 0)
+            ShowDays(_dayList);
+        else if (EmptyText is not null)
+            EmptyText = FavoritesOnly ? Localizer.Get(LocKeys.Timeline_EmptyFavorites) : Localizer.Get(LocKeys.Timeline_Empty);
     }
 
     public MediaItem? ItemAt(int index)

@@ -1,3 +1,4 @@
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Core.Api;
 
 namespace JeekPhoto.Client.Models;
@@ -75,7 +76,7 @@ public static class DaySections
             if (i < list.Count && Day(list.Items[i]) == Day(list.Items[start]))
                 continue;
             var day = Day(list.Items[start]);
-            sections.Add(new MediaSection($"{Format.Day(day)}  {i - start} 项", list, start, i - start) { Tag = day, ScrollLabel = Format.Day(day) });
+            sections.Add(new MediaSection(Localizer.Get(LocKeys.Timeline_DayHeader, Format.Day(day), i - start), list, start, i - start) { Tag = day, ScrollLabel = Format.Day(day) });
             start = i;
         }
 

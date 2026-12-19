@@ -1,8 +1,9 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="using:Jeek.Avalonia.Localization"
         x:Class="JeekPhoto.Views.LanPairingRequestWindow"
         Icon="/Assets/Icon.ico"
-        Title="局域网配对请求"
+        Title="{loc:Localize LanPair_Title}"
         Background="{DynamicResource SurfaceCanvasBrush}"
         Width="460" SizeToContent="Height"
         CanResize="False"
@@ -10,8 +11,8 @@
         WindowStartupLocation="CenterScreen">
     <StackPanel Margin="22" Spacing="14">
         <StackPanel Spacing="4">
-            <TextBlock Text="收到局域网连接请求" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-            <TextBlock Text="局域网内有设备请求连接到本机照片服务，请核对手机屏幕上的 2 位数字。"
+            <TextBlock Text="{loc:Localize LanPair_Headline}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{loc:Localize LanPair_Subtitle}"
                        Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
 
@@ -28,7 +29,7 @@
         </Border>
 
         <StackPanel Spacing="10">
-            <TextBlock Text="请选择手机上显示的 2 位数字以授权连接：" FontWeight="Medium"
+            <TextBlock Text="{loc:Localize LanPair_PickPrompt}" FontWeight="Medium"
                        Foreground="{DynamicResource TextPrimaryBrush}" />
             <UniformGrid Columns="3" ColumnSpacing="12">
                 <Button x:Name="ChoiceButton0" Height="64" FontSize="26" FontWeight="Bold"
@@ -47,10 +48,10 @@
                    Foreground="{DynamicResource DangerTextBrush}" FontWeight="Medium" />
 
         <DockPanel LastChildFill="False">
-            <TextBlock DockPanel.Dock="Left" Text="选错数字将立即拒绝本次请求" Classes="caption" VerticalAlignment="Center" />
+            <TextBlock DockPanel.Dock="Left" Text="{loc:Localize LanPair_WrongWarning}" Classes="caption" VerticalAlignment="Center" />
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="RejectButton" Content="拒绝" Classes="danger" Click="OnRejectClicked" />
-                <Button x:Name="CloseButton" Content="关闭" IsVisible="False" Click="OnCloseClicked" />
+                <Button x:Name="RejectButton" Content="{loc:Localize LanPair_Reject}" Classes="danger" Click="OnRejectClicked" />
+                <Button x:Name="CloseButton" Content="{loc:Localize Common_Close}" IsVisible="False" Click="OnCloseClicked" />
             </StackPanel>
         </DockPanel>
     </StackPanel>

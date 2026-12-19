@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Services;
@@ -30,7 +32,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
         DeviceId = device.Id;
         DeviceName = device.Name;
 
-        SubtitleText.Text = $"已授权“{device.Name}”连接。请确认照片和截图的保存位置（默认使用桌面上的“照片”和“截图”文件夹）。";
+        SubtitleText.Text = Localizer.Get(LocKeys.FolderSetup_Subtitle, device.Name);
 
         var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultDesktopSyncFolders();
         var existing = host.Server.Settings.DeviceSyncFolders?
@@ -75,19 +77,19 @@ public partial class DeviceSyncFolderSetupWindow : Window
         var screenshotsDir = ScreenshotsDirectory;
         if (photosDir.Length == 0 && screenshotsDir.Length == 0)
         {
-            ShowError("请至少填写照片或截图文件夹路径，或点击“稍后设置”。");
+            ShowError(Localizer.Get(LocKeys.FolderSetup_EmptyError));
             return false;
         }
 
         if (photosDir.Length > 0 && !TryEnsureDirectory(photosDir, out var photosError))
         {
-            ShowError($"照片文件夹无效：{photosError}");
+            ShowError(Localizer.Get(LocKeys.FolderSetup_PhotosInvalid, photosError));
             return false;
         }
 
         if (screenshotsDir.Length > 0 && !TryEnsureDirectory(screenshotsDir, out var screenshotsError))
         {
-            ShowError($"截图文件夹无效：{screenshotsError}");
+            ShowError(Localizer.Get(LocKeys.FolderSetup_ScreenshotsInvalid, screenshotsError));
             return false;
         }
 
@@ -113,7 +115,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Failed to save device sync folders for {DeviceId}");
-            ShowError($"保存失败：{ex.Message}");
+            ShowError(Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message));
             return false;
         }
         finally
@@ -148,7 +150,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
     {
         try
         {
-            if (await PickFolderAsync("选择照片文件夹", PhotosDirectory) is { } path)
+            if (await PickFolderAsync(Localizer.Get(LocKeys.FolderSetup_PickPhotos), PhotosDirectory) is { } path)
                 PhotosDirectoryBox.Text = path;
         }
         catch (Exception ex)
@@ -161,7 +163,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
     {
         try
         {
-            if (await PickFolderAsync("选择截图文件夹", ScreenshotsDirectory) is { } path)
+            if (await PickFolderAsync(Localizer.Get(LocKeys.FolderSetup_PickScreenshots), ScreenshotsDirectory) is { } path)
                 ScreenshotsDirectoryBox.Text = path;
         }
         catch (Exception ex)
@@ -191,7 +193,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
         {
             if (!Path.IsPathFullyQualified(path))
             {
-                error = "请使用完整的绝对路径。";
+                error = Localizer.Get(LocKeys.Sync_NeedAbsPath);
                 return false;
             }
 
@@ -199,7 +201,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
             var root = Path.GetPathRoot(full);
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
             {
-                error = $"磁盘或根目录不存在：{root}";
+                error = Localizer.Get(LocKeys.Sync_DriveNotFound, root ?? "");
                 return false;
             }
 

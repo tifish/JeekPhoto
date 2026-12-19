@@ -4,6 +4,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Imaging;
 using JeekPhoto.Client.Models;
@@ -37,6 +38,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private CancellationTokenSource _itemCancellation = new();
     private readonly DispatcherTimer _settleTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private MediaItem? _turnItem;
+    private MediaDetail? _lastDetail;
     private bool _disposed;
 
     public ViewerViewModel(BrowserViewModel browser, IMediaList list, int index)
@@ -357,7 +359,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            _browser.ShowToast($"原图加载失败：{ex.Message}");
+            _browser.ShowToast(Localizer.Get(LocKeys.Viewer_LoadOriginalFailed, ex.Message));
         }
         finally
         {
@@ -484,7 +486,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
         if (updated is null)
         {
-            _browser.ShowToast(error is null ? "旋转失败" : $"旋转失败：{error}");
+            _browser.ShowToast(error is null ? Localizer.Get(LocKeys.Viewer_RotateFailed) : Localizer.Get(LocKeys.Viewer_RotateFailedReason, error));
             _turnItem = null;
             Rotating = false;
             if (!_disposed && Item?.Id == item.Id)
@@ -517,18 +519,29 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             await LoadInfoAsync(item);
     }
 
+    internal void OnLanguageChanged()
+    {
+        Title = (Item is null ? "" : Format.Taken(Item.TakenAt) + "  ·  ") + $"{Index + 1:N0} / {List.Count:N0}";
+        if (InfoVisible && _lastDetail is { } detail && Item?.Id == detail.Id)
+            Info = InfoRows(detail);
+    }
+
     private async Task LoadInfoAsync(MediaItem item)
     {
-        Info = [new InfoRow("拍摄时间", Format.Taken(item.TakenAt))];
+        _lastDetail = null;
+        Info = [new InfoRow(Localizer.Get(LocKeys.Viewer_InfoTaken), Format.Taken(item.TakenAt))];
         try
         {
             if (await Session.Source.GetMediaDetailAsync(item.Id) is { } detail && Item?.Id == item.Id)
+            {
+                _lastDetail = detail;
                 Info = InfoRows(detail);
+            }
         }
         catch (Exception ex)
         {
             if (Item?.Id == item.Id)
-                Info = [.. Info, new InfoRow("错误", ex.Message)];
+                Info = [.. Info, new InfoRow(Localizer.Get(LocKeys.Viewer_InfoError), ex.Message)];
         }
     }
 
@@ -536,18 +549,18 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     {
         var rows = new List<InfoRow>
         {
-            new("拍摄时间", Format.Taken(d.TakenAt)),
-            new("文件", d.FileName),
-            new("文件夹", d.FolderTitle),
-            new("路径", d.Path),
-            new("大小", $"{Format.Bytes(d.Size)}  ·  {d.Width} × {d.Height}" + (d.Kind == MediaKind.Video ? $"  ·  {Format.Duration(d.DurationMs)}" : "")),
-            new("格式", FormatMediaType(d.Format) + (d.Hdr ? "  ·  Ultra HDR" : "")),
+            new(Localizer.Get(LocKeys.Viewer_InfoTaken), Format.Taken(d.TakenAt)),
+            new(Localizer.Get(LocKeys.Viewer_InfoFile), d.FileName),
+            new(Localizer.Get(LocKeys.Viewer_InfoFolder), d.FolderTitle),
+            new(Localizer.Get(LocKeys.Viewer_InfoPath), d.Path),
+            new(Localizer.Get(LocKeys.Viewer_InfoSize), $"{Format.Bytes(d.Size)}  ·  {d.Width} × {d.Height}" + (d.Kind == MediaKind.Video ? $"  ·  {Format.Duration(d.DurationMs)}" : "")),
+            new(Localizer.Get(LocKeys.Viewer_InfoFormat), FormatMediaType(d.Format) + (d.Hdr ? "  ·  Ultra HDR" : "")),
         };
         var camera = FormatCamera(d.Make, d.Model);
         if (camera.Length > 0)
-            rows.Add(new("相机", camera));
+            rows.Add(new(Localizer.Get(LocKeys.Viewer_InfoCamera), camera));
         if (!string.IsNullOrWhiteSpace(d.Lens))
-            rows.Add(new("镜头", d.Lens!));
+            rows.Add(new(Localizer.Get(LocKeys.Viewer_InfoLens), d.Lens!));
         var exposure = string.Join("  ", new[]
         {
             d.FNumber is { } f ? $"f/{f:0.#}" : null,
@@ -556,12 +569,12 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             d.FocalLength is { } focal ? $"{focal:0.#} mm" : null,
         }.Where(s => s is not null));
         if (exposure.Length > 0)
-            rows.Add(new("曝光", exposure));
+            rows.Add(new(Localizer.Get(LocKeys.Viewer_InfoExposure), exposure));
         if (d.Latitude is { } lat && d.Longitude is { } lon)
-            rows.Add(new("位置", $"{lat:F5}, {lon:F5}"));
+            rows.Add(new(Localizer.Get(LocKeys.Viewer_InfoLocation), $"{lat:F5}, {lon:F5}"));
         if (!string.IsNullOrWhiteSpace(d.RawFile))
             rows.Add(new("RAW", d.RawFile!));
-        rows.Add(new("时间来源", FormatTakenSource(d.TakenSource)));
+        rows.Add(new(Localizer.Get(LocKeys.Viewer_InfoTakenSource), FormatTakenSource(d.TakenSource)));
         return rows;
     }
 
@@ -598,13 +611,13 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
     private static string FormatTakenSource(string source) => source switch
     {
-        "ExifOriginal" => "拍摄时间（EXIF）",
-        "ExifDigitized" => "数字化时间（EXIF）",
-        "ExifDateTime" => "修改时间（EXIF）",
-        "VideoCreation" => "视频创建时间",
-        "FileName" => "文件名解析",
-        "FolderName" => "文件夹名解析",
-        "FileModified" => "文件修改时间",
+        "ExifOriginal" => Localizer.Get(LocKeys.Viewer_TakenExifOriginal),
+        "ExifDigitized" => Localizer.Get(LocKeys.Viewer_TakenExifDigitized),
+        "ExifDateTime" => Localizer.Get(LocKeys.Viewer_TakenExifDateTime),
+        "VideoCreation" => Localizer.Get(LocKeys.Viewer_TakenVideoCreation),
+        "FileName" => Localizer.Get(LocKeys.Viewer_TakenFileName),
+        "FolderName" => Localizer.Get(LocKeys.Viewer_TakenFolderName),
+        "FileModified" => Localizer.Get(LocKeys.Viewer_TakenFileModified),
         _ => source,
     };
 
@@ -626,7 +639,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (!slowToken.IsCancellationRequested && OpeningVideo && VideoMessage is null && Video is null)
-                        VideoMessage = "正在打开…";
+                        VideoMessage = Localizer.Get(LocKeys.Viewer_VideoOpening);
                 });
             }
         }, TaskScheduler.Default);
@@ -639,15 +652,15 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
                 if (video is PendingVideo pending)
                 {
                     VideoMessage = pending.State.Status.StartsWith("failed", StringComparison.Ordinal)
-                        ? "这个视频转换失败，不能播放。"
-                        : $"服务器正在转换这个视频：{pending.State.Progress:P0}";
+                        ? Localizer.Get(LocKeys.Viewer_VideoConvertFailed)
+                        : Localizer.Get(LocKeys.Viewer_VideoConverting, pending.State.Progress);
                     if (pending.State.Status.StartsWith("failed", StringComparison.Ordinal))
                         return;
                     await Task.Delay(2000, token);
                     continue;
                 }
 
-                VideoMessage = video is null ? "找不到这个视频。" : null;
+                VideoMessage = video is null ? Localizer.Get(LocKeys.Viewer_VideoNotFound) : null;
                 Video = video;
                 return;
             }
@@ -657,7 +670,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            VideoMessage = $"视频打开失败：{ex.Message}";
+            VideoMessage = Localizer.Get(LocKeys.Viewer_VideoOpenFailed, ex.Message);
         }
         finally
         {
@@ -679,7 +692,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
-                _browser.ShowToast($"打开文件失败：{ex.Message}");
+                _browser.ShowToast(Localizer.Get(LocKeys.Viewer_OpenFileFailed, ex.Message));
             }
         }
     }

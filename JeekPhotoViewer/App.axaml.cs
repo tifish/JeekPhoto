@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Client.ViewModels;
@@ -24,7 +25,11 @@ public partial class App : Application
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(App));
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AppLocalization.Initialize(RemoteConfig.ReadLanguage(ConfigPath));
+        AvaloniaXamlLoader.Load(this);
+    }
 
     private IClassicDesktopStyleApplicationLifetime Desktop =>
         ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
@@ -67,6 +72,7 @@ public partial class App : Application
             ProtocolRegistration.Register();
             new ViewerUpdater(null, null).CleanUp();
             DebugMcpServer.Start();
+            Localizer.LanguageChanged += OnLanguageChanged;
             Program.MessageReceived += message => Dispatcher.UIThread.Post(() => OnMessage(message));
             if (RemoteConfig.Load(ConfigPath) is { } config)
                 ShowBrowser(config);
@@ -131,12 +137,12 @@ public partial class App : Application
         var window = new BrowserWindow(browser, title) { Icon = Icon };
         Browser = window;
         var updater = Updater = new ViewerUpdater(source, browser);
-        browser.MobileDownloadAction = new PageAction("扫码下载手机端", () =>
+        browser.MobileDownloadAction = new PageAction(Localizer.Get(LocKeys.Tray_MobileDownload), () =>
         {
             MobileDownloadWindow.ShowFor(window, Icon, ViewerUpdater.CreateMobileDownloadResolver());
             return Task.CompletedTask;
         });
-        browser.AboutAction = new PageAction("关于与检查更新", () =>
+        browser.AboutAction = new PageAction(Localizer.Get(LocKeys.TopBar_AboutTip), () =>
         {
             ShowAbout(window, updater);
             return Task.CompletedTask;
@@ -170,7 +176,7 @@ public partial class App : Application
         Pair = new PairViewModel(OnPairedAsync);
         var window = new Window
         {
-            Title = "JeekPhoto · 配对" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : ""),
+            Title = Localizer.Get(LocKeys.Pair_WindowTitle) + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : ""),
             Width = 680,
             Height = 460,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
@@ -210,6 +216,7 @@ public partial class App : Application
             if (old is not null && old.Fingerprint != config.Fingerprint)
                 DeleteCache();
             config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
+            config.Language = old?.Language ?? config.Language;
             config.Save(ConfigPath);
             ShowBrowser(config);
             PairWindow?.Close();
@@ -220,12 +227,26 @@ public partial class App : Application
         }
     }
 
+    private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (PairWindow is { } pairWindow)
+            pairWindow.Title = Localizer.Get(LocKeys.Pair_WindowTitle) + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
+        if (Browser?.Browser is { } vm)
+        {
+            if (vm.MobileDownloadAction is { } mobileDl)
+                vm.MobileDownloadAction = mobileDl with { Label = Localizer.Get(LocKeys.Tray_MobileDownload) };
+            if (vm.AboutAction is { } about)
+                vm.AboutAction = about with { Label = Localizer.Get(LocKeys.TopBar_AboutTip) };
+            Updater?.RefreshActionLabel();
+        }
+    });
+
     private void ShowAbout(Window owner, ViewerUpdater updater) =>
         AboutWindow.ShowFor(
             owner,
             Icon,
             appName: "JeekPhotoViewer",
-            subtitle: "JeekPhoto 独立电脑浏览客户端",
+            subtitle: Localizer.Get(LocKeys.About_SubtitleViewer),
             versionDisplay: ViewerUpdater.DisplayVersion,
             isDev: ViewerUpdater.IsDev,
             buildTimeText: ViewerUpdater.BuildTimeText,
@@ -233,11 +254,11 @@ public partial class App : Application
             {
                 var found = await updater.CheckAsync(manual: true, ct);
                 if (found is null)
-                    return new AboutUpdateInfo(false, $"已是最新版本（当前 {ViewerUpdater.DisplayVersion}）。", null, null);
+                    return new AboutUpdateInfo(false, Localizer.Get(LocKeys.Update_AlreadyLatestSimple, ViewerUpdater.DisplayVersion), null, null);
                 var via = updater.AvailableOnline is { } online
-                    ? CompanionDownloadResolver.SourceDisplayName(online.ManifestSource.Name)
-                    : "已配对服务器";
-                var summary = $"发现新版本 v{found.VersionCode}（当前 {ViewerUpdater.DisplayVersion}，来源：{via}）。";
+                    ? AppLocalization.SourceDisplayName(online.ManifestSource.Name)
+                    : Localizer.Get(LocKeys.Update_SourcePairedServer);
+                var summary = Localizer.Get(LocKeys.Update_ViewerFound, found.VersionCode, ViewerUpdater.DisplayVersion, via);
                 return new AboutUpdateInfo(
                     HasUpdate: true,
                     Summary: summary,
@@ -250,7 +271,7 @@ public partial class App : Application
     {
         if (Browser is not { } browser)
             return;
-        if (!await Dialogs.ConfirmAsync(browser, "重新配对", "忘掉现在的配对，重新配对一台服务器？", "重新配对"))
+        if (!await Dialogs.ConfirmAsync(browser, Localizer.Get(LocKeys.RemoteSettings_RepaireTitle), Localizer.Get(LocKeys.RemoteSettings_RepairePrompt), Localizer.Get(LocKeys.RemoteSettings_RepaireBtn)))
             return;
         // The browser stays open behind the pairing window until a new pairing replaces it.
         ShowPairing();

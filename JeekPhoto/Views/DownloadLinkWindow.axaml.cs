@@ -2,6 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using QRCoder;
 
@@ -40,12 +42,12 @@ public partial class DownloadLinkWindow : Window
         QrImage.Source = _qrBitmap;
 
         ExpiryText.Text = publicUrl is null
-            ? "没有设置对外域名，二维码是局域网地址，只能在家里打开"
-            : $"外网链接有效期到 {link.ExpiresAt:MM-dd HH:mm}";
+            ? Localizer.Get(LocKeys.DownloadLink_LanOnly)
+            : Localizer.Get(LocKeys.DownloadLink_PublicExpiry, $"{link.ExpiresAt:MM-dd HH:mm}");
         var lines = new List<string>();
         if (publicUrl is not null)
-            lines.Add("外网：" + publicUrl);
-        lines.AddRange(lanUrls.Select(url => "局域网：" + url));
+            lines.Add(Localizer.Get(LocKeys.DownloadLink_PublicPrefix, publicUrl));
+        lines.AddRange(lanUrls.Select(url => Localizer.Get(LocKeys.DownloadLink_LanPrefix, url)));
         UrlsText.Text = string.Join(Environment.NewLine, lines);
     }
 
@@ -59,8 +61,8 @@ public partial class DownloadLinkWindow : Window
         try
         {
             await clipboard.SetTextAsync(_url);
-            CopyButton.Content = "已复制";
-            Avalonia.Threading.DispatcherTimer.RunOnce(() => CopyButton.Content = "复制链接", TimeSpan.FromSeconds(1.8));
+            CopyButton.Content = Localizer.Get(LocKeys.Common_Copied);
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => CopyButton.Content = Localizer.Get(LocKeys.Common_CopyLink), TimeSpan.FromSeconds(1.8));
         }
         catch (Exception)
         {

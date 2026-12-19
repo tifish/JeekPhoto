@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Security;
@@ -19,7 +21,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     public MainWindowViewModel(AppHost host)
     {
         _host = host;
-        Title = DebugInstanceContext.DecorateTitle("JeekPhoto 照片服务");
+        _title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Main_WindowTitle));
+        _languageOptions = AppLocalization.BuildLanguageOptions();
         LoadSettings(host.Server.Settings);
         _ = LoadAutoStartAsync(reportInitializationError: true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -34,6 +37,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         host.Server.MeshSync.Changed += OnMeshChanged;
         host.Server.Sync.StatusChanged += OnSyncStatusChanged;
         host.Server.SettingsChanged += OnServerSettingsChanged;
+        Localizer.LanguageChanged += OnLanguageChanged;
     }
 
     public ObservableCollection<DeviceRow> Devices { get; } = [];
@@ -64,12 +68,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var attempted = UnconfiguredSyncRows.Count(r => r.HasAttemptedSync);
             return attempted > 0
-                ? $"其他已配对手机（未配置同步，{UnconfiguredSyncRows.Count} 台 · {attempted} 台曾尝试同步）"
-                : $"其他已配对手机（未配置同步，{UnconfiguredSyncRows.Count} 台）";
+                ? Localizer.Get(LocKeys.Sync_UnconfiguredTitleAttempted, UnconfiguredSyncRows.Count, attempted)
+                : Localizer.Get(LocKeys.Sync_UnconfiguredTitle, UnconfiguredSyncRows.Count);
         }
     }
 
-    public string UnconfiguredToggleText => IsUnconfiguredExpanded ? "收起" : "展开配置";
+    public string UnconfiguredToggleText => IsUnconfiguredExpanded
+        ? Localizer.Get(LocKeys.Common_Collapse)
+        : Localizer.Get(LocKeys.Sync_ExpandConfig);
 
     [RelayCommand]
     private void ToggleUnconfiguredExpanded()
@@ -90,9 +96,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool IsPcSyncSelected => !IsPhoneSyncSelected;
 
-    public string PhoneSyncTabLabel => ConfiguredSyncRows.Count > 0 ? $"手机照片同步（{ConfiguredSyncRows.Count}）" : "手机照片同步";
+    public string PhoneSyncTabLabel => ConfiguredSyncRows.Count > 0
+        ? Localizer.Get(LocKeys.Sync_PhoneTabCount, ConfiguredSyncRows.Count)
+        : Localizer.Get(LocKeys.Sync_PhoneTab);
 
-    public string PcSyncTabLabel => MeshPeers.Count > 0 ? $"多台电脑同步（{MeshPeers.Count}）" : "多台电脑同步";
+    public string PcSyncTabLabel => MeshPeers.Count > 0
+        ? Localizer.Get(LocKeys.Sync_PcTabCount, MeshPeers.Count)
+        : Localizer.Get(LocKeys.Sync_PcTab);
 
     public bool HasMeshPeers => MeshPeers.Count > 0;
 
@@ -123,20 +133,22 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             if (!string.IsNullOrWhiteSpace(peer.PublicHost))
                 endpoints.Add(peer.PublicHost);
             var sourceLabel = peer.Source == "direct"
-                ? "直接配对"
-                : string.IsNullOrEmpty(peer.IntroducedBy) ? "自动发现" : $"自动发现 · 由 {peer.IntroducedBy} 介绍";
+                ? Localizer.Get(LocKeys.RemoteSettings_DirectPair)
+                : string.IsNullOrEmpty(peer.IntroducedBy)
+                    ? Localizer.Get(LocKeys.Sync_MeshAutoDiscovered)
+                    : Localizer.Get(LocKeys.Sync_MeshIntroducedBy, peer.IntroducedBy);
             var hasError = peer.SyncEnabled && !string.IsNullOrWhiteSpace(peer.LastError);
             var statusLabel = !peer.SyncEnabled
-                ? "仅互联，未开启收藏与人物同步"
+                ? Localizer.Get(LocKeys.Sync_MeshDisabled)
                 : hasError
-                    ? $"同步失败：{peer.LastError}"
+                    ? Localizer.Get(LocKeys.Sync_MeshFailed, peer.LastError!)
                     : peer.LastSyncedAt is { } ts
-                        ? $"最近同步（{ts:HH:mm:ss}）：{peer.LastSyncSummary}"
-                        : "已开启，等待同步";
+                        ? Localizer.Get(LocKeys.Sync_MeshLastSynced, $"{ts:HH:mm:ss}", peer.LastSyncSummary)
+                        : Localizer.Get(LocKeys.Sync_MeshEnabledWaiting);
             MeshPeers.Add(new MeshPeerRow(
                 peer.DeviceId,
                 peer.Name,
-                endpoints.Count > 0 ? string.Join("、", endpoints) : "暂无地址",
+                endpoints.Count > 0 ? string.Join(AppLocalization.ListSeparator, endpoints) : Localizer.Get(LocKeys.Sync_MeshNoEndpoints),
                 sourceLabel,
                 statusLabel,
                 peer.SyncEnabled,
@@ -152,21 +164,21 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var link = PeerPairingLink.Trim();
         if (link.Length == 0)
         {
-            MeshMessage = "请先粘贴对方电脑的配对链接（jeekphoto://pair?...）。";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPastePrompt);
             return;
         }
         MeshBusy = true;
-        MeshMessage = "正在与对方电脑配对并合并同步网络…";
+        MeshMessage = Localizer.Get(LocKeys.Sync_MeshPairing);
         try
         {
             var peer = await Task.Run(() => Server.MeshSync.PairWithServerAsync(link));
             PeerPairingLink = "";
-            MeshMessage = $"已与“{peer.Name}”连接并加入同一同步网络。";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPaired, peer.Name);
             RefreshMeshPeers();
         }
         catch (Exception ex)
         {
-            MeshMessage = $"连接失败：{ex.Message}";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPairFailed, ex.Message);
         }
         finally
         {
@@ -178,18 +190,18 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task SyncAllMeshPeersAsync()
     {
         MeshBusy = true;
-        MeshMessage = "正在同步网内已启用的节点…";
+        MeshMessage = Localizer.Get(LocKeys.Sync_MeshSyncingAll);
         try
         {
             var (synced, failed) = await Task.Run(() => Server.MeshSync.SyncAllPeersAsync(waitIfBusy: true));
             MeshMessage = failed == 0
-                ? $"同步完成（{synced} 台节点，{DateTime.Now:HH:mm:ss}）。"
-                : $"同步完成：成功 {synced} 台，失败 {failed} 台。";
+                ? Localizer.Get(LocKeys.Sync_MeshSyncAllDone, synced, $"{DateTime.Now:HH:mm:ss}")
+                : Localizer.Get(LocKeys.Sync_MeshSyncAllPartial, synced, failed);
             RefreshMeshPeers();
         }
         catch (Exception ex)
         {
-            MeshMessage = $"同步出错：{ex.Message}";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshSyncError, ex.Message);
         }
         finally
         {
@@ -204,15 +216,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         if (enabled)
         {
             MeshBusy = true;
-            MeshMessage = "已启用同步，正在自动授权并同步…";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshEnabling);
             try
             {
                 await Task.Run(() => Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true));
-                MeshMessage = $"已同步（{DateTime.Now:HH:mm:ss}）。";
+                MeshMessage = Localizer.Get(LocKeys.Sync_MeshSyncedAt, $"{DateTime.Now:HH:mm:ss}");
             }
             catch (Exception ex)
             {
-                MeshMessage = $"同步失败：{ex.Message}";
+                MeshMessage = Localizer.Get(LocKeys.Sync_MeshFailed, ex.Message);
             }
             finally
             {
@@ -228,11 +240,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             await Task.Run(() => Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true));
-            MeshMessage = $"节点同步完成（{DateTime.Now:HH:mm:ss}）。";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPeerSynced, $"{DateTime.Now:HH:mm:ss}");
         }
         catch (Exception ex)
         {
-            MeshMessage = $"节点同步失败：{ex.Message}";
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPeerFailed, ex.Message);
         }
         finally
         {
@@ -255,16 +267,20 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var roleLabel = device.Role switch
             {
-                "server" => "电脑",
-                "viewer" => "查看器",
-                _ => "手机",
+                "server" => Localizer.Get(LocKeys.Main_RoleServer),
+                "viewer" => Localizer.Get(LocKeys.Main_RoleViewer),
+                _ => Localizer.Get(LocKeys.Main_RolePhone),
             };
-            var sourceLabel = device.Source == "mesh" ? "网内自动授权" : "直接配对";
+            var sourceLabel = device.Source == "mesh"
+                ? Localizer.Get(LocKeys.RemoteSettings_MeshAuto)
+                : Localizer.Get(LocKeys.RemoteSettings_DirectPair);
             Devices.Add(new DeviceRow(
                 device.Id,
-                $"{device.Name}（{roleLabel} · {sourceLabel}）",
-                $"授权于 {device.CreatedAt:yyyy-MM-dd HH:mm}",
-                device.LastSeenAt is { } seen ? $"最近访问 {seen:yyyy-MM-dd HH:mm}，来自 {device.LastAddress}" : "尚未访问"));
+                Localizer.Get(LocKeys.Main_DeviceRowName, device.Name, roleLabel, sourceLabel),
+                Localizer.Get(LocKeys.Main_DeviceAuthorizedAt, $"{device.CreatedAt:yyyy-MM-dd HH:mm}"),
+                device.LastSeenAt is { } seen
+                    ? Localizer.Get(LocKeys.Main_DeviceLastSeen, $"{seen:yyyy-MM-dd HH:mm}", device.LastAddress)
+                    : Localizer.Get(LocKeys.Main_DeviceNeverSeen)));
         }
 
         var existingById = DeviceSyncRows.ToDictionary(r => r.DeviceId, StringComparer.Ordinal);
@@ -294,7 +310,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             row.SyncEnabled = device.SyncEnabled;
             row.SavedPhotosDirectory = savedPhotos;
             row.SavedScreenshotsDirectory = savedScreenshots;
-            var seenText = device.LastSeenAt is { } seen ? $"最近访问 {seen:MM-dd HH:mm}" : $"配对于 {device.CreatedAt:MM-dd HH:mm}";
+            var seenText = device.LastSeenAt is { } seen
+                ? Localizer.Get(LocKeys.Sync_RowSeen, $"{seen:MM-dd HH:mm}")
+                : Localizer.Get(LocKeys.Sync_RowPaired, $"{device.CreatedAt:MM-dd HH:mm}");
             row.SubtitleText = duplicateNames.Contains(device.Name) ? $"{seenText} · ID {device.Id}" : seenText;
             if (!row.IsEditing)
             {
@@ -334,9 +352,63 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         RefreshSyncStatus();
     }
 
-    public string Title { get; }
+    [ObservableProperty]
+    private string _title;
 
-    public string VersionText { get; } = $"当前版本：{AppVersion.DisplayText}";
+    public string VersionText => Localizer.Get(LocKeys.Main_VersionText, AppVersion.DisplayText);
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _languageOptions;
+
+    [ObservableProperty]
+    private int _selectedLanguageIndex;
+
+    private bool _loadingLanguage;
+
+    partial void OnSelectedLanguageIndexChanged(int value)
+    {
+        if (_loadingLanguage || value < 0)
+            return;
+        var code = AppLocalization.LanguageIndexToCode(value);
+        if (string.Equals(Server.Settings.Language, code, StringComparison.OrdinalIgnoreCase))
+            return;
+        AppLocalization.ApplyLanguage(code);
+        var updated = Server.Settings.Clone();
+        updated.Language = code;
+        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_disposed)
+            return;
+        Title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Main_WindowTitle));
+        OnPropertyChanged(nameof(VersionText));
+        _loadingLanguage = true;
+        try
+        {
+            LanguageOptions = AppLocalization.BuildLanguageOptions();
+            SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(Server.Settings.Language);
+        }
+        finally
+        {
+            _loadingLanguage = false;
+        }
+        UpdateDefaultLanHostHint();
+        OnPropertyChanged(nameof(PhoneSyncTabLabel));
+        OnPropertyChanged(nameof(PcSyncTabLabel));
+        OnPropertyChanged(nameof(UnconfiguredSectionTitle));
+        OnPropertyChanged(nameof(UnconfiguredToggleText));
+        OnPropertyChanged(nameof(DefaultSyncDirSummaryText));
+        OnPropertyChanged(nameof(DefaultSyncDirToggleText));
+        foreach (var row in DeviceSyncRows)
+            row.RefreshLanguage();
+        RefreshDevices();
+        RefreshMeshPeers();
+        RefreshSyncStatus();
+        RefreshFirewall();
+        _ = RefreshStatusSafeAsync();
+    });
 
     private PhotoServer Server => _host.Server;
 
@@ -353,7 +425,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _lanHost = "";
 
     [ObservableProperty]
-    private string _defaultLanHostHint = "留空自动检测本机局域网 IP（可填多个，用逗号分隔）";
+    private string _defaultLanHostHint = "";
 
     [ObservableProperty]
     private string _publicHost = "";
@@ -386,7 +458,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private string _peopleText = "";
 
     [ObservableProperty]
-    private string _syncText = "照片同步：空闲";
+    private string _syncText = Localizer.Get(LocKeys.Sync_Idle);
 
     [ObservableProperty]
     private bool _syncActive;
@@ -413,12 +485,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool HasDefaultSyncDir => !string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory);
 
     public string DefaultSyncDirSummaryText => string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory)
-        ? "未设置（仅同步上方单独配置了目录的手机）"
-        : $"{Server.Settings.SyncDirectory}（未单独指定的手机自动保存到 <手机名>\\Camera 与 Screenshots）";
+        ? Localizer.Get(LocKeys.Sync_DefaultRootUnset)
+        : Localizer.Get(LocKeys.Sync_DefaultRootSet, Server.Settings.SyncDirectory);
 
     public string DefaultSyncDirToggleText => IsDefaultSyncDirEditing
-        ? "收起"
-        : string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory) ? "设置" : "修改";
+        ? Localizer.Get(LocKeys.Common_Collapse)
+        : string.IsNullOrWhiteSpace(Server.Settings.SyncDirectory) ? Localizer.Get(LocKeys.Common_Set) : Localizer.Get(LocKeys.Common_Edit);
 
     [RelayCommand]
     private void ToggleDefaultSyncDirEditing() => IsDefaultSyncDirEditing = !IsDefaultSyncDirEditing;
@@ -437,7 +509,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool HasSyncSettingsMessage => !string.IsNullOrWhiteSpace(SyncSettingsMessage);
 
     [ObservableProperty]
-    private string _phoneSyncSummaryText = "尚未为手机配置同步目录。";
+    private string _phoneSyncSummaryText = Localizer.Get(LocKeys.Sync_PhoneSummaryUnconfigured);
 
     [ObservableProperty]
     private bool _phoneSyncSummaryIsError;
@@ -477,7 +549,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _autoStartBusy = true;
 
     [ObservableProperty]
-    private string _firewallText = "防火墙：等待检查";
+    private string _firewallText = Localizer.Get(LocKeys.Firewall_Pending);
 
     [ObservableProperty]
     private bool _firewallBusy;
@@ -504,13 +576,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             await Task.Run(() => _host.SetServerEnabledAsync(value));
             SystemMessage = value
-                ? $"已开启网络服务端口（HTTPS {Server.Port}）。"
-                : "已手动关闭网络服务端口（本地照片浏览仍可正常使用）。";
+                ? Localizer.Get(LocKeys.Settings_ServerEnabledMsg, Server.Port)
+                : Localizer.Get(LocKeys.Settings_ServerDisabledMsg);
             await RefreshStatusAsync();
         }
         catch (Exception ex)
         {
-            SystemMessage = $"切换服务端口状态失败：{ex.Message}";
+            SystemMessage = Localizer.Get(LocKeys.Settings_ServerToggleFailed, ex.Message);
             _loadingServerEnabled = true;
             ServerEnabled = Server.Settings.ServerEnabled;
             _loadingServerEnabled = false;
@@ -528,8 +600,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         AutoStartBusy = true;
         var error = await _host.SetAutoStartAsync(value);
         SystemMessage = error is null
-            ? value ? "已设置：登录 Windows 后自动启动，意外退出时每分钟自动重启。" : "已取消登录时自动启动。"
-            : $"设置失败：{error}";
+            ? value ? Localizer.Get(LocKeys.Settings_AutoStartOn) : Localizer.Get(LocKeys.Settings_AutoStartOff)
+            : Localizer.Get(LocKeys.Settings_AutoStartFailed, error);
         await LoadAutoStartAsync();
     }
 
@@ -537,7 +609,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         var error = await _host.AutoStartInitialization;
         if (reportInitializationError && error is not null)
-            SystemMessage = $"设置自动启动失败：{error}";
+            SystemMessage = Localizer.Get(LocKeys.Settings_AutoStartInitFailed, error);
         var enabled = await Task.Run(AutoStart.IsEnabled);
         _loadingAutoStart = true;
         AutoStartEnabled = enabled;
@@ -558,14 +630,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         FirewallBusy = state.State is "checking" or "repairing" or "awaiting_user";
         FirewallText = state.State switch
         {
-            "ready" => $"防火墙：已允许本程序的 TCP {state.Port} 入站连接。",
-            "checking" => "防火墙：正在检查…",
-            "repairing" => "防火墙：正在自动配置…",
-            "awaiting_user" => "防火墙：请在 Windows 管理员授权窗口中确认。",
-            "repair_needed" => $"防火墙：TCP {state.Port} 尚未放行，请点击重试防火墙配置。",
-            "blocked" => $"防火墙：有自定义或策略阻止规则，请在 Windows 防火墙中检查。{state.Error}",
-            "error" or "cancelled" => $"防火墙：{state.Error}",
-            _ => "防火墙：等待服务启动。",
+            "ready" => Localizer.Get(LocKeys.Firewall_Ready, state.Port),
+            "checking" => Localizer.Get(LocKeys.Firewall_Checking),
+            "repairing" => Localizer.Get(LocKeys.Firewall_Repairing),
+            "awaiting_user" => Localizer.Get(LocKeys.Firewall_AwaitingUser),
+            "repair_needed" => Localizer.Get(LocKeys.Firewall_RepairNeeded, state.Port),
+            "blocked" => Localizer.Get(LocKeys.Firewall_Blocked, state.Error),
+            "error" or "cancelled" => Localizer.Get(LocKeys.Firewall_Error, state.Error),
+            _ => Localizer.Get(LocKeys.Firewall_WaitingServer),
         };
     }
 
@@ -576,6 +648,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadingServerEnabled = true;
         ServerEnabled = settings.ServerEnabled;
         _loadingServerEnabled = false;
+        _loadingLanguage = true;
+        SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(settings.Language);
+        _loadingLanguage = false;
         PhotoRoot = settings.PhotoRoot;
         CacheDirectory = settings.CacheDirectory;
         Port = settings.Port > 0 ? settings.Port.ToString() : "";
@@ -584,10 +659,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         PublicPort = settings.PublicPort > 0 ? settings.PublicPort.ToString() : "";
         ServerName = settings.ServerName;
         SyncDirectory = settings.SyncDirectory;
+        UpdateDefaultLanHostHint();
+    }
+
+    private void UpdateDefaultLanHostHint()
+    {
         var detected = PairingService.DetectLanIps();
         DefaultLanHostHint = detected.Count > 0
-            ? $"留空自动检测（当前：{string.Join("，", detected)}），可手动指定 IP 或内网域名"
-            : "留空自动检测本机局域网 IP（可填多个，用逗号分隔）";
+            ? Localizer.Get(LocKeys.Settings_LanHostDetected, string.Join(AppLocalization.CommaSeparator, detected))
+            : Localizer.Get(LocKeys.Settings_LanHostDefault);
     }
 
     public void RefreshSyncStatus()
@@ -606,17 +686,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             SyncIndeterminate = active.Total <= 0;
             SyncProgressMax = active.Total > 0 ? active.Total : 1;
             SyncProgressValue = active.Total > 0 ? Math.Clamp(active.Done, 0, active.Total) : 0;
-            var catLabel = active.Category switch
-            {
-                SyncCategory.Photos => "照片",
-                SyncCategory.Screenshots => "截图",
-                _ => "照片",
-            };
+            var catLabel = AppLocalization.CategoryLabel(active.Category ?? SyncCategory.Photos);
             var detail = active.Total > 0
                 ? $"{active.Done}/{active.Total}" + (string.IsNullOrEmpty(active.CurrentFile) ? "" : $" · {active.CurrentFile}")
-                : (string.IsNullOrEmpty(active.Phase) ? "正在扫描…" : active.Phase);
-            SyncText = $"照片同步：正在与 {active.DeviceName} 同步{catLabel}（{detail}）";
-            PhoneSyncSummaryText = $"正在与 {active.DeviceName} 同步{catLabel}（{detail}）";
+                : (string.IsNullOrEmpty(active.Phase) ? Localizer.Get(LocKeys.Sync_ScanningPhase) : active.Phase);
+            SyncText = Localizer.Get(LocKeys.Sync_ActiveMain, active.DeviceName, catLabel, detail);
+            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ActiveSummary, active.DeviceName, catLabel, detail);
             PhoneSyncSummaryIsError = false;
             return;
         }
@@ -633,8 +708,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (latestConfiguredError is { Error: { Length: > 0 } err })
         {
-            SyncText = $"照片同步：{latestConfiguredError.DeviceName} 上次出错：{err}";
-            PhoneSyncSummaryText = $"{latestConfiguredError.DeviceName} 上次出错：{err}";
+            SyncText = Localizer.Get(LocKeys.Sync_ErrorMain, latestConfiguredError.DeviceName, err);
+            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ErrorSummary, latestConfiguredError.DeviceName, err);
             PhoneSyncSummaryIsError = true;
         }
         else if (ConfiguredSyncRows.Count > 0)
@@ -643,29 +718,29 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             PhoneSyncSummaryIsError = false;
             if (latestConfiguredCompleted is { LastCompletedAt: { } completed })
             {
-                SyncText = $"照片同步：空闲（{latestConfiguredCompleted.DeviceName} 最近于 {completed:MM-dd HH:mm:ss}：{latestConfiguredCompleted.LastSummary}）";
-                PhoneSyncSummaryText = $"已配置 {ConfiguredSyncRows.Count} 台手机（{enabledCount} 台允许同步）· 在手机端设置同步方向与 Wi-Fi 策略";
+                SyncText = Localizer.Get(LocKeys.Sync_IdleCompleted, latestConfiguredCompleted.DeviceName, $"{completed:MM-dd HH:mm:ss}", latestConfiguredCompleted.LastSummary);
+                PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ConfiguredSummary, ConfiguredSyncRows.Count, enabledCount);
             }
             else
             {
                 SyncText = enabledCount > 0
-                    ? "照片同步：目录已就绪，在手机端开启同步开关后会自动同步"
-                    : "照片同步：已配置手机均已暂停同步";
+                    ? Localizer.Get(LocKeys.Sync_ReadyMain)
+                    : Localizer.Get(LocKeys.Sync_AllPausedMain);
                 PhoneSyncSummaryText = enabledCount > 0
-                    ? $"已配置 {ConfiguredSyncRows.Count} 台手机 · 在手机端开启同步并选择方向后会自动同步"
-                    : $"已配置 {ConfiguredSyncRows.Count} 台手机，当前均已暂停同步";
+                    ? Localizer.Get(LocKeys.Sync_ReadySummary, ConfiguredSyncRows.Count)
+                    : Localizer.Get(LocKeys.Sync_AllPausedSummary, ConfiguredSyncRows.Count);
             }
         }
         else if (DeviceSyncRows.Count == 0)
         {
-            SyncText = "照片同步：尚未配对手机";
-            PhoneSyncSummaryText = "尚未配对手机，点击右侧“配对手机…”完成扫码配对。";
+            SyncText = Localizer.Get(LocKeys.Sync_NoPhonesMain);
+            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_NoPhonesSummary);
             PhoneSyncSummaryIsError = false;
         }
         else
         {
-            SyncText = "照片同步：尚未为已配对手机指定同步目录";
-            PhoneSyncSummaryText = "在下方为需要同步的手机指定电脑目录，或在底部设置默认同步根目录。";
+            SyncText = Localizer.Get(LocKeys.Sync_NeedFoldersMain);
+            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_NeedFoldersSummary);
             PhoneSyncSummaryIsError = false;
         }
     }
@@ -680,11 +755,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         row.HasDefaultSyncRoot = hasDefaultRoot;
         row.EffectivePhotosText = effectivePhotos is not null
-            ? hasCustomPhotos ? effectivePhotos : $"{effectivePhotos}（默认根目录）"
-            : "未设置（不同步照片）";
+            ? hasCustomPhotos ? effectivePhotos : Localizer.Get(LocKeys.Sync_RowDefaultSuffix, effectivePhotos)
+            : Localizer.Get(LocKeys.Sync_RowUnsetPhotos);
         row.EffectiveScreenshotsText = effectiveScreenshots is not null
-            ? hasCustomScreenshots ? effectiveScreenshots : $"{effectiveScreenshots}（默认根目录）"
-            : "未设置（不同步截图）";
+            ? hasCustomScreenshots ? effectiveScreenshots : Localizer.Get(LocKeys.Sync_RowDefaultSuffix, effectiveScreenshots)
+            : Localizer.Get(LocKeys.Sync_RowUnsetScreenshots);
         row.IsConfigured = effectivePhotos is not null || effectiveScreenshots is not null;
         row.HasCustomDirectories = hasCustomPhotos || hasCustomScreenshots;
         row.HasAttemptedSync = status is not null;
@@ -693,35 +768,35 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (!row.IsConfigured)
         {
-            row.StateBadgeText = "未配置";
+            row.StateBadgeText = Localizer.Get(LocKeys.Sync_BadgeUnconfigured);
             row.IsBadgeInfo = false;
             row.IsBadgeSuccess = false;
             row.IsBadgeError = false;
         }
         else if (!row.SyncEnabled)
         {
-            row.StateBadgeText = "已暂停";
+            row.StateBadgeText = Localizer.Get(LocKeys.Sync_BadgePaused);
             row.IsBadgeInfo = false;
             row.IsBadgeSuccess = false;
             row.IsBadgeError = false;
         }
         else if (status is { Active: true })
         {
-            row.StateBadgeText = "同步中";
+            row.StateBadgeText = Localizer.Get(LocKeys.Sync_BadgeSyncing);
             row.IsBadgeInfo = true;
             row.IsBadgeSuccess = false;
             row.IsBadgeError = false;
         }
         else if (status is { Error.Length: > 0 })
         {
-            row.StateBadgeText = "出错";
+            row.StateBadgeText = Localizer.Get(LocKeys.Sync_BadgeError);
             row.IsBadgeInfo = false;
             row.IsBadgeSuccess = false;
             row.IsBadgeError = true;
         }
         else
         {
-            row.StateBadgeText = "已就绪";
+            row.StateBadgeText = Localizer.Get(LocKeys.Sync_BadgeReady);
             row.IsBadgeInfo = false;
             row.IsBadgeSuccess = true;
             row.IsBadgeError = false;
@@ -731,20 +806,20 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private static string FormatDeviceSyncStatus(DeviceSyncStatus? status)
     {
         if (status is null)
-            return "尚未同步";
+            return Localizer.Get(LocKeys.Sync_RowNeverSynced);
         if (status.Active)
         {
-            var cat = status.Category == SyncCategory.Screenshots ? "截图" : "照片";
+            var cat = AppLocalization.CategoryLabel(status.Category ?? SyncCategory.Photos);
             return status.Total > 0
-                ? $"正在同步{cat} {status.Done}/{status.Total} {status.CurrentFile}".Trim()
-                : $"正在同步{cat}（{status.Phase}）";
+                ? Localizer.Get(LocKeys.Sync_RowSyncingCount, cat, status.Done, status.Total, status.CurrentFile).Trim()
+                : Localizer.Get(LocKeys.Sync_RowSyncingPhase, cat, status.Phase);
         }
 
         if (!string.IsNullOrWhiteSpace(status.Error))
-            return $"上次出错：{status.Error}";
+            return Localizer.Get(LocKeys.Sync_RowLastError, status.Error);
         if (status.LastCompletedAt is { } completed)
-            return $"最近同步 {completed:MM-dd HH:mm}：{status.LastSummary}";
-        return "尚未同步";
+            return Localizer.Get(LocKeys.Sync_RowLastSync, $"{completed:MM-dd HH:mm}", status.LastSummary);
+        return Localizer.Get(LocKeys.Sync_RowNeverSynced);
     }
 
     [RelayCommand]
@@ -765,7 +840,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SyncSettingsMessage = $"保存失败：{ex.Message}";
+            SyncSettingsMessage = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
             return;
         }
         SyncDirectory = Server.Settings.SyncDirectory;
@@ -773,8 +848,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         RefreshDevices();
         RefreshSyncStatus();
         SyncSettingsMessage = path.Length > 0
-            ? $"默认根目录已保存（{DateTime.Now:HH:mm:ss}）"
-            : $"已清空默认根目录（{DateTime.Now:HH:mm:ss}）";
+            ? Localizer.Get(LocKeys.Sync_DefaultSaved, $"{DateTime.Now:HH:mm:ss}")
+            : Localizer.Get(LocKeys.Sync_DefaultCleared, $"{DateTime.Now:HH:mm:ss}");
     }
 
     public async Task SaveDeviceSyncAsync(DeviceSyncRow row)
@@ -783,13 +858,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var screenshotsDir = row.ScreenshotsDirectory.Trim();
         if (photosDir.Length > 0 && !TryEnsureDirectory(photosDir, out var photosError))
         {
-            row.Message = $"照片目录无效：{photosError}";
+            row.Message = Localizer.Get(LocKeys.Sync_PhotosDirInvalid, photosError);
             return;
         }
 
         if (screenshotsDir.Length > 0 && !TryEnsureDirectory(screenshotsDir, out var screenshotsError))
         {
-            row.Message = $"截图目录无效：{screenshotsError}";
+            row.Message = Localizer.Get(LocKeys.Sync_ScreenshotsDirInvalid, screenshotsError);
             return;
         }
 
@@ -813,7 +888,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            row.Message = $"保存失败：{ex.Message}";
+            row.Message = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
             return;
         }
         if (!wasConfigured && (photosDir.Length > 0 || screenshotsDir.Length > 0) && !row.SyncEnabled)
@@ -825,8 +900,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         row.IsEditing = false;
         RefreshDevices();
         row.Message = photosDir.Length > 0 || screenshotsDir.Length > 0
-            ? $"目录已保存（{DateTime.Now:HH:mm:ss}）"
-            : $"已移除单独目录配置（{DateTime.Now:HH:mm:ss}）";
+            ? Localizer.Get(LocKeys.Sync_RowSaved, $"{DateTime.Now:HH:mm:ss}")
+            : Localizer.Get(LocKeys.Sync_RowCleared, $"{DateTime.Now:HH:mm:ss}");
     }
 
     public async Task ResetDeviceSyncToDefaultAsync(DeviceSyncRow row)
@@ -851,7 +926,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             if (!Path.IsPathFullyQualified(path))
             {
-                error = "请使用完整的绝对路径。";
+                error = Localizer.Get(LocKeys.Sync_NeedAbsPath);
                 return false;
             }
 
@@ -859,7 +934,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             var root = Path.GetPathRoot(full);
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
             {
-                error = $"磁盘或根目录不存在：{root}";
+                error = Localizer.Get(LocKeys.Sync_DriveNotFound, root ?? "");
                 return false;
             }
 
@@ -874,7 +949,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     private bool _refreshing;
-    private string _windowsAppText = "电脑客户端：等待检查可供下载的安装包";
+    private long? _windowsClientVersion;
+    private bool _windowsClientChecked;
 
     private async Task RefreshStatusSafeAsync()
     {
@@ -908,9 +984,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             if (!status.GenerationPaused && _host.Governor.AllowedParallelism(1) > 0)
             {
                 var windowsRelease = await Task.Run(server.WindowsClient.Current);
-                _windowsAppText = windowsRelease is { Release: var pc }
-                    ? $"电脑客户端：提供版本 {pc.VersionCode}，其他电脑可从下载页下载，已安装的会自动提示更新"
-                    : $"电脑客户端：没有可供下载的安装包（Build.cmd 生成到 {_host.Paths.WindowsDirectory}）";
+                _windowsClientChecked = true;
+                _windowsClientVersion = windowsRelease?.Release.VersionCode;
             }
         }
         finally
@@ -923,14 +998,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         var addressParts = new List<string>();
         if (status.LanHosts is { Count: > 0 } lanHosts)
-            addressParts.Add($"内网：{string.Join("，", lanHosts)}");
+            addressParts.Add(Localizer.Get(LocKeys.Main_LanPrefix, string.Join(AppLocalization.CommaSeparator, lanHosts)));
         if (status.PublicHost is { Length: > 0 } publicHost)
-            addressParts.Add($"外网：{publicHost}");
+            addressParts.Add(Localizer.Get(LocKeys.Main_PublicPrefix, publicHost));
         EndpointText = !status.ServerEnabled
-            ? "网络服务端口已手动关闭（本地浏览照片仍可正常使用）"
+            ? Localizer.Get(LocKeys.Main_EndpointDisabled)
             : status.Listening
-                ? $"HTTPS 端口 {status.Port}（运行中）" + (addressParts.Count > 0 ? $"{Environment.NewLine}{string.Join(" · ", addressParts)}" : "")
-                : $"HTTPS 端口 {status.Port} 未运行：{status.ListenError}";
+                ? Localizer.Get(LocKeys.Main_EndpointRunning, status.Port) + (addressParts.Count > 0 ? $"{Environment.NewLine}{string.Join(" · ", addressParts)}" : "")
+                : Localizer.Get(LocKeys.Main_EndpointNotRunning, status.Port, status.ListenError);
         if (!_loadingServerEnabled && !ServerToggleBusy && ServerEnabled != status.ServerEnabled)
         {
             _loadingServerEnabled = true;
@@ -938,48 +1013,60 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             _loadingServerEnabled = false;
         }
         FingerprintText = Server.CertificateFingerprint;
-        LibraryText = $"照片 {status.PhotoCount:N0} 张，视频 {status.VideoCount:N0} 个，目录 {status.FolderCount:N0} 个";
+        LibraryText = Localizer.Get(LocKeys.Main_LibrarySummary, status.PhotoCount, status.VideoCount, status.FolderCount);
         ScanText = status.Scanning
-            ? $"正在扫描：已读取 {status.ScanInspected:N0} / {status.ScanToInspect:N0}"
+            ? Localizer.Get(LocKeys.Main_ScanScanning, status.ScanInspected, status.ScanToInspect)
             : status.LastScanError is { Length: > 0 } error
-                ? $"扫描出错：{error}"
-                : status.LastScanFinished is { } finished ? $"索引已是最新（{finished:MM-dd HH:mm:ss} 扫描完成）" : "等待扫描";
+                ? Localizer.Get(LocKeys.Main_ScanError, error)
+                : status.LastScanFinished is { } finished
+                    ? Localizer.Get(LocKeys.Main_ScanUpToDate, $"{finished:MM-dd HH:mm:ss}")
+                    : Localizer.Get(LocKeys.Main_ScanWaiting);
         AppText = status.OfferedAppVersion is { } version
-            ? $"手机 App：已缓存版本 {version}，手机扫码安装与已配对手机更新均直接从本机获取"
+            ? Localizer.Get(LocKeys.Main_AppMobileCached, version)
             : _host.Updater.CompanionApk.IsSyncing
-                ? "手机 App：正在自动下载最新手机端安装包到本机…"
-                : $"手机 App：尚未缓存安装包（将自动下载到 {_host.Paths.AndroidDirectory}）";
-        var activity = status.GenerationPaused ? "已手动暂停" : _host.Governor.Describe();
+                ? Localizer.Get(LocKeys.Main_AppMobileSyncing)
+                : Localizer.Get(LocKeys.Main_AppMobileMissing, _host.Paths.AndroidDirectory);
+        var activity = status.GenerationPaused ? Localizer.Get(LocKeys.Main_ManualPaused) : _host.Governor.Describe();
         var backgroundPaused = status.GenerationPaused || _host.Governor.AllowedParallelism(1) == 0;
-        AppText += Environment.NewLine + _windowsAppText;
+        var windowsAppText = !_windowsClientChecked
+            ? Localizer.Get(LocKeys.Main_AppWinWaiting)
+            : _windowsClientVersion is { } pcVersion
+                ? Localizer.Get(LocKeys.Main_AppWinReady, pcVersion)
+                : Localizer.Get(LocKeys.Main_AppWinMissing, _host.Paths.WindowsDirectory);
+        AppText += Environment.NewLine + windowsAppText;
         if (backgroundPaused)
         {
-            LibraryText += "（后台已暂停，统计将在恢复后更新）";
+            LibraryText += Localizer.Get(LocKeys.Main_LibraryPausedSuffix);
             if (status.LastScanFinished is null)
-                ScanText = $"等待扫描：{activity}";
+                ScanText = Localizer.Get(LocKeys.Main_ScanWaitingPaused, activity);
         }
         ImagesText = status.ImagesPending > 0
-            ? $"缩略图：待生成 {status.ImagesPending:N0}，本次已生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}，{status.ImageWorkers} 个线程（{activity}）"
-            : backgroundPaused ? $"缩略图：{activity}（保留上次统计）"
-            : $"缩略图：全部生成完毕（本次生成 {status.ImagesGenerated:N0}，失败 {status.ImagesFailed:N0}）";
+            ? Localizer.Get(LocKeys.Main_ImagesPending, status.ImagesPending, status.ImagesGenerated, status.ImagesFailed, status.ImageWorkers, activity)
+            : backgroundPaused ? Localizer.Get(LocKeys.Main_ImagesPaused, activity)
+            : Localizer.Get(LocKeys.Main_ImagesDone, status.ImagesGenerated, status.ImagesFailed);
         ContentText = !status.ContentAvailable
-            ? "画面识别：未安装模型"
+            ? Localizer.Get(LocKeys.Main_ContentUnavailable)
             : status.ContentPending > 0
-                ? $"画面识别：待识别 {status.ContentPending:N0}，已识别 {status.ContentIndexed:N0}（{(status.ContentDevice is { Length: > 0 } device ? device : "等待")}，{activity}）"
-                : backgroundPaused ? $"画面识别：{activity}（保留上次统计）"
-                : $"画面识别：全部识别完毕（{status.ContentIndexed:N0} 项可按内容搜索）";
+                ? Localizer.Get(LocKeys.Main_ContentPending, status.ContentPending, status.ContentIndexed, status.ContentDevice is { Length: > 0 } device ? device : Localizer.Get(LocKeys.Main_Waiting), activity)
+                : backgroundPaused ? Localizer.Get(LocKeys.Main_ContentPaused, activity)
+                : Localizer.Get(LocKeys.Main_ContentDone, status.ContentIndexed);
         PeopleText = !status.PeopleAvailable
-            ? "人物：未安装模型"
-            : $"人物：{(status.FacesPending > 0 ? $"待识别 {status.FacesPending:N0} 张照片（{(status.FaceDevice is { Length: > 0 } faceDevice ? faceDevice : "等待")}，{activity}），" : "")}" +
-              $"{status.FaceCount:N0} 张脸，已命名 {status.PeopleCount:N0} 人，未命名 {status.FaceGroupCount:N0} 组{(status.FacesGrouping ? "，正在分组" : "")}";
+            ? Localizer.Get(LocKeys.Main_PeopleUnavailable)
+            : Localizer.Get(
+                LocKeys.Main_PeopleSummary,
+                status.FacesPending > 0 ? Localizer.Get(LocKeys.Main_PeoplePendingPart, status.FacesPending, status.FaceDevice is { Length: > 0 } faceDevice ? faceDevice : Localizer.Get(LocKeys.Main_Waiting), activity) : "",
+                status.FaceCount,
+                status.PeopleCount,
+                status.FaceGroupCount,
+                status.FacesGrouping ? Localizer.Get(LocKeys.Main_PeopleGroupingSuffix) : "");
         var models = _host.Models;
         var missing = !status.ContentAvailable || !status.PeopleAvailable;
         ModelsVisible = missing || models.Running || models.Message.Length > 0;
         ModelsButtonVisible = missing || models.Running;
-        ModelsButtonText = models.Running ? "取消" : "安装模型";
+        ModelsButtonText = models.Running ? Localizer.Get(LocKeys.Common_Cancel) : Localizer.Get(LocKeys.Main_InstallModels);
         ModelsText = models.Running || models.Message.Length > 0
             ? models.Message
-            : "自动下载缺少的模型（画面识别约 2 GB），不需要事先安装 Python。";
+            : Localizer.Get(LocKeys.Main_ModelsHint);
     }
 
     /// <summary>Installs the missing models, or cancels a running install.</summary>
@@ -1005,7 +1092,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (!TryParsePort(Port, out var port) || !TryParsePort(PublicPort, out var publicPort))
         {
-            SettingsMessage = "端口必须是 1～65535 之间的数字，留空表示默认值。";
+            SettingsMessage = Localizer.Get(LocKeys.Settings_InvalidPort);
             return;
         }
 
@@ -1019,7 +1106,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         settings.PublicPort = publicPort;
         if (!Directory.Exists(settings.PhotoRoot))
         {
-            SettingsMessage = $"照片目录不存在：{settings.PhotoRoot}";
+            SettingsMessage = Localizer.Get(LocKeys.Browser_PhotoRootNotFound, settings.PhotoRoot);
             return;
         }
 
@@ -1028,11 +1115,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             await Task.Run(() => _host.ApplySettingsAsync(settings));
             LoadSettings(Server.Settings);
             await RefreshStatusAsync();
-            SettingsMessage = $"已保存（{DateTime.Now:HH:mm:ss}）";
+            SettingsMessage = Localizer.Get(LocKeys.Settings_SavedAt, $"{DateTime.Now:HH:mm:ss}");
         }
         catch (Exception ex)
         {
-            SettingsMessage = $"保存失败：{ex.Message}";
+            SettingsMessage = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
         }
     }
 
@@ -1065,6 +1152,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         Server.MeshSync.Changed -= OnMeshChanged;
         Server.Sync.StatusChanged -= OnSyncStatusChanged;
         Server.SettingsChanged -= OnServerSettingsChanged;
+        Localizer.LanguageChanged -= OnLanguageChanged;
     }
 }
 
@@ -1103,10 +1191,10 @@ public partial class DeviceSyncRow(string deviceId, string deviceName) : Observa
     public string SavedScreenshotsDirectory { get; set; } = "";
 
     [ObservableProperty]
-    private string _effectivePhotosText = "未设置";
+    private string _effectivePhotosText = Localizer.Get(LocKeys.Common_NotSet);
 
     [ObservableProperty]
-    private string _effectiveScreenshotsText = "未设置";
+    private string _effectiveScreenshotsText = Localizer.Get(LocKeys.Common_NotSet);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EditButtonText))]
@@ -1131,14 +1219,20 @@ public partial class DeviceSyncRow(string deviceId, string deviceName) : Observa
 
     public bool ShowReadOnlyDetails => IsConfigured && !IsEditing;
 
-    public string EditButtonText => IsEditing ? "收起" : (IsConfigured ? "修改目录" : "配置目录");
+    public string EditButtonText => IsEditing
+        ? Localizer.Get(LocKeys.Common_Collapse)
+        : (IsConfigured ? Localizer.Get(LocKeys.Sync_EditFolders) : Localizer.Get(LocKeys.Sync_ConfigureFolders));
 
-    public string DirectoryPlaceholderText => HasDefaultSyncRoot ? "留空则沿用默认同步根目录" : "留空表示不同步此项";
+    public string DirectoryPlaceholderText => HasDefaultSyncRoot
+        ? Localizer.Get(LocKeys.Sync_DirPlaceholderDefault)
+        : Localizer.Get(LocKeys.Sync_DirPlaceholderNone);
 
-    public string ClearConfigButtonText => HasDefaultSyncRoot ? "恢复使用默认根目录" : "移除目录配置";
+    public string ClearConfigButtonText => HasDefaultSyncRoot
+        ? Localizer.Get(LocKeys.Sync_ResetToDefault)
+        : Localizer.Get(LocKeys.Sync_RemoveFolderConfig);
 
     [ObservableProperty]
-    private string _stateBadgeText = "未配置";
+    private string _stateBadgeText = Localizer.Get(LocKeys.Sync_BadgeUnconfigured);
 
     [ObservableProperty]
     private bool _isBadgeSuccess;
@@ -1150,7 +1244,14 @@ public partial class DeviceSyncRow(string deviceId, string deviceName) : Observa
     private bool _isBadgeError;
 
     [ObservableProperty]
-    private string _statusText = "尚未同步";
+    private string _statusText = Localizer.Get(LocKeys.Sync_RowNeverSynced);
+
+    public void RefreshLanguage()
+    {
+        OnPropertyChanged(nameof(EditButtonText));
+        OnPropertyChanged(nameof(DirectoryPlaceholderText));
+        OnPropertyChanged(nameof(ClearConfigButtonText));
+    }
 
     [ObservableProperty]
     private bool _statusIsError;

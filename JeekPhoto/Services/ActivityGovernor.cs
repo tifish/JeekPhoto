@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core.Hosting;
 using JeekPhoto.Core.Imaging;
 using JeekTools;
@@ -37,8 +39,30 @@ public sealed class ActivityGovernor : IWorkloadGovernor, IDisposable
     public Snapshot Current => Volatile.Read(ref _snapshot);
     public bool IsStale => _clock.Elapsed.TotalSeconds - Current.SampledAtSeconds > 10;
     public int AllowedParallelism(int configuredMaximum) => IsStale ? 0 : Current.Decision.Parallelism(configuredMaximum);
-    public string Describe() => IsStale ? "活动检测暂时无响应，后台处理已暂停"
-        : Current.Decision.Reason + (Current.Decision.Paused ? "，后台处理已暂停" : Current.Decision.FullSpeed ? "，全速处理" : "，降速处理");
+    public string Describe()
+    {
+        if (IsStale)
+            return Localizer.Get(LocKeys.Activity_Stale);
+        var reason = LocalizeReason(Current.Decision.Reason);
+        return Current.Decision.Paused ? Localizer.Get(LocKeys.Activity_SuffixPaused, reason)
+            : Current.Decision.FullSpeed ? Localizer.Get(LocKeys.Activity_SuffixFull, reason)
+            : Localizer.Get(LocKeys.Activity_SuffixSlow, reason);
+    }
+
+    private static string LocalizeReason(string reason) => reason switch
+    {
+        "正在检测电脑活动" => Localizer.Get(LocKeys.Activity_Probing),
+        "全屏程序运行中" => Localizer.Get(LocKeys.Activity_FullScreen),
+        "媒体正在播放" => Localizer.Get(LocKeys.Activity_MediaPlaying),
+        "CPU 负载较高" => Localizer.Get(LocKeys.Activity_HighCpu),
+        "GPU 负载较高" => Localizer.Get(LocKeys.Activity_HighGpu),
+        "等待电脑负载稳定" => Localizer.Get(LocKeys.Activity_WaitingStable),
+        "电脑空闲，负载较低" => Localizer.Get(LocKeys.Activity_IdleLowLoad),
+        "负载信息暂不可用" => Localizer.Get(LocKeys.Activity_LoadUnavailable),
+        "电脑使用中" => Localizer.Get(LocKeys.Activity_InUse),
+        "电脑仍有其他任务运行" => Localizer.Get(LocKeys.Activity_OtherTasks),
+        _ => reason,
+    };
 
     public void TrackBackgroundProcess(int processId, bool active)
     {

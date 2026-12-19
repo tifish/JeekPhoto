@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="using:Jeek.Avalonia.Localization"
         xmlns:vm="using:JeekPhoto.ViewModels"
         xmlns:cviews="using:JeekPhoto.Client.Views"
         x:Class="JeekPhoto.Views.MainWindow"
@@ -86,7 +87,7 @@
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <PathIcon Data="{x:Static cviews:Icons.Status}" Width="18" Height="18" />
-                    <TextBlock Text="状态" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Localize Main_TabStatus}" VerticalAlignment="Center" />
                 </StackPanel>
             </TabItem.Header>
             <ScrollViewer Padding="24,20">
@@ -100,9 +101,9 @@
                                                Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </Border>
                                 <StackPanel Spacing="2">
-                                    <TextBlock Text="JeekPhoto 服务控制中心" FontSize="18" FontWeight="SemiBold"
+                                    <TextBlock Text="{loc:Localize Main_HeroTitle}" FontSize="18" FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="私人照片库索引、局域网与远程访问、手机同步管理" Classes="muted" />
+                                    <TextBlock Text="{loc:Localize Main_HeroSubtitle}" Classes="muted" />
                                 </StackPanel>
                             </DockPanel>
 
@@ -110,22 +111,22 @@
                                 <Button x:Name="BrowseButton" Classes="primary" Click="OnBrowseClicked" Padding="16,8">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
                                         <PathIcon Data="{x:Static cviews:Icons.Timeline}" Width="16" Height="16" />
-                                        <TextBlock Text="浏览照片" VerticalAlignment="Center" />
+                                        <TextBlock Text="{loc:Localize Main_QuickBrowse}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="SyncQuickButton" Click="OnSyncQuickClicked" Padding="13,8">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <PathIcon Data="{x:Static cviews:Icons.Sync}" Width="16" Height="16" />
-                                        <TextBlock Text="手机同步" VerticalAlignment="Center" />
+                                        <TextBlock Text="{loc:Localize Main_QuickSync}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="MobileDownloadButton" Click="OnMobileDownloadClicked" Padding="13,8">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <PathIcon Data="{x:Static cviews:Icons.MobileDownload}" Width="16" Height="16" />
-                                        <TextBlock Text="扫码下载手机端…" VerticalAlignment="Center" />
+                                        <TextBlock Text="{loc:Localize Main_QuickMobileDl}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="AboutButton" Content="关于与检查更新…" Click="OnAboutClicked" Padding="13,8" />
+                                <Button x:Name="AboutButton" Content="{loc:Localize Main_QuickAbout}" Click="OnAboutClicked" Padding="13,8" />
                             </WrapPanel>
                         </StackPanel>
                     </Border>
@@ -133,17 +134,17 @@
                     <!-- Network & Security Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="网络服务与安全" Classes="sectionTitle" />
+                            <TextBlock Text="{loc:Localize Main_CardNetwork}" Classes="sectionTitle" />
                             <TextBlock x:Name="EndpointText" Text="{Binding EndpointText}" FontSize="14.5" FontWeight="Medium"
                                        TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
                             <Border Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}"
                                     BorderThickness="1" CornerRadius="8" Padding="12,9">
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right" x:Name="CopyFingerprintButton" Content="复制指纹"
+                                    <Button DockPanel.Dock="Right" x:Name="CopyFingerprintButton" Content="{loc:Localize Main_CopyFingerprint}"
                                             FontSize="12" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center"
                                             Click="OnCopyFingerprintClicked" />
                                     <StackPanel Spacing="3">
-                                        <TextBlock Text="证书指纹（SHA-256）" Classes="caption" />
+                                        <TextBlock Text="{loc:Localize Main_FingerprintLabel}" Classes="caption" />
                                         <SelectableTextBlock x:Name="FingerprintText" Text="{Binding FingerprintText}"
                                                              FontFamily="Consolas" FontSize="12" TextWrapping="Wrap"
                                                              Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -156,7 +157,7 @@
                     <!-- Library & Background Processing Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="9">
-                            <TextBlock Text="照片库与后台处理" Classes="sectionTitle" />
+                            <TextBlock Text="{loc:Localize Main_CardLibrary}" Classes="sectionTitle" />
                             <TextBlock x:Name="LibraryText" Text="{Binding LibraryText}" FontSize="14" FontWeight="Medium"
                                        TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
                             <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
@@ -191,7 +192,7 @@
                     <!-- Companion Packages Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="客户端分发包" Classes="sectionTitle" />
+                            <TextBlock Text="{loc:Localize Main_CardPackages}" Classes="sectionTitle" />
                             <TextBlock x:Name="AppText" Text="{Binding AppText}" TextWrapping="Wrap" Classes="muted" LineHeight="20" />
                         </StackPanel>
                     </Border>
@@ -204,20 +205,20 @@
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <PathIcon Data="{x:Static cviews:Icons.Devices}" Width="18" Height="18" />
-                    <TextBlock Text="设备" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Localize Main_TabDevices}" VerticalAlignment="Center" />
                 </StackPanel>
             </TabItem.Header>
             <DockPanel Margin="24,20">
                 <StackPanel DockPanel.Dock="Top" Spacing="10" Margin="0,0,0,16">
                     <StackPanel Spacing="3">
-                        <TextBlock Text="已配对设备" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock Text="同网络内任意设备配对后即自动互相授权，丢失时可单独吊销并同步至全部设备。"
+                        <TextBlock Text="{loc:Localize Main_DevicesTitle}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{loc:Localize Main_DevicesSubtitle}"
                                    TextWrapping="Wrap" Classes="muted" />
                     </StackPanel>
                     <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
-                        <Button x:Name="PairButton" Content="配对新设备…" Classes="primary" Click="OnPairClicked" />
-                        <Button x:Name="DeviceMobileDownloadButton" Content="扫码下载手机端…" Click="OnMobileDownloadClicked" />
-                        <Button x:Name="DownloadLinkButton" Content="局域网/外网下载页…" Click="OnDownloadLinkClicked" />
+                        <Button x:Name="PairButton" Content="{loc:Localize Main_PairNewDevice}" Classes="primary" Click="OnPairClicked" />
+                        <Button x:Name="DeviceMobileDownloadButton" Content="{loc:Localize Tray_MobileDownload}" Click="OnMobileDownloadClicked" />
+                        <Button x:Name="DownloadLinkButton" Content="{loc:Localize MobileDl_LocalPage}" Click="OnDownloadLinkClicked" />
                     </WrapPanel>
                 </StackPanel>
 
@@ -225,7 +226,7 @@
                     <StackPanel Spacing="6" HorizontalAlignment="Center" Margin="0,12">
                         <PathIcon Data="{x:Static cviews:Icons.Devices}" Width="32" Height="32"
                                   Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
-                        <TextBlock x:Name="NoDevicesText" Text="还没有配对的手机。" Classes="muted" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="NoDevicesText" Text="{loc:Localize Main_NoDevices}" Classes="muted" HorizontalAlignment="Center" />
                     </StackPanel>
                 </Border>
 
@@ -247,7 +248,7 @@
                                             <TextBlock Text="{Binding PairedText}" Classes="caption" />
                                             <TextBlock Text="{Binding SeenText}" Classes="caption" />
                                         </StackPanel>
-                                        <Button Grid.Column="2" Content="吊销" Classes="danger" Tag="{Binding Id}"
+                                        <Button Grid.Column="2" Content="{loc:Localize Main_Revoke}" Classes="danger" Tag="{Binding Id}"
                                                 Click="OnRevokeClicked" VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
@@ -263,7 +264,7 @@
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <PathIcon Data="{x:Static cviews:Icons.Sync}" Width="18" Height="18" />
-                    <TextBlock Text="同步" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Localize Main_TabSync}" VerticalAlignment="Center" />
                 </StackPanel>
             </TabItem.Header>
             <DockPanel Margin="24,20">
@@ -299,19 +300,19 @@
                                                  Value="{Binding SyncProgressValue}"
                                                  Height="6" />
                                 </StackPanel>
-                                <Button Grid.Column="1" x:Name="SyncPairPhoneButton" Content="配对手机…" Classes="primary"
+                                <Button Grid.Column="1" x:Name="SyncPairPhoneButton" Content="{loc:Localize Tray_PairPhone}" Classes="primary"
                                         Click="OnPairClicked" VerticalAlignment="Center" />
                             </Grid>
 
                             <Border Classes="card" IsVisible="{Binding !HasAnySyncPhones}">
                                 <TextBlock x:Name="NoSyncDevicesText"
-                                           Text="还没有配对的手机。请点击右上角“配对手机…”，在手机端扫码完成配对。"
+                                           Text="{loc:Localize Sync_NoPhones}"
                                            Classes="muted" TextWrapping="Wrap" />
                             </Border>
 
                             <!-- Configured phones (actively participating in sync) -->
                             <StackPanel Spacing="8" IsVisible="{Binding HasConfiguredSyncRows}">
-                                <TextBlock Text="已配置同步的手机" Classes="sectionTitle" />
+                                <TextBlock Text="{loc:Localize Sync_ConfiguredPhones}" Classes="sectionTitle" />
                                 <ItemsControl x:Name="DeviceSyncList" ItemsSource="{Binding ConfiguredSyncRows}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:DeviceSyncRow">
@@ -332,7 +333,7 @@
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                                             <Button Content="{Binding EditButtonText}" Tag="{Binding}" Click="OnToggleEditDeviceSyncClicked" VerticalAlignment="Center" />
-                                                            <ToggleSwitch OnContent="允许" OffContent="暂停"
+                                                            <ToggleSwitch OnContent="{loc:Localize Common_Allow}" OffContent="{loc:Localize Common_Pause}"
                                                                           IsChecked="{Binding SyncEnabled, Mode=OneWay}"
                                                                           Tag="{Binding}"
                                                                           IsCheckedChanged="OnDeviceSyncToggleChanged" />
@@ -341,13 +342,13 @@
 
                                                     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="5"
                                                           IsVisible="{Binding ShowReadOnlyDetails}">
-                                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" Classes="muted" />
+                                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" Classes="muted" />
                                                         <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding EffectivePhotosText}" TextWrapping="Wrap" FontSize="12.5" />
 
-                                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="截图目录" Classes="muted" />
+                                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" Classes="muted" />
                                                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding EffectiveScreenshotsText}" TextWrapping="Wrap" FontSize="12.5" />
 
-                                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="同步状态" Classes="muted" />
+                                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Localize Sync_Status}" Classes="muted" />
                                                         <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding StatusText}"
                                                                    Classes.errorText="{Binding StatusIsError}"
                                                                    TextWrapping="Wrap" FontSize="12.5" />
@@ -360,27 +361,27 @@
                                                             IsVisible="{Binding IsEditing}">
                                                         <StackPanel Spacing="8">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <Button Content="一键选父目录…" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
+                                                                <Button Content="{loc:Localize Sync_PickParentBtn}" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
                                                                 <Button Content="{Binding ClearConfigButtonText}" Tag="{Binding}"
                                                                         IsVisible="{Binding HasCustomDirectories}"
                                                                         Click="OnResetDeviceSyncToDefaultClicked" />
                                                             </StackPanel>
-                                                            <TextBlock Text="“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录。"
+                                                            <TextBlock Text="{loc:Localize Sync_PickParentHint}"
                                                                        TextWrapping="Wrap" Classes="caption" />
                                                             <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="8">
-                                                                <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" VerticalAlignment="Center" />
                                                                 <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PhotosDirectory}"
                                                                          PlaceholderText="{Binding DirectoryPlaceholderText}" />
-                                                                <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
+                                                                <Button Grid.Row="0" Grid.Column="2" Content="{loc:Localize Common_Browse}" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
 
-                                                                <TextBlock Grid.Row="1" Grid.Column="0" Text="截图目录" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" VerticalAlignment="Center" />
                                                                 <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ScreenshotsDirectory}"
                                                                          PlaceholderText="{Binding DirectoryPlaceholderText}" />
-                                                                <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
+                                                                <Button Grid.Row="1" Grid.Column="2" Content="{loc:Localize Common_Browse}" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
                                                             </Grid>
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <Button Content="保存目录" Classes="primary" Tag="{Binding}" Click="OnSaveDeviceSyncClicked" />
-                                                                <Button Content="取消" Tag="{Binding}" Click="OnCancelEditDeviceSyncClicked" />
+                                                                <Button Content="{loc:Localize Sync_SaveFolders}" Classes="primary" Tag="{Binding}" Click="OnSaveDeviceSyncClicked" />
+                                                                <Button Content="{loc:Localize Common_Cancel}" Tag="{Binding}" Click="OnCancelEditDeviceSyncClicked" />
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </Border>
@@ -399,7 +400,7 @@
                                             <TextBlock x:Name="UnconfiguredSectionTitleText"
                                                        Text="{Binding UnconfiguredSectionTitle}"
                                                        Classes="sectionTitle" />
-                                            <TextBlock Text="未指定目录的手机不会进行照片同步；需要时点“配置目录”即可启用。"
+                                            <TextBlock Text="{loc:Localize Sync_UnconfiguredHint}"
                                                        Classes="caption" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <Button Grid.Column="1" x:Name="ToggleUnconfiguredButton"
@@ -421,7 +422,7 @@
                                                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                                     <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" />
                                                                     <Border Classes="badge badgeInfo" IsVisible="{Binding HasAttemptedSync}">
-                                                                        <TextBlock Text="曾尝试同步" FontSize="11.5" />
+                                                                        <TextBlock Text="{loc:Localize Sync_AttemptedBadge}" FontSize="11.5" />
                                                                     </Border>
                                                                 </StackPanel>
                                                                 <TextBlock Text="{Binding SubtitleText}" Classes="caption" />
@@ -434,24 +435,24 @@
 
                                                         <StackPanel Spacing="8" IsVisible="{Binding IsEditing}" Margin="0,4,0,4">
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <Button Content="一键选父目录…" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
+                                                                <Button Content="{loc:Localize Sync_PickParentBtn}" Tag="{Binding}" Click="OnBrowseDeviceParentSyncDirectory" />
                                                             </StackPanel>
-                                                            <TextBlock Text="“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录。"
+                                                            <TextBlock Text="{loc:Localize Sync_PickParentHint}"
                                                                        TextWrapping="Wrap" Classes="caption" />
                                                             <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="8">
-                                                                <TextBlock Grid.Row="0" Grid.Column="0" Text="照片目录" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" VerticalAlignment="Center" />
                                                                 <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding PhotosDirectory}"
                                                                          PlaceholderText="{Binding DirectoryPlaceholderText}" />
-                                                                <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
+                                                                <Button Grid.Row="0" Grid.Column="2" Content="{loc:Localize Common_Browse}" Tag="{Binding}" Click="OnBrowseDevicePhotosDirectory" />
 
-                                                                <TextBlock Grid.Row="1" Grid.Column="0" Text="截图目录" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" VerticalAlignment="Center" />
                                                                 <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ScreenshotsDirectory}"
                                                                          PlaceholderText="{Binding DirectoryPlaceholderText}" />
-                                                                <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
+                                                                <Button Grid.Row="1" Grid.Column="2" Content="{loc:Localize Common_Browse}" Tag="{Binding}" Click="OnBrowseDeviceScreenshotsDirectory" />
                                                             </Grid>
                                                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <Button Content="保存并启用同步" Classes="primary" Tag="{Binding}" Click="OnSaveDeviceSyncClicked" />
-                                                                <Button Content="取消" Tag="{Binding}" Click="OnCancelEditDeviceSyncClicked" />
+                                                                <Button Content="{loc:Localize Sync_SaveAndEnable}" Classes="primary" Tag="{Binding}" Click="OnSaveDeviceSyncClicked" />
+                                                                <Button Content="{loc:Localize Common_Cancel}" Tag="{Binding}" Click="OnCancelEditDeviceSyncClicked" />
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </StackPanel>
@@ -467,7 +468,7 @@
                                 <StackPanel Spacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                         <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="默认同步根目录（可选）" Classes="sectionTitle" />
+                                            <TextBlock Text="{loc:Localize Sync_DefaultRootTitle}" Classes="sectionTitle" />
                                             <TextBlock Text="{Binding DefaultSyncDirSummaryText}" Classes="caption" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <Button Grid.Column="1" x:Name="ToggleDefaultSyncDirButton"
@@ -476,15 +477,15 @@
                                                 VerticalAlignment="Center" />
                                     </Grid>
                                     <StackPanel Spacing="8" IsVisible="{Binding IsDefaultSyncDirEditing}">
-                                        <TextBlock Text="设置后，所有未单独指定目录的已配对手机都会自动归档到此目录下的「&lt;手机名&gt;\Camera」和「&lt;手机名&gt;\Screenshots」。"
+                                        <TextBlock Text="{loc:Localize Sync_DefaultRootHint}"
                                                    TextWrapping="Wrap" Classes="caption" />
                                         <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                                             <TextBox Grid.Column="0" x:Name="SyncDirectoryBox" Text="{Binding SyncDirectory}"
-                                                     PlaceholderText="留空表示仅同步上方单独配置了目录的手机" />
-                                            <Button Grid.Column="1" Content="浏览…" Click="OnBrowseDefaultSyncDirectory" />
-                                            <Button Grid.Column="2" x:Name="SaveSyncDirectoryButton" Content="保存" Classes="primary"
+                                                     PlaceholderText="{loc:Localize Sync_DefaultRootPlaceholder}" />
+                                            <Button Grid.Column="1" Content="{loc:Localize Common_Browse}" Click="OnBrowseDefaultSyncDirectory" />
+                                            <Button Grid.Column="2" x:Name="SaveSyncDirectoryButton" Content="{loc:Localize Common_Save}" Classes="primary"
                                                     Command="{Binding SaveDefaultSyncDirectoryCommand}" />
-                                            <Button Grid.Column="3" Content="清除"
+                                            <Button Grid.Column="3" Content="{loc:Localize Common_Clear}"
                                                     IsVisible="{Binding HasDefaultSyncDir}"
                                                     Command="{Binding ClearDefaultSyncDirectoryCommand}" />
                                         </Grid>
@@ -499,13 +500,13 @@
                         <StackPanel x:Name="PcSyncPanel" Spacing="12" IsVisible="{Binding IsPcSyncSelected}">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                 <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="多台电脑同步收藏与人物" FontSize="15.5" FontWeight="SemiBold" />
-                                    <TextBlock Text="仅双向同步「收藏」和「人物」标注（不同步照片原文件）；互联后手机与查看器可免扫码切换电脑。"
+                                    <TextBlock Text="{loc:Localize Sync_PcTitle}" FontSize="15.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="{loc:Localize Sync_PcSubtitle}"
                                                TextWrapping="Wrap" Classes="muted" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Button x:Name="ShowPairingLinkForPcButton" Content="获取本机配对链接…" Click="OnPairClicked" />
-                                    <Button x:Name="SyncAllMeshPeersButton" Content="立即同步全部" Classes="primary"
+                                    <Button x:Name="ShowPairingLinkForPcButton" Content="{loc:Localize Sync_GetPairingLink}" Click="OnPairClicked" />
+                                    <Button x:Name="SyncAllMeshPeersButton" Content="{loc:Localize Sync_SyncAllPeers}" Classes="primary"
                                             Command="{Binding SyncAllMeshPeersCommand}"
                                             IsEnabled="{Binding !MeshBusy}"
                                             IsVisible="{Binding HasMeshPeers}" />
@@ -514,13 +515,13 @@
 
                             <Border Classes="card">
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="连接另一台电脑" Classes="sectionTitle" />
-                                    <TextBlock Text="在另一台电脑点“获取本机配对链接…”并复制，粘贴到下方即可互联："
+                                    <TextBlock Text="{loc:Localize Sync_ConnectPcTitle}" Classes="sectionTitle" />
+                                    <TextBlock Text="{loc:Localize Sync_ConnectPcHint}"
                                                TextWrapping="Wrap" Classes="caption" />
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBox Grid.Column="0" x:Name="PeerPairingLinkBox" Text="{Binding PeerPairingLink}"
-                                                 PlaceholderText="粘贴对方电脑的配对链接（jeekphoto://pair?...）" />
-                                        <Button Grid.Column="1" x:Name="PairPeerButton" Content="连接电脑" Classes="primary"
+                                                 PlaceholderText="{loc:Localize Sync_ConnectPcPlaceholder}" />
+                                        <Button Grid.Column="1" x:Name="PairPeerButton" Content="{loc:Localize Sync_ConnectPcBtn}" Classes="primary"
                                                 Command="{Binding PairPeerServerCommand}" IsEnabled="{Binding !MeshBusy}" />
                                     </Grid>
                                     <TextBlock x:Name="MeshMessageText" Text="{Binding MeshMessage}"
@@ -529,10 +530,10 @@
                             </Border>
 
                             <StackPanel Spacing="8">
-                                <TextBlock Text="已连接的电脑" Classes="sectionTitle" />
+                                <TextBlock Text="{loc:Localize Sync_ConnectedPcsTitle}" Classes="sectionTitle" />
                                 <Border Classes="card" IsVisible="{Binding !MeshPeers.Count}">
                                     <TextBlock x:Name="NoMeshPeersText"
-                                               Text="暂未连接其他电脑。如果你在多台电脑上管理同一份照片库，可在上方粘贴配对链接将它们互联。"
+                                               Text="{loc:Localize Sync_NoConnectedPcs}"
                                                Classes="muted" TextWrapping="Wrap" />
                                 </Border>
                                 <ItemsControl x:Name="MeshPeerList" ItemsSource="{Binding MeshPeers}">
@@ -548,27 +549,27 @@
                                                             </Border>
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                            <TextBlock Text="同步收藏与人物" Classes="muted" VerticalAlignment="Center" />
-                                                            <ToggleSwitch OnContent="开" OffContent="关"
+                                                            <TextBlock Text="{loc:Localize Sync_SyncFavPeopleLabel}" Classes="muted" VerticalAlignment="Center" />
+                                                            <ToggleSwitch OnContent="{loc:Localize Common_On}" OffContent="{loc:Localize Common_Off}"
                                                                           IsChecked="{Binding SyncEnabled, Mode=OneWay}"
                                                                           Tag="{Binding}"
                                                                           IsCheckedChanged="OnMeshPeerSyncToggleChanged" />
                                                         </StackPanel>
                                                     </Grid>
                                                     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="4">
-                                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="连接地址" Classes="muted" />
+                                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_Endpoints}" Classes="muted" />
                                                         <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding HostsText}" TextWrapping="Wrap" FontSize="12.5" />
 
-                                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="同步状态" Classes="muted" />
+                                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_Status}" Classes="muted" />
                                                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding StatusText}"
                                                                    Classes.errorText="{Binding HasError}"
                                                                    TextWrapping="Wrap" FontSize="12.5" />
                                                     </Grid>
                                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <Button Content="立即同步" Tag="{Binding DeviceId}"
+                                                        <Button Content="{loc:Localize Sync_SyncNow}" Tag="{Binding DeviceId}"
                                                                 IsEnabled="{Binding SyncEnabled}"
                                                                 Click="OnSyncMeshPeerClicked" />
-                                                        <Button Content="断开并吊销" Classes="danger" Tag="{Binding DeviceId}" Click="OnRevokeMeshPeerClicked" />
+                                                        <Button Content="{loc:Localize Sync_DisconnectRevoke}" Classes="danger" Tag="{Binding DeviceId}" Click="OnRevokeMeshPeerClicked" />
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Border>
@@ -587,29 +588,29 @@
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <PathIcon Data="{x:Static cviews:Icons.Settings}" Width="18" Height="18" />
-                    <TextBlock Text="设置" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Localize Main_TabSettings}" VerticalAlignment="Center" />
                 </StackPanel>
             </TabItem.Header>
             <ScrollViewer Padding="24,20">
                 <StackPanel Spacing="14" MaxWidth="720" HorizontalAlignment="Stretch">
-                    <TextBlock Text="服务设置" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="{loc:Localize Settings_Title}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
 
                     <!-- Storage & Identity Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="存储与标识" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="96,*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
-                                <TextBlock Grid.Row="0" Text="照片目录" VerticalAlignment="Center" Classes="muted" />
+                            <TextBlock Text="{loc:Localize Settings_CardStorage}" Classes="sectionTitle" />
+                            <Grid ColumnDefinitions="108,*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+                                <TextBlock Grid.Row="0" Text="{loc:Localize Settings_PhotoRoot}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}"
-                                         PlaceholderText="请选择电脑上的照片目录" />
-                                <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Click="OnBrowsePhotoRoot" />
+                                         PlaceholderText="{loc:Localize Settings_PhotoRootPlaceholder}" />
+                                <Button Grid.Row="0" Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhotoRoot" />
 
-                                <TextBlock Grid.Row="1" Text="缓存目录" VerticalAlignment="Center" Classes="muted" />
+                                <TextBlock Grid.Row="1" Text="{loc:Localize Settings_CacheDir}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="1" Grid.Column="1" x:Name="CacheDirectoryBox" Text="{Binding CacheDirectory}"
                                          PlaceholderText="{Binding DefaultCacheDirectory}" />
-                                <Button Grid.Row="1" Grid.Column="2" Content="浏览…" Click="OnBrowseCacheDirectory" />
+                                <Button Grid.Row="1" Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowseCacheDirectory" />
 
-                                <TextBlock Grid.Row="2" Text="服务器名称" VerticalAlignment="Center" Classes="muted" />
+                                <TextBlock Grid.Row="2" Text="{loc:Localize Settings_ServerName}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ServerNameBox" Text="{Binding ServerName}" />
                             </Grid>
                         </StackPanel>
@@ -618,19 +619,19 @@
                     <!-- Network & Remote Access Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="网络与远程访问" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="82,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
-                                <TextBlock Grid.Row="0" Text="监听端口" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Row="0" Grid.Column="1" x:Name="PortBox" Text="{Binding Port}" PlaceholderText="留空使用默认端口" />
+                            <TextBlock Text="{loc:Localize Settings_CardNetwork}" Classes="sectionTitle" />
+                            <Grid ColumnDefinitions="108,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+                                <TextBlock Grid.Row="0" Text="{loc:Localize Settings_Port}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="0" Grid.Column="1" x:Name="PortBox" Text="{Binding Port}" PlaceholderText="{loc:Localize Settings_PortPlaceholder}" />
 
-                                <TextBlock Grid.Row="1" Text="内网地址" VerticalAlignment="Center" Classes="muted" />
+                                <TextBlock Grid.Row="1" Text="{loc:Localize Settings_LanHost}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="1" Grid.Column="1" x:Name="LanHostBox" Text="{Binding LanHost}" PlaceholderText="{Binding DefaultLanHostHint}" />
 
-                                <TextBlock Grid.Row="2" Text="对外域名" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="PublicHostBox" Text="{Binding PublicHost}" PlaceholderText="动态域名，例如 photo.example.com" />
+                                <TextBlock Grid.Row="2" Text="{loc:Localize Settings_PublicHost}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="PublicHostBox" Text="{Binding PublicHost}" PlaceholderText="{loc:Localize Settings_PublicHostPlaceholder}" />
 
-                                <TextBlock Grid.Row="3" Text="对外端口" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Row="3" Grid.Column="1" x:Name="PublicPortBox" Text="{Binding PublicPort}" PlaceholderText="路由器映射的端口，留空表示与监听端口相同" />
+                                <TextBlock Grid.Row="3" Text="{loc:Localize Settings_PublicPort}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="3" Grid.Column="1" x:Name="PublicPortBox" Text="{Binding PublicPort}" PlaceholderText="{loc:Localize Settings_PublicPortPlaceholder}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -638,25 +639,33 @@
                     <!-- Save bar for Storage & Network settings -->
                     <Border Classes="card" Padding="16,12">
                         <DockPanel>
-                            <Button DockPanel.Dock="Left" x:Name="SaveSettingsButton" Content="保存存储与网络设置" Classes="primary" Padding="18,7"
+                            <Button DockPanel.Dock="Left" x:Name="SaveSettingsButton" Content="{loc:Localize Settings_SaveStorageNetwork}" Classes="primary" Padding="18,7"
                                     Command="{Binding SaveSettingsCommand}" />
                             <TextBlock x:Name="SettingsMessageText" Text="{Binding SettingsMessage}" Classes="muted"
                                        VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
                         </DockPanel>
                     </Border>
 
-                    <!-- System Card -->
+                    <!-- System & Language Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="系统与防火墙" Classes="sectionTitle" />
+                            <TextBlock Text="{loc:Localize Settings_CardSystem}" Classes="sectionTitle" />
+                            <Grid ColumnDefinitions="108,Auto,*" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0" Text="{loc:Localize Lang_Label}" VerticalAlignment="Center" Classes="muted" />
+                                <ComboBox Grid.Column="1" x:Name="LanguageComboBox" Width="180"
+                                          ItemsSource="{Binding LanguageOptions}"
+                                          SelectedIndex="{Binding SelectedLanguageIndex}" />
+                                <TextBlock Grid.Column="2" Text="{loc:Localize Lang_Hint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                            </Grid>
+                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
                             <CheckBox x:Name="ServerEnabledCheckBox" IsChecked="{Binding ServerEnabled}" IsEnabled="{Binding !ServerToggleBusy}"
-                                      Content="启用 PC 网络服务端口（默认开启，供手机连接、同步和扫码下载；可随时手工关闭）" />
+                                      Content="{loc:Localize Settings_ServerEnabled}" />
                             <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
-                                      Content="登录 Windows 时自动启动（意外退出后每分钟自动重启）" />
+                                      Content="{loc:Localize Settings_AutoStart}" />
                             <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
                             <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button x:Name="FirewallButton" Content="重试防火墙配置…" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />
-                                <TextBlock Text="启动和端口变更时自动检查，必要时请求管理员授权。" VerticalAlignment="Center" Classes="muted" />
+                                <Button x:Name="FirewallButton" Content="{loc:Localize Settings_FirewallRetry}" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />
+                                <TextBlock Text="{loc:Localize Settings_FirewallHint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
                             </StackPanel>
                             <TextBlock x:Name="SystemMessageText" Text="{Binding SystemMessage}" TextWrapping="Wrap" Classes="muted"
                                        IsVisible="{Binding SystemMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

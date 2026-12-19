@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekTools;
 using LibVLCSharp.Shared;
@@ -110,10 +111,10 @@ public sealed class VideoPlayer : UserControl
     {
         Focusable = true;
         _playButton.Content = _playIcon;
-        ToolTip.SetTip(_playButton, "播放 / 暂停（空格）");
+        ToolTip.SetTip(_playButton, Localizer.Get(LocKeys.Video_PlayPauseTip));
         _playButton.Click += (_, _) => TogglePause();
         _muteButton.Content = _volumeIcon;
-        ToolTip.SetTip(_muteButton, "静音（M 或 B）");
+        ToolTip.SetTip(_muteButton, Localizer.Get(LocKeys.Video_MuteTip));
         _muteButton.Click += (_, _) => ToggleMute();
         _volume.PropertyChanged += (_, e) =>
         {
@@ -446,7 +447,7 @@ public sealed class VideoPlayer : UserControl
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Could not start the video player");
-            _time.Text = "播放器启动失败：" + ex.Message;
+            _time.Text = Localizer.Get(LocKeys.Video_StartFailed, ex.Message);
         }
     }
 
@@ -632,7 +633,7 @@ public sealed class VideoPlayer : UserControl
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (this == owner._session)
-                            owner._time.Text = "无法播放这个视频";
+                            owner._time.Text = Localizer.Get(LocKeys.Video_CannotPlay);
                     });
                 };
                 SetActive(true);

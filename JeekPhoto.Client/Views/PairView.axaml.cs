@@ -3,6 +3,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Remote;
 
 namespace JeekPhoto.Client.Views;
@@ -37,7 +38,7 @@ public partial class PairView : UserControl
         }
         catch (Exception ex)
         {
-            vm.Error = $"读取剪贴板失败：{ex.Message}";
+            vm.Error = Localizer.Get(LocKeys.Pair_ClipboardFailed, ex.Message);
         }
     }
 
@@ -49,7 +50,7 @@ public partial class PairView : UserControl
         {
             var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "选择二维码图片",
+                Title = Localizer.Get(LocKeys.Pair_ChooseQrTitle),
                 AllowMultiple = false,
                 FileTypeFilter = [FilePickerFileTypes.ImageAll],
             });
@@ -61,7 +62,7 @@ public partial class PairView : UserControl
         }
         catch (Exception ex)
         {
-            vm.Error = $"无法读取二维码图片：{ex.Message}";
+            vm.Error = Localizer.Get(LocKeys.Pair_ReadImageFailed, ex.Message);
         }
     }
 }

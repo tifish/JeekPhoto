@@ -1,16 +1,17 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="using:Jeek.Avalonia.Localization"
         x:Class="JeekPhoto.Views.DownloadLinkWindow"
         Icon="/Assets/Icon.ico"
-        Title="手机下载链接"
+        Title="{loc:Localize DownloadLink_Title}"
         Background="{DynamicResource SurfaceCanvasBrush}"
         Width="480" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
     <StackPanel Margin="22" Spacing="14">
         <StackPanel Spacing="3">
-            <TextBlock Text="局域网 / 外网下载页" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-            <TextBlock Text="还没装 JeekPhoto 的手机，用相机或浏览器扫描下面的二维码打开下载页安装；装好后再扫配对二维码。"
+            <TextBlock Text="{loc:Localize DownloadLink_Headline}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{loc:Localize DownloadLink_Guide}"
                        Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
 
@@ -29,12 +30,12 @@
             <SelectableTextBlock x:Name="UrlsText" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
         </Border>
 
-        <TextBlock Text="浏览器会提示证书不安全（服务器使用自签名证书），选择「高级 → 继续访问」即可。外网链接 24 小时内有效；在家里连 Wi-Fi 时局域网地址一直可用。"
+        <TextBlock Text="{loc:Localize DownloadLink_CertNote}"
                    TextWrapping="Wrap" Classes="caption" />
 
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
-            <Button x:Name="CopyButton" Content="复制链接" Classes="primary" Click="OnCopy" />
-            <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
+            <Button x:Name="CopyButton" Content="{loc:Localize Common_CopyLink}" Classes="primary" Click="OnCopy" />
+            <Button x:Name="CloseButton" Content="{loc:Localize Common_Close}" Click="OnClose" />
         </StackPanel>
     </StackPanel>
 </Window>

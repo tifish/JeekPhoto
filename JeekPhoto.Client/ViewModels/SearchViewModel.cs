@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
@@ -15,10 +16,11 @@ public sealed partial class SearchViewModel : PageViewModel
 {
     private const int HistorySize = 20;
     private int _searchVersion;
+    private SearchResult? _lastResult;
 
     public SearchViewModel(BrowserViewModel browser) : base(browser)
     {
-        Title = "搜索";
+        Title = Localizer.Get(LocKeys.Nav_Search);
         foreach (var query in browser.Session.Settings.SearchHistory)
             History.Add(query);
     }
@@ -120,29 +122,38 @@ public sealed partial class SearchViewModel : PageViewModel
 
     private void Show(SearchResult result)
     {
-        People = (result.People ?? []).Select(p => new Card((p, false), ImageRequest.Face(p.CoverFaceId, p.CoverVersion), p.Name, $"{p.Count:N0} 张", Round: true)).ToList();
-        Folders = result.Folders.Select(f => new Card(f, ImageRequest.Cover(f), f.Name, $"{f.TotalCount:N0} 项")).ToList();
-        PeopleHeader = People.Count > 0 ? $"人物  {People.Count}" : null;
-        FoldersHeader = Folders.Count > 0 ? $"文件夹  {Folders.Count}" : null;
+        _lastResult = result;
+        People = (result.People ?? []).Select(p => new Card((p, false), ImageRequest.Face(p.CoverFaceId, p.CoverVersion), p.Name, Localizer.Get(LocKeys.People_PhotoCount, p.Count), Round: true)).ToList();
+        Folders = result.Folders.Select(f => new Card(f, ImageRequest.Cover(f), f.Name, Localizer.Get(LocKeys.Folder_CountItems, f.TotalCount))).ToList();
+        PeopleHeader = People.Count > 0 ? Localizer.Get(LocKeys.People_Header, People.Count) : null;
+        FoldersHeader = Folders.Count > 0 ? Localizer.Get(LocKeys.Search_FoldersHeader, Folders.Count) : null;
 
         var sections = new List<MediaSection>();
         if (result.Media.Count > 0)
         {
             var photos = new FixedMediaList(result.Media);
-            var more = result.MediaTotal > result.Media.Count ? $"（共 {result.MediaTotal:N0} 项，显示最新的 {result.Media.Count:N0} 项）" : "";
-            sections.Add(new MediaSection($"照片  {result.MediaTotal:N0} 项{more}", photos, 0, 0));
+            var more = result.MediaTotal > result.Media.Count ? Localizer.Get(LocKeys.Search_MediaMore, result.MediaTotal, result.Media.Count) : "";
+            sections.Add(new MediaSection(Localizer.Get(LocKeys.Search_PhotosHeader, result.MediaTotal, more), photos, 0, 0));
             sections.AddRange(DaySections.Of(photos));
         }
 
         if (result.Similar is { Count: > 0 } similar)
         {
             var list = new FixedMediaList(similar);
-            sections.Add(new MediaSection($"画面内容  {similar.Count:N0} 项，按相似度排列", list, 0, similar.Count) { ScrollLabel = "画面内容" });
+            sections.Add(new MediaSection(Localizer.Get(LocKeys.Search_SimilarHeader, similar.Count), list, 0, similar.Count) { ScrollLabel = Localizer.Get(LocKeys.Search_SimilarScrollLabel) });
         }
 
         Sections = sections;
         HasResults = true;
         Subtitle = Query.Trim();
-        EmptyText = People.Count + Folders.Count + sections.Count == 0 ? "没有找到。" : null;
+        EmptyText = People.Count + Folders.Count + sections.Count == 0 ? Localizer.Get(LocKeys.Search_NoResults) : null;
+    }
+
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        Title = Localizer.Get(LocKeys.Nav_Search);
+        if (_lastResult is { } last)
+            Show(last);
     }
 }

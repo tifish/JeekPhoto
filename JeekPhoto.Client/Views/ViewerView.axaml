@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Jeek.Avalonia.Localization"
              xmlns:vm="using:JeekPhoto.Client.ViewModels"
              xmlns:views="using:JeekPhoto.Client.Views"
              xmlns:c="using:JeekPhoto.Client.Controls"
@@ -97,7 +98,7 @@
 
             <Button Classes="PlayHero" x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
-                    ToolTip.Tip="播放（Enter 或 空格）">
+                    ToolTip.Tip="{loc:Localize Viewer_PlayTip}">
                 <PathIcon Data="{x:Static views:Icons.Play}" Width="42" Height="42" Foreground="White" Margin="4,0,0,0" />
             </Button>
 
@@ -107,15 +108,15 @@
                 <TextBlock x:Name="VideoMessageText" Text="{Binding VideoMessage}" Foreground="White" FontSize="13.5" />
             </Border>
 
-            <TextBlock Text="无法显示这张照片" IsVisible="{Binding ImageFailed}" Foreground="#8E97AA" FontSize="14"
+            <TextBlock Text="{loc:Localize Viewer_ImageFailed}" IsVisible="{Binding ImageFailed}" Foreground="#8E97AA" FontSize="14"
                        HorizontalAlignment="Center" VerticalAlignment="Center" />
 
             <Button Classes="Side" x:Name="PreviousButton" HorizontalAlignment="Left" Margin="18,0,0,0"
-                    Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip.Tip="上一张（← 或 A）">
+                    Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip.Tip="{loc:Localize Viewer_PreviousTip}">
                 <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="28" Height="28" />
             </Button>
             <Button Classes="Side" x:Name="NextButton" HorizontalAlignment="Right" Margin="0,0,18,0"
-                    Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip.Tip="下一张（→ 或 D）">
+                    Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip.Tip="{loc:Localize Viewer_NextTip}">
                 <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="28" Height="28" />
             </Button>
 
@@ -128,16 +129,16 @@
                 </Border.Transitions>
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <Button Classes="Bar" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="返回（Esc）">
+                        <Button Classes="Bar" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="{loc:Localize Viewer_CloseTip}">
                             <PathIcon Data="{x:Static views:Icons.Back}" />
                         </Button>
                         <Border x:Name="ToolbarNavSeparator" Width="1" Height="18" Background="#28FFFFFF" Margin="4,0" VerticalAlignment="Center" IsVisible="False" />
                         <Button Classes="Bar" x:Name="ToolbarPreviousButton" Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}"
-                                IsVisible="False" ToolTip.Tip="上一项（PageUp / Q / Ctrl+← / Ctrl+A）">
+                                IsVisible="False" ToolTip.Tip="{loc:Localize Viewer_ToolbarPrevTip}">
                             <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="22" Height="22" />
                         </Button>
                         <Button Classes="Bar" x:Name="ToolbarNextButton" Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}"
-                                IsVisible="False" ToolTip.Tip="下一项（PageDown / E / Ctrl+→ / Ctrl+D）">
+                                IsVisible="False" ToolTip.Tip="{loc:Localize Viewer_ToolbarNextTip}">
                             <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="22" Height="22" />
                         </Button>
                     </StackPanel>
@@ -145,58 +146,58 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                         <Button Classes="Bar" x:Name="ZoomButton" Click="OnZoomChipClicked" IsVisible="{Binding IsPhoto}"
                                 MinWidth="54" Padding="10,0" FontSize="12.5" FontWeight="Medium"
-                                ToolTip.Tip="点击或双击切换 适应窗口 / 1:1 原比例（快捷键 0/C、+/X、-/Z）">
+                                ToolTip.Tip="{loc:Localize Viewer_ZoomTip}">
                             <TextBlock Text="{Binding #Image.ZoomText}" VerticalAlignment="Center" />
                         </Button>
                         <Button Classes="Bar active" x:Name="OriginalButton" Command="{Binding LoadOriginalCommand}"
-                                IsVisible="{Binding CanLoadOriginal}" Padding="10,0" ToolTip.Tip="加载原图（O 或 G；放大时自动加载）">
+                                IsVisible="{Binding CanLoadOriginal}" Padding="10,0" ToolTip.Tip="{loc:Localize Viewer_OriginalTip}">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Data="{x:Static views:Icons.Original}" Width="18" Height="18" VerticalAlignment="Center" />
-                                <TextBlock Text="原图" FontSize="12.5" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Viewer_Original}" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Classes="Bar" x:Name="RotateLeftButton" Command="{Binding RotateLeftCommand}" IsVisible="{Binding IsPhoto}"
-                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向左旋转（Shift+R）">
+                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="{loc:Localize Viewer_RotateLeftTip}">
                             <PathIcon Data="{x:Static views:Icons.RotateLeft}" />
                         </Button>
                         <Button Classes="Bar" x:Name="RotateRightButton" Command="{Binding RotateRightCommand}" IsVisible="{Binding IsPhoto}"
-                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="向右旋转（R）">
+                                IsEnabled="{Binding !Rotating}" ToolTip.Tip="{loc:Localize Viewer_RotateRightTip}">
                             <PathIcon Data="{x:Static views:Icons.RotateRight}" />
                         </Button>
                         <Button Classes="Bar" x:Name="OrganizeButton" Command="{Binding OrganizeCommand}"
-                                IsVisible="{Binding IsPhonePhoto}" Padding="10,0" ToolTip.Tip="整理到照片库">
+                                IsVisible="{Binding IsPhonePhoto}" Padding="10,0" ToolTip.Tip="{loc:Localize Phone_OrganizeToLibrary}">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Data="{x:Static views:Icons.Organize}" Width="18" Height="18" VerticalAlignment="Center" />
-                                <TextBlock Text="整理到照片库" FontSize="12.5" VerticalAlignment="Center" />
+                                <TextBlock Text="{loc:Localize Phone_OrganizeToLibrary}" FontSize="12.5" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Classes="Bar" x:Name="FavoriteButton" Command="{Binding ToggleFavoriteCommand}"
-                                IsVisible="{Binding IsLibraryItem}" ToolTip.Tip="收藏（F）">
+                                IsVisible="{Binding IsLibraryItem}" ToolTip.Tip="{loc:Localize Viewer_FavoriteTip}">
                             <PathIcon Data="{Binding IsFavorite, Converter={x:Static views:FavoriteIcon.Instance}}"
                                       Foreground="{Binding IsFavorite, Converter={x:Static views:FavoriteBrush.Instance}}" />
                         </Button>
                         <Button Classes="Bar" Classes.active="{Binding InfoVisible}" x:Name="InfoButton"
-                                Command="{Binding ToggleInfoCommand}" ToolTip.Tip="照片信息（I 或 V）">
+                                Command="{Binding ToggleInfoCommand}" ToolTip.Tip="{loc:Localize Viewer_InfoTip}">
                             <PathIcon Data="{x:Static views:Icons.Info}" />
                         </Button>
-                        <Button Classes="Bar" x:Name="MoreButton" ToolTip.Tip="更多操作">
+                        <Button Classes="Bar" x:Name="MoreButton" ToolTip.Tip="{loc:Localize Viewer_MoreTip}">
                             <PathIcon Data="{x:Static views:Icons.More}" />
                             <Button.Flyout>
                                 <MenuFlyout>
-                                    <MenuItem Header="在文件夹中显示" Command="{Binding ShowInFolderCommand}" IsVisible="{Binding IsLibraryItem}" />
-                                    <MenuItem Header="在时间线中显示" Command="{Binding ShowInTimelineCommand}" IsVisible="{Binding IsLibraryItem}" />
+                                    <MenuItem Header="{loc:Localize Grid_ShowInFolder}" Command="{Binding ShowInFolderCommand}" IsVisible="{Binding IsLibraryItem}" />
+                                    <MenuItem Header="{loc:Localize Grid_ShowInTimeline}" Command="{Binding ShowInTimelineCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <Separator IsVisible="{Binding IsLibraryItem}" />
-                                    <MenuItem Header="整理到照片库…" Command="{Binding OrganizeCommand}" IsVisible="{Binding IsPhonePhoto}" />
-                                    <MenuItem Header="重命名… (F2)" Command="{Binding RenameCommand}" />
-                                    <MenuItem Header="移动到…" Command="{Binding MoveCommand}" />
-                                    <MenuItem Header="移入回收站… (Del / Ctrl+X)" Command="{Binding DeleteCommand}" />
+                                    <MenuItem Header="{loc:Localize Phone_OrganizeToLibraryEllipsis}" Command="{Binding OrganizeCommand}" IsVisible="{Binding IsPhonePhoto}" />
+                                    <MenuItem Header="{loc:Localize Viewer_MenuRename}" Command="{Binding RenameCommand}" />
+                                    <MenuItem Header="{loc:Localize Common_MoveToEllipsis}" Command="{Binding MoveCommand}" />
+                                    <MenuItem Header="{loc:Localize Viewer_MenuDelete}" Command="{Binding DeleteCommand}" />
                                     <Separator IsVisible="{Binding IsLocal}" />
-                                    <MenuItem Header="用默认程序打开" Command="{Binding OpenFileCommand}" IsVisible="{Binding IsLocal}" />
-                                    <MenuItem Header="在资源管理器中显示 (Ctrl+E)" Command="{Binding ShowInExplorerCommand}" IsVisible="{Binding IsLocal}" />
+                                    <MenuItem Header="{loc:Localize Viewer_MenuOpenDefault}" Command="{Binding OpenFileCommand}" IsVisible="{Binding IsLocal}" />
+                                    <MenuItem Header="{loc:Localize Viewer_MenuShowInExplorer}" Command="{Binding ShowInExplorerCommand}" IsVisible="{Binding IsLocal}" />
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
-                        <Button Classes="Bar" x:Name="FullScreenButton" Click="OnFullScreenClicked" ToolTip.Tip="全屏（F11 或 T）">
+                        <Button Classes="Bar" x:Name="FullScreenButton" Click="OnFullScreenClicked" ToolTip.Tip="{loc:Localize Viewer_FullScreenTip}">
                             <PathIcon Data="{x:Static views:Icons.FullScreen}" />
                         </Button>
                     </StackPanel>
@@ -208,7 +209,7 @@
                             <TextBlock Text="HDR" FontSize="10.5" FontWeight="SemiBold" Foreground="#93C5FD" />
                         </Border>
                         <Border Classes="badge badgeSuccess" Padding="7,1.5" IsVisible="{Binding ShowingOriginal}">
-                            <TextBlock Text="原图" FontSize="10.5" FontWeight="SemiBold" Foreground="#86EFAC" />
+                            <TextBlock Text="{loc:Localize Viewer_Original}" FontSize="10.5" FontWeight="SemiBold" Foreground="#86EFAC" />
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -222,12 +223,12 @@
             <DockPanel>
                 <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1" Padding="18,9">
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Classes="Icon" x:Name="InfoCloseButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="关闭（I 或 V）">
+                        <Button DockPanel.Dock="Right" Classes="Icon" x:Name="InfoCloseButton" Command="{Binding ToggleInfoCommand}" ToolTip.Tip="{loc:Localize Viewer_InfoCloseTip}">
                             <PathIcon Data="{x:Static views:Icons.Close}" />
                         </Button>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <PathIcon Data="{x:Static views:Icons.Info}" Width="18" Height="18" Foreground="{DynamicResource AccentTextBrush}" />
-                            <TextBlock Text="详细信息" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{loc:Localize Viewer_DetailsHeader}" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                     </DockPanel>
                 </Border>

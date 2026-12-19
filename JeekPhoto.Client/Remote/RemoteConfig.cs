@@ -93,6 +93,9 @@ public sealed class RemoteConfig
     /// <summary>Disk cache for thumbnails and images, in GB; thumbnails get 40% of it.</summary>
     public double CacheLimitGb { get; set; } = 4;
 
+    /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
+    public string Language { get; set; } = "";
+
     /// <summary>The device token, DPAPI-protected, base64.</summary>
     public string ProtectedToken { get; set; } = "";
 
@@ -240,6 +243,13 @@ public sealed class RemoteConfig
         if (!JsonSettingsFile.TryLoad(path, ClientJsonContext.Default.RemoteConfig, out RemoteConfig config) || config.Fingerprint.Length == 0 || config.Token.Length == 0)
             return null;
         return config;
+    }
+
+    public static string ReadLanguage(string path)
+    {
+        return JsonSettingsFile.TryLoad(path, ClientJsonContext.Default.RemoteConfig, out RemoteConfig config)
+            ? config.Language
+            : "";
     }
 
     public void Save(string path)

@@ -3,6 +3,8 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using QRCoder;
@@ -62,10 +64,10 @@ public partial class PairingWindow : Window
         oldBitmap?.Dispose();
         var hostLines = new List<string>();
         if (_offer.LanHosts is { Count: > 0 } lan)
-            hostLines.Add($"内网：{string.Join("，", lan)}");
+            hostLines.Add(Localizer.Get(LocKeys.Main_LanPrefix, string.Join(AppLocalization.CommaSeparator, lan)));
         if (_offer.PublicHost is { Length: > 0 } pub)
-            hostLines.Add($"外网：{pub}");
-        HostsText.Text = hostLines.Count > 0 ? string.Join(Environment.NewLine, hostLines) : "（没有可用的网络地址）";
+            hostLines.Add(Localizer.Get(LocKeys.Main_PublicPrefix, pub));
+        HostsText.Text = hostLines.Count > 0 ? string.Join(Environment.NewLine, hostLines) : Localizer.Get(LocKeys.PairingWin_NoHosts);
         Tick();
     }
 
@@ -76,7 +78,7 @@ public partial class PairingWindow : Window
         if (_server.Devices.List().Count > _pairedCountAtStart && !_server.Pairing.HasActiveCode)
         {
             Paired = true;
-            ExpiryText.Text = "配对成功！";
+            ExpiryText.Text = Localizer.Get(LocKeys.PairingWin_Paired);
             _timer.Stop();
             return;
         }
@@ -84,11 +86,11 @@ public partial class PairingWindow : Window
         var left = _offer.ExpiresAt - DateTimeOffset.Now;
         if (left > TimeSpan.Zero && _server.Pairing.HasActiveCode)
         {
-            ExpiryText.Text = $"剩余有效时间 {left:mm\\:ss}";
+            ExpiryText.Text = Localizer.Get(LocKeys.PairingWin_Remaining, $"{left:mm\\:ss}");
         }
         else
         {
-            ExpiryText.Text = "二维码已失效，请重新生成";
+            ExpiryText.Text = Localizer.Get(LocKeys.PairingWin_Expired);
             _timer.Stop();
         }
     }
@@ -124,12 +126,12 @@ public partial class PairingWindow : Window
         try
         {
             await clipboard.SetTextAsync(_offer.Uri);
-            CopiedText.Text = "已复制到剪贴板";
-            CopyLinkButton.Content = "已复制";
+            CopiedText.Text = Localizer.Get(LocKeys.PairingWin_CopiedToast);
+            CopyLinkButton.Content = Localizer.Get(LocKeys.Common_Copied);
             DispatcherTimer.RunOnce(() =>
             {
                 CopiedText.Text = "";
-                CopyLinkButton.Content = "复制配对链接";
+                CopyLinkButton.Content = Localizer.Get(LocKeys.PairingWin_CopyLink);
             }, TimeSpan.FromSeconds(1.8));
         }
         catch (Exception)

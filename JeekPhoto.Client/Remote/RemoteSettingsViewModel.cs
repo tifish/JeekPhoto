@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
 using JeekTools.Update;
@@ -10,11 +12,12 @@ namespace JeekPhoto.Client.Remote;
 
 public sealed record MeshServerRow(string DeviceId, string Name, string HostsText, string SourceText, bool IsCurrent);
 
-/// <summary>Settings of the remote browser: the server and its addresses, the manual address, the cache, pairing again.</summary>
+/// <summary>Settings of the remote browser: the server and its addresses, the manual address, the cache, language, pairing again.</summary>
 public sealed partial class RemoteSettingsViewModel : ObservableObject
 {
     private readonly RemotePhotoSource _source;
     private readonly BrowserViewModel _browser;
+    private bool _updatingLanguage;
 
     public RemoteSettingsViewModel(RemotePhotoSource source, BrowserViewModel browser)
     {
@@ -22,13 +25,50 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         _browser = browser;
         _manualHost = source.Config.ManualHost;
         _cacheLimitGb = source.Config.CacheLimitGb.ToString("0.#");
-        _source.StatusChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(Refresh);
+        _languageOptions = AppLocalization.BuildLanguageOptions();
+        _selectedLanguageIndex = AppLocalization.LanguageCodeToIndex(source.Config.Language);
+        _source.StatusChanged += () => Dispatcher.UIThread.Post(Refresh);
         Refresh();
+    }
+
+    internal void OnLanguageChanged()
+    {
+        _updatingLanguage = true;
+        try
+        {
+            LanguageOptions = AppLocalization.BuildLanguageOptions();
+            SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(_source.Config.Language);
+        }
+        finally
+        {
+            _updatingLanguage = false;
+        }
+        OnPropertyChanged(nameof(PairedHosts));
+        OnPropertyChanged(nameof(VersionText));
+        Refresh();
+    }
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _languageOptions;
+
+    [ObservableProperty]
+    private int _selectedLanguageIndex;
+
+    partial void OnSelectedLanguageIndexChanged(int value)
+    {
+        if (_updatingLanguage || value < 0)
+            return;
+        var code = AppLocalization.LanguageIndexToCode(value);
+        if (string.Equals(_source.Config.Language, code, StringComparison.OrdinalIgnoreCase))
+            return;
+        _source.Config.Language = code;
+        _source.SaveConfig();
+        AppLocalization.ApplyLanguage(code);
     }
 
     public string ServerName => _source.Name;
 
-    public string PairedHosts => string.Join("、", _source.Config.Hosts);
+    public string PairedHosts => string.Join(AppLocalization.ListSeparator, _source.Config.Hosts);
 
     public string Fingerprint => _source.Config.Fingerprint;
 
@@ -42,9 +82,11 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
 
     public bool CanSwitchServer => !SwitchingServer;
 
-    public string VersionText { get; } = $"当前版本：{UpdateVersion.FormatVersionDisplay(
+    private static readonly string RawVersion = UpdateVersion.FormatVersionDisplay(
         UpdateVersion.ReadEntryAssemblyMajor(),
-        UpdateVersion.ReadBuildTime(Assembly.GetEntryAssembly()))}";
+        UpdateVersion.ReadBuildTime(Assembly.GetEntryAssembly()));
+
+    public string VersionText => Localizer.Get(LocKeys.RemoteSettings_CurrentVersion, RawVersion);
 
     [ObservableProperty]
     private string _connectionText = "";
@@ -65,24 +107,26 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     {
         ConnectionText = _source.Status switch
         {
-            ConnectionStatus.Connected => $"已连接：{_source.Connection.Host}",
-            ConnectionStatus.Connecting => "正在连接…",
-            _ => "无法连接",
+            ConnectionStatus.Connected => Localizer.Get(LocKeys.RemoteSettings_Connected, _source.Connection.Host),
+            ConnectionStatus.Connecting => Localizer.Get(LocKeys.Browser_Connecting),
+            _ => Localizer.Get(LocKeys.RemoteSettings_Disconnected),
         };
         MeshServers.Clear();
         foreach (var s in _source.Config.MeshServers.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
         {
             var isCurrent = string.Equals(s.Fingerprint, _source.Config.Fingerprint, StringComparison.OrdinalIgnoreCase);
             var sourceLabel = s.Source == "direct"
-                ? "直接配对"
-                : string.IsNullOrEmpty(s.IntroducedBy) ? "网内自动授权" : $"网内自动授权（由 {s.IntroducedBy} 介绍）";
-            MeshServers.Add(new MeshServerRow(s.DeviceId, s.Name, string.Join("、", s.AllHosts), sourceLabel, isCurrent));
+                ? Localizer.Get(LocKeys.RemoteSettings_DirectPair)
+                : string.IsNullOrEmpty(s.IntroducedBy)
+                    ? Localizer.Get(LocKeys.RemoteSettings_MeshAuto)
+                    : Localizer.Get(LocKeys.RemoteSettings_MeshIntroduced, s.IntroducedBy);
+            MeshServers.Add(new MeshServerRow(s.DeviceId, s.Name, string.Join(AppLocalization.ListSeparator, s.AllHosts), sourceLabel, isCurrent));
         }
         OnPropertyChanged(nameof(HasOtherMeshServers));
         _ = Task.Run(() =>
         {
             var size = _source.CacheSize();
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => CacheText = $"已用 {Format.Bytes(size)}（{_source.CacheDirectory}）");
+            Dispatcher.UIThread.Post(() => CacheText = Localizer.Get(LocKeys.RemoteSettings_CacheUsed, Format.Bytes(size), _source.CacheDirectory));
         });
     }
 
@@ -92,13 +136,13 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         var host = ManualHost.Trim();
         if (host.Length > 0 && !host.Contains(':'))
         {
-            Message = "手动地址要带端口，例如 photo.example.com:52443。";
+            Message = Localizer.Get(LocKeys.RemoteSettings_ManualHostNeedsPort);
             return;
         }
 
         if (!double.TryParse(CacheLimitGb, out var limit) || !double.IsFinite(limit) || limit < 0.1 || limit > 10240)
         {
-            Message = "缓存上限须在 0.1 到 10240 GB 之间。";
+            Message = Localizer.Get(LocKeys.RemoteSettings_CacheLimitRange);
             return;
         }
 
@@ -107,17 +151,17 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         _source.SaveConfig();
         _source.TrimCache();
         _source.Reconnect();
-        Message = "已保存。";
+        Message = Localizer.Get(LocKeys.RemoteSettings_Saved);
         Refresh();
     }
 
     [RelayCommand]
     private async Task ClearCacheAsync()
     {
-        Message = "正在清空缓存…";
+        Message = Localizer.Get(LocKeys.RemoteSettings_ClearingCache);
         await Task.Run(_source.ClearCache);
         _browser.Session.Images.RetryFailed();
-        Message = "已清空缓存。";
+        Message = Localizer.Get(LocKeys.RemoteSettings_CacheCleared);
         Refresh();
     }
 
@@ -134,7 +178,7 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         var target = _source.Config.MeshServers.FirstOrDefault(s => string.Equals(s.DeviceId, deviceId, StringComparison.Ordinal));
         if (target is null) return;
         SwitchingServer = true;
-        Message = $"正在通过网内自动授权连接 {target.Name}…";
+        Message = Localizer.Get(LocKeys.RemoteSettings_Switching, target.Name);
         try
         {
             var next = await Pairing.MeshSwitchAsync(_source.Config, target, Environment.MachineName);
@@ -142,7 +186,7 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Message = $"切换失败：{ex.Message}";
+            Message = Localizer.Get(LocKeys.RemoteSettings_SwitchFailed, ex.Message);
         }
         finally
         {

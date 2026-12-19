@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Jeek.Avalonia.Localization"
              xmlns:r="using:JeekPhoto.Client.Remote"
              x:Class="JeekPhoto.Client.Views.RemoteSettingsView"
              x:DataType="r:RemoteSettingsViewModel">
@@ -8,26 +9,39 @@
             <!-- Server Info Card -->
             <Border Classes="card">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="当前服务器" Classes="sectionTitle" />
-                    <Grid ColumnDefinitions="92,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="9">
-                        <TextBlock Text="名称" Classes="muted" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Localize RemoteSettings_CurrentServer}" Classes="sectionTitle" />
+                    <Grid ColumnDefinitions="108,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="9">
+                        <TextBlock Text="{loc:Localize RemoteSettings_Name}" Classes="muted" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1" x:Name="ServerNameText" Text="{Binding ServerName}" FontWeight="SemiBold" VerticalAlignment="Center" />
 
-                        <TextBlock Grid.Row="1" Text="配对地址" Classes="muted" VerticalAlignment="Top" />
+                        <TextBlock Grid.Row="1" Text="{loc:Localize RemoteSettings_PairedHosts}" Classes="muted" VerticalAlignment="Top" />
                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PairedHosts}" TextWrapping="Wrap" />
 
-                        <TextBlock Grid.Row="2" Text="连接状态" Classes="muted" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Text="{loc:Localize RemoteSettings_Status}" Classes="muted" VerticalAlignment="Center" />
                         <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="10">
                             <Border Classes="badge">
                                 <TextBlock x:Name="ConnectionText" Text="{Binding ConnectionText}" FontSize="12" VerticalAlignment="Center" />
                             </Border>
-                            <Button Content="重新连接" FontSize="12.5" Padding="10,4" Command="{Binding ReconnectCommand}" />
+                            <Button Content="{loc:Localize TopBar_Reconnect}" FontSize="12.5" Padding="10,4" Command="{Binding ReconnectCommand}" />
                         </StackPanel>
 
-                        <TextBlock Grid.Row="3" Text="证书指纹" Classes="muted" VerticalAlignment="Top" />
+                        <TextBlock Grid.Row="3" Text="{loc:Localize RemoteSettings_Fingerprint}" Classes="muted" VerticalAlignment="Top" />
                         <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Fingerprint}" FontFamily="Consolas"
                                              FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
                     </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Language Card -->
+            <Border Classes="card">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{loc:Localize Lang_Label}" Classes="sectionTitle" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ComboBox x:Name="LanguageComboBox" Width="180"
+                                  ItemsSource="{Binding LanguageOptions}"
+                                  SelectedIndex="{Binding SelectedLanguageIndex}" />
+                        <TextBlock Text="{loc:Localize Lang_Hint}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 
@@ -35,25 +49,25 @@
             <Border Classes="card">
                 <StackPanel Spacing="14">
                     <StackPanel Spacing="6">
-                        <TextBlock Text="手动连接地址" Classes="sectionTitle" />
-                        <TextBlock Text="配对之后才配好域名，或者路由器换了外网端口时填写，不用重新配对；留空即删除。" Classes="muted" TextWrapping="Wrap" />
-                        <TextBox x:Name="ManualHostBox" Text="{Binding ManualHost}" PlaceholderText="域名或 IP:端口，例如 photo.example.com:52443" />
+                        <TextBlock Text="{loc:Localize RemoteSettings_ManualHost}" Classes="sectionTitle" />
+                        <TextBlock Text="{loc:Localize RemoteSettings_ManualHostHint}" Classes="muted" TextWrapping="Wrap" />
+                        <TextBox x:Name="ManualHostBox" Text="{Binding ManualHost}" PlaceholderText="{loc:Localize RemoteSettings_ManualHostPlaceholder}" />
                     </StackPanel>
 
                     <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" />
 
                     <StackPanel Spacing="8">
-                        <TextBlock Text="本地缓存" Classes="sectionTitle" />
+                        <TextBlock Text="{loc:Localize RemoteSettings_LocalCache}" Classes="sectionTitle" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <TextBlock Text="缓存上限（GB）" VerticalAlignment="Center" />
+                            <TextBlock Text="{loc:Localize RemoteSettings_CacheLimit}" VerticalAlignment="Center" />
                             <TextBox x:Name="CacheLimitBox" Text="{Binding CacheLimitGb}" Width="100" />
-                            <Button Content="清空缓存" Command="{Binding ClearCacheCommand}" />
+                            <Button Content="{loc:Localize RemoteSettings_ClearCache}" Command="{Binding ClearCacheCommand}" />
                         </StackPanel>
                         <TextBlock x:Name="CacheText" Text="{Binding CacheText}" Classes="muted" TextWrapping="Wrap" />
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,4,0,0">
-                        <Button x:Name="SaveButton" Content="保存设置" Classes="primary" Command="{Binding SaveCommand}" />
+                        <Button x:Name="SaveButton" Content="{loc:Localize RemoteSettings_Save}" Classes="primary" Command="{Binding SaveCommand}" />
                         <TextBlock x:Name="MessageText" Text="{Binding Message}" Classes="muted" VerticalAlignment="Center" />
                     </StackPanel>
                 </StackPanel>
@@ -63,8 +77,8 @@
             <Border Classes="card" IsVisible="{Binding HasOtherMeshServers}">
                 <StackPanel Spacing="10">
                     <StackPanel Spacing="2">
-                        <TextBlock Text="可切换的其他电脑" Classes="sectionTitle" />
-                        <TextBlock Text="同网络内已互联的其他电脑会自动共享授权，点击即可免扫码切换连接。" Classes="muted" TextWrapping="Wrap" />
+                        <TextBlock Text="{loc:Localize RemoteSettings_OtherServers}" Classes="sectionTitle" />
+                        <TextBlock Text="{loc:Localize RemoteSettings_OtherServersHint}" Classes="muted" TextWrapping="Wrap" />
                     </StackPanel>
                     <ItemsControl ItemsSource="{Binding MeshServers}">
                         <ItemsControl.ItemTemplate>
@@ -77,7 +91,7 @@
                                             <TextBlock Text="{Binding HostsText}" Classes="muted" TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding SourceText}" Classes="caption" />
                                         </StackPanel>
-                                        <Button Grid.Column="1" Content="切换连接" Classes="primary" Tag="{Binding DeviceId}"
+                                        <Button Grid.Column="1" Content="{loc:Localize RemoteSettings_SwitchServer}" Classes="primary" Tag="{Binding DeviceId}"
                                                 IsVisible="{Binding !IsCurrent}"
                                                 IsEnabled="{Binding $parent[UserControl].((r:RemoteSettingsViewModel)DataContext).CanSwitchServer}"
                                                 Click="OnSwitchMeshServerClicked"
@@ -95,15 +109,15 @@
                 <StackPanel Spacing="12">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="配对管理" Classes="sectionTitle" />
-                            <TextBlock Text="需要切换另一台服务器，或当前电脑授权已被吊销时，可重新配对。" Classes="muted" TextWrapping="Wrap" />
+                            <TextBlock Text="{loc:Localize RemoteSettings_PairingMgmt}" Classes="sectionTitle" />
+                            <TextBlock Text="{loc:Localize RemoteSettings_PairingMgmtHint}" Classes="muted" TextWrapping="Wrap" />
                         </StackPanel>
-                        <Button Grid.Column="1" x:Name="UnpairButton" Content="重新配对…" Classes="danger"
+                        <Button Grid.Column="1" x:Name="UnpairButton" Content="{loc:Localize RemoteSettings_Repairellipsis}" Classes="danger"
                                 Command="{Binding UnpairCommand}" VerticalAlignment="Center" />
                     </Grid>
                     <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" />
                     <DockPanel>
-                        <TextBlock Text="客户端版本" Classes="muted" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Localize RemoteSettings_ClientVersion}" Classes="muted" VerticalAlignment="Center" />
                         <TextBlock x:Name="VersionText" Text="{Binding VersionText}" Classes="muted" HorizontalAlignment="Right" VerticalAlignment="Center" />
                     </DockPanel>
                 </StackPanel>

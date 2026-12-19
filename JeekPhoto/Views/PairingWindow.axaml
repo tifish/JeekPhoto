@@ -1,16 +1,17 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="using:Jeek.Avalonia.Localization"
         x:Class="JeekPhoto.Views.PairingWindow"
         Icon="/Assets/Icon.ico"
-        Title="配对新设备"
+        Title="{loc:Localize PairingWin_Title}"
         Background="{DynamicResource SurfaceCanvasBrush}"
         Width="480" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
     <StackPanel Margin="22" Spacing="14">
         <StackPanel Spacing="3">
-            <TextBlock Text="配对新设备" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-            <TextBlock Text="手机端：打开 JeekPhoto 点「扫码配对」扫描下方二维码；也可截图发给家人，在 App 里「从图片识别」。"
+            <TextBlock Text="{loc:Localize PairingWin_Title}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{loc:Localize PairingWin_Guide}"
                        Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
 
@@ -27,23 +28,23 @@
 
         <Border Classes="card" Padding="12,10">
             <StackPanel Spacing="4">
-                <TextBlock Text="配对信息里的本机地址（对方会依次尝试）" Classes="caption" />
+                <TextBlock Text="{loc:Localize PairingWin_HostsLabel}" Classes="caption" />
                 <SelectableTextBlock x:Name="HostsText" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
             </StackPanel>
         </Border>
 
         <StackPanel Spacing="3">
-            <TextBlock Text="另一台电脑或查看器：点击下方「复制配对链接」，粘贴到对方电脑的「多台电脑同步」或查看器配对页即可互联。"
+            <TextBlock Text="{loc:Localize PairingWin_PcGuide}"
                        TextWrapping="Wrap" Classes="muted" />
-            <TextBlock Text="一次性配对码 10 分钟内有效，用后自动失效。" TextWrapping="Wrap" Classes="caption" />
+            <TextBlock Text="{loc:Localize PairingWin_ExpireNote}" TextWrapping="Wrap" Classes="caption" />
         </StackPanel>
 
         <DockPanel Margin="0,4,0,0">
             <TextBlock DockPanel.Dock="Left" x:Name="CopiedText" VerticalAlignment="Center" Classes="muted" />
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                <Button x:Name="CopyLinkButton" Content="复制配对链接" Classes="primary" Click="OnCopyLink" />
-                <Button x:Name="RegenerateButton" Content="重新生成" Click="OnRegenerate" />
-                <Button x:Name="CloseButton" Content="关闭" Click="OnClose" />
+                <Button x:Name="CopyLinkButton" Content="{loc:Localize PairingWin_CopyLink}" Classes="primary" Click="OnCopyLink" />
+                <Button x:Name="RegenerateButton" Content="{loc:Localize PairingWin_Regenerate}" Click="OnRegenerate" />
+                <Button x:Name="CloseButton" Content="{loc:Localize Common_Close}" Click="OnClose" />
             </StackPanel>
         </DockPanel>
     </StackPanel>

@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 using JeekTools.Update;
 
 namespace JeekPhoto.Client.Views;
@@ -80,7 +81,7 @@ public sealed class MobileDownloadWindow : Window
     {
         _resolver = resolver;
         _openLocalDownloadPage = openLocalDownloadPage;
-        Title = "扫码下载手机端 (Android)";
+        Title = Localizer.Get(LocKeys.MobileDl_Title);
         Width = 480;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -92,7 +93,7 @@ public sealed class MobileDownloadWindow : Window
         _headline = new TextBlock
         {
             Name = "HeadlineText",
-            Text = "正在测试腾讯 CNB 与 GitHub 下载速度，自动选择更快的扫码地址…",
+            Text = Localizer.Get(LocKeys.MobileDl_ProbingHeadline),
             FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap,
@@ -156,17 +157,17 @@ public sealed class MobileDownloadWindow : Window
             TextWrapping = TextWrapping.NoWrap,
         };
 
-        _switchSourceButton = new Button { Name = "SwitchSourceButton", Content = "切换下载源" };
+        _switchSourceButton = new Button { Name = "SwitchSourceButton", Content = Localizer.Get(LocKeys.MobileDl_SwitchSource) };
         _switchSourceButton.Click += (_, _) => SwitchSource();
 
-        _reprobeButton = new Button { Name = "ReprobeButton", Content = "重新测速" };
+        _reprobeButton = new Button { Name = "ReprobeButton", Content = Localizer.Get(LocKeys.MobileDl_Reprobe) };
         _reprobeButton.Click += (_, _) => StartProbe();
 
-        _copyButton = new Button { Name = "CopyButton", Content = "复制链接" };
+        _copyButton = new Button { Name = "CopyButton", Content = Localizer.Get(LocKeys.Common_CopyLink) };
         _copyButton.Classes.Add("primary");
         _copyButton.Click += async (_, _) => await CopyActiveUrlAsync();
 
-        _openBrowserButton = new Button { Name = "OpenBrowserButton", Content = "浏览器打开" };
+        _openBrowserButton = new Button { Name = "OpenBrowserButton", Content = Localizer.Get(LocKeys.Common_OpenInBrowser) };
         _openBrowserButton.Click += (_, _) => OpenActiveUrl();
 
         var qrActions = new WrapPanel
@@ -199,7 +200,7 @@ public sealed class MobileDownloadWindow : Window
         _localPageButton = new Button
         {
             Name = "LocalDownloadPageButton",
-            Content = "局域网/外网下载页…",
+            Content = Localizer.Get(LocKeys.MobileDl_LocalPage),
             IsVisible = _openLocalDownloadPage is not null,
         };
         _localPageButton.Click += (_, _) => _openLocalDownloadPage?.Invoke();
@@ -207,7 +208,7 @@ public sealed class MobileDownloadWindow : Window
         _closeButton = new Button
         {
             Name = "CloseButton",
-            Content = "取消",
+            Content = Localizer.Get(LocKeys.Common_Cancel),
         };
         _closeButton.Click += (_, _) => Close();
 
@@ -255,8 +256,8 @@ public sealed class MobileDownloadWindow : Window
         _progressBar.IsVisible = true;
         _progressBar.IsIndeterminate = true;
         _versionBadge.IsVisible = false;
-        _closeButton.Content = "取消";
-        _headline.Text = "正在测试腾讯 CNB 与 GitHub 下载速度，自动选择更快的扫码地址…";
+        _closeButton.Content = Localizer.Get(LocKeys.Common_Cancel);
+        _headline.Text = Localizer.Get(LocKeys.MobileDl_ProbingHeadline);
 
         var cts = new CancellationTokenSource();
         _probeCts = cts;
@@ -313,7 +314,7 @@ public sealed class MobileDownloadWindow : Window
         {
             _progressBar.IsIndeterminate = false;
             _progressBar.Value = (double)p.CompletedSources / p.TotalSources;
-            _headline.Text = $"正在测试下载源速度（已完成 {p.CompletedSources}/{p.TotalSources}）…";
+            _headline.Text = Localizer.Get(LocKeys.MobileDl_ProbingProgress, p.CompletedSources, p.TotalSources);
         }
 
         UpdateVersionBadge(p.Manifest);
@@ -324,7 +325,7 @@ public sealed class MobileDownloadWindow : Window
         _phase = "ready";
         _resolution = result;
         _progressBar.IsVisible = false;
-        _closeButton.Content = "关闭";
+        _closeButton.Content = Localizer.Get(LocKeys.Common_Close);
         UpdateVersionBadge(result.Manifest);
         SelectSource(result.Recommended);
         _qrSection.IsVisible = true;
@@ -336,30 +337,30 @@ public sealed class MobileDownloadWindow : Window
         if (_resolution is not null)
             RenderProbeRows(_resolution.Probes, selectedSourceName: source.Name);
 
-        var sourceLabel = CompanionDownloadResolver.SourceDisplayName(source.Name);
+        var sourceLabel = AppLocalization.SourceDisplayName(source.Name);
         var probe = _resolution?.Probes.FirstOrDefault(p => string.Equals(p.SourceName, source.Name, StringComparison.OrdinalIgnoreCase));
 
         if (_resolution is { AnyReachable: false })
         {
-            _headline.Text = $"两个下载源当前均测速失败，已默认展示 {sourceLabel} 二维码";
+            _headline.Text = Localizer.Get(LocKeys.MobileDl_AllFailed, sourceLabel);
         }
         else if (probe is { Ok: true })
         {
-            _headline.Text = $"已选择更快的下载源：{sourceLabel}（{FormatSpeed(probe.BytesPerSecond)}）";
+            _headline.Text = Localizer.Get(LocKeys.MobileDl_SelectedFastest, sourceLabel, FormatSpeed(probe.BytesPerSecond));
         }
         else
         {
-            _headline.Text = $"当前下载源：{sourceLabel}";
+            _headline.Text = Localizer.Get(LocKeys.MobileDl_CurrentSource, sourceLabel);
         }
 
-        _sourceSummary.Text = "请使用手机浏览器或扫码工具扫描二维码下载 Android 安装包（APK），装好后再扫配对二维码。";
+        _sourceSummary.Text = Localizer.Get(LocKeys.MobileDl_QrSummary);
         _urlBox.Text = source.PackageUrl;
 
         var other = _resolution?.Sources.FirstOrDefault(s => !string.Equals(s.Name, source.Name, StringComparison.OrdinalIgnoreCase));
         if (other is not null)
         {
             _switchSourceButton.IsVisible = true;
-            _switchSourceButton.Content = $"切换到 {CompanionDownloadResolver.SourceDisplayName(other.Name)}";
+            _switchSourceButton.Content = Localizer.Get(LocKeys.MobileDl_SwitchTo, AppLocalization.SourceDisplayName(other.Name));
         }
         else
         {
@@ -389,8 +390,8 @@ public sealed class MobileDownloadWindow : Window
         if (clipboard is null)
             return;
         await clipboard.SetTextAsync(_activeSource.PackageUrl);
-        _copyButton.Content = "已复制";
-        DispatcherTimer.RunOnce(() => _copyButton.Content = "复制链接", TimeSpan.FromSeconds(1.5));
+        _copyButton.Content = Localizer.Get(LocKeys.Common_Copied);
+        DispatcherTimer.RunOnce(() => _copyButton.Content = Localizer.Get(LocKeys.Common_CopyLink), TimeSpan.FromSeconds(1.5));
     }
 
     private void OpenActiveUrl()
@@ -405,7 +406,7 @@ public sealed class MobileDownloadWindow : Window
         if (manifest is null)
             return;
         var sizeText = manifest.Size > 0 ? $" · {manifest.Size / (1024.0 * 1024.0):0.0} MB" : "";
-        _versionBadge.Text = $"Android 最新版本：{manifest.DisplayVersion}{sizeText}";
+        _versionBadge.Text = Localizer.Get(LocKeys.MobileDl_VersionBadge, manifest.DisplayVersion, sizeText);
         _versionBadge.IsVisible = true;
     }
 
@@ -415,19 +416,21 @@ public sealed class MobileDownloadWindow : Window
         foreach (var row in rows)
         {
             var isSelected = selectedSourceName is not null && string.Equals(row.SourceName, selectedSourceName, StringComparison.OrdinalIgnoreCase);
-            var name = CompanionDownloadResolver.SourceDisplayName(row.SourceName);
+            var name = AppLocalization.SourceDisplayName(row.SourceName);
             var statusText = row.State switch
             {
-                "probing" => "正在测速…",
+                "probing" => Localizer.Get(LocKeys.MobileDl_RowProbing),
                 "done" => FormatSpeed(row.BytesPerSecond),
-                "failed" when row.TimedOut => "连接超时",
-                "failed" when !string.IsNullOrWhiteSpace(row.Error) => $"不可用（{row.Error}）",
-                _ => "不可用",
+                "failed" when row.TimedOut => Localizer.Get(LocKeys.MobileDl_RowTimeout),
+                "failed" when !string.IsNullOrWhiteSpace(row.Error) => Localizer.Get(LocKeys.MobileDl_RowUnavailableReason, row.Error),
+                _ => Localizer.Get(LocKeys.MobileDl_RowUnavailable),
             };
 
             _probeRows.Children.Add(new TextBlock
             {
-                Text = isSelected ? $"● {name}：{statusText}（当前）" : $"○ {name}：{statusText}",
+                Text = isSelected
+                    ? Localizer.Get(LocKeys.MobileDl_RowSelected, name, statusText)
+                    : Localizer.Get(LocKeys.MobileDl_RowOther, name, statusText),
                 FontSize = 12.5,
                 FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
                 Opacity = isSelected || row.State == "probing" ? 1.0 : 0.72,

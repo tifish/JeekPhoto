@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Client.ViewModels;
 
@@ -19,10 +20,10 @@ public partial class OfflineView : PageView
         {
             if (Page is not OfflineViewModel vm || e.Card.Tag is not OfflineSet set)
                 return;
-            var delete = new MenuItem { Header = "删除离线内容…" };
+            var delete = new MenuItem { Header = Localizer.Get(LocKeys.Offline_DeleteEllipsis) };
             delete.Click += async (_, _) =>
             {
-                if (await Dialogs.ConfirmAsync(this, "删除离线内容", $"从这台电脑上删除“{set.Title}”的离线副本？服务器上的照片不受影响。", "删除"))
+                if (await Dialogs.ConfirmAsync(this, Localizer.Get(LocKeys.Offline_DeleteTitle), Localizer.Get(LocKeys.Offline_DeletePrompt, set.Title), Localizer.Get(LocKeys.Common_Delete)))
                     vm.Delete(set);
             };
             GridActions.Open(new ContextMenu { ItemsSource = new[] { delete } }, SetsGrid, e.FromKeyboard ? e.Position : null);

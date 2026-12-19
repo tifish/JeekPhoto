@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 using JeekTools.Update;
 
 namespace JeekPhoto.Client.Views;
@@ -86,7 +87,7 @@ public sealed class AboutWindow : Window
         _checkUpdateAsync = checkUpdateAsync;
         _openMobileDownload = openMobileDownload;
 
-        Title = $"关于 {appName}";
+        Title = Localizer.Get(LocKeys.About_Title, appName);
         Width = 460;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -112,7 +113,7 @@ public sealed class AboutWindow : Window
         _versionText = new TextBlock
         {
             Name = "VersionText",
-            Text = $"版本：{versionDisplay}",
+            Text = Localizer.Get(LocKeys.About_Version, versionDisplay),
             FontSize = 14,
             FontWeight = FontWeight.Medium,
         };
@@ -121,7 +122,7 @@ public sealed class AboutWindow : Window
         {
             Name = "BuildTimeText",
             Text = isDev && !string.IsNullOrEmpty(buildTimeText)
-                ? $"开发版编译时间：{buildTimeText}"
+                ? Localizer.Get(LocKeys.About_DevBuildTime, buildTimeText)
                 : "",
             Opacity = 0.78,
             FontSize = 12.5,
@@ -130,7 +131,7 @@ public sealed class AboutWindow : Window
 
         var channelText = new TextBlock
         {
-            Text = "更新源：腾讯 CNB 镜像 + GitHub（固定 latest 通道）",
+            Text = Localizer.Get(LocKeys.About_Channel),
             Opacity = 0.7,
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
@@ -139,7 +140,7 @@ public sealed class AboutWindow : Window
         _statusText = new TextBlock
         {
             Name = "UpdateStatusText",
-            Text = isDev ? "开发版默认跳过自动更新，可点击下方按钮手动检查线上最新版。" : "点击“检查更新”检测是否有新版本。",
+            Text = isDev ? Localizer.Get(LocKeys.About_DevHint) : Localizer.Get(LocKeys.About_ReleaseHint),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12.5,
         };
@@ -163,23 +164,23 @@ public sealed class AboutWindow : Window
             IsVisible = false,
         };
 
-        _checkButton = new Button { Name = "CheckUpdateButton", Content = "检查更新" };
+        _checkButton = new Button { Name = "CheckUpdateButton", Content = Localizer.Get(LocKeys.About_CheckBtn) };
         _checkButton.Classes.Add("primary");
         _checkButton.Click += async (_, _) => await CheckAsync();
 
-        _applyButton = new Button { Name = "ApplyUpdateButton", Content = "下载并更新", IsVisible = false };
+        _applyButton = new Button { Name = "ApplyUpdateButton", Content = Localizer.Get(LocKeys.About_ApplyBtn), IsVisible = false };
         _applyButton.Classes.Add("primary");
         _applyButton.Click += async (_, _) => await ApplyAsync();
 
         _mobileDownloadButton = new Button
         {
             Name = "AboutMobileDownloadButton",
-            Content = "扫码下载手机端…",
+            Content = Localizer.Get(LocKeys.Tray_MobileDownload),
             IsVisible = _openMobileDownload is not null,
         };
         _mobileDownloadButton.Click += (_, _) => _openMobileDownload?.Invoke();
 
-        var closeButton = new Button { Name = "CloseButton", Content = "关闭" };
+        var closeButton = new Button { Name = "CloseButton", Content = Localizer.Get(LocKeys.Common_Close) };
         closeButton.Click += (_, _) => Close();
 
         var actionRow = new WrapPanel
@@ -247,7 +248,7 @@ public sealed class AboutWindow : Window
         _checkButton.IsEnabled = false;
         _progressBar.IsVisible = true;
         _progressBar.IsIndeterminate = true;
-        _statusText.Text = "正在并行检查腾讯 CNB 与 GitHub 更新…";
+        _statusText.Text = Localizer.Get(LocKeys.About_Checking);
 
         try
         {
@@ -275,7 +276,7 @@ public sealed class AboutWindow : Window
         catch (Exception ex)
         {
             _progressBar.IsVisible = false;
-            _statusText.Text = $"检查更新失败：{ex.Message}";
+            _statusText.Text = Localizer.Get(LocKeys.About_CheckFailed, ex.Message);
         }
         finally
         {
@@ -295,23 +296,23 @@ public sealed class AboutWindow : Window
         _applyButton.IsEnabled = false;
         _progressBar.IsVisible = true;
         _progressBar.IsIndeterminate = true;
-        _statusText.Text = "正在选择更快的下载源并下载更新包…";
+        _statusText.Text = Localizer.Get(LocKeys.About_DownloadingSelect);
 
         var progress = new Progress<UpdateDownloadProgress>(p => Dispatcher.UIThread.Post(() =>
         {
             if (token.IsCancellationRequested)
                 return;
-            var sourceLabel = CompanionDownloadResolver.SourceDisplayName(p.SourceName);
+            var sourceLabel = AppLocalization.SourceDisplayName(p.SourceName);
             if (p.TotalBytes is > 0)
             {
                 _progressBar.IsIndeterminate = false;
                 _progressBar.Value = Math.Clamp((double)p.ReceivedBytes / p.TotalBytes.Value, 0, 1);
                 var pct = (int)Math.Round(_progressBar.Value * 100);
-                _statusText.Text = $"正在从 {sourceLabel} 下载… {pct}%（{p.ReceivedBytes / (1024.0 * 1024.0):0.0} / {p.TotalBytes.Value / (1024.0 * 1024.0):0.0} MB）";
+                _statusText.Text = Localizer.Get(LocKeys.About_DownloadingPct, sourceLabel, pct, p.ReceivedBytes / (1024.0 * 1024.0), p.TotalBytes.Value / (1024.0 * 1024.0));
             }
             else
             {
-                _statusText.Text = $"正在从 {sourceLabel} 下载… {p.ReceivedBytes / (1024.0 * 1024.0):0.0} MB";
+                _statusText.Text = Localizer.Get(LocKeys.About_DownloadingSize, sourceLabel, p.ReceivedBytes / (1024.0 * 1024.0));
             }
         }));
 
@@ -321,11 +322,11 @@ public sealed class AboutWindow : Window
         }
         catch (OperationCanceledException)
         {
-            _statusText.Text = "已取消更新。";
+            _statusText.Text = Localizer.Get(LocKeys.About_Cancelled);
         }
         catch (Exception ex)
         {
-            _statusText.Text = $"更新失败：{ex.Message}";
+            _statusText.Text = Localizer.Get(LocKeys.About_UpdateFailed, ex.Message);
         }
         finally
         {

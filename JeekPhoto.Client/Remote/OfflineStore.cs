@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Media;
@@ -298,7 +299,7 @@ public sealed class OfflineStore : IDisposable
     {
         while (!cancellationToken.IsCancellationRequested && NextMissing() is var (set, item, doneCount, itemCount))
         {
-            Activity = $"正在下载“{set.Title}”：{doneCount + 1:N0} / {itemCount:N0}";
+            Activity = Localizer.Get(LocKeys.Offline_Downloading, set.Title, doneCount + 1, itemCount);
             Notify();
             foreach (var request in Requests(item))
                 await FetchAsync(request, cancellationToken);
@@ -401,7 +402,7 @@ public sealed class OfflineStore : IDisposable
                 var state = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.VideoState, cancellationToken);
                 if (state?.Status.StartsWith("failed", StringComparison.Ordinal) == true)
                     return;
-                Activity = $"正在转码并下载“{set.Title}”：{doneCount + 1:N0} / {itemCount:N0}（{(state?.Progress ?? 0):P0}）";
+                Activity = Localizer.Get(LocKeys.Offline_TranscodingAndDownloading, set.Title, doneCount + 1, itemCount, state?.Progress ?? 0);
                 Notify();
                 await Task.Delay(2000, cancellationToken);
                 continue;

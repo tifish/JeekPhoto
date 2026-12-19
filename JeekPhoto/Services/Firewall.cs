@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekTools;
 using Microsoft.Extensions.Logging;
 using ZLogger;
@@ -93,20 +95,20 @@ public sealed class Firewall
                     start.UseShellExecute = true;
                     start.Verb = "runas";
                     start.WindowStyle = ProcessWindowStyle.Hidden;
-                    using var process = Process.Start(start) ?? throw new IOException("无法启动防火墙配置。");
+                    using var process = Process.Start(start) ?? throw new IOException(Localizer.Get(LocKeys.Firewall_CannotStart));
                     SetStatus(check with { State = "repairing" });
                     await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(40));
                     return process.ExitCode;
                 });
                 check = await InspectAsync(port);
                 if (!check.Ready && code != 0 && check.Error.Length == 0)
-                    check = check with { State = "error", Error = $"防火墙配置退出码 {code}。" };
+                    check = check with { State = "error", Error = Localizer.Get(LocKeys.Firewall_ExitCode, code) };
             }
             SetStatus(check);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            SetStatus(new("cancelled", port, Error: "已取消管理员授权，可在设置页重试。"));
+            SetStatus(new("cancelled", port, Error: Localizer.Get(LocKeys.Firewall_UserCancelled)));
         }
         catch (Exception ex) { SetStatus(new("error", port, Error: ex.Message)); }
     }
@@ -115,7 +117,7 @@ public sealed class Firewall
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         var script = Path.Combine(AppContext.BaseDirectory, "Scripts", "Firewall.ps1");
-        if (!File.Exists(script)) throw new FileNotFoundException("缺少防火墙配置脚本。", script);
+        if (!File.Exists(script)) throw new FileNotFoundException(Localizer.Get(LocKeys.Firewall_MissingScript), script);
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
@@ -130,14 +132,14 @@ public sealed class Firewall
         var start = ScriptStart(port, repair);
         start.RedirectStandardOutput = start.RedirectStandardError = true;
         start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
-        using var process = Process.Start(start) ?? throw new IOException("无法检查 Windows 防火墙。");
+        using var process = Process.Start(start) ?? throw new IOException(Localizer.Get(LocKeys.Firewall_CannotCheck));
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(40)); }
         catch { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
         var output = (await stdout).Trim();
-        if (output.Length == 0) throw new IOException($"无法读取防火墙检查结果：{await stderr}");
+        if (output.Length == 0) throw new IOException(Localizer.Get(LocKeys.Firewall_CannotRead, await stderr));
         return JsonSerializer.Deserialize(output, JeekPhotoJsonContext.Default.FirewallStatus)
-            ?? throw new IOException($"无法读取防火墙检查结果：{await stderr}");
+            ?? throw new IOException(Localizer.Get(LocKeys.Firewall_CannotRead, await stderr));
     }
 }

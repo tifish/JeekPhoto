@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
@@ -44,26 +45,26 @@ internal static class GridActions
         var items = new List<Control>();
         var isLibraryItem = item.Id > 0;
         if (isLibraryItem && page is not FolderPageViewModel)
-            items.Add(MenuItem("在文件夹中显示", () => _ = browser.ShowInFolderAsync(item)));
+            items.Add(MenuItem(Localizer.Get(LocKeys.Grid_ShowInFolder), () => _ = browser.ShowInFolderAsync(item)));
         if (isLibraryItem && page is not TimelineViewModel)
-            items.Add(MenuItem("在时间线中显示", () => browser.ShowInTimeline(item)));
+            items.Add(MenuItem(Localizer.Get(LocKeys.Grid_ShowInTimeline), () => browser.ShowInTimeline(item)));
         if (page.CanSelect)
-            items.Add(MenuItem(page.Selection.Contains(item.Id) ? "取消选择" : "选择", () => page.ToggleSelection(item)));
+            items.Add(MenuItem(page.Selection.Contains(item.Id) ? Localizer.Get(LocKeys.Grid_Deselect) : Localizer.Get(LocKeys.Grid_Select), () => page.ToggleSelection(item)));
         if (isLibraryItem)
-            items.Add(MenuItem(latest.Favorite ? "取消收藏" : "收藏", () => _ = browser.SetFavoriteAsync(item, !latest.Favorite)));
+            items.Add(MenuItem(latest.Favorite ? Localizer.Get(LocKeys.Grid_Unfavorite) : Localizer.Get(LocKeys.Grid_Favorite), () => _ = browser.SetFavoriteAsync(item, !latest.Favorite)));
         if (page is not OfflineSetPageViewModel)
         {
             items.Add(new Separator());
             if (!isLibraryItem)
-                items.Add(MenuItem("整理到照片库…", () => _ = browser.OrganizePhonePhotosAsync([item])));
-            items.Add(MenuItem("重命名…", () => _ = browser.RenameMediaAsync(item)));
-            items.Add(MenuItem("移动到…", () => _ = browser.MoveMediaAsync([item])));
-            items.Add(MenuItem("移入回收站…", () => _ = browser.DeleteMediaAsync([item])));
+                items.Add(MenuItem(Localizer.Get(LocKeys.Phone_OrganizeToLibraryEllipsis), () => _ = browser.OrganizePhonePhotosAsync([item])));
+            items.Add(MenuItem(Localizer.Get(LocKeys.Common_RenameEllipsis), () => _ = browser.RenameMediaAsync(item)));
+            items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToEllipsis), () => _ = browser.MoveMediaAsync([item])));
+            items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToRecycleBinEllipsis), () => _ = browser.DeleteMediaAsync([item])));
         }
         if (browser.Session.Source.LocalPath(item.Id) is { } path)
         {
             items.Add(new Separator());
-            items.Add(MenuItem("在资源管理器中显示", () => Shell.ShowInExplorer(path)));
+            items.Add(MenuItem(Localizer.Get(LocKeys.Grid_ShowInExplorer), () => Shell.ShowInExplorer(path)));
         }
 
         return new ContextMenu { ItemsSource = items };

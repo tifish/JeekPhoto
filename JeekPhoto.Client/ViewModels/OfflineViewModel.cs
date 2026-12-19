@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.Remote;
@@ -13,7 +14,7 @@ public sealed partial class OfflineViewModel : PageViewModel
 
     public OfflineViewModel(BrowserViewModel browser) : base(browser)
     {
-        Title = "离线";
+        Title = Localizer.Get(LocKeys.Nav_Offline);
         _store = browser.Session.Source.Offline;
         if (_store is not null)
             _store.Changed += Refresh;
@@ -39,7 +40,7 @@ public sealed partial class OfflineViewModel : PageViewModel
     {
         if (_store is null)
         {
-            EmptyText = "离线保存只用于远程浏览。";
+            EmptyText = Localizer.Get(LocKeys.Offline_RemoteOnly);
             return;
         }
 
@@ -48,7 +49,7 @@ public sealed partial class OfflineViewModel : PageViewModel
             (set.Subtitle.Length > 0 ? set.Subtitle + " · " : "") + Progress(set))).ToList();
         Activity = _store.Activity;
         EmptyText = sets.Count == 0
-            ? "还没有离线保存的内容。在文件夹右上角点“离线保存”，或在时间页点日期标题、选择照片后点“离线保存”。"
+            ? Localizer.Get(LocKeys.Offline_Empty)
             : null;
         // The size walks the folder: off the UI thread, and only the last request counts.
         var version = ++_sizeVersion;
@@ -58,13 +59,22 @@ public sealed partial class OfflineViewModel : PageViewModel
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 if (version == _sizeVersion)
-                    Subtitle = sets.Count == 0 ? "" : $"{sets.Count} 项内容，占用 {Format.Bytes(size)}";
+                    Subtitle = sets.Count == 0 ? "" : Localizer.Get(LocKeys.Offline_Subtitle, sets.Count, Format.Bytes(size));
             });
         });
     }
 
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        Title = Localizer.Get(LocKeys.Nav_Offline);
+        Refresh();
+    }
+
     private static string Progress(OfflineSet set) =>
-        set.Done.Count >= set.Items.Count ? $"{set.Items.Count:N0} 项" : $"已下载 {set.Done.Count:N0} / {set.Items.Count:N0}";
+        set.Done.Count >= set.Items.Count
+            ? Localizer.Get(LocKeys.Folder_CountItems, set.Items.Count)
+            : Localizer.Get(LocKeys.Offline_DownloadedProgress, set.Done.Count, set.Items.Count);
 
     public void Open(OfflineSet set) => Browser.Push(new OfflineSetPageViewModel(Browser, set));
 
@@ -72,7 +82,7 @@ public sealed partial class OfflineViewModel : PageViewModel
 
     /// <summary>Asks to keep items offline, telling how much it will download. Null when there is nothing to keep.</summary>
     public static string Describe(IReadOnlyCollection<MediaItem> items) =>
-        $"{items.Count:N0} 项（含照片原图和视频），大约 {Format.Bytes(OfflineStore.EstimateSize(items))}";
+        Localizer.Get(LocKeys.Offline_Describe, items.Count, Format.Bytes(OfflineStore.EstimateSize(items)));
 }
 
 /// <summary>One kept folder, day or selection, by day, from the files on this computer.</summary>
@@ -94,7 +104,13 @@ public sealed partial class OfflineSetPageViewModel : PageViewModel
     {
         var items = new FixedMediaList(Set.Items.ToList());
         Sections = DaySections.Of(items);
-        Subtitle = (Set.Subtitle.Length > 0 ? Set.Subtitle + " · " : "") + $"{Set.Items.Count:N0} 项";
+        Subtitle = (Set.Subtitle.Length > 0 ? Set.Subtitle + " · " : "") + Localizer.Get(LocKeys.Folder_CountItems, Set.Items.Count);
+    }
+
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        Show();
     }
 
     public override Task LoadAsync(bool silent)

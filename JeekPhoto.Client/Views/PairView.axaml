@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Jeek.Avalonia.Localization"
              xmlns:r="using:JeekPhoto.Client.Remote"
              xmlns:views="using:JeekPhoto.Client.Views"
              x:Class="JeekPhoto.Client.Views.PairView"
@@ -14,20 +15,20 @@
                     <PathIcon Data="{x:Static views:Icons.Devices}" Width="22" Height="22" Foreground="{DynamicResource AccentTextBrush}" />
                 </Border>
                 <StackPanel Spacing="2" VerticalAlignment="Center">
-                    <TextBlock Text="连接到家里的 JeekPhoto" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    <TextBlock Text="一次配对，随时安全访问家中的照片库" Classes="muted" />
+                    <TextBlock Text="{loc:Localize Pair_Headline}" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="{loc:Localize Pair_Subheadline}" Classes="muted" />
                 </StackPanel>
             </StackPanel>
 
             <Border Background="{DynamicResource SurfaceElevatedBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="14,10">
                 <TextBlock TextWrapping="Wrap" Classes="muted" LineHeight="20"
-                           Text="在装有 JeekPhoto 的电脑上打开管理窗口「设备 → 配对新设备…」，点击「复制配对链接」后粘贴到下方；也可直接粘贴或打开二维码截图。一次性配对码 10 分钟内有效。" />
+                           Text="{loc:Localize Pair_Guide}" />
             </Border>
 
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <TextBox Grid.Column="0" x:Name="LinkBox" Text="{Binding Link}" PlaceholderText="jeekphoto://pair?…" PasswordChar="•" />
-                <Button Grid.Column="1" x:Name="PairButton" Content="配对" Classes="primary" Padding="18,8"
+                <Button Grid.Column="1" x:Name="PairButton" Content="{loc:Localize Pair_Button}" Classes="primary" Padding="18,8"
                         Command="{Binding PairCommand}" IsDefault="True" />
             </Grid>
 
@@ -35,10 +36,10 @@
                 <Button x:Name="PasteButton" Click="OnPasteClicked" IsEnabled="{Binding !Busy}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <PathIcon Data="{x:Static views:Icons.Copy}" Width="15" Height="15" />
-                        <TextBlock Text="从剪贴板粘贴（链接或截图）" />
+                        <TextBlock Text="{loc:Localize Pair_PasteBtn}" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="OpenPictureButton" Content="打开二维码图片…" Click="OnOpenPictureClicked" IsEnabled="{Binding !Busy}" />
+                <Button x:Name="OpenPictureButton" Content="{loc:Localize Pair_OpenPictureBtn}" Click="OnOpenPictureClicked" IsEnabled="{Binding !Busy}" />
             </WrapPanel>
 
             <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Height="4" />

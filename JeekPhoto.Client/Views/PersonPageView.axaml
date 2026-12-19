@@ -1,5 +1,6 @@
 <views:PageView xmlns="https://github.com/avaloniaui"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:loc="using:Jeek.Avalonia.Localization"
                 xmlns:views="using:JeekPhoto.Client.Views"
                 xmlns:vm="using:JeekPhoto.Client.ViewModels"
                 xmlns:c="using:JeekPhoto.Client.Controls"
@@ -11,13 +12,13 @@
                     BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,0,1"
                     Padding="20,8">
                 <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" VerticalAlignment="Center">
-                    <Button x:Name="NameButton" Content="命名…" Classes="primary" FontSize="12.5" Padding="12,5"
+                    <Button x:Name="NameButton" Content="{loc:Localize Person_NameEllipsis}" Classes="primary" FontSize="12.5" Padding="12,5"
                             Click="OnNameClicked" IsVisible="{Binding IsGroup}" />
-                    <Button x:Name="RenameButton" Content="改名…" FontSize="12.5" Padding="11,5"
+                    <Button x:Name="RenameButton" Content="{loc:Localize Person_RenameEllipsis}" FontSize="12.5" Padding="11,5"
                             Click="OnNameClicked" IsVisible="{Binding IsNamed}" />
-                    <Button x:Name="ForgetButton" Content="忘记这个人…" Classes="danger" FontSize="12.5" Padding="11,5"
+                    <Button x:Name="ForgetButton" Content="{loc:Localize Person_ForgetEllipsis}" Classes="danger" FontSize="12.5" Padding="11,5"
                             Click="OnForgetClicked" IsVisible="{Binding IsNamed}" />
-                    <TextBlock Text="勾选角标、Ctrl+单击或拖动选择照片，再点“不是 TA”即可纠正"
+                    <TextBlock Text="{loc:Localize Person_SelectHint}"
                                Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"
                                IsVisible="{Binding IsNamed}" />
                 </WrapPanel>

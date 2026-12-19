@@ -2,6 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Jeek.Avalonia.Localization;
+using JeekPhoto.Client;
 using JeekPhoto.Client.Views;
 using JeekPhoto.ViewModels;
 using JeekTools;
@@ -53,8 +55,8 @@ public partial class MainWindow : Window
             await clipboard.SetTextAsync(vm.FingerprintText);
             if (sender is Button btn)
             {
-                btn.Content = "已复制";
-                Avalonia.Threading.DispatcherTimer.RunOnce(() => btn.Content = "复制指纹", TimeSpan.FromSeconds(1.5));
+                btn.Content = Localizer.Get(LocKeys.Common_Copied);
+                Avalonia.Threading.DispatcherTimer.RunOnce(() => btn.Content = Localizer.Get(LocKeys.Main_CopyFingerprint), TimeSpan.FromSeconds(1.5));
             }
         }
         catch (Exception ex)
@@ -99,7 +101,7 @@ public partial class MainWindow : Window
         {
             if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
                 return;
-            if (await Dialogs.ConfirmAsync(this, "吊销设备", $"吊销“{device.Name}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？", "吊销"))
+            if (await Dialogs.ConfirmAsync(this, Localizer.Get(LocKeys.Main_RevokeDeviceTitle), Localizer.Get(LocKeys.Main_RevokeDevicePrompt, device.Name), Localizer.Get(LocKeys.Main_Revoke)))
                 App.Host.Server.RevokeDevice(id);
         }
         catch (Exception ex)
@@ -145,7 +147,7 @@ public partial class MainWindow : Window
         {
             if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
                 return;
-            if (await Dialogs.ConfirmAsync(this, "吊销授权", $"吊销“{peer.Name}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？", "吊销"))
+            if (await Dialogs.ConfirmAsync(this, Localizer.Get(LocKeys.Main_RevokeMeshTitle), Localizer.Get(LocKeys.Main_RevokeMeshPrompt, peer.Name), Localizer.Get(LocKeys.Main_Revoke)))
                 App.Host.Server.RevokeDevice(id);
         }
         catch (Exception ex)
@@ -201,7 +203,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (Vm is { } vm && await PickFolderAsync("选择照片目录", vm.PhotoRoot) is { } path)
+            if (Vm is { } vm && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickPhotoRoot), vm.PhotoRoot) is { } path)
                 vm.PhotoRoot = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick photo root failed"); }
@@ -211,7 +213,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (Vm is { } vm && await PickFolderAsync("选择缓存目录", vm.CacheDirectory) is { } path)
+            if (Vm is { } vm && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickCacheDir), vm.CacheDirectory) is { } path)
                 vm.CacheDirectory = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick cache directory failed"); }
@@ -221,7 +223,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (Vm is { } vm && await PickFolderAsync("选择默认同步根目录", vm.SyncDirectory) is { } path)
+            if (Vm is { } vm && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDefaultSyncDir), vm.SyncDirectory) is { } path)
                 vm.SyncDirectory = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick default sync directory failed"); }
@@ -231,7 +233,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的照片同步目录", row.PhotosDirectory) is { } path)
+            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDevicePhotosDir, row.DeviceName), row.PhotosDirectory) is { } path)
                 row.PhotosDirectory = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device photos directory failed"); }
@@ -241,7 +243,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的截图同步目录", row.ScreenshotsDirectory) is { } path)
+            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDeviceScreenshotsDir, row.DeviceName), row.ScreenshotsDirectory) is { } path)
                 row.ScreenshotsDirectory = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device screenshots directory failed"); }
@@ -251,7 +253,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync($"选择“{row.DeviceName}”的同步根目录", row.PhotosDirectory) is { } path)
+            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDeviceParentDir, row.DeviceName), row.PhotosDirectory) is { } path)
             {
                 row.PhotosDirectory = Path.Combine(path, "Camera");
                 row.ScreenshotsDirectory = Path.Combine(path, "Screenshots");

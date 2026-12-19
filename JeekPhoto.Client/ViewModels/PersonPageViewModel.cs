@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
 
@@ -15,7 +16,7 @@ public sealed partial class PersonPageViewModel : PageViewModel
     {
         Person = person;
         IsGroup = isGroup;
-        Title = isGroup ? "未命名" : person.Name;
+        Title = isGroup ? Localizer.Get(LocKeys.People_Unnamed) : person.Name;
     }
 
     [ObservableProperty]
@@ -50,7 +51,7 @@ public sealed partial class PersonPageViewModel : PageViewModel
 
     public override IReadOnlyList<PageAction> SelectionActions =>
     [
-        new($"不是{Person.Name}", async () =>
+        new(Localizer.Get(LocKeys.Person_NotThisPerson, Person.Name), async () =>
         {
             if (await RemoveSelectedAsync() is { } error)
                 Browser.ShowToast(error);
@@ -70,15 +71,15 @@ public sealed partial class PersonPageViewModel : PageViewModel
                 return;
             if (items is null)
             {
-                Error = IsGroup ? "这个组已经变了（人脸重新分过组），请回到人物页刷新。" : "这个人已经不存在了。";
+                Error = IsGroup ? Localizer.Get(LocKeys.Person_GroupChanged) : Localizer.Get(LocKeys.Person_NotFound);
                 return;
             }
 
             Items = new FixedMediaList(items);
             OnPropertyChanged(nameof(CanSelectAll));
             Sections = DaySections.Of(Items);
-            Subtitle = $"{items.Count:N0} 张";
-            EmptyText = items.Count == 0 ? "没有照片。" : null;
+            Subtitle = Localizer.Get(LocKeys.People_PhotoCount, items.Count);
+            EmptyText = items.Count == 0 ? Localizer.Get(LocKeys.Person_Empty) : null;
             Error = null;
         }
         catch (Exception ex)
@@ -98,12 +99,12 @@ public sealed partial class PersonPageViewModel : PageViewModel
     {
         name = name.Trim();
         if (name.Length == 0)
-            return "名字不能为空。";
+            return Localizer.Get(LocKeys.Person_NameEmpty);
         try
         {
             var person = IsGroup ? await Source.NameGroupAsync(long.Parse(Person.Id), name) : await Source.RenamePersonAsync(Person.Id, name);
             if (person is null)
-                return IsGroup ? "这个组已经变了，请回到人物页刷新。" : "这个人已经不存在了。";
+                return IsGroup ? Localizer.Get(LocKeys.Person_GroupChangedShort) : Localizer.Get(LocKeys.Person_NotFound);
             Person = person;
             IsGroup = false;
             OnPropertyChanged(nameof(IsNamed));
@@ -126,7 +127,7 @@ public sealed partial class PersonPageViewModel : PageViewModel
         try
         {
             if (!await Source.ForgetPersonAsync(Person.Id))
-                return "这个人已经不存在了。";
+                return Localizer.Get(LocKeys.Person_NotFound);
             Browser.GoBack();
             return null;
         }
@@ -145,7 +146,7 @@ public sealed partial class PersonPageViewModel : PageViewModel
         {
             var person = await Source.RemoveFromPersonAsync(Person.Id, Selection.ToList());
             if (person is null)
-                return "这个人已经不存在了。";
+                return Localizer.Get(LocKeys.Person_NotFound);
             Person = person;
             ClearSelection();
             await LoadAsync(silent: true);
@@ -154,6 +155,22 @@ public sealed partial class PersonPageViewModel : PageViewModel
         catch (Exception ex)
         {
             return ex.Message;
+        }
+    }
+
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        if (IsGroup)
+            Title = Localizer.Get(LocKeys.People_Unnamed);
+        if (Items.Count > 0)
+        {
+            Sections = DaySections.Of(Items);
+            Subtitle = Localizer.Get(LocKeys.People_PhotoCount, Items.Count);
+        }
+        else if (EmptyText is not null)
+        {
+            EmptyText = Localizer.Get(LocKeys.Person_Empty);
         }
     }
 }

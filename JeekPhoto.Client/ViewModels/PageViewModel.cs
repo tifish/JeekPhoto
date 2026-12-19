@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
 
@@ -43,7 +44,7 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
 
     public bool HasSelection => Selection.Count > 0;
 
-    public string SelectionText => $"已选 {Selection.Count} 项";
+    public string SelectionText => Localizer.Get(LocKeys.Page_SelectionCount, Selection.Count);
 
     /// <summary>Whether Ctrl+click selects on this page (and what the selection is for).</summary>
     public virtual bool CanSelect => false;
@@ -122,5 +123,12 @@ public abstract partial class PageViewModel(BrowserViewModel browser) : Observab
     {
     }
 
-    protected static string Describe(Exception ex) => ex is PhotoSourceException ? ex.Message : $"加载失败：{ex.Message}";
+    /// <summary>Called when the active UI language changes so pages can refresh dynamic titles/labels.</summary>
+    public virtual void OnLanguageChanged()
+    {
+        OnPropertyChanged(nameof(SelectionText));
+        OnPropertyChanged(nameof(SelectionActions));
+    }
+
+    protected static string Describe(Exception ex) => ex is PhotoSourceException ? ex.Message : Localizer.Get(LocKeys.Page_LoadFailed, ex.Message);
 }

@@ -180,6 +180,32 @@ internal static class DebugMcpServer
             };
             return ToolText(payload.ToJsonString(PrettyOptions));
         });
+        host.AddTool("set_language", async args =>
+        {
+            var langArg = args["language"]?.GetValue<string>();
+            var showSettings = args["showSettings"]?.GetValue<bool>() == true;
+            var persist = args["persist"]?.GetValue<bool>() == true;
+            var payload = await OnUiAsync(() =>
+            {
+                if (langArg is not null)
+                    JeekPhoto.Client.AppLocalization.ApplyLanguage(langArg);
+                if (showSettings)
+                    CurrentApp.ShowSettings();
+                return new JsonObject
+                {
+                    ["savedLanguage"] = JeekPhoto.Client.AppLocalization.SavedLanguage,
+                    ["effectiveLanguage"] = Jeek.Avalonia.Localization.Localizer.Language,
+                    ["trayText"] = CurrentApp.TrayText,
+                };
+            });
+            if (langArg is not null && persist)
+            {
+                var updated = Server.Settings.Clone();
+                updated.Language = JeekPhoto.Client.AppLocalization.SavedLanguage;
+                await Task.Run(() => CurrentApp.Host.ApplySettingsAsync(updated));
+            }
+            return ToolText(payload.ToJsonString(PrettyOptions));
+        });
         host.AddTool("show_about_window", async _ =>
         {
             var info = await OnUiAsync(() =>
@@ -1761,7 +1787,7 @@ internal static class DebugMcpServer
             };
             var data = Path.Combine(CurrentApp.Host.Paths.DataDirectory, "RemoteBrowser");
             var session = new BrowserSession(new RemotePhotoSource(config, data), Path.Combine(data, "Browser.json"));
-            var window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle("JeekPhoto · 远程浏览"))
+            var window = new BrowserWindow(new BrowserViewModel(session), DebugInstanceContext.DecorateTitle(Jeek.Avalonia.Localization.Localizer.Get(JeekPhoto.Client.LocKeys.Browser_RemoteWindowTitle)))
             {
                 Icon = CurrentApp.AppWindowIcon,
             };

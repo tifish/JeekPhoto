@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:Jeek.Avalonia.Localization"
              xmlns:vm="using:JeekPhoto.Client.ViewModels"
              xmlns:views="using:JeekPhoto.Client.Views"
              x:Class="JeekPhoto.Client.Views.SelectionBar"
@@ -11,10 +12,10 @@
             Padding="16,8">
         <DockPanel>
             <Button DockPanel.Dock="Right" x:Name="ClearSelectionButton" Classes="subtle" Click="OnClearClicked"
-                    ToolTip.Tip="取消选择（Esc）">
+                    ToolTip.Tip="{loc:Localize Selection_ClearTip}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                     <PathIcon Data="{x:Static views:Icons.Close}" Width="14" Height="14" VerticalAlignment="Center" />
-                    <TextBlock Text="取消选择" FontSize="12.5" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Localize Selection_Clear}" FontSize="12.5" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
 
@@ -24,8 +25,8 @@
                     <TextBlock x:Name="SelectionText" Text="{Binding SelectionText}" Foreground="#BDD6FF"
                                FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </Border>
-                <Button x:Name="SelectAllButton" Content="全选" FontSize="12.5" Padding="10,5"
-                        IsVisible="{Binding CanSelectAll}" Click="OnSelectAllClicked" ToolTip.Tip="全选 / 取消全选（Ctrl+A）" />
+                <Button x:Name="SelectAllButton" Content="{loc:Localize Selection_SelectAll}" FontSize="12.5" Padding="10,5"
+                        IsVisible="{Binding CanSelectAll}" Click="OnSelectAllClicked" ToolTip.Tip="{loc:Localize Selection_SelectAllTip}" />
                 <ItemsControl ItemsSource="{Binding SelectionActions}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
@@ -37,7 +38,7 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <TextBlock Text="提示：Shift+单击连选 · 拖动多选 · Esc 取消" VerticalAlignment="Center"
+                <TextBlock Text="{loc:Localize Selection_Hint}" VerticalAlignment="Center"
                            Foreground="#B8CBEB" FontSize="12" Margin="6,0,0,0" />
             </WrapPanel>
         </DockPanel>

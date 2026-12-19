@@ -51,6 +51,15 @@
         "resolved": "8.4.2",
         "contentHash": "WadCzGEc2U+3e20avRLng4qNtt4zoOGWrdUISqJWrHe3/FSnrYjuM5Sb4yQb09LhkBXrrI4Zt3dLKgRMbItsrg=="
       },
+      "Jeek.Avalonia.Localization": {
+        "type": "Direct",
+        "requested": "[12.3.0, )",
+        "resolved": "12.3.0",
+        "contentHash": "308PmIGQDERnnQjsS6jeUT+xijfmZ4CR8QT2BXPq8nWRjF3R2VXVa0QP8/7z6MCISp+JfMt7KhUfORC7VD5JNw==",
+        "dependencies": {
+          "Avalonia": "[12.0.0, 13.0.0)"
+        }
+      },
       "QRCoder": {
         "type": "Direct",
         "requested": "[1.9.0, )",
@@ -510,8 +519,8 @@
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",
-          "Avalonia.Themes.Fluent": "[12.2.1, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
+          "Jeek.Avalonia.Localization": "[12.3.0, )",
           "JeekPhoto.Contracts": "[1.0.0, )",
           "JeekTools": "[1.0.0, )",
           "JeekTools.Sync": "[1.0.0, )",

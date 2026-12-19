@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Jeek.Avalonia.Localization;
 
 namespace JeekPhoto.Client.Controls;
 
@@ -50,7 +51,7 @@ public sealed class ZoomImage : Control
     private Point? _dragFrom;
     private Vector _dragOffset;
     private double _pixelZoom;
-    private string _zoomText = "适应";
+    private string _zoomText = Localizer.Get(LocKeys.Viewer_ZoomFit);
     private readonly DispatcherTimer _turnTimer = new() { Interval = TimeSpan.FromMilliseconds(15) };
 
     static ZoomImage()
@@ -64,6 +65,20 @@ public sealed class ZoomImage : Control
     {
         _turnTimer.Tick += (_, _) => StepTurn();
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        Localizer.LanguageChanged += OnLanguageChanged;
+        if (_fitted || PixelZoom <= 0)
+            ZoomText = Localizer.Get(LocKeys.Viewer_ZoomFit);
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_fitted || PixelZoom <= 0)
+            ZoomText = Localizer.Get(LocKeys.Viewer_ZoomFit);
+    });
 
     public Bitmap? Source
     {
@@ -235,7 +250,7 @@ public sealed class ZoomImage : Control
         // Before the first layout there is nothing to fit to: no zoom to report yet.
         var zoom = Bounds.Width > 0 && Bounds.Height > 0 ? _scale * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1) : 0;
         PixelZoom = zoom;
-        ZoomText = _fitted || zoom <= 0 ? "适应" : $"{Math.Round(zoom * 100):0}%";
+        ZoomText = _fitted || zoom <= 0 ? Localizer.Get(LocKeys.Viewer_ZoomFit) : $"{Math.Round(zoom * 100):0}%";
         InvalidateVisual();
     }
 
@@ -356,6 +371,7 @@ public sealed class ZoomImage : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        Localizer.LanguageChanged -= OnLanguageChanged;
         _turnTimer.Stop();
     }
 }

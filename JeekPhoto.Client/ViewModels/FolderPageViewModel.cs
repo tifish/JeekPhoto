@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
@@ -45,12 +46,12 @@ public sealed partial class FolderPageViewModel : PageViewModel
     {
         var list = new List<PageAction>
         {
-            new("收藏/取消收藏", ToggleFavoriteSelectedAsync),
-            new("移动到…", MoveSelectedAsync),
-            new("删除", DeleteSelectedAsync, IsDanger: true),
+            new(Localizer.Get(LocKeys.Selection_ToggleFavorite), ToggleFavoriteSelectedAsync),
+            new(Localizer.Get(LocKeys.Common_MoveToEllipsis), MoveSelectedAsync),
+            new(Localizer.Get(LocKeys.Common_Delete), DeleteSelectedAsync, IsDanger: true),
         };
         if (Browser.CanKeepOffline)
-            list.Add(new("离线保存", KeepSelectedOfflineAsync));
+            list.Add(new(Localizer.Get(LocKeys.Common_KeepOffline), KeepSelectedOfflineAsync));
         return list;
     }
 
@@ -73,7 +74,9 @@ public sealed partial class FolderPageViewModel : PageViewModel
         }
 
         if (succeeded > 0 || attempted == 0)
-            Browser.ShowToast(target ? $"已收藏 {(attempted == 0 ? items.Count : succeeded)} 项。" : $"已取消收藏 {(attempted == 0 ? items.Count : succeeded)} 项。");
+            Browser.ShowToast(target
+                ? Localizer.Get(LocKeys.Selection_FavoritedToast, attempted == 0 ? items.Count : succeeded)
+                : Localizer.Get(LocKeys.Selection_UnfavoritedToast, attempted == 0 ? items.Count : succeeded));
         if (succeeded == attempted)
             ClearSelection();
     }
@@ -104,7 +107,7 @@ public sealed partial class FolderPageViewModel : PageViewModel
         var items = SelectedItems();
         if (items.Count == 0)
             return;
-        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, $"{Title} 选中的 {items.Count} 项", "", items);
+        await Browser.KeepOfflineAsync(Remote.OfflineKind.Selection, Localizer.Get(LocKeys.Selection_OfflineTitle, Title, items.Count), "", items);
         ClearSelection();
     }
 
@@ -154,7 +157,7 @@ public sealed partial class FolderPageViewModel : PageViewModel
             var items = itemsTask.Result;
             if (detail is null || items is null)
             {
-                Error = "这个文件夹已经不存在了。";
+                Error = Localizer.Get(LocKeys.Folder_NotExists);
                 return;
             }
 
@@ -179,21 +182,30 @@ public sealed partial class FolderPageViewModel : PageViewModel
         Detail = detail;
         OnPropertyChanged(nameof(CanManageFolder));
         Title = FolderId == 0 ? Source.Name : detail.Folder.Name;
-        Subtitle = $"{detail.Folder.TotalCount:N0} 项" + (FavoritesOnly ? "收藏" : "");
+        Subtitle = FavoritesOnly
+            ? Localizer.Get(LocKeys.Folder_CountFavorites, detail.Folder.TotalCount)
+            : Localizer.Get(LocKeys.Folder_CountItems, detail.Folder.TotalCount);
         Crumbs = detail.Path;
         OnPropertyChanged(nameof(HasSubBar));
         Cards = detail.Children.Select(child =>
         {
             var folder = Session.Updates.LatestCover(child);
-            return new Card(folder, ImageRequest.Cover(folder), folder.Name, $"{folder.TotalCount:N0} 项");
+            return new Card(folder, ImageRequest.Cover(folder), folder.Name, Localizer.Get(LocKeys.Folder_CountItems, folder.TotalCount));
         }).ToList();
         Items = new FixedMediaList(items);
         OnPropertyChanged(nameof(CanSelectAll));
         Sections = items.Count == 0 ? [] : [new MediaSection(null, Items, 0, items.Count)];
-        MediaHeader = detail.Children.Count > 0 && items.Count > 0 ? $"{items.Count:N0} 张照片和视频" : null;
+        MediaHeader = detail.Children.Count > 0 && items.Count > 0 ? Localizer.Get(LocKeys.Folder_MediaHeader, items.Count) : null;
         EmptyText = detail.Children.Count == 0 && items.Count == 0
-            ? FavoritesOnly ? "这里还没有收藏。在大图里点星标收藏照片。" : "这个文件夹是空的。"
+            ? FavoritesOnly ? Localizer.Get(LocKeys.Folder_EmptyFavorites) : Localizer.Get(LocKeys.Folder_Empty)
             : null;
+    }
+
+    public override void OnLanguageChanged()
+    {
+        base.OnLanguageChanged();
+        if (Detail is { } detail)
+            Show(detail, Items.Items);
     }
 
     /// <summary>Keeps the folder (with its subfolders) offline, after asking.</summary>
@@ -204,7 +216,7 @@ public sealed partial class FolderPageViewModel : PageViewModel
         try
         {
             var items = await Source.GetFolderMediaAsync(FolderId, recursive: true, FavoritesOnly) ?? [];
-            await Browser.KeepOfflineAsync(Remote.OfflineKind.Folder, detail.Folder.Name + (FavoritesOnly ? "（收藏）" : ""),
+            await Browser.KeepOfflineAsync(Remote.OfflineKind.Folder, detail.Folder.Name + (FavoritesOnly ? Localizer.Get(LocKeys.Folder_OfflineSuffixFavorites) : ""),
                 Format.FolderDate(detail.Folder.Date), items.Select(Session.Updates.Latest).ToList());
         }
         catch (Exception ex)

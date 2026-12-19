@@ -1,3 +1,4 @@
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
@@ -119,11 +120,11 @@ public sealed class LocalPhotoSource : IPhotoSource
         }
         catch (NotSupportedException)
         {
-            throw new PhotoSourceException("这种格式不能无损旋转");
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Local_CannotRotate));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            throw new PhotoSourceException($"文件不能修改：{ex.Message}", ex);
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Local_CannotModify, ex.Message), ex);
         }
     }
 

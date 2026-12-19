@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
@@ -106,7 +107,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         {
             await using var copy = _lists.Open(key);
             if (copy is null)
-                throw ex as PhotoSourceException ?? new PhotoSourceException($"无法连接服务器 {Name}", ex);
+                throw ex as PhotoSourceException ?? new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, Name), ex);
             return await JsonSerializer.DeserializeAsync(copy, typeInfo, cancellationToken);
         }
     }
@@ -150,9 +151,9 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
 
         return response.StatusCode switch
         {
-            HttpStatusCode.UnprocessableEntity => "这种格式不支持该操作",
-            HttpStatusCode.Conflict => "文件刚刚变过或存在同名冲突，稍后再试",
-            _ => $"服务器出错（HTTP {(int)response.StatusCode}）",
+            HttpStatusCode.UnprocessableEntity => Localizer.Get(LocKeys.Remote_UnsupportedOp),
+            HttpStatusCode.Conflict => Localizer.Get(LocKeys.Remote_Conflict),
+            _ => Localizer.Get(LocKeys.Remote_ServerError, (int)response.StatusCode),
         };
     }
 
