@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using JeekPhoto.Services;
 using JeekTools;
+using JeekTools.Mcp;
 
 namespace JeekPhotoViewer;
 

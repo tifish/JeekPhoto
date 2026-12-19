@@ -86,11 +86,6 @@
         "resolved": "12.2.1",
         "contentHash": "WhPe2SUMWr04Pn8DSalcrPbU7dUDEckoTA5tzrylL9rzj0Dn+gpVyD5t5jUqpcwn1f4mRtwlHzx1S1sg9+gTjQ=="
       },
-      "DotNetRunCmd": {
-        "type": "Transitive",
-        "resolved": "2.2.2",
-        "contentHash": "/aMMx81J91H2utBzoqWQCn4r+wJq5qoBuLEVqA+QFV/igNs1AvO7CP39syhwQkqDuk/wVnpwEOkcnsuiz5JFdA=="
-      },
       "MicroCom.Runtime": {
         "type": "Transitive",
         "resolved": "0.11.7",
@@ -197,12 +192,13 @@
       "jeekphoto.contracts": {
         "type": "Project"
       },
-      "jeektools": {
+      "jeektools.core": {
+        "type": "Project"
+      },
+      "jeektools.logging": {
         "type": "Project",
         "dependencies": {
-          "DotNetRunCmd": "[2.2.2, )",
-          "JeekTools.Sync": "[1.0.0, )",
-          "JeekTools.Update": "[1.0.0, )",
+          "JeekTools.Core": "[1.0.0, )",
           "ZLogger": "[2.6.2, )"
         }
       },
@@ -210,8 +206,12 @@
         "type": "Project"
       },
       "jeektools.update": {
+        "type": "Project"
+      },
+      "jeektools.update.companion": {
         "type": "Project",
         "dependencies": {
+          "JeekTools.Update": "[1.0.0, )",
           "Net.Codecrete.QrCodeGenerator": "[3.2.1, )"
         }
       }

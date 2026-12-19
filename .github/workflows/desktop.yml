@@ -67,7 +67,7 @@ jobs:
       - name: Check desktop changes
         if: env.PUBLISH == 'true' && github.event_name != 'workflow_dispatch'
         run: |
-          last=$(python3 JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+          last=$(python3 JeekTools.NET/tools/release/scripts/write-update-manifest.py read-commit \
             --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
             --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
           echo "LAST_RELEASE_COMMIT=$last" >> "$GITHUB_ENV"
@@ -216,7 +216,7 @@ jobs:
         run: |
           last="${LAST_RELEASE_COMMIT:-}"
           if [ -z "$last" ]; then
-            last=$(python3 JeekTools.NET/Update/scripts/write-update-manifest.py read-commit \
+            last=$(python3 JeekTools.NET/tools/release/scripts/write-update-manifest.py read-commit \
               --url "https://github.com/tifish/JeekPhoto/releases/download/latest/desktop-latest.json" \
               --url "https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/desktop-latest.json" || true)
           fi
@@ -230,7 +230,7 @@ jobs:
           printf 'Windows x64 免安装版（%s）。\n\n' "$DISPLAY_VERSION" > release-notes.md
           git log --no-merges --pretty='- %s' $range -- JeekPhoto JeekPhoto.Core JeekPhoto.Client JeekPhoto.Contracts JeekPhotoViewer JeekTools.NET .github/workflows/desktop.yml >> release-notes.md
 
-          python3 JeekTools.NET/Update/scripts/write-update-manifest.py write \
+          python3 JeekTools.NET/tools/release/scripts/write-update-manifest.py write \
             --version "$VERSION" \
             --display-version "$DISPLAY_VERSION" \
             --tag latest \
@@ -239,7 +239,7 @@ jobs:
             --commit "${{ github.sha }}" \
             --output desktop-latest.json
 
-          python3 JeekTools.NET/Update/scripts/write-update-manifest.py write \
+          python3 JeekTools.NET/tools/release/scripts/write-update-manifest.py write \
             --version "$VERSION" \
             --display-version "$DISPLAY_VERSION" \
             --tag latest \
@@ -275,7 +275,7 @@ jobs:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           CNB_REPO: tifish-dev/JeekPhoto
         run: |
-          python3 JeekTools.NET/Update/scripts/sync-cnb-release.py \
+          python3 JeekTools.NET/tools/release/scripts/sync-cnb-release.py \
             --skip-if-no-token \
             --skip-metadata-if-exists \
             --tag latest \

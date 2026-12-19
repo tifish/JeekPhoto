@@ -80,11 +80,6 @@
         "resolved": "8.18.8",
         "contentHash": "IVtZit2XSYwHQdhCdPWQBGMp/BxUC1qy8RFaDRr7ObLoiJdYqdW1Zl5wcghPl4smENI7bWdAJDZw6WA7ZQeBGQ=="
       },
-      "DotNetRunCmd": {
-        "type": "Transitive",
-        "resolved": "2.2.2",
-        "contentHash": "/aMMx81J91H2utBzoqWQCn4r+wJq5qoBuLEVqA+QFV/igNs1AvO7CP39syhwQkqDuk/wVnpwEOkcnsuiz5JFdA=="
-      },
       "Magick.NET.Core": {
         "type": "Transitive",
         "resolved": "15.1.1",
@@ -115,11 +110,6 @@
         "type": "Transitive",
         "resolved": "2.13.0",
         "contentHash": "wavlgBYnn7uU/ZGhFHNl0UlDOlwz+6KRduKkqdCCbfxxANaQ1rmBpETVGdwXanAM6twQOxsvI3CBEGF4OScbeQ=="
-      },
-      "Net.Codecrete.QrCodeGenerator": {
-        "type": "Transitive",
-        "resolved": "3.2.1",
-        "contentHash": "MLseDo4x2T8+7gbXDt5vLjC4b6v4SavtrwoM+adKjlicnTHAqII4zAWy8VL5D94oB3VA8qz7bvMyOxfVLJnARg=="
       },
       "SQLite": {
         "type": "Transitive",
@@ -188,12 +178,13 @@
       "jeekphoto.contracts": {
         "type": "Project"
       },
-      "jeektools": {
+      "jeektools.core": {
+        "type": "Project"
+      },
+      "jeektools.logging": {
         "type": "Project",
         "dependencies": {
-          "DotNetRunCmd": "[2.2.2, )",
-          "JeekTools.Sync": "[1.0.0, )",
-          "JeekTools.Update": "[1.0.0, )",
+          "JeekTools.Core": "[1.0.0, )",
           "ZLogger": "[2.6.2, )"
         }
       },
@@ -201,10 +192,7 @@
         "type": "Project"
       },
       "jeektools.update": {
-        "type": "Project",
-        "dependencies": {
-          "Net.Codecrete.QrCodeGenerator": "[3.2.1, )"
-        }
+        "type": "Project"
       }
     },
     "net10.0-windows7.0/win-x64": {

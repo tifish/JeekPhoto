@@ -148,11 +148,6 @@
           "Avalonia.Skia": "12.2.1"
         }
       },
-      "DotNetRunCmd": {
-        "type": "Transitive",
-        "resolved": "2.2.2",
-        "contentHash": "/aMMx81J91H2utBzoqWQCn4r+wJq5qoBuLEVqA+QFV/igNs1AvO7CP39syhwQkqDuk/wVnpwEOkcnsuiz5JFdA=="
-      },
       "HarfBuzzSharp": {
         "type": "Transitive",
         "resolved": "8.3.1.3",
@@ -368,9 +363,11 @@
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "Jeek.Avalonia.Localization": "[12.7.0, )",
           "JeekPhoto.Contracts": "[1.0.0, )",
-          "JeekTools": "[1.0.0, )",
+          "JeekTools.Core": "[1.0.0, )",
+          "JeekTools.Logging": "[1.0.0, )",
           "JeekTools.Sync": "[1.0.0, )",
           "JeekTools.Update": "[1.0.0, )",
+          "JeekTools.Update.Companion": "[1.0.0, )",
           "LibVLCSharp": "[3.10.2, )",
           "System.Security.Cryptography.ProtectedData": "[11.0.0, )",
           "Vortice.D3DCompiler": "[3.8.3, )",
@@ -382,22 +379,41 @@
       "jeekphoto.contracts": {
         "type": "Project"
       },
-      "jeektools": {
+      "jeektools.core": {
+        "type": "Project"
+      },
+      "jeektools.logging": {
         "type": "Project",
         "dependencies": {
-          "DotNetRunCmd": "[2.2.2, )",
-          "JeekTools.Sync": "[1.0.0, )",
-          "JeekTools.Update": "[1.0.0, )",
+          "JeekTools.Core": "[1.0.0, )",
           "ZLogger": "[2.6.2, )"
+        }
+      },
+      "jeektools.mcp": {
+        "type": "Project",
+        "dependencies": {
+          "JeekTools.Core": "[1.0.0, )",
+          "JeekTools.Logging": "[1.0.0, )"
         }
       },
       "jeektools.sync": {
         "type": "Project"
       },
       "jeektools.update": {
+        "type": "Project"
+      },
+      "jeektools.update.companion": {
         "type": "Project",
         "dependencies": {
+          "JeekTools.Update": "[1.0.0, )",
           "Net.Codecrete.QrCodeGenerator": "[3.2.1, )"
+        }
+      },
+      "jeektools.windows": {
+        "type": "Project",
+        "dependencies": {
+          "JeekTools.Core": "[1.0.0, )",
+          "JeekTools.Logging": "[1.0.0, )"
         }
       }
     },

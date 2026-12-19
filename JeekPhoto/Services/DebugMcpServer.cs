@@ -16,6 +16,7 @@ using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekTools;
+using JeekTools.Mcp;
 using JeekTools.Sync;
 using JeekTools.Update;
 using Microsoft.Extensions.Logging;

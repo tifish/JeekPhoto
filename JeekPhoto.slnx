@@ -4,9 +4,13 @@
   <Project Path="JeekPhoto.Client/JeekPhoto.Client.csproj" />
   <Project Path="JeekPhoto.Contracts/JeekPhoto.Contracts.csproj" />
   <Project Path="JeekPhoto.Core/JeekPhoto.Core.csproj" />
-  <Project Path="JeekTools.NET/JeekTools.csproj" />
-  <Project Path="JeekTools.NET/Sync/JeekTools.Sync.csproj" />
-  <Project Path="JeekTools.NET/Update/JeekTools.Update.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Core/JeekTools.Core.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Logging/JeekTools.Logging.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Windows/JeekTools.Windows.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Mcp/JeekTools.Mcp.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Sync/JeekTools.Sync.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Update/JeekTools.Update.csproj" />
+  <Project Path="JeekTools.NET/src/JeekTools.Update.Companion/JeekTools.Update.Companion.csproj" />
   <Project Path="Tools/HdrCapture/HdrCapture.csproj" />
   <Project Path="Tools/JeekPhotoMcp/JeekPhotoMcp.csproj" />
   <Project Path="Tools/OpenApiExport/OpenApiExport.csproj" />
