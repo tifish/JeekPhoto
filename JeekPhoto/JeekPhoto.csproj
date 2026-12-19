@@ -11,6 +11,8 @@
     <ApplicationIcon>Assets\Icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>JeekPhoto</RootNamespace>
+    <JeekLocalizationClassName>JeekPhotoLocKeys</JeekLocalizationClassName>
+    <JeekLocalizationAccessibility>internal</JeekLocalizationAccessibility>
     <AssemblyName>JeekPhoto</AssemblyName>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -30,6 +32,7 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <AdditionalFiles Include="..\JeekPhoto.Client\Data\Languages.tab" Link="Data\Languages.tab" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,7 +49,7 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Jeek.Avalonia.Localization" Version="12.3.0" />
+    <PackageReference Include="Jeek.Avalonia.Localization" Version="12.6.0" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 

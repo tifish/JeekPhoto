@@ -39,7 +39,7 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="Jeek.Avalonia.Localization" Version="12.3.0" />
+    <PackageReference Include="Jeek.Avalonia.Localization" Version="12.6.0" />
     <PackageReference Include="LibVLCSharp" Version="3.10.2" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
     <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
