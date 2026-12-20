@@ -4,7 +4,7 @@
 
 运行在 Windows 上的 **私有家庭照片与视频服务器**，配套原生 **Android App** 与 **Windows 独立远程客户端**：无论在家还是在外，都能流畅浏览电脑里几十万张本地照片与视频，内置本地 AI 搜图与人脸归组、Ultra HDR 显示、手机双向同步，无云账号、不改原目录结构。
 
-**下载**：[Windows 一键安装脚本 (install.cmd)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/install.cmd) | [Windows 桌面服务端 (zip)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/JeekPhoto-desktop-win-x64.zip) | [Windows 独立远程客户端 (zip)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/JeekPhotoViewer-win-x64.zip) | [Android 版 (apk)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/JeekPhoto-android.apk)
+**下载**：[Windows 一键安装 (install.cmd)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/install.cmd) | [Windows 桌面服务端 (zip)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/JeekPhoto-desktop-win-x64.zip) | [Windows 独立远程客户端 (zip)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/JeekPhotoViewer-win-x64.zip) | [Android 版 (apk)](https://cnb.cool/tifish-dev/JeekPhoto/-/releases/download/latest/JeekPhoto-android.apk)
 
 ## 核心特色
 
