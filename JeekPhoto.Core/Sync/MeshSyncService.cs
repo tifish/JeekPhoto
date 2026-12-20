@@ -768,15 +768,9 @@ public sealed class MeshSyncService : IDisposable
 
     private static HttpClient CreatePinnedClient(string fingerprint, TimeSpan timeout)
     {
-        var expected = fingerprint.ToUpperInvariant();
-        var handler = new SocketsHttpHandler
-        {
-            ConnectTimeout = TimeSpan.FromSeconds(5),
-            AutomaticDecompression = DecompressionMethods.All,
-            EnableMultipleHttp2Connections = true,
-        };
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-            certificate is not null && Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData())) == expected;
+        var handler = TlsPinning.CreatePinnedHttpHandler(fingerprint, connectTimeout: TimeSpan.FromSeconds(5));
+        handler.AutomaticDecompression = DecompressionMethods.All;
+        handler.EnableMultipleHttp2Connections = true;
         return new HttpClient(handler)
         {
             Timeout = timeout,

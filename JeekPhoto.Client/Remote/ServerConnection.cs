@@ -77,16 +77,10 @@ public sealed class ServerConnection : IDisposable
     /// <summary>A handler that trusts exactly the paired certificate, by its SHA-256, whatever the host name.</summary>
     public static SocketsHttpHandler CreateHandler(string fingerprint, TimeSpan connectTimeout)
     {
-        var expected = fingerprint.ToUpperInvariant();
-        var handler = new SocketsHttpHandler
-        {
-            ConnectTimeout = connectTimeout,
-            AutomaticDecompression = DecompressionMethods.All,
-            EnableMultipleHttp2Connections = true,
-            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
-        };
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-            certificate is not null && Convert.ToHexString(SHA256.HashData(certificate.GetRawCertData())) == expected;
+        var handler = JeekTools.Sync.TlsPinning.CreatePinnedHttpHandler(fingerprint, connectTimeout);
+        handler.AutomaticDecompression = DecompressionMethods.All;
+        handler.EnableMultipleHttp2Connections = true;
+        handler.PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2);
         return handler;
     }
 

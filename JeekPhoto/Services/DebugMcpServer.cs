@@ -1708,11 +1708,8 @@ internal static class DebugMcpServer
         var method = new HttpMethod(args["method"]?.GetValue<string>() ?? "GET");
         var auth = args["auth"]?.GetValue<bool>() ?? true;
 
-        using var handler = new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-        var fingerprint = Server.CertificateFingerprint;
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-            certificate is not null && Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(certificate.GetRawCertData())) == fingerprint;
+        using var handler = JeekTools.Sync.TlsPinning.CreatePinnedHttpHandler(Server.CertificateFingerprint);
+        handler.AutomaticDecompression = System.Net.DecompressionMethods.All;
         using var client = new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{Server.Port}") };
         using var request = new HttpRequestMessage(method, path);
         request.Version = new Version(2, 0);
@@ -1875,11 +1872,8 @@ internal static class DebugMcpServer
 
     private static HttpClient CreatePinnedClient()
     {
-        var handler = new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-        var fingerprint = Server.CertificateFingerprint;
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
-            certificate is not null && Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(certificate.GetRawCertData())) == fingerprint;
+        var handler = JeekTools.Sync.TlsPinning.CreatePinnedHttpHandler(Server.CertificateFingerprint);
+        handler.AutomaticDecompression = System.Net.DecompressionMethods.All;
         return new HttpClient(handler) { BaseAddress = new Uri($"https://127.0.0.1:{Server.Port}") };
     }
 
