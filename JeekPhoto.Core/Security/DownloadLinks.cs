@@ -1,9 +1,9 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using JeekTools;
+using JeekTools.Sync;
 
 namespace JeekPhoto.Core.Security;
 
@@ -45,22 +45,7 @@ public sealed class DownloadLinks(string file)
     }
 
     /// <summary>Addresses of the home network (and this computer), which may open the page without a link.</summary>
-    public static bool IsLocal(IPAddress? address)
-    {
-        if (address is null)
-            return false;
-        if (address.IsIPv4MappedToIPv6)
-            address = address.MapToIPv4();
-        if (IPAddress.IsLoopback(address))
-            return true;
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-            return address.IsIPv6LinkLocal || address.IsIPv6UniqueLocal;
-        var b = address.GetAddressBytes();
-        return b[0] == 10
-               || (b[0] == 172 && b[1] is >= 16 and <= 31)
-               || (b[0] == 192 && b[1] == 168)
-               || (b[0] == 169 && b[1] == 254);
-    }
+    public static bool IsLocal(IPAddress? address) => LanNetworkGuard.IsLocalAddress(address);
 
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 

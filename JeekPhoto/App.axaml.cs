@@ -221,7 +221,7 @@ public partial class App : Application
     internal DeviceSyncFolderSetupWindow? CurrentFolderSetupWindow { get; private set; }
 
     /// <summary>Opens the 3-choice confirmation popup for an incoming LAN pairing request.</summary>
-    public void ShowLanPairingRequest(JeekPhoto.Core.Security.LanPairingSessionSnapshot session)
+    public void ShowLanPairingRequest(JeekTools.Sync.LanPairingSessionSnapshot session)
     {
         if (_exiting)
             return;

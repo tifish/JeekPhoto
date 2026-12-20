@@ -5,6 +5,7 @@ using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
+using JeekTools.Sync;
 
 namespace JeekPhoto.Views;
 

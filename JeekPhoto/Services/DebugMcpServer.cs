@@ -655,7 +655,7 @@ internal static class DebugMcpServer
             var timeoutMs = Math.Clamp(args["timeoutMs"]?.GetValue<int>() ?? 1500, 100, 5000);
             var port = args["port"]?.GetValue<int>()
                 ?? (Server.SecondaryLanDiscoveryPort > 0 ? Server.SecondaryLanDiscoveryPort : Server.LanDiscoveryPort);
-            var servers = await PhotoLanDiscoveryBeacon.DiscoverAsync(
+            var servers = await LanDiscoveryBeacon.DiscoverAsync(
                 service: "jeekphoto",
                 timeout: TimeSpan.FromMilliseconds(timeoutMs),
                 discoveryPort: port,

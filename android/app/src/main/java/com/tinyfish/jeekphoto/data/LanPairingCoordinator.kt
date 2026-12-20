@@ -2,6 +2,7 @@ package com.tinyfish.jeekphoto.data
 
 import android.os.Build
 import android.os.SystemClock
+import com.jeektools.sync.LanDiscoveryCooldownGate as SharedCooldownGate
 import com.tinyfish.jeekphoto.net.ActiveLanPairingSession
 import com.tinyfish.jeekphoto.net.DiscoveredLanServer
 import com.tinyfish.jeekphoto.net.LanDiscovery
@@ -9,8 +10,6 @@ import com.tinyfish.jeekphoto.net.LanPairPollOutcome
 import com.tinyfish.jeekphoto.net.LanPairingClient
 import com.tinyfish.jeekphoto.net.PairingOutcome
 import java.net.InetAddress
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,54 +71,25 @@ fun filterDiscoverableLanServers(
 }
 
 /**
- * Pure cooldown gate for foreground-triggered LAN discovery checks.
- * Once a check runs, subsequent automatic checks are skipped until [cooldownMs] has elapsed;
- * manual triggers can bypass/record or reset the cooldown.
+ * Pure cooldown gate for foreground-triggered LAN discovery checks, backed by
+ * [com.jeektools.sync.LanDiscoveryCooldownGate].
  */
 class LanDiscoveryCooldownGate(
     initialCooldownMs: Long = LanPairingCoordinator.DEFAULT_COOLDOWN_MS,
-    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    clockMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
-    @Volatile
-    var cooldownMs: Long = initialCooldownMs.coerceAtLeast(0L)
-        private set
+    private val delegate = SharedCooldownGate(initialCooldownMs, clockMs)
 
-    private val lastCheckAtMs = AtomicLong(0L)
-    private val checkCounter = AtomicInteger(0)
-    private val skipCounter = AtomicInteger(0)
+    val cooldownMs: Long get() = delegate.cooldownMs
+    val checkCount: Int get() = delegate.checkCount
+    val skipCount: Int get() = delegate.skipCount
+    val lastCheckAt: Long get() = delegate.lastCheckAt
 
-    val checkCount: Int get() = checkCounter.get()
-    val skipCount: Int get() = skipCounter.get()
-    val lastCheckAt: Long get() = lastCheckAtMs.get()
-
-    fun remainingMs(): Long {
-        val last = lastCheckAtMs.get()
-        if (last <= 0L) return 0L
-        val elapsed = clockMs() - last
-        return (cooldownMs - elapsed).coerceAtLeast(0L)
-    }
-
-    fun tryAcquireAutoCheck(): Boolean {
-        if (remainingMs() > 0L) {
-            skipCounter.incrementAndGet()
-            return false
-        }
-        lastCheckAtMs.set(clockMs())
-        checkCounter.incrementAndGet()
-        return true
-    }
-
-    fun markCheckedNow() {
-        lastCheckAtMs.set(clockMs())
-    }
-
-    fun reset() {
-        lastCheckAtMs.set(0L)
-    }
-
-    fun setCooldownMs(valueMs: Long?) {
-        cooldownMs = valueMs?.coerceAtLeast(0L) ?: LanPairingCoordinator.DEFAULT_COOLDOWN_MS
-    }
+    fun remainingMs(): Long = delegate.remainingMs()
+    fun tryAcquireAutoCheck(): Boolean = delegate.tryAcquireAutoCheck()
+    fun markCheckedNow() = delegate.markCheckedNow()
+    fun reset() = delegate.reset()
+    fun setCooldownMs(valueMs: Long?) = delegate.setCooldownMs(valueMs)
 }
 
 /** Persistence abstraction used by [LanPairingCoordinator], implemented by [Settings]. */

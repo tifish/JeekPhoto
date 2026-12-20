@@ -34,17 +34,17 @@ public class LanPairingTests
     }
 
     [Fact]
-    public async Task PhotoLanDiscoveryBeacon_answers_discover_and_fp_probe()
+    public async Task LanDiscoveryBeacon_answers_discover_and_fp_probe()
     {
         var port = GetFreeUdpPort();
-        using var beacon = new PhotoLanDiscoveryBeacon(
+        using var beacon = new LanDiscoveryBeacon(
             service: "jeekphoto",
             certificateFingerprint: SampleFingerprint,
             getAdvertisement: () => ("srv-id-123", "LivingRoom-PC", 52443, ["192.168.1.20:52443"]),
             discoveryPort: port);
         beacon.Start();
 
-        var discovered = await PhotoLanDiscoveryBeacon.DiscoverAsync(
+        var discovered = await LanDiscoveryBeacon.DiscoverAsync(
             service: "jeekphoto",
             timeout: TimeSpan.FromSeconds(2),
             discoveryPort: port,
@@ -57,7 +57,7 @@ public class LanPairingTests
         Assert.Contains("192.168.1.20:52443", discovered[0].Hosts);
 
         // Wrong service must not answer.
-        var wrongService = await PhotoLanDiscoveryBeacon.DiscoverAsync(
+        var wrongService = await LanDiscoveryBeacon.DiscoverAsync(
             service: "jeekmusic",
             timeout: TimeSpan.FromMilliseconds(250),
             discoveryPort: port,

@@ -36,7 +36,7 @@ public sealed class PhotoServer : IAsyncDisposable
 
     private readonly AppPaths _paths;
     private readonly int _defaultPort;
-    private PhotoLanDiscoveryBeacon? _lanDiscovery;
+    private LanDiscoveryBeacon? _lanDiscovery;
     private WebApplication? _web;
     private CancellationTokenSource? _libraryCancellation;
     private Task _scanTask = Task.CompletedTask;
@@ -115,7 +115,7 @@ public sealed class PhotoServer : IAsyncDisposable
     public bool IsLanDiscoveryListening => _lanDiscovery?.IsListening ?? false;
 
     /// <summary>UDP port used for LAN auto-discovery probes.</summary>
-    public int LanDiscoveryPort => _lanDiscovery?.DiscoveryPort ?? PhotoLanDiscoveryBeacon.DefaultPort;
+    public int LanDiscoveryPort => _lanDiscovery?.DiscoveryPort ?? LanDiscoveryBeacon.DefaultPort;
 
     /// <summary>Worktree-isolated secondary UDP discovery port (Debug builds only; 0 in Release).</summary>
     public int SecondaryLanDiscoveryPort => _lanDiscovery?.SecondaryDiscoveryPort ?? 0;
@@ -130,7 +130,7 @@ public sealed class PhotoServer : IAsyncDisposable
 #else
         var secondaryPort = 0;
 #endif
-        _lanDiscovery = new PhotoLanDiscoveryBeacon(
+        _lanDiscovery = new LanDiscoveryBeacon(
             service: "jeekphoto",
             certificateFingerprint: CertificateFingerprint,
             getAdvertisement: () => (Mesh.GetIdentity().DeviceId, Settings.ServerName, Port, GetAddresses().LanHosts),
