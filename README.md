@@ -1,6 +1,6 @@
 # JeekPhoto
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh.md)
 
 A **self-hosted home photo & video server for Windows** with native **Android** and **standalone Windows Viewer** clients: browse hundreds of thousands of local photos directly from your existing folders at home or anywhere, with offline AI content/face search, Ultra HDR display, two-way phone photo sync, and zero cloud lock-in.
 
