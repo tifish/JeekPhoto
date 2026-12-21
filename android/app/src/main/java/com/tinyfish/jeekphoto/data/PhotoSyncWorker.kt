@@ -172,7 +172,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             if (!body.syncEnabled) {
                                 store.finishRun(
                                     0, 0, 0, 0,
-                                    error = if (isManual) "电脑端已暂停此手机的同步，请在电脑“同步”页开启“允许同步”" else null,
+                                    error = if (isManual) "电脑端已暂停此手机的同步，请在电脑“设置”页开启“允许同步”" else null,
                                     showBannerIfIdle = isManual,
                                 )
                                 return@withContext Result.success()
@@ -354,7 +354,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
                     if (readyCategories == 0) {
                         val errorMsg = missingDirError
-                            ?: if (unconfiguredCount > 0) "请先在电脑管理窗口的“同步”页指定本地同步目录" else null
+                            ?: if (unconfiguredCount > 0) "请先在电脑管理窗口的“设置”页指定根目录或同步目录" else null
                         if (bannerStarted || errorMsg != null) {
                             if (errorMsg != null) {
                                 reportServerProgress(connection, active = false, category = null, phase = "完成", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = errorMsg)

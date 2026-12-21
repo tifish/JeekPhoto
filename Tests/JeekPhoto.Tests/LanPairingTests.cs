@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Security;
 using JeekTools.Sync;
@@ -227,11 +228,16 @@ public class LanPairingTests
     }
 
     [Fact]
-    public void DefaultDesktopSyncFolders_point_to_desktop_photos_and_screenshots()
+    public void DefaultSyncFolders_follow_PhotoRoot_and_fallback_to_desktop()
     {
-        var (photos, screenshots) = LanPairingService.GetDefaultDesktopSyncFolders();
+        var tempRoot = Path.Combine(Path.GetTempPath(), "JeekPhotoRootCheck");
+        var (rootPhotos, rootScreenshots) = LanPairingService.GetDefaultSyncFolders(tempRoot);
+        Assert.Equal(Path.Combine(tempRoot, ServerSettings.DefaultPhonePhotosFolderName), rootPhotos);
+        Assert.Equal(Path.Combine(tempRoot, ServerSettings.DefaultPhoneScreenshotsFolderName), rootScreenshots);
+
+        var (fallbackPhotos, fallbackScreenshots) = LanPairingService.GetDefaultSyncFolders("");
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        Assert.Equal(Path.Combine(desktop, "照片"), photos);
-        Assert.Equal(Path.Combine(desktop, "截图"), screenshots);
+        Assert.Equal(Path.Combine(desktop, ServerSettings.DefaultPhonePhotosFolderName), fallbackPhotos);
+        Assert.Equal(Path.Combine(desktop, ServerSettings.DefaultPhoneScreenshotsFolderName), fallbackScreenshots);
     }
 }

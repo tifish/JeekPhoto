@@ -14,7 +14,7 @@ namespace JeekPhoto.Views;
 
 /// <summary>
 /// Shown right after a LAN 2-digit pairing request is authorized, letting the user confirm or customize
-/// the device's Photos and Screenshots sync folders (defaulting to Desktop\照片 and Desktop\截图).
+/// the Photos and Screenshots sync folders (defaulting to &lt;PhotoRoot&gt;\手机照片 and &lt;PhotoRoot&gt;\手机截图).
 /// </summary>
 public partial class DeviceSyncFolderSetupWindow : Window
 {
@@ -34,15 +34,22 @@ public partial class DeviceSyncFolderSetupWindow : Window
 
         SubtitleText.Text = Localizer.Get(LocKeys.FolderSetup_Subtitle, device.Name);
 
-        var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultDesktopSyncFolders();
+        var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultSyncFolders(host.Server.Settings.PhotoRoot);
         var existing = host.Server.Settings.DeviceSyncFolders?
             .FirstOrDefault(c => string.Equals(c.DeviceId, device.Id, StringComparison.Ordinal));
+        var globalPhotos = host.Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Photos);
+        var globalScreenshots = host.Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Screenshots);
+
         PhotosDirectoryBox.Text = !string.IsNullOrWhiteSpace(existing?.PhotosDirectory)
             ? existing.PhotosDirectory
-            : defaultPhotos;
+            : !string.IsNullOrWhiteSpace(globalPhotos)
+                ? globalPhotos
+                : defaultPhotos;
         ScreenshotsDirectoryBox.Text = !string.IsNullOrWhiteSpace(existing?.ScreenshotsDirectory)
             ? existing.ScreenshotsDirectory
-            : defaultScreenshots;
+            : !string.IsNullOrWhiteSpace(globalScreenshots)
+                ? globalScreenshots
+                : defaultScreenshots;
     }
 
     public string DeviceId { get; } = "";
@@ -97,14 +104,12 @@ public partial class DeviceSyncFolderSetupWindow : Window
         try
         {
             var settings = _host.Server.Settings.Clone();
+            settings.PhonePhotosDirectory = ServerSettings.NormalizePhoneSyncDirectory(
+                settings.PhotoRoot, Core.Api.SyncCategory.Photos, photosDir);
+            settings.PhoneScreenshotsDirectory = ServerSettings.NormalizePhoneSyncDirectory(
+                settings.PhotoRoot, Core.Api.SyncCategory.Screenshots, screenshotsDir);
             settings.DeviceSyncFolders ??= [];
             settings.DeviceSyncFolders.RemoveAll(c => string.Equals(c.DeviceId, DeviceId, StringComparison.Ordinal));
-            settings.DeviceSyncFolders.Add(new DeviceSyncConfig
-            {
-                DeviceId = DeviceId,
-                PhotosDirectory = photosDir,
-                ScreenshotsDirectory = screenshotsDir,
-            });
 
             _host.Server.Devices.SetSyncEnabled(DeviceId, true);
             await Task.Run(() => _host.ApplySettingsAsync(settings));
@@ -135,7 +140,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
 
     private void OnResetDefaultClicked(object? sender, RoutedEventArgs e)
     {
-        var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultDesktopSyncFolders();
+        var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultSyncFolders(_host?.Server.Settings.PhotoRoot);
         PhotosDirectoryBox.Text = defaultPhotos;
         ScreenshotsDirectoryBox.Text = defaultScreenshots;
         ErrorText.IsVisible = false;

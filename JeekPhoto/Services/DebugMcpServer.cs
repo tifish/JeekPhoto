@@ -77,26 +77,33 @@ internal static class DebugMcpServer
             });
             return ToolText("Main window shown.");
         });
+        host.AddTool("show_settings_window", async args =>
+        {
+            var expandConnectPc = args["expandConnectPc"]?.GetValue<bool>() == true;
+            var summary = await OnUiAsync(() =>
+            {
+                CurrentApp.ShowSettings(expandConnectPc);
+                if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
+                {
+                    return $"Settings tab shown (pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', photos='{vm.EffectivePhonePhotosText}', screenshots='{vm.EffectivePhoneScreenshotsText}', expandConnectPc={vm.IsConnectPcExpanded}).";
+                }
+                return "Settings tab shown.";
+            });
+            return ToolText(summary);
+        });
         host.AddTool("show_sync_window", async args =>
         {
             var section = args["section"]?.GetValue<string>();
-            var expandUnconfigured = args["expandUnconfigured"]?.GetValue<bool>();
-            var editDeviceId = args["editDeviceId"]?.GetValue<string>();
+            var expandConnectPc = args["expandConnectPc"]?.GetValue<bool>() == true
+                || string.Equals(section, "pc", StringComparison.OrdinalIgnoreCase);
             var summary = await OnUiAsync(() =>
             {
-                CurrentApp.ShowSync(section);
+                CurrentApp.ShowSettings(expandConnectPc);
                 if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
                 {
-                    if (expandUnconfigured is { } exp)
-                        vm.IsUnconfiguredExpanded = exp;
-                    if (editDeviceId is not null)
-                    {
-                        foreach (var r in vm.DeviceSyncRows)
-                            r.IsEditing = editDeviceId.Length > 0 && string.Equals(r.DeviceId, editDeviceId, StringComparison.Ordinal);
-                    }
-                    return $"Sync tab shown (section={section ?? "phone"}, configured={vm.ConfiguredSyncRows.Count}, unconfigured={vm.UnconfiguredSyncRows.Count}, expanded={vm.IsUnconfiguredExpanded}).";
+                    return $"Settings tab shown (pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', photos='{vm.EffectivePhonePhotosText}', screenshots='{vm.EffectivePhoneScreenshotsText}', expandConnectPc={vm.IsConnectPcExpanded}).";
                 }
-                return $"Sync tab shown (section={section ?? "phone"}).";
+                return "Settings tab shown.";
             });
             return ToolText(summary);
         });
@@ -617,7 +624,13 @@ internal static class DebugMcpServer
         });
         host.AddTool("sync_status", _ => Task.FromResult(ToolText(new JsonObject
         {
-            ["defaultSyncDirectory"] = Server.Settings.SyncDirectory,
+            ["photoRoot"] = Server.Settings.PhotoRoot,
+            ["phonePhotosDirectory"] = Server.Settings.PhonePhotosDirectory,
+            ["phoneScreenshotsDirectory"] = Server.Settings.PhoneScreenshotsDirectory,
+            ["defaultPhonePhotosDirectory"] = ServerSettings.GetDefaultPhonePhotosDirectory(Server.Settings.PhotoRoot),
+            ["defaultPhoneScreenshotsDirectory"] = ServerSettings.GetDefaultPhoneScreenshotsDirectory(Server.Settings.PhotoRoot),
+            ["effectivePhonePhotosDirectory"] = Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Photos),
+            ["effectivePhoneScreenshotsDirectory"] = Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Screenshots),
             ["deviceConfigs"] = JsonSerializer.SerializeToNode(
                 Server.Settings.DeviceSyncFolders, JeekPhotoJsonContext.Default.ListDeviceSyncConfig),
             ["overridden"] = Server.Sync.IsSyncRootOverridden,
@@ -675,7 +688,7 @@ internal static class DebugMcpServer
             var pending = Server.LanPairing.GetActivePendingSession();
             var reqWin = CurrentApp.CurrentLanPairingWindow;
             var folderWin = CurrentApp.CurrentFolderSetupWindow;
-            var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultDesktopSyncFolders();
+            var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultSyncFolders(Server.Settings.PhotoRoot);
 
             JsonObject? sessionObj = null;
             var snap = pending ?? (reqWin is not null ? Server.LanPairing.GetSession(reqWin.Session.SessionId) ?? reqWin.Session : null);

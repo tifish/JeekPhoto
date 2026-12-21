@@ -17,6 +17,84 @@ public class PhotoSyncTests
     };
 
     [Fact]
+    public void Default_sync_folders_follow_PhotoRoot_support_independent_custom_overrides_and_load_legacy_settings()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var rootA = Path.Combine(temp.FullName, "RootA");
+            var rootB = Path.Combine(temp.FullName, "RootB");
+            var customShots = Path.Combine(temp.FullName, "CustomScreenshots");
+            Directory.CreateDirectory(rootA);
+            Directory.CreateDirectory(rootB);
+
+            var settings = new ServerSettings { PhotoRoot = rootA };
+            using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
+            var device = TestDevice();
+
+            // Defaults sit directly under PhotoRoot and are created on demand.
+            var defaultPhotosA = service.ResolveDirectory(device.Id, device.Name, SyncCategory.Photos, createFallbackIfRootExists: true);
+            var defaultShotsA = service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots, createFallbackIfRootExists: false);
+            Assert.Equal(Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName), defaultPhotosA);
+            Assert.Equal(Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName), defaultShotsA);
+            Assert.True(Directory.Exists(defaultPhotosA));
+            Assert.False(Directory.Exists(defaultShotsA));
+
+            // Changing PhotoRoot updates uncustomized defaults automatically.
+            settings.PhotoRoot = rootB;
+            Assert.Equal(
+                Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName),
+                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Photos));
+            Assert.Equal(
+                Path.Combine(rootB, ServerSettings.DefaultPhoneScreenshotsFolderName),
+                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots));
+
+            // Customizing Screenshots independently leaves Photos tracking PhotoRoot.
+            settings.PhoneScreenshotsDirectory = customShots;
+            Assert.Equal(
+                Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName),
+                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Photos));
+            Assert.Equal(
+                Path.GetFullPath(customShots),
+                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots));
+
+            // Normalizing an explicit path that equals the default collapses back to "" (tracks PhotoRoot).
+            Assert.Equal("", ServerSettings.NormalizePhoneSyncDirectory(rootB, SyncCategory.Photos, Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName)));
+            Assert.Equal(Path.GetFullPath(customShots), ServerSettings.NormalizePhoneSyncDirectory(rootB, SyncCategory.Screenshots, customShots));
+
+            // Legacy Settings.json containing obsolete SyncDirectory and per-device overrides loads cleanly.
+            var legacyAppDir = Path.Combine(temp.FullName, "LegacyApp");
+            var paths = new AppPaths(legacyAppDir);
+            Directory.CreateDirectory(paths.DataDirectory);
+            var legacyCam = Path.Combine(temp.FullName, "LegacyCam");
+            File.WriteAllText(paths.SettingsFile, $$"""
+            {
+              "PhotoRoot": "{{rootA.Replace("\\", "\\\\")}}",
+              "SyncDirectory": "Z:\\ObsoleteSyncRoot",
+              "DeviceSyncFolders": [
+                { "DeviceId": "dev-legacy", "PhotosDirectory": "{{legacyCam.Replace("\\", "\\\\")}}", "ScreenshotsDirectory": "" }
+              ]
+            }
+            """);
+            var loaded = ServerSettings.Load(paths);
+            Assert.Equal(rootA, loaded.PhotoRoot);
+            Assert.Equal("", loaded.PhonePhotosDirectory);
+            Assert.Equal("", loaded.PhoneScreenshotsDirectory);
+            Assert.Single(loaded.DeviceSyncFolders);
+            using var legacyService = new PhotoSyncService(() => loaded, Path.Combine(temp.FullName, "LegacyState.json"), () => null);
+            Assert.Equal(legacyCam, legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Photos));
+            Assert.Null(legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Screenshots));
+            Assert.Equal(
+                Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName),
+                legacyService.ResolveDirectory("dev-new", "New Phone", SyncCategory.Photos));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task Upload_manifest_delete_safety_and_conflict_rename_work_end_to_end()
     {
         var temp = Directory.CreateTempSubdirectory();

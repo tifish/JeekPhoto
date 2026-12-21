@@ -177,8 +177,6 @@ public partial class App : Application
         {
             browser.Title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle));
             var vm = browser.Browser;
-            if (vm.SyncAction is { } sync)
-                vm.SyncAction = sync with { Label = Localizer.Get(LocKeys.Nav_Sync) };
             if (vm.SettingsAction is { } settings)
                 vm.SettingsAction = settings with { Label = Localizer.Get(LocKeys.Nav_Settings) };
             if (vm.MobileDownloadAction is { } mobile)
@@ -245,7 +243,7 @@ public partial class App : Application
         window.Activate();
     }
 
-    /// <summary>Opens the post-pairing sync folder setup prompt defaulting to Desktop\照片 and Desktop\截图.</summary>
+    /// <summary>Opens the post-pairing sync folder setup prompt defaulting to root subfolders.</summary>
     public void ShowDeviceSyncFolderSetup(JeekPhoto.Core.Security.PairedDevice device)
     {
         if (_exiting)
@@ -270,18 +268,11 @@ public partial class App : Application
         window.Activate();
     }
 
-    /// <summary>Opens the management window directly on the Sync tab.</summary>
-    public void ShowSync(string? section = null)
+    /// <summary>Opens the management window directly on the unified Settings tab.</summary>
+    public void ShowSettings(bool expandConnectPc = false)
     {
         ShowMainWindow();
-        (Desktop.MainWindow as MainWindow)?.ShowSync(section);
-    }
-
-    /// <summary>Opens the management window directly on the Settings tab.</summary>
-    public void ShowSettings()
-    {
-        ShowMainWindow();
-        (Desktop.MainWindow as MainWindow)?.ShowSettings();
+        (Desktop.MainWindow as MainWindow)?.ShowSettings(expandConnectPc);
     }
 
     private WindowIcon? _appWindowIcon;
@@ -451,7 +442,7 @@ public partial class App : Application
 
     private void OnPairClicked(object? sender, EventArgs e) => ShowPairing();
 
-    private void OnSyncClicked(object? sender, EventArgs e) => ShowSync();
+    private void OnSettingsClicked(object? sender, EventArgs e) => ShowSettings();
 
     private void OnMobileDownloadClicked(object? sender, EventArgs e) => ShowMobileDownload();
 
@@ -485,11 +476,6 @@ public partial class App : Application
                 var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
                 var vm = new BrowserViewModel(session)
                 {
-                    SyncAction = new PageAction(Localizer.Get(LocKeys.Nav_Sync), () =>
-                    {
-                        ShowSync();
-                        return Task.CompletedTask;
-                    }),
                     SettingsAction = new PageAction(Localizer.Get(LocKeys.Nav_Settings), () =>
                     {
                         ShowSettings();

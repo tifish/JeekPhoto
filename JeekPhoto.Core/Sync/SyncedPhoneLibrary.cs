@@ -2271,6 +2271,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
         var result = new List<ResolvedDevice>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var coveredDirSignatures = new HashSet<string>(StringComparer.Ordinal);
 
         // 1. Explicit per-device configured sync folders first (preserve user configuration order).
         foreach (var cfg in settings.DeviceSyncFolders ?? [])
@@ -2291,9 +2292,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
                     : cfg.DeviceId;
             var syncEnabled = device?.SyncEnabled ?? true;
 
-            var cats = BuildCategoriesForDevice(cfg.DeviceId, name);
+            var cats = BuildCategoriesForDevice(cfg.DeviceId, name, onlyExisting: false);
             if (cats.Count > 0)
             {
+                coveredDirSignatures.Add(BuildCategorySignature(cats));
                 result.Add(new ResolvedDevice(
                     cfg.DeviceId,
                     name,
@@ -2304,43 +2306,48 @@ public sealed class SyncedPhoneLibrary : IDisposable
             }
         }
 
-        // 2. Paired phone devices falling back to global SyncDirectory: include only when at least one
-        //    resolved category directory actually exists on disk (avoids cluttering with unused pairings).
-        if (!string.IsNullOrWhiteSpace(settings.SyncDirectory))
+        // 2. Paired phone devices using global/default sync directories (under PhotoRoot or custom global paths):
+        //    include only categories that exist on disk, and deduplicate phones sharing the same default directories.
+        foreach (var device in paired
+                     .Where(d => string.Equals(d.Role, "phone", StringComparison.OrdinalIgnoreCase))
+                     .OrderByDescending(d => statusesById.ContainsKey(d.Id))
+                     .ThenByDescending(d => d.SyncEnabled)
+                     .ThenByDescending(d => d.LastSeenAt ?? d.CreatedAt)
+                     .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(d => d.Id, StringComparer.Ordinal))
         {
-            foreach (var device in paired
-                         .Where(d => string.Equals(d.Role, "phone", StringComparison.OrdinalIgnoreCase))
-                         .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                         .ThenBy(d => d.Id, StringComparer.Ordinal))
-            {
-                if (!seenIds.Add(device.Id))
-                    continue;
+            if (!seenIds.Add(device.Id))
+                continue;
 
-                var cats = BuildCategoriesForDevice(device.Id, device.Name);
-                if (cats.Count == 0 || !cats.Any(c => Directory.Exists(c.Directory)))
-                    continue;
+            var cats = BuildCategoriesForDevice(device.Id, device.Name, onlyExisting: true);
+            if (cats.Count == 0)
+                continue;
+            if (!coveredDirSignatures.Add(BuildCategorySignature(cats)))
+                continue;
 
-                statusesById.TryGetValue(device.Id, out var status);
-                result.Add(new ResolvedDevice(
-                    device.Id,
-                    string.IsNullOrWhiteSpace(device.Name) ? device.Id : device.Name,
-                    device.SyncEnabled,
-                    status?.Active ?? false,
-                    FormatStatusText(device.SyncEnabled, status),
-                    cats));
-            }
+            statusesById.TryGetValue(device.Id, out var status);
+            result.Add(new ResolvedDevice(
+                device.Id,
+                string.IsNullOrWhiteSpace(device.Name) ? device.Id : device.Name,
+                device.SyncEnabled,
+                status?.Active ?? false,
+                FormatStatusText(device.SyncEnabled, status),
+                cats));
         }
 
         return result;
     }
 
-    private List<ResolvedCategory> BuildCategoriesForDevice(string deviceId, string deviceName)
+    private static string BuildCategorySignature(IReadOnlyList<ResolvedCategory> cats) =>
+        string.Join("|", cats.OrderBy(c => c.Category).Select(c => $"{(int)c.Category}:{c.DirKey}"));
+
+    private List<ResolvedCategory> BuildCategoriesForDevice(string deviceId, string deviceName, bool onlyExisting)
     {
         var cats = new List<ResolvedCategory>(2);
         foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
         {
             var dir = _sync.ResolveDirectory(deviceId, deviceName, category, createFallbackIfRootExists: false);
-            if (!string.IsNullOrWhiteSpace(dir))
+            if (!string.IsNullOrWhiteSpace(dir) && (!onlyExisting || Directory.Exists(dir)))
             {
                 var full = Path.GetFullPath(dir);
                 cats.Add(new ResolvedCategory(category, full, PhotoSyncService.ComputeDirectoryKey(full)));

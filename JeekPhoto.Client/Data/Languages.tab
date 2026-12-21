@@ -37,7 +37,7 @@ Common_KeepOfflineEllipsis	Keep Offline…	离线保存…
 Common_KeepOffline	Keep Offline	离线保存
 Tray_BrowsePhotos	Browse Photos	浏览照片
 Tray_OpenManagement	Open Management Window	打开管理窗口
-Tray_PhoneSync	Phone Photo Sync	手机照片同步
+Tray_Settings	Settings…	设置…
 Tray_MobileDownload	Scan to Download Mobile App…	扫码下载手机端…
 Tray_PairPhone	Pair Phone…	配对手机…
 Tray_PauseGeneration	Pause Background Generation	暂停后台生成
@@ -73,8 +73,6 @@ Nav_PhonePhotosTipUnconfigured	Phone Photos (Ctrl+5)\nNo synced phone folders co
 Nav_PhonePhotosTipSummary	Phone Photos (Ctrl+5)\n{0} · {1:N0} items total	手机照片（Ctrl+5）\n{0} · 共 {1:N0} 项
 Nav_Offline	Offline	离线
 Nav_OfflineTip	Offline Content (Ctrl+6)	离线内容（Ctrl+6）
-Nav_Sync	Sync	同步
-Nav_SyncTip	Sync (Phone Photo Sync / Multi-PC Sync)	同步（手机照片同步 / 多台电脑同步）
 Nav_Settings	Settings	设置
 Nav_SettingsTip	Settings (Ctrl+, or Ctrl+S)	设置（Ctrl+, 或 Ctrl+S）
 TopBar_BackTip	Back (Alt+← or Alt+A)	返回（Alt+← 或 Alt+A）
@@ -205,10 +203,10 @@ Phone_ConfigureSync	Configure Sync Folders	前往配置同步目录
 Phone_OrganizeToLibrary	Organize to Library	整理到照片库
 Phone_OrganizeToLibraryEllipsis	Organize to Library…	整理到照片库…
 Phone_MoveToLibraryEllipsis	Move to Library…	移动到照片库…
-Phone_EmptyLocal	No phone photos synced to this PC yet.\nConfigure sync folders for paired phones in "Sync", then enable photo sync on your phone.	还没有已同步到本机的手机照片。\n请先在“同步”中为已配对手机配置同步目录，并在手机端开启照片同步。
-Phone_EmptyRemote	No phone photos configured or synced on the server yet.\nConfigure sync folders for phones in "Sync" on the server PC.	服务器尚未配置或同步手机照片。\n请在电脑主机的“同步”设置中为手机配置同步目录。
+Phone_EmptyLocal	No phone photos synced to this PC yet.\nPair your phone and check sync folders in "Settings", then enable photo sync on your phone.	还没有已同步到本机的手机照片。\n请先在“设置”中配对手机并确认同步目录，然后在手机端开启照片同步。
+Phone_EmptyRemote	No phone photos synced on the server yet.\nCheck device pairing and phone sync folders in "Settings" on the server PC.	服务器尚未同步手机照片。\n请在电脑主机的“设置”页确认设备配对与手机同步目录。
 Phone_CategoryUnavailable	This sync category is currently unavailable. Refresh or check sync settings.	该同步分类暂不可用，请刷新或检查同步配置。
-Phone_DirMissing	Sync directory does not exist or is currently inaccessible. Check the disk or reconfigure in "Sync".	同步目录不存在或当前不可访问，请检查磁盘或在“同步”设置中重新配置。
+Phone_DirMissing	Sync directory does not exist or is currently inaccessible. Check the disk or reconfigure in "Settings".	同步目录不存在或当前不可访问，请检查磁盘或在“设置”页重新配置。
 Phone_Scanning	Scanning synced phone photos…	正在扫描已同步的手机照片…
 Phone_CategoryEmpty	No synced photos in this category yet.\nOnce enabled on your phone, new photos will appear here automatically.	该分类暂无已同步照片。\n在手机端开启同步后，新照片会自动出现在这里。
 Phone_NoBusyDays	No days with 10 or more photos.	没有单日 ≥10 张照片的日期。
@@ -320,7 +318,7 @@ FolderPicker_SearchPlaceholder	Filter existing folders…	筛选已有文件夹�
 Pair_WindowTitle	JeekPhoto · Pair	JeekPhoto · 配对
 Pair_Headline	Connect to Your Home JeekPhoto	连接到家里的 JeekPhoto
 Pair_Subheadline	Pair once to securely access your home photo library anytime	一次配对，随时安全访问家中的照片库
-Pair_Guide	On the computer running JeekPhoto, open Management Window → "Devices → Pair New Device…", click "Copy Pairing Link" and paste it below; or paste/open a QR code screenshot. One-time pairing codes expire in 10 minutes.	在装有 JeekPhoto 的电脑上打开管理窗口「设备 → 配对新设备…」，点击「复制配对链接」后粘贴到下方；也可直接粘贴或打开二维码截图。一次性配对码 10 分钟内有效。
+Pair_Guide	On the computer running JeekPhoto, open Management Window → "Settings → Pair New Device…", click "Copy Pairing Link" and paste it below; or paste/open a QR code screenshot. One-time pairing codes expire in 10 minutes.	在装有 JeekPhoto 的电脑上打开管理窗口「设置 → 配对新设备…」，点击「复制配对链接」后粘贴到下方；也可直接粘贴或打开二维码截图。一次性配对码 10 分钟内有效。
 Pair_Button	Pair	配对
 Pair_PasteBtn	Paste from Clipboard (Link or Screenshot)	从剪贴板粘贴（链接或截图）
 Pair_OpenPictureBtn	Open QR Code Image…	打开二维码图片…
@@ -328,7 +326,7 @@ Pair_ClipboardFailed	Failed to read clipboard: {0}	读取剪贴板失败：{0}
 Pair_ChooseQrTitle	Select QR Code Image	选择二维码图片
 Pair_ReadImageFailed	Failed to read QR code image: {0}	无法读取二维码图片：{0}
 Pair_DeviceName	PC {0}	电脑 {0}
-Pair_InvalidLink	This is not a JeekPhoto pairing link. Copy it from "Devices → Pair New Device…" in the server management window.	这不是 JeekPhoto 的配对链接。在电脑的管理窗口“设备 → 配对新设备…”里复制配对链接。
+Pair_InvalidLink	This is not a JeekPhoto pairing link. Copy it from "Settings → Pair New Device…" in the server management window.	这不是 JeekPhoto 的配对链接。在电脑的管理窗口“设置 → 配对新设备…”里复制配对链接。
 Pair_Connecting	Connecting to {0}…	正在连接 {0}…
 Pair_Success	Paired successfully.	配对成功。
 Pair_DecodingQr	Decoding QR code…	正在识别二维码…
@@ -514,13 +512,11 @@ Shortcuts_KeySpaceCheck	Space / Check badge	空格 / 勾选角标
 Shortcuts_KeyMenu	Menu / Shift+F10 / C	菜单键 / Shift+F10 / C
 Main_WindowTitle	JeekPhoto Server	JeekPhoto 照片服务
 Main_TabStatus	Status	状态
-Main_TabDevices	Devices	设备
-Main_TabSync	Sync	同步
 Main_TabSettings	Settings	设置
 Main_HeroTitle	JeekPhoto Control Center	JeekPhoto 服务控制中心
 Main_HeroSubtitle	Private photo library indexing, LAN & remote access, and phone sync management	私人照片库索引、局域网与远程访问、手机同步管理
 Main_QuickBrowse	Browse Photos	浏览照片
-Main_QuickSync	Phone Sync	手机同步
+Main_QuickSettings	Pairing & Settings	配对与设置
 Main_QuickMobileDl	Scan to Download Mobile…	扫码下载手机端…
 Main_QuickAbout	About & Updates…	关于与检查更新…
 Main_CardNetwork	Network & Security	网络服务与安全
@@ -528,26 +524,18 @@ Main_CopyFingerprint	Copy Fingerprint	复制指纹
 Main_FingerprintLabel	Certificate Fingerprint (SHA-256)	证书指纹（SHA-256）
 Main_CardLibrary	Library & Background Tasks	照片库与后台处理
 Main_CardPackages	Client Distribution Packages	客户端分发包
-Main_DevicesTitle	Paired Devices	已配对设备
-Main_DevicesSubtitle	Any device paired in the same mesh is authorized automatically; lost devices can be revoked individually and synced across all devices.	同网络内任意设备配对后即自动互相授权，丢失时可单独吊销并同步至全部设备。
 Main_PairNewDevice	Pair New Device…	配对新设备…
-Main_NoDevices	No paired phones yet.	还没有配对的手机。
 Main_Revoke	Revoke	吊销
 Main_RevokeDeviceTitle	Revoke Device	吊销设备
 Main_RevokeDevicePrompt	Revoking "{0}" removes its mesh authorization and requires re-pairing. Continue?	吊销“{0}”后，该设备将失去全网连接授权并需重新扫码配对。确定吊销吗？
 Main_RevokeMeshTitle	Revoke Authorization	吊销授权
 Main_RevokeMeshPrompt	Revoking "{0}" cancels authorization with that PC and syncs across all devices. Continue?	吊销“{0}”后，将取消与该电脑的连接授权并同步至全部设备。确定吊销吗？
-Main_PickPhotoRoot	Select Photo Directory	选择照片目录
+Main_PickPhotoRoot	Select Root Folder	选择根目录
 Main_PickCacheDir	Select Cache Directory	选择缓存目录
-Main_PickDefaultSyncDir	Select Default Sync Root Directory	选择默认同步根目录
-Main_PickDevicePhotosDir	Select Photo Sync Folder for "{0}"	选择“{0}”的照片同步目录
-Main_PickDeviceScreenshotsDir	Select Screenshot Sync Folder for "{0}"	选择“{0}”的截图同步目录
-Main_PickDeviceParentDir	Select Sync Parent Folder for "{0}"	选择“{0}”的同步根目录
 Main_VersionText	Current version: {0}	当前版本：{0}
 Main_RoleServer	PC	电脑
 Main_RoleViewer	Viewer	查看器
 Main_RolePhone	Phone	手机
-Main_DeviceRowName	{0} ({1} · {2})	{0}（{1} · {2}）
 Main_DeviceAuthorizedAt	Authorized {0}	授权于 {0}
 Main_DeviceLastSeen	Last seen {0} from {1}	最近访问 {0}，来自 {1}
 Main_DeviceNeverSeen	Never visited	尚未访问
@@ -584,43 +572,14 @@ Main_PeopleGroupingSuffix	, grouping	，正在分组
 Main_PeopleSummary	People: {0}{1:N0} faces, {2:N0} named, {3:N0} unnamed groups{4}	人物：{0}{1:N0} 张脸，已命名 {2:N0} 人，未命名 {3:N0} 组{4}
 Main_InstallModels	Install Models	安装模型
 Main_ModelsHint	Automatically downloads missing AI models (~2 GB for content search); no pre-installed Python needed.	自动下载缺少的模型（画面识别约 2 GB），不需要事先安装 Python。
-Sync_PhoneTab	Phone Photo Sync	手机照片同步
-Sync_PhoneTabCount	Phone Photo Sync ({0})	手机照片同步（{0}）
-Sync_PcTab	Multi-PC Sync	多台电脑同步
-Sync_PcTabCount	Multi-PC Sync ({0})	多台电脑同步（{0}）
-Sync_NoPhones	No paired phones yet. Click "Pair Phone…" at the top right and scan the QR code on your phone.	还没有配对的手机。请点击右上角“配对手机…”，在手机端扫码完成配对。
-Sync_ConfiguredPhones	Configured Phones	已配置同步的手机
 Sync_PhotosDir	Photos Folder	照片目录
 Sync_ScreenshotsDir	Screenshots Folder	截图目录
-Sync_Status	Sync Status	同步状态
-Sync_PickParentBtn	Pick Parent Folder…	一键选父目录…
-Sync_PickParentHint	"Pick Parent Folder…" automatically fills in Camera and Screenshots subfolders.	“一键选父目录…”会自动填入该目录下的 Camera 与 Screenshots 子目录。
-Sync_SaveFolders	Save Folders	保存目录
-Sync_SaveAndEnable	Save & Enable Sync	保存并启用同步
-Sync_UnconfiguredHint	Phones without folders assigned will not sync photos; click "Configure Folders" when needed.	未指定目录的手机不会进行照片同步；需要时点“配置目录”即可启用。
-Sync_AttemptedBadge	Attempted sync	曾尝试同步
-Sync_UnconfiguredTitle	Other Paired Phones (unconfigured, {0})	其他已配对手机（未配置同步，{0} 台）
-Sync_UnconfiguredTitleAttempted	Other Paired Phones (unconfigured, {0} · {1} attempted sync)	其他已配对手机（未配置同步，{0} 台 · {1} 台曾尝试同步）
-Sync_ExpandConfig	Expand	展开配置
-Sync_DefaultRootTitle	Default Sync Root Folder (Optional)	默认同步根目录（可选）
-Sync_DefaultRootHint	When set, paired phones without custom folders automatically archive into "<PhoneName>\Camera" and "<PhoneName>\Screenshots" under this folder.	设置后，所有未单独指定目录的已配对手机都会自动归档到此目录下的「<手机名>\Camera」和「<手机名>\Screenshots」。
-Sync_DefaultRootPlaceholder	Leave empty to sync only phones with custom folders above	留空表示仅同步上方单独配置了目录的手机
-Sync_DefaultRootUnset	Not set (only phones with custom folders above will sync)	未设置（仅同步上方单独配置了目录的手机）
-Sync_DefaultRootSet	{0} (other phones save to <PhoneName>\Camera & Screenshots)	{0}（未单独指定的手机自动保存到 <手机名>\Camera 与 Screenshots）
-Sync_PcTitle	Sync Favorites & People Across PCs	多台电脑同步收藏与人物
-Sync_PcSubtitle	Two-way sync for Favorites and People tags only (original photo files are not synced). Connected PCs let phones and viewers switch seamlessly without re-scanning.	仅双向同步「收藏」和「人物」标注（不同步照片原文件）；互联后手机与查看器可免扫码切换电脑。
-Sync_GetPairingLink	Get Pairing Link…	获取本机配对链接…
-Sync_SyncAllPeers	Sync All Now	立即同步全部
-Sync_ConnectPcTitle	Connect Another PC	连接另一台电脑
-Sync_ConnectPcHint	On the other PC, click "Get Pairing Link…", copy it, and paste it below to connect:	在另一台电脑点“获取本机配对链接…”并复制，粘贴到下方即可互联：
+Sync_SyncAllPeers	Sync All PCs	同步全部电脑
+Sync_ConnectPcHint	On the other PC, open Settings → "Pair New Device…" and copy the pairing link, then paste it below to sync Favorites & People:	在另一台电脑打开“设置 → 配对新设备…”并复制配对链接，粘贴到下方即可互联并同步收藏与人物：
 Sync_ConnectPcPlaceholder	Paste pairing link from the other PC (jeekphoto://pair?…)	粘贴对方电脑的配对链接（jeekphoto://pair?...）
 Sync_ConnectPcBtn	Connect PC	连接电脑
-Sync_ConnectedPcsTitle	Connected PCs	已连接的电脑
-Sync_NoConnectedPcs	No other PCs connected yet. If you manage the same photo library on multiple PCs, paste a pairing link above to connect them.	暂未连接其他电脑。如果你在多台电脑上管理同一份照片库，可在上方粘贴配对链接将它们互联。
 Sync_SyncFavPeopleLabel	Sync Favorites & People	同步收藏与人物
-Sync_Endpoints	Addresses	连接地址
 Sync_SyncNow	Sync Now	立即同步
-Sync_DisconnectRevoke	Disconnect & Revoke	断开并吊销
 Sync_MeshAutoDiscovered	Auto-discovered	自动发现
 Sync_MeshIntroducedBy	Auto-discovered · introduced by {0}	自动发现 · 由 {0} 介绍
 Sync_MeshDisabled	Connected only; Favorites & People sync is off	仅互联，未开启收藏与人物同步
@@ -641,7 +600,6 @@ Sync_MeshSyncedAt	Synced ({0}).	已同步（{0}）。
 Sync_MeshPeerSynced	Peer sync complete ({0}).	节点同步完成（{0}）。
 Sync_MeshPeerFailed	Peer sync failed: {0}	节点同步失败：{0}
 Sync_Idle	Photo Sync: Idle	照片同步：空闲
-Sync_PhoneSummaryUnconfigured	No phone sync folders configured yet.	尚未为手机配置同步目录。
 Sync_CatPhotos	Photos	照片
 Sync_CatScreenshots	Screenshots	截图
 Sync_ScanningPhase	Scanning…	正在扫描…
@@ -650,20 +608,12 @@ Sync_ActiveSummary	Syncing {1} with {0} ({2})	正在与 {0} 同步{1}（{2}）
 Sync_ErrorMain	Photo Sync: {0} last failed: {1}	照片同步：{0} 上次出错：{1}
 Sync_ErrorSummary	{0} last failed: {1}	{0} 上次出错：{1}
 Sync_IdleCompleted	Photo Sync: Idle ({0} at {1}: {2})	照片同步：空闲（{0} 最近于 {1}：{2}）
-Sync_ConfiguredSummary	{0} phone(s) configured ({1} allowed) · Set sync direction and Wi-Fi policy on phone	已配置 {0} 台手机（{1} 台允许同步）· 在手机端设置同步方向与 Wi-Fi 策略
 Sync_ReadyMain	Photo Sync: Folders ready; enable sync on your phone to start automatically	照片同步：目录已就绪，在手机端开启同步开关后会自动同步
-Sync_AllPausedMain	Photo Sync: All configured phones are paused	照片同步：已配置手机均已暂停同步
-Sync_ReadySummary	{0} phone(s) configured · Enable sync and choose direction on your phone	已配置 {0} 台手机 · 在手机端开启同步并选择方向后会自动同步
-Sync_AllPausedSummary	{0} phone(s) configured, all currently paused	已配置 {0} 台手机，当前均已暂停同步
+Sync_AllPausedMain	Photo Sync: All paired phones are paused	照片同步：已配对手机均已暂停同步
+Sync_ReadySummary	{0} phone(s) ready · Enable sync on your phone to start	{0} 台手机已就绪 · 在手机端开启同步后自动同步
+Sync_AllPausedSummary	{0} phone(s) paired, all currently paused	{0} 台手机当前均已暂停同步
 Sync_NoPhonesMain	Photo Sync: No paired phones yet	照片同步：尚未配对手机
-Sync_NoPhonesSummary	No paired phones yet. Click "Pair Phone…" on the right to scan and pair.	尚未配对手机，点击右侧“配对手机…”完成扫码配对。
-Sync_NeedFoldersMain	Photo Sync: No folders assigned to paired phones yet	照片同步：尚未为已配对手机指定同步目录
-Sync_NeedFoldersSummary	Assign folders to the phones below, or set a default sync root folder at the bottom.	在下方为需要同步的手机指定电脑目录，或在底部设置默认同步根目录。
-Sync_RowSeen	Last seen {0}	最近访问 {0}
-Sync_RowPaired	Paired {0}	配对于 {0}
-Sync_RowDefaultSuffix	{0} (default root)	{0}（默认根目录）
-Sync_RowUnsetPhotos	Not set (photos not synced)	未设置（不同步照片）
-Sync_RowUnsetScreenshots	Not set (screenshots not synced)	未设置（不同步截图）
+Sync_RowDefaultSuffix	{0} (default)	{0}（默认）
 Sync_BadgeUnconfigured	Unconfigured	未配置
 Sync_BadgePaused	Paused	已暂停
 Sync_BadgeSyncing	Syncing	同步中
@@ -674,28 +624,36 @@ Sync_RowSyncingCount	Syncing {0} {1}/{2} {3}	正在同步{0} {1}/{2} {3}
 Sync_RowSyncingPhase	Syncing {0} ({1})	正在同步{0}（{1}）
 Sync_RowLastError	Last error: {0}	上次出错：{0}
 Sync_RowLastSync	Last sync {0}: {1}	最近同步 {0}：{1}
-Sync_DefaultSaved	Default root folder saved ({0})	默认根目录已保存（{0}）
-Sync_DefaultCleared	Default root folder cleared ({0})	已清空默认根目录（{0}）
 Sync_SaveFailed	Save failed: {0}	保存失败：{0}
 Sync_PhotosDirInvalid	Invalid photos folder: {0}	照片目录无效：{0}
 Sync_ScreenshotsDirInvalid	Invalid screenshots folder: {0}	截图目录无效：{0}
-Sync_RowSaved	Folders saved ({0})	目录已保存（{0}）
-Sync_RowCleared	Custom folder config removed ({0})	已移除单独目录配置（{0}）
 Sync_NeedAbsPath	Please use a full absolute path.	请使用完整的绝对路径。
 Sync_DriveNotFound	Drive or root directory does not exist: {0}	磁盘或根目录不存在：{0}
-Sync_EditFolders	Edit Folders	修改目录
-Sync_ConfigureFolders	Configure Folders	配置目录
-Sync_DirPlaceholderDefault	Leave empty to inherit default sync root	留空则沿用默认同步根目录
-Sync_DirPlaceholderNone	Leave empty to skip syncing this category	留空表示不同步此项
-Sync_ResetToDefault	Reset to Default Root	恢复使用默认根目录
-Sync_RemoveFolderConfig	Remove Folder Config	移除目录配置
-Settings_Title	Server Settings	服务设置
-Settings_CardStorage	Storage & Identity	存储与标识
-Settings_PhotoRoot	Photo Folder	照片目录
-Settings_PhotoRootPlaceholder	Select the photo library folder on this PC	请选择电脑上的照片目录
+Settings_Title	Settings	设置
+Settings_CardPairing	Device Pairing	设备配对
+Settings_PairingSubtitle	Pair phones, viewers, or other PCs in the same network; lost devices can be revoked individually.	配对手机、查看器或其他电脑；同网络设备自动互通，丢失时可单独吊销。
+Settings_ConnectPcToggle	Connect Another PC…	连接另一台电脑…
+Settings_ShowAllDevices	Show All ({0})	展开全部（{0}）
+Settings_NoDevices	No paired devices yet. Click "Pair New Device…" above to scan the QR code.	尚未配对设备。点击上方“配对新设备…”扫码完成配对。
+Settings_DeviceLegacyFolders	Custom folders: {0}	独立目录：{0}
+Settings_UseGlobalFolders	Use Shared Folders	改用统一目录
+Settings_LegacyFolderCleared	Switched "{0}" to shared phone sync folders.	已将“{0}”切换为统一手机同步目录。
+Settings_CardRoot	Root Directory	根目录设置
+Settings_RootHint	Both the photo library and phone sync use this root directory.	照片库与手机同步均基于此根目录。
+Settings_PhotoRoot	Root Folder	根目录
+Settings_PhotoRootPlaceholder	Select the photo library root folder on this PC	请选择电脑上的照片根目录
+Settings_CardPhoneSync	Phone Sync Folders	手机同步目录设置
+Settings_PhoneSyncHint	Configure Photos and Screenshots sync folders separately; leave empty to use default subfolders inside the root directory.	可分别设置「照片」和「截图」同步目录；留空时默认保存在根目录下的「手机照片」和「手机截图」中。
+Settings_DefaultPathPlaceholder	Default: {0}	默认：{0}
+Settings_NeedRootFirst	Set a root directory above, or pick a folder	请先设置上方根目录，或直接选择目录
+Settings_ResetDefaultShort	Default	默认
+Settings_EffectivePreviewLabel	Effective sync folders	当前生效目录
+Settings_SaveDirectories	Save Directory Settings	保存目录设置
+Settings_PickPhonePhotosDir	Select Phone Photos Sync Folder	选择手机照片同步目录
+Settings_PickPhoneScreenshotsDir	Select Phone Screenshots Sync Folder	选择手机截图同步目录
+Settings_CardCacheNetwork	Cache, Identity & Network	缓存、名称与网络
 Settings_CacheDir	Cache Folder	缓存目录
 Settings_ServerName	Server Name	服务器名称
-Settings_CardNetwork	Network & Remote Access	网络与远程访问
 Settings_Port	Listen Port	监听端口
 Settings_PortPlaceholder	Leave empty for default port	留空使用默认端口
 Settings_LanHost	LAN Address	内网地址
@@ -705,7 +663,7 @@ Settings_PublicHost	Public Domain	对外域名
 Settings_PublicHostPlaceholder	Dynamic DNS hostname, e.g. photo.example.com	动态域名，例如 photo.example.com
 Settings_PublicPort	Public Port	对外端口
 Settings_PublicPortPlaceholder	Router-mapped port; leave empty to match listen port	路由器映射的端口，留空表示与监听端口相同
-Settings_SaveStorageNetwork	Save Storage & Network Settings	保存存储与网络设置
+Settings_SaveAll	Save Settings	保存设置
 Settings_CardSystem	System, Language & Firewall	系统、语言与防火墙
 Settings_ServerEnabled	Enable PC network server port (on by default for phone access, sync, and QR download)	启用 PC 网络服务端口（默认开启，供手机连接、同步和扫码下载；可随时手工关闭）
 Settings_AutoStart	Start automatically on Windows sign-in (auto-restart every minute on crash)	登录 Windows 时自动启动（意外退出后每分钟自动重启）
@@ -766,7 +724,7 @@ Model_NoOutput	Script did not produce model files	脚本没有写出模型文件
 PairingWin_Title	Pair New Device	配对新设备
 PairingWin_Guide	Mobile: open JeekPhoto and tap "Scan to Pair" to scan this QR code; or share a screenshot and use "Scan from Image".	手机端：打开 JeekPhoto 点「扫码配对」扫描下方二维码；也可截图发给家人，在 App 里「从图片识别」。
 PairingWin_HostsLabel	Local addresses included in pairing info (tried in order)	配对信息里的本机地址（对方会依次尝试）
-PairingWin_PcGuide	Another PC or Viewer: click "Copy Pairing Link" below and paste it into the other PC's "Multi-PC Sync" or Viewer pairing page.	另一台电脑或查看器：点击下方「复制配对链接」，粘贴到对方电脑的「多台电脑同步」或查看器配对页即可互联。
+PairingWin_PcGuide	Another PC or Viewer: click "Copy Pairing Link" below and paste it into the other PC's "Settings → Connect Another PC…" or Viewer pairing page.	另一台电脑或查看器：点击下方「复制配对链接」，粘贴到对方电脑的「设置 → 连接另一台电脑…」或查看器配对页即可互联。
 PairingWin_ExpireNote	One-time pairing code is valid for 10 minutes and expires immediately after use.	一次性配对码 10 分钟内有效，用后自动失效。
 PairingWin_CopyLink	Copy Pairing Link	复制配对链接
 PairingWin_Regenerate	Regenerate	重新生成
@@ -798,13 +756,13 @@ LanPair_ExpiredTimeout	Pairing request timed out.	配对请求已超时过期。
 LanPair_RemainingSec	{0}s left	剩余 {0} 秒
 FolderSetup_Title	Set Up Photos & Screenshots Folders	设置照片和截图文件夹
 FolderSetup_Headline	Device Authorized — Set Up Sync Folders	已授权连接，设置同步文件夹
-FolderSetup_Subtitle	"{0}" is authorized. Confirm where photos and screenshots should be saved (defaults to "Photos" and "Screenshots" on your Desktop).	已授权“{0}”连接。请确认照片和截图的保存位置（默认使用桌面上的“照片”和“截图”文件夹）。
+FolderSetup_Subtitle	"{0}" is authorized. Confirm where photos and screenshots should be saved (defaults to subfolders inside your root directory).	已授权“{0}”连接。请确认照片和截图的保存位置（默认放在根目录下的“手机照片”和“手机截图”文件夹）。
 FolderSetup_PhotosLabel	Photos Folder (Phone Camera)	照片文件夹（手机相册）
-FolderSetup_PhotosPlaceholder	Photos folder path on Desktop	桌面上的照片文件夹路径
+FolderSetup_PhotosPlaceholder	Default: <Root>\手机照片	默认：<根目录>\手机照片
 FolderSetup_ScreenshotsLabel	Screenshots Folder (Screenshots & Screen Recordings)	截图文件夹（手机截图与录屏）
-FolderSetup_ScreenshotsPlaceholder	Screenshots folder path on Desktop	桌面上的截图文件夹路径
-FolderSetup_Hint	Missing folders are created automatically when saved, and photo/screenshot sync will be enabled for this device. You can change them later in Management Window → "Sync".	保存时将自动创建不存在的目录，并为该设备启用照片和截图同步。后续也可在管理窗口“同步”页修改。
-FolderSetup_ResetDefault	Restore Desktop Defaults	恢复桌面默认
+FolderSetup_ScreenshotsPlaceholder	Default: <Root>\手机截图	默认：<根目录>\手机截图
+FolderSetup_Hint	Missing folders are created automatically when saved, and photo/screenshot sync will be enabled for this device. You can change them later in Management Window → "Settings".	保存时将自动创建不存在的目录，并为该设备启用照片和截图同步。后续也可在管理窗口“设置”页修改。
+FolderSetup_ResetDefault	Restore Root Defaults	恢复根目录默认
 FolderSetup_Skip	Set Up Later	稍后设置
 FolderSetup_Save	Save & Enable	保存并启用
 FolderSetup_EmptyError	Please enter at least a photos or screenshots folder path, or click "Set Up Later".	请至少填写照片或截图文件夹路径，或点击“稍后设置”。

@@ -408,12 +408,12 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         !activePeerSyncEnabled -> Unit
                         !pcAllowsSync -> {
                             SyncAlertBox(
-                                text = "电脑端已暂停此手机同步，请在电脑管理窗口「同步」页打开允许开关。",
+                                text = "电脑端已暂停此手机同步，请在电脑管理窗口「设置」页打开允许开关。",
                             )
                         }
                         allEnabledCategoriesBlockedOnPc -> {
                             SyncAlertBox(
-                                text = "电脑端尚未为已开启的目录设置路径，请在电脑管理窗口「同步」页指定目录。",
+                                text = "电脑端尚未为已开启的目录设置路径，请在电脑管理窗口「设置」页指定根目录或同步目录。",
                                 testTag = "syncPcConfigStatus",
                             )
                         }

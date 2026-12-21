@@ -1,10 +1,17 @@
+using JeekPhoto.Core.Api;
 using JeekTools;
 
 namespace JeekPhoto.Core;
 
 public sealed class ServerSettings
 {
-    /// <summary>Photo library root; read-only for the server.</summary>
+    /// <summary>Default subfolder name under PhotoRoot for synced phone photos.</summary>
+    public const string DefaultPhonePhotosFolderName = "手机照片";
+
+    /// <summary>Default subfolder name under PhotoRoot for synced phone screenshots.</summary>
+    public const string DefaultPhoneScreenshotsFolderName = "手机截图";
+
+    /// <summary>Photo library root; also serves as the default root for phone sync directories.</summary>
     public string PhotoRoot { get; set; } = @"D:\Photo";
 
     /// <summary>Empty means the Cache folder next to the executable.</summary>
@@ -31,18 +38,100 @@ public sealed class ServerSettings
     /// <summary>Image generation workers while the user is away from the computer.</summary>
     public int MaxParallelism { get; set; } = 16;
 
-    /// <summary>Default local root directory for phone photo sync (optional fallback per device).</summary>
-    public string SyncDirectory { get; set; } = "";
+    /// <summary>Custom local directory for synced phone photos; empty uses &lt;PhotoRoot&gt;\手机照片.</summary>
+    public string PhonePhotosDirectory { get; set; } = "";
 
-    /// <summary>Per-device local sync directories configured on this PC.</summary>
+    /// <summary>Custom local directory for synced phone screenshots; empty uses &lt;PhotoRoot&gt;\手机截图.</summary>
+    public string PhoneScreenshotsDirectory { get; set; } = "";
+
+    /// <summary>Optional legacy/per-device local sync directory overrides.</summary>
     public List<DeviceSyncConfig> DeviceSyncFolders { get; set; } = [];
 
     /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
     public string Language { get; set; } = "";
 
+    public static string GetDefaultPhonePhotosDirectory(string? photoRoot) =>
+        ResolveDefaultUnderRoot(photoRoot, DefaultPhonePhotosFolderName);
+
+    public static string GetDefaultPhoneScreenshotsDirectory(string? photoRoot) =>
+        ResolveDefaultUnderRoot(photoRoot, DefaultPhoneScreenshotsFolderName);
+
+    public static (string PhotosDirectory, string ScreenshotsDirectory) GetDefaultPhoneSyncFolders(string? photoRoot) =>
+        (GetDefaultPhonePhotosDirectory(photoRoot), GetDefaultPhoneScreenshotsDirectory(photoRoot));
+
+    public string ResolveDefaultPhoneSyncDirectory(SyncCategory category) => category switch
+    {
+        SyncCategory.Photos => GetDefaultPhonePhotosDirectory(PhotoRoot),
+        SyncCategory.Screenshots => GetDefaultPhoneScreenshotsDirectory(PhotoRoot),
+        _ => throw new ArgumentOutOfRangeException(nameof(category), category, null),
+    };
+
+    public string ResolveGlobalPhoneSyncDirectory(SyncCategory category)
+    {
+        var custom = category switch
+        {
+            SyncCategory.Photos => PhonePhotosDirectory,
+            SyncCategory.Screenshots => PhoneScreenshotsDirectory,
+            _ => throw new ArgumentOutOfRangeException(nameof(category), category, null),
+        };
+        if (!string.IsNullOrWhiteSpace(custom))
+            return NormalizeFullPath(custom);
+        return ResolveDefaultPhoneSyncDirectory(category);
+    }
+
+    public static string NormalizePhoneSyncDirectory(string? photoRoot, SyncCategory category, string? rawPath)
+    {
+        var trimmed = (rawPath ?? "").Trim();
+        if (trimmed.Length == 0)
+            return "";
+        var normalized = NormalizeFullPath(trimmed);
+        var defaultPath = category switch
+        {
+            SyncCategory.Photos => GetDefaultPhonePhotosDirectory(photoRoot),
+            SyncCategory.Screenshots => GetDefaultPhoneScreenshotsDirectory(photoRoot),
+            _ => "",
+        };
+        if (defaultPath.Length > 0 && string.Equals(normalized, NormalizeFullPath(defaultPath), StringComparison.OrdinalIgnoreCase))
+            return "";
+        return normalized;
+    }
+
+    private static string ResolveDefaultUnderRoot(string? photoRoot, string subfolder)
+    {
+        var trimmed = (photoRoot ?? "").Trim();
+        if (trimmed.Length == 0)
+            return "";
+        try
+        {
+            return Path.Combine(NormalizeFullPath(trimmed), subfolder);
+        }
+        catch
+        {
+            return Path.Combine(trimmed, subfolder);
+        }
+    }
+
+    private static string NormalizeFullPath(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path.Trim());
+            var root = Path.GetPathRoot(full);
+            if (!string.IsNullOrEmpty(root) && string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+                return full;
+            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return path.Trim();
+        }
+    }
+
     public static ServerSettings Load(AppPaths paths)
     {
         JsonSettingsFile.TryLoad(paths.SettingsFile, CoreJsonContext.Default.ServerSettings, out ServerSettings settings);
+        settings.PhonePhotosDirectory ??= "";
+        settings.PhoneScreenshotsDirectory ??= "";
         settings.DeviceSyncFolders ??= [];
         return settings;
     }

@@ -180,10 +180,6 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private PageAction? _update;
 
-    /// <summary>Opens the sync configuration/status view (local host).</summary>
-    [ObservableProperty]
-    private PageAction? _syncAction;
-
     /// <summary>Opens the settings view (local host).</summary>
     [ObservableProperty]
     private PageAction? _settingsAction;

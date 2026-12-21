@@ -40,7 +40,6 @@ public sealed class PhotoSyncService : IDisposable
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(PhotoSyncService));
     private static readonly TimeSpan ActiveStaleTimeout = TimeSpan.FromMinutes(2);
-    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
 
     private readonly Func<ServerSettings> _getSettings;
     private readonly string _stateFile;
@@ -123,6 +122,16 @@ public sealed class PhotoSyncService : IDisposable
         }
 #endif
         var settings = _getSettings();
+        foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
+        {
+            var globalDir = settings.ResolveGlobalPhoneSyncDirectory(category);
+            if (!string.IsNullOrWhiteSpace(globalDir) && Directory.Exists(globalDir))
+            {
+                active.Add(globalDir);
+                _engine.GetOrWatch(globalDir);
+            }
+        }
+
         foreach (var cfg in settings.DeviceSyncFolders ?? [])
         {
             if (!string.IsNullOrWhiteSpace(cfg.PhotosDirectory) && Directory.Exists(cfg.PhotosDirectory))
@@ -169,7 +178,10 @@ public sealed class PhotoSyncService : IDisposable
 
     /// <summary>
     /// Resolves the PC local directory for a device and sync category, or null when unconfigured.
-    /// When falling back to the global SyncDirectory and that root exists, creates the device/category subfolder.
+    /// Priority:
+    /// 1. Explicit per-device override in DeviceSyncFolders (if the device has one configured).
+    /// 2. Global custom PhonePhotosDirectory / PhoneScreenshotsDirectory.
+    /// 3. Default subfolder under PhotoRoot (&lt;PhotoRoot&gt;\手机照片 or &lt;PhotoRoot&gt;\手机截图).
     /// </summary>
     public string? ResolveDirectory(string deviceId, string deviceName, SyncCategory category, bool createFallbackIfRootExists = false)
     {
@@ -183,21 +195,42 @@ public sealed class PhotoSyncService : IDisposable
         }
 #endif
         var settings = _getSettings();
-        var perDevice = settings.DeviceSyncFolders?.FirstOrDefault(d => string.Equals(d.DeviceId, deviceId, StringComparison.Ordinal));
-        var explicitPath = category switch
+        var perDevice = settings.DeviceSyncFolders?.FirstOrDefault(d =>
+            string.Equals(d.DeviceId, deviceId, StringComparison.Ordinal)
+            && (!string.IsNullOrWhiteSpace(d.PhotosDirectory) || !string.IsNullOrWhiteSpace(d.ScreenshotsDirectory)));
+        if (perDevice is not null)
         {
-            SyncCategory.Photos => perDevice?.PhotosDirectory,
-            SyncCategory.Screenshots => perDevice?.ScreenshotsDirectory,
+            var explicitPath = category switch
+            {
+                SyncCategory.Photos => perDevice.PhotosDirectory,
+                SyncCategory.Screenshots => perDevice.ScreenshotsDirectory,
+                _ => null,
+            };
+            return !string.IsNullOrWhiteSpace(explicitPath) ? Path.GetFullPath(explicitPath.Trim()) : null;
+        }
+
+        var globalCustom = category switch
+        {
+            SyncCategory.Photos => settings.PhonePhotosDirectory,
+            SyncCategory.Screenshots => settings.PhoneScreenshotsDirectory,
             _ => null,
         };
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-            return Path.GetFullPath(explicitPath.Trim());
-
-        if (!string.IsNullOrWhiteSpace(settings.SyncDirectory))
+        if (!string.IsNullOrWhiteSpace(globalCustom))
         {
-            var root = Path.GetFullPath(settings.SyncDirectory.Trim());
-            var deviceFolder = SanitizeDeviceFolderName(deviceName, deviceId);
-            var resolved = Path.Combine(root, deviceFolder, CategorySubfolder(category));
+            var resolved = Path.GetFullPath(globalCustom.Trim());
+            if (createFallbackIfRootExists)
+            {
+                var pathRoot = Path.GetPathRoot(resolved);
+                if (!string.IsNullOrEmpty(pathRoot) && Directory.Exists(pathRoot))
+                    Directory.CreateDirectory(resolved);
+            }
+            return resolved;
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.PhotoRoot))
+        {
+            var root = Path.GetFullPath(settings.PhotoRoot.Trim());
+            var resolved = settings.ResolveDefaultPhoneSyncDirectory(category);
             if (createFallbackIfRootExists && Directory.Exists(root))
                 Directory.CreateDirectory(resolved);
             return resolved;
@@ -505,26 +538,10 @@ public sealed class PhotoSyncService : IDisposable
     {
         var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
         if (dir is null)
-            throw new DirectoryNotFoundException("电脑端尚未配置此目录的同步路径，请在电脑管理窗口的“同步”页指定。");
+            throw new DirectoryNotFoundException("电脑端尚未配置此目录的同步路径，请在电脑管理窗口的“设置”页指定根目录或手机同步目录。");
         if (!Directory.Exists(dir))
             throw new DirectoryNotFoundException($"电脑端的同步目录不存在：{dir}。请检查磁盘或重新配置。");
         return dir;
-    }
-
-    public static string SanitizeDeviceFolderName(string deviceName, string deviceId)
-    {
-        var raw = string.IsNullOrWhiteSpace(deviceName) ? deviceId : deviceName.Trim();
-        var sb = new StringBuilder(raw.Length);
-        foreach (var ch in raw)
-        {
-            if (Array.IndexOf(InvalidFileNameChars, ch) >= 0 || ch is '/' or '\\' || char.IsControl(ch))
-                sb.Append('_');
-            else
-                sb.Append(ch);
-        }
-
-        var cleaned = sb.ToString().Trim(' ', '.');
-        return string.IsNullOrEmpty(cleaned) ? $"Device_{deviceId}" : cleaned;
     }
 
     private void LoadPersistedSummaries()

@@ -16,12 +16,16 @@ public static class DebugMcpContract
         Tool("screenshot", "Render a window to PNG (the main window unless a path to another window is given).",
             new() { ["path"] = Prop("string", "Window path (default MainWindow).") }),
         Tool("show_main_window", "Open (or activate) the management window.", new()),
-        Tool("show_sync_window", "Open (or activate) the management window on the Sync tab.",
+        Tool("show_settings_window", "Open (or activate) the management window on the unified Settings tab (Device Pairing, Root Folder, Phone Sync Folders, Network & System).",
             new()
             {
-                ["section"] = Prop("string", "Optional sub-section: 'phone' (default) or 'pc'."),
-                ["expandUnconfigured"] = Prop("boolean", "Optional: expand or collapse the unconfigured phones list."),
-                ["editDeviceId"] = Prop("string", "Optional: open inline directory editor for the given deviceId (or empty string to close all editors)."),
+                ["expandConnectPc"] = Prop("boolean", "Optional: expand the inline Connect Another PC pairing input."),
+            }),
+        Tool("show_sync_window", "Alias for show_settings_window (opens the unified Settings tab).",
+            new()
+            {
+                ["section"] = Prop("string", "Optional: pass 'pc' to expand the inline Connect Another PC pairing input."),
+                ["expandConnectPc"] = Prop("boolean", "Optional: expand the inline Connect Another PC pairing input."),
             }),
         Tool("show_mobile_download_window", "Open (or activate) the PC-hosted companion Android QR download dialog (serves directly from this PC's server and auto-syncs the latest Android APK).", new()),
         Tool("get_mobile_download",

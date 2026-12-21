@@ -133,14 +133,6 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,10" Spacing="2">
                         <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="14,4,14,8" />
-                        <Button Classes="NavAction" x:Name="SyncButton" Click="OnSyncClicked"
-                                IsVisible="{Binding SyncAction, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                ToolTip.Tip="{loc:Localize Nav_SyncTip}">
-                            <StackPanel Spacing="3">
-                                <PathIcon Data="{x:Static views:Icons.Sync}" Width="21" Height="21" HorizontalAlignment="Center" />
-                                <TextBlock Text="{loc:Localize Nav_Sync}" FontSize="11.5" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
                         <Button Classes="NavAction" x:Name="LocalSettingsButton" Click="OnSettingsClicked"
                                 IsVisible="{Binding SettingsAction, Converter={x:Static ObjectConverters.IsNotNull}}"
                                 ToolTip.Tip="{loc:Localize Nav_SettingsTip}">

@@ -106,7 +106,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     public IReadOnlyList<PhonePhotoSource> RawDevices => _rawDevices;
 
-    public bool HasSyncAction => Browser.SyncAction is not null;
+    public bool HasSyncAction => Browser.SettingsAction is not null;
 
     [ObservableProperty]
     private bool _onlyBusyDays;
@@ -302,7 +302,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
     [RelayCommand]
     private async Task OpenSyncSettingsAsync()
     {
-        if (Browser.SyncAction is { } action)
+        if (Browser.SettingsAction is { } action)
             await action.Run();
     }
 
@@ -341,7 +341,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
                 Devices.Clear();
                 Categories.Clear();
                 HasDevices = false;
-                ShowConfigureSyncAction = Browser.SyncAction is not null;
+                ShowConfigureSyncAction = Browser.SettingsAction is not null;
                 SelectedDeviceId = null;
                 SelectedDeviceName = "";
                 Indexing = false;

@@ -456,8 +456,15 @@ internal static class SyncApi
             }
         }
 
+        void OnSettingsChanged()
+        {
+            var snapshot = Volatile.Read(ref currentDevice);
+            channel.Writer.TryWrite(new SseItem(null, null, server.Sync.GetConfig(snapshot)));
+        }
+
         server.Sync.DirectoryChanged += OnDirectoryChanged;
         server.Devices.Changed += OnDevicesChanged;
+        server.SettingsChanged += OnSettingsChanged;
         try
         {
             var initial = server.Sync.GetConfig(currentDevice);
@@ -526,6 +533,7 @@ internal static class SyncApi
         {
             server.Sync.DirectoryChanged -= OnDirectoryChanged;
             server.Devices.Changed -= OnDevicesChanged;
+            server.SettingsChanged -= OnSettingsChanged;
         }
     }
 

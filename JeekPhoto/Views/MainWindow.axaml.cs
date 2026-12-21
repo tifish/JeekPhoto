@@ -23,15 +23,11 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
-    public void ShowSettings() => Tabs.SelectedItem = SettingsTab;
-
-    public void ShowSync(string? section = null)
+    public void ShowSettings(bool expandConnectPc = false)
     {
-        Tabs.SelectedItem = SyncTab;
-        if (Vm is { } vm)
-        {
-            vm.IsPhoneSyncSelected = !string.Equals(section, "pc", StringComparison.OrdinalIgnoreCase);
-        }
+        Tabs.SelectedItem = SettingsTab;
+        if (expandConnectPc && Vm is { } vm)
+            vm.IsConnectPcExpanded = true;
     }
 
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
@@ -40,7 +36,7 @@ public partial class MainWindow : Window
 
     private void OnBrowseClicked(object? sender, RoutedEventArgs e) => App.ShowBrowser();
 
-    private void OnSyncQuickClicked(object? sender, RoutedEventArgs e) => ShowSync();
+    private void OnSettingsQuickClicked(object? sender, RoutedEventArgs e) => ShowSettings();
 
     private void OnMobileDownloadClicked(object? sender, RoutedEventArgs e) => App.ShowMobileDownload(this);
 
@@ -95,14 +91,18 @@ public partial class MainWindow : Window
         return window;
     }
 
-    private async void OnRevokeClicked(object? sender, RoutedEventArgs e)
+    private async void OnRevokeDeviceClicked(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (sender is not Button { Tag: string id } || Vm?.Devices.FirstOrDefault(d => d.Id == id) is not { } device)
+            if (sender is not Button { Tag: PairedDeviceItem item })
                 return;
-            if (await Dialogs.ConfirmAsync(this, Localizer.Get(LocKeys.Main_RevokeDeviceTitle), Localizer.Get(LocKeys.Main_RevokeDevicePrompt, device.Name), Localizer.Get(LocKeys.Main_Revoke)))
-                App.Host.Server.RevokeDevice(id);
+            var title = item.IsPcPeer ? Localizer.Get(LocKeys.Main_RevokeMeshTitle) : Localizer.Get(LocKeys.Main_RevokeDeviceTitle);
+            var prompt = item.IsPcPeer
+                ? Localizer.Get(LocKeys.Main_RevokeMeshPrompt, item.Name)
+                : Localizer.Get(LocKeys.Main_RevokeDevicePrompt, item.Name);
+            if (await Dialogs.ConfirmAsync(this, title, prompt, Localizer.Get(LocKeys.Main_Revoke)))
+                App.Host.Server.RevokeDevice(item.Id);
         }
         catch (Exception ex)
         {
@@ -114,17 +114,17 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (sender is not ToggleSwitch { Tag: MeshPeerRow peer } sw
+            if (sender is not ToggleSwitch { Tag: PairedDeviceItem item } sw
                 || !sw.IsLoaded
-                || !ReferenceEquals(sw.DataContext, peer)
+                || !ReferenceEquals(sw.DataContext, item)
                 || Vm is not { } vm
-                || vm.IsRefreshingMeshPeers)
+                || vm.IsRefreshingDevices)
                 return;
 
             var next = sw.IsChecked == true;
-            if (next == peer.SyncEnabled)
+            if (next == item.SyncEnabled)
                 return;
-            await vm.SetMeshPeerSyncEnabledAsync(peer.DeviceId, next);
+            await vm.SetMeshPeerSyncEnabledAsync(item.Id, next);
         }
         catch (Exception ex)
         {
@@ -145,64 +145,32 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnRevokeMeshPeerClicked(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is not Button { Tag: string id } || Vm?.MeshPeers.FirstOrDefault(p => p.DeviceId == id) is not { } peer)
-                return;
-            if (await Dialogs.ConfirmAsync(this, Localizer.Get(LocKeys.Main_RevokeMeshTitle), Localizer.Get(LocKeys.Main_RevokeMeshPrompt, peer.Name), Localizer.Get(LocKeys.Main_Revoke)))
-                App.Host.Server.RevokeDevice(id);
-        }
-        catch (Exception ex)
-        {
-            Log.ZLogWarning(ex, $"Revoke mesh peer failed");
-        }
-    }
-
     private void OnDeviceSyncToggleChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleSwitch { Tag: DeviceSyncRow row } sw
+        if (sender is not ToggleSwitch { Tag: PairedDeviceItem item } sw
             || !sw.IsLoaded
-            || !ReferenceEquals(sw.DataContext, row)
+            || !ReferenceEquals(sw.DataContext, item)
             || Vm is not { } vm
             || vm.IsRefreshingDevices)
             return;
 
         var next = sw.IsChecked == true;
-        if (next == row.SyncEnabled)
+        if (next == item.SyncEnabled)
             return;
-        vm.SetDeviceSyncEnabled(row.DeviceId, next);
+        vm.SetDeviceSyncEnabled(item.Id, next);
     }
 
-    private void OnToggleEditDeviceSyncClicked(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: DeviceSyncRow row })
-        {
-            if (row.IsEditing)
-                Vm?.CancelEditDeviceSync(row);
-            else
-                row.IsEditing = true;
-        }
-    }
-
-    private async void OnResetDeviceSyncToDefaultClicked(object? sender, RoutedEventArgs e)
+    private async void OnClearLegacyDeviceFoldersClicked(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
-                await vm.ResetDeviceSyncToDefaultAsync(row);
+            if (sender is Button { Tag: string id } && Vm is { } vm)
+                await vm.ClearLegacyDeviceFolderOverrideAsync(id);
         }
         catch (Exception ex)
         {
-            Log.ZLogWarning(ex, $"Reset device sync directory failed");
+            Log.ZLogWarning(ex, $"Clear legacy per-device sync folders failed");
         }
-    }
-
-    private void OnCancelEditDeviceSyncClicked(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
-            vm.CancelEditDeviceSync(row);
     }
 
     private static App App => (App)Avalonia.Application.Current!;
@@ -217,6 +185,42 @@ public partial class MainWindow : Window
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick photo root failed"); }
     }
 
+    private async void OnBrowsePhonePhotosDirectory(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Vm is { } vm)
+            {
+                var start = !string.IsNullOrWhiteSpace(vm.PhonePhotosDirectory)
+                    ? vm.PhonePhotosDirectory
+                    : !string.IsNullOrWhiteSpace(vm.DefaultPhonePhotosDirectory) && Directory.Exists(vm.DefaultPhonePhotosDirectory)
+                        ? vm.DefaultPhonePhotosDirectory
+                        : vm.PhotoRoot;
+                if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhonePhotosDir), start) is { } path)
+                    vm.PhonePhotosDirectory = path;
+            }
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick phone photos directory failed"); }
+    }
+
+    private async void OnBrowsePhoneScreenshotsDirectory(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Vm is { } vm)
+            {
+                var start = !string.IsNullOrWhiteSpace(vm.PhoneScreenshotsDirectory)
+                    ? vm.PhoneScreenshotsDirectory
+                    : !string.IsNullOrWhiteSpace(vm.DefaultPhoneScreenshotsDirectory) && Directory.Exists(vm.DefaultPhoneScreenshotsDirectory)
+                        ? vm.DefaultPhoneScreenshotsDirectory
+                        : vm.PhotoRoot;
+                if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhoneScreenshotsDir), start) is { } path)
+                    vm.PhoneScreenshotsDirectory = path;
+            }
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick phone screenshots directory failed"); }
+    }
+
     private async void OnBrowseCacheDirectory(object? sender, RoutedEventArgs e)
     {
         try
@@ -227,62 +231,9 @@ public partial class MainWindow : Window
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick cache directory failed"); }
     }
 
-    private async void OnBrowseDefaultSyncDirectory(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (Vm is { } vm && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDefaultSyncDir), vm.SyncDirectory) is { } path)
-                vm.SyncDirectory = path;
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick default sync directory failed"); }
-    }
-
-    private async void OnBrowseDevicePhotosDirectory(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDevicePhotosDir, row.DeviceName), row.PhotosDirectory) is { } path)
-                row.PhotosDirectory = path;
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device photos directory failed"); }
-    }
-
-    private async void OnBrowseDeviceScreenshotsDirectory(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDeviceScreenshotsDir, row.DeviceName), row.ScreenshotsDirectory) is { } path)
-                row.ScreenshotsDirectory = path;
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device screenshots directory failed"); }
-    }
-
-    private async void OnBrowseDeviceParentSyncDirectory(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is Button { Tag: DeviceSyncRow row } && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickDeviceParentDir, row.DeviceName), row.PhotosDirectory) is { } path)
-            {
-                row.PhotosDirectory = Path.Combine(path, "Camera");
-                row.ScreenshotsDirectory = Path.Combine(path, "Screenshots");
-            }
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick device parent sync directory failed"); }
-    }
-
-    private async void OnSaveDeviceSyncClicked(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is Button { Tag: DeviceSyncRow row } && Vm is { } vm)
-                await vm.SaveDeviceSyncAsync(row);
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Save device sync failed"); }
-    }
-
     private async Task<string?> PickFolderAsync(string title, string current)
     {
-        var start = Directory.Exists(current)
+        var start = !string.IsNullOrWhiteSpace(current) && Directory.Exists(current)
             ? await StorageProvider.TryGetFolderFromPathAsync(current)
             : null;
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions

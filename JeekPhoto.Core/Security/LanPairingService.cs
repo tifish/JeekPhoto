@@ -64,13 +64,21 @@ public sealed class LanPairingService
         remove => _inner.SessionUpdated -= value;
     }
 
-    /// <summary>Default desktop sync directories ("桌面\照片" and "桌面\截图").</summary>
-    public static (string PhotosDirectory, string ScreenshotsDirectory) GetDefaultDesktopSyncFolders()
+    /// <summary>
+    /// Default phone sync folders: "&lt;PhotoRoot&gt;\手机照片" and "&lt;PhotoRoot&gt;\手机截图" when a root
+    /// directory is configured, falling back to the user's Desktop otherwise.
+    /// </summary>
+    public static (string PhotosDirectory, string ScreenshotsDirectory) GetDefaultSyncFolders(string? photoRoot = null)
     {
+        if (!string.IsNullOrWhiteSpace(photoRoot))
+            return ServerSettings.GetDefaultPhoneSyncFolders(photoRoot);
+
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (string.IsNullOrWhiteSpace(desktop))
             desktop = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return (Path.Combine(desktop, "照片"), Path.Combine(desktop, "截图"));
+        return (
+            Path.Combine(desktop, ServerSettings.DefaultPhonePhotosFolderName),
+            Path.Combine(desktop, ServerSettings.DefaultPhoneScreenshotsFolderName));
     }
 
     public LanPairingSessionSnapshot? GetActivePendingSession() => _inner.GetActivePendingSession();
