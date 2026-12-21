@@ -131,6 +131,66 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Software Update Card -->
+                    <Border Classes="card" x:Name="UpdateCard">
+                        <StackPanel Spacing="10">
+                            <DockPanel>
+                                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" VerticalAlignment="Center">
+                                    <Button x:Name="CheckUpdateButton"
+                                            Content="{loc:Localize About_CheckBtn}"
+                                            Command="{Binding CheckForUpdatesCommand}"
+                                            IsEnabled="{Binding CanCheckUpdate}"
+                                            Padding="12,6" />
+                                    <Button x:Name="ApplyUpdateButton"
+                                            Classes="primary"
+                                            Content="{Binding ApplyUpdateButtonText}"
+                                            Click="OnApplyUpdateClicked"
+                                            IsVisible="{Binding HasAvailableUpdate}"
+                                            IsEnabled="{Binding CanApplyUpdate}"
+                                            Padding="12,6" />
+                                    <Button x:Name="CancelUpdateButton"
+                                            Content="{loc:Localize Common_Cancel}"
+                                            Command="{Binding CancelUpdateCommand}"
+                                            IsVisible="{Binding IsUpdateDownloading}"
+                                            Padding="12,6" />
+                                </WrapPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Localize Main_CardUpdate}" Classes="sectionTitle" VerticalAlignment="Center" />
+                                    <Border x:Name="UpdateBadge" Classes="badge badgeInfo"
+                                            IsVisible="{Binding HasAvailableUpdate}" VerticalAlignment="Center">
+                                        <TextBlock x:Name="UpdateBadgeText" Text="{Binding UpdateBadgeText}" FontSize="11.5" />
+                                    </Border>
+                                </StackPanel>
+                            </DockPanel>
+
+                            <TextBlock x:Name="UpdateStatusText"
+                                       Text="{Binding UpdateStatusText}"
+                                       Classes="muted"
+                                       Classes.errorText="{Binding UpdateStatusIsError}"
+                                       TextWrapping="Wrap" />
+
+                            <ProgressBar x:Name="UpdateProgressBar"
+                                         IsVisible="{Binding ShowUpdateProgressBar}"
+                                         IsIndeterminate="{Binding UpdateProgressIndeterminate}"
+                                         Minimum="0"
+                                         Maximum="1"
+                                         Value="{Binding UpdateProgressValue}"
+                                         Height="6" />
+
+                            <Border x:Name="UpdateNotesBorder"
+                                    IsVisible="{Binding HasUpdateNotes}"
+                                    Background="{DynamicResource SurfaceElevatedBrush}"
+                                    BorderBrush="{DynamicResource BorderHairlineBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="12,9">
+                                <TextBlock x:Name="UpdateNotesText"
+                                           Text="{Binding UpdateNotesText}"
+                                           Classes="caption"
+                                           TextWrapping="Wrap"
+                                           MaxHeight="120" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
                     <!-- Network & Security Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="10">
@@ -475,7 +535,7 @@
                     <Border Classes="card">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{loc:Localize Settings_CardSystem}" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="108,Auto,*" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="132,Auto,*" ColumnSpacing="10">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Lang_Label}" VerticalAlignment="Center" Classes="muted" />
                                 <ComboBox Grid.Column="1" x:Name="LanguageComboBox" Width="180"
                                           ItemsSource="{Binding LanguageOptions}"
@@ -487,6 +547,17 @@
                                       Content="{loc:Localize Settings_ServerEnabled}" />
                             <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
                                       Content="{loc:Localize Settings_AutoStart}" />
+                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
+                            <Grid ColumnDefinitions="132,Auto,*" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0" Text="{loc:Localize Settings_UpdateInterval}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                                <ComboBox Grid.Column="1" x:Name="UpdateIntervalComboBox" Width="180"
+                                          ItemsSource="{Binding UpdateIntervalOptions}"
+                                          SelectedIndex="{Binding SelectedUpdateIntervalIndex}" />
+                                <TextBlock Grid.Column="2" x:Name="UpdateChannelHintText" Text="{Binding UpdateChannelHintText}"
+                                           VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                            </Grid>
+                            <CheckBox x:Name="DisableUpdateMirrorCheckBox" IsChecked="{Binding DisableUpdateMirror}"
+                                      Content="{loc:Localize Settings_DisableUpdateMirror}" />
                             <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <Button x:Name="FirewallButton" Content="{loc:Localize Settings_FirewallRetry}" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />

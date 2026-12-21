@@ -15,6 +15,8 @@ using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
+using JeekPhoto.ViewModels;
+using JeekPhoto.Views;
 using JeekTools;
 using JeekTools.Mcp;
 using JeekTools.Sync;
@@ -236,16 +238,11 @@ internal static class DebugMcpServer
         host.AddTool("check_update", async args =>
         {
             var manual = args["manual"]?.GetValue<bool>() ?? true;
-            var companionTask = Task.Run(async () =>
-            {
-                try { return (Result: (CompanionSyncResult?)await CurrentApp.Host.Updater.SyncCompanionApkAsync(), Error: (string?)null); }
-                catch (Exception ex) { return (Result: (CompanionSyncResult?)null, Error: ex.Message); }
-            });
-            UpdateCheckResult? check = null;
-            string? desktopError = null;
-            try { check = await CurrentApp.Host.Updater.CheckAsync(manual: manual); }
-            catch (Exception ex) { desktopError = ex.Message; }
-            var (companionSync, companionError) = await companionTask;
+            var outcome = await CurrentApp.Host.Updater.CheckWithCompanionAsync(manual: manual);
+            var check = outcome.Desktop;
+            var desktopError = outcome.DesktopError?.Message;
+            var companionSync = outcome.Companion;
+            var companionError = outcome.CompanionError?.Message;
             var currentApk = Server.AppUpdates.Current()?.Release;
             var payload = new JsonObject
             {
@@ -273,6 +270,50 @@ internal static class DebugMcpServer
                 },
             };
             return ToolText(payload.ToJsonString(PrettyOptions));
+        });
+        host.AddTool("update_ui_probe", async args =>
+        {
+            var action = args["action"]?.GetValue<string>() ?? "status";
+            if (string.Equals(action, "click_tray_update", StringComparison.OrdinalIgnoreCase))
+                await Dispatcher.UIThread.InvokeAsync(() => CurrentApp.TriggerTrayUpdateActionAsync(showPromptIfAvailable: false));
+            else if (string.Equals(action, "check_from_main_window", StringComparison.OrdinalIgnoreCase))
+            {
+                await Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    CurrentApp.ShowMainWindow(selectStatusTab: true);
+                    if ((CurrentApp.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow?.DataContext is MainWindowViewModel vm)
+                        await vm.CheckForUpdatesCommand.ExecuteAsync(null);
+                });
+            }
+
+            var info = await OnUiAsync(() =>
+            {
+                var trayItem = CurrentApp.FindTrayUpdateMenuItem();
+                var snap = CurrentApp.Host.Updater.Snapshot;
+                var mainWin = (CurrentApp.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as MainWindow;
+                var vm = mainWin?.DataContext as MainWindowViewModel;
+                return new JsonObject
+                {
+                    ["state"] = snap.State.ToString(),
+                    ["hasAvailableUpdate"] = snap.HasAvailableUpdate,
+                    ["availableVersion"] = snap.Available?.Manifest.DisplayVersion,
+                    ["lastError"] = snap.LastError,
+                    ["lastCheckedAt"] = snap.LastCheckedAt?.ToString("O"),
+                    ["disableMirror"] = snap.DisableMirror,
+                    ["intervalHours"] = Server.Settings.UpdateCheckIntervalHours,
+                    ["trayMenuHeader"] = trayItem?.Header,
+                    ["trayMenuEnabled"] = trayItem?.IsEnabled,
+                    ["trayText"] = CurrentApp.TrayText,
+                    ["mainWindowOpen"] = mainWin is { IsVisible: true },
+                    ["mainWindowUpdateStatus"] = vm?.UpdateStatusText,
+                    ["mainWindowUpdateBadgeVisible"] = vm?.HasAvailableUpdate,
+                    ["mainWindowUpdateBadgeText"] = vm?.UpdateBadgeText,
+                    ["mainWindowApplyText"] = vm?.ApplyUpdateButtonText,
+                    ["mainWindowHasNotes"] = vm?.HasUpdateNotes,
+                    ["mainWindowCanCheck"] = vm?.CanCheckUpdate,
+                };
+            });
+            return ToolText(info.ToJsonString(PrettyOptions));
         });
         host.AddTool("show_browser", async args =>
         {

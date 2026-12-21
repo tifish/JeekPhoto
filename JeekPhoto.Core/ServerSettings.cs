@@ -50,6 +50,43 @@ public sealed class ServerSettings
     /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
     public string Language { get; set; } = "";
 
+    /// <summary>Automatic update check interval in hours (6 = every 6h, 24 = daily, 168 = weekly, 0 = never).</summary>
+    public int UpdateCheckIntervalHours { get; set; } = DefaultUpdateCheckIntervalHours;
+
+    /// <summary>When true, disable Tencent CNB mirror and check/download updates from GitHub only.</summary>
+    public bool DisableUpdateMirror { get; set; }
+
+    public const int DefaultUpdateCheckIntervalHours = 6;
+
+    public static readonly int[] SupportedUpdateCheckIntervalsHours = [6, 24, 168, 0];
+
+    public static int NormalizeUpdateCheckIntervalHours(int hours) => hours switch
+    {
+        0 or 6 or 24 or 168 => hours,
+        < 0 => 0,
+        <= 12 => 6,
+        <= 72 => 24,
+        _ => 168,
+    };
+
+    public static int UpdateIntervalHoursToIndex(int hours) => NormalizeUpdateCheckIntervalHours(hours) switch
+    {
+        6 => 0,
+        24 => 1,
+        168 => 2,
+        0 => 3,
+        _ => 0,
+    };
+
+    public static int UpdateIntervalIndexToHours(int index) => index switch
+    {
+        0 => 6,
+        1 => 24,
+        2 => 168,
+        3 => 0,
+        _ => DefaultUpdateCheckIntervalHours,
+    };
+
     public static string GetDefaultPhonePhotosDirectory(string? photoRoot) =>
         ResolveDefaultUnderRoot(photoRoot, DefaultPhonePhotosFolderName);
 
@@ -133,6 +170,7 @@ public sealed class ServerSettings
         settings.PhonePhotosDirectory ??= "";
         settings.PhoneScreenshotsDirectory ??= "";
         settings.DeviceSyncFolders ??= [];
+        settings.UpdateCheckIntervalHours = NormalizeUpdateCheckIntervalHours(settings.UpdateCheckIntervalHours);
         return settings;
     }
 

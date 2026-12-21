@@ -51,4 +51,64 @@ public class UpdateVersionAndPayloadTests
         // PNG magic header
         Assert.Equal([0x89, 0x50, 0x4E, 0x47], png[..4]);
     }
+
+    [Fact]
+    public void ServerSettings_UpdatePreferences_NormalizeMapAndPersist()
+    {
+        Assert.Equal(6, ServerSettings.NormalizeUpdateCheckIntervalHours(6));
+        Assert.Equal(24, ServerSettings.NormalizeUpdateCheckIntervalHours(24));
+        Assert.Equal(168, ServerSettings.NormalizeUpdateCheckIntervalHours(168));
+        Assert.Equal(0, ServerSettings.NormalizeUpdateCheckIntervalHours(0));
+        Assert.Equal(0, ServerSettings.NormalizeUpdateCheckIntervalHours(-5));
+        Assert.Equal(6, ServerSettings.NormalizeUpdateCheckIntervalHours(10));
+        Assert.Equal(24, ServerSettings.NormalizeUpdateCheckIntervalHours(48));
+        Assert.Equal(168, ServerSettings.NormalizeUpdateCheckIntervalHours(300));
+
+        for (var i = 0; i < ServerSettings.SupportedUpdateCheckIntervalsHours.Length; i++)
+        {
+            var hours = ServerSettings.UpdateIntervalIndexToHours(i);
+            Assert.Equal(i, ServerSettings.UpdateIntervalHoursToIndex(hours));
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"JeekPhotoUpdateSettings_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var paths = new AppPaths(tempDir);
+            // Legacy JSON without update fields should default to 6h and mirror enabled.
+            Directory.CreateDirectory(paths.DataDirectory);
+            File.WriteAllText(paths.SettingsFile, """{"PhotoRoot":"D:\\Photo"}""");
+            var legacyLoaded = ServerSettings.Load(paths);
+            Assert.Equal(ServerSettings.DefaultUpdateCheckIntervalHours, legacyLoaded.UpdateCheckIntervalHours);
+            Assert.False(legacyLoaded.DisableUpdateMirror);
+
+            legacyLoaded.UpdateCheckIntervalHours = 24;
+            legacyLoaded.DisableUpdateMirror = true;
+            legacyLoaded.Save(paths);
+
+            var reloaded = ServerSettings.Load(paths);
+            Assert.Equal(24, reloaded.UpdateCheckIntervalHours);
+            Assert.True(reloaded.DisableUpdateMirror);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UpdateSources_DisableMirror_SelectsGitHubOnly()
+    {
+        var all = UpdateSources.ForGitHubAndCnb(
+            githubRepo: UpdateChannels.GitHubRepo,
+            cnbRepo: UpdateChannels.CnbRepo,
+            releaseTag: UpdateChannels.ReleaseTag,
+            manifestFileName: UpdateChannels.DesktopManifestFile,
+            packageFileName: UpdateChannels.DesktopPackageFile);
+
+        Assert.Equal(2, all.Count);
+        var githubOnly = all.Where(s => string.Equals(s.Name, UpdateSources.GitHubName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Assert.Single(githubOnly);
+        Assert.Equal(UpdateSources.GitHubName, githubOnly[0].Name);
+    }
 }

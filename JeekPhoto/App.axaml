@@ -18,6 +18,7 @@
                         <NativeMenuItem Header="{loc:Localize Tray_PairPhone}" Click="OnPairClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_PauseGeneration}" ToggleType="CheckBox" Click="OnPauseClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_OpenLogs}" Click="OnOpenLogsClicked" />
+                        <NativeMenuItem CommandParameter="update" Header="{loc:Localize Tray_CheckUpdates}" Click="OnCheckUpdatesClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_About}" Click="OnAboutClicked" />
                         <NativeMenuItemSeparator />
                         <NativeMenuItem Header="{loc:Localize Tray_Exit}" Click="OnExitClicked" />

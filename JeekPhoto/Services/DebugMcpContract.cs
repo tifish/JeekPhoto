@@ -38,6 +38,12 @@ public static class DebugMcpContract
         Tool("check_update",
             "Check CNB + GitHub fixed latest channel for desktop updates and independently sync the PC's local Android companion APK even when the desktop check fails.",
             new() { ["manual"] = Prop("boolean", "Allow checking even on dev builds (default true).") }),
+        Tool("update_ui_probe",
+            "Inspect or trigger the tray update menu item and management window Software Update card state (status, click_tray_update, check_from_main_window).",
+            new()
+            {
+                ["action"] = Prop("string", "status (default), click_tray_update, or check_from_main_window."),
+            }),
         Tool("show_pairing_window", "Open the management window and the pairing QR code window.", new()),
         Tool("show_browser",
             "Open (or activate) the photo browser window over this computer's library, read in process. Drive it with viewer_probe and send_keys; " +

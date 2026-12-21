@@ -24,9 +24,11 @@ namespace JeekPhoto;
 public partial class App : Application
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(App));
+    private static readonly TimeSpan StartupUpdateCheckDelay = TimeSpan.FromSeconds(15);
     private bool _exiting;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly DispatcherTimer _companionSyncTimer = new() { Interval = TimeSpan.FromMinutes(30) };
+    private readonly DispatcherTimer _updateCheckTimer = new();
 
     /// <summary>Text of the tray icon tooltip, e.g. "JeekPhoto · 生成缩略图，剩余 1,234" (dev builds include build timestamp).</summary>
     public string TrayText { get; private set; } = AppVersion.TrayBrandText;
@@ -61,13 +63,18 @@ public partial class App : Application
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
             Localizer.LanguageChanged += OnLanguageChanged;
             Host.Updater.AvailableChanged += OnUpdateAvailableChanged;
+            Host.Updater.StateChanged += OnUpdateStateChanged;
+            Host.Server.SettingsChanged += OnServerSettingsChanged;
             Host.Server.LanPairing.SessionRequested += session => Dispatcher.UIThread.Post(() => ShowLanPairingRequest(session));
             _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
             _statusTimer.Start();
             _companionSyncTimer.Tick += (_, _) => _ = SyncCompanionApkQuietlyAsync();
             _companionSyncTimer.Start();
+            _updateCheckTimer.Tick += (_, _) => _ = CheckForUpdatesQuietlyAsync();
+            ConfigureUpdateCheckTimer();
+            RefreshTrayUpdateMenuItem(Host.Updater.Snapshot);
             _ = StartServerAsync(showWindow: Host.IsFirstRun);
-            _ = CheckForUpdatesQuietlyAsync();
+            _ = RunStartupUpdateCheckAsync();
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -90,7 +97,9 @@ public partial class App : Application
 
     private bool _creatingWindow;
 
-    public void ShowMainWindow()
+    public void ShowMainWindow() => ShowMainWindow(selectStatusTab: false);
+
+    public void ShowMainWindow(bool selectStatusTab)
     {
         // A blocking wait while the window is being built pumps messages and can deliver another
         // tray click here; the outer call shows the window.
@@ -116,6 +125,8 @@ public partial class App : Application
             };
         }
 
+        if (selectStatusTab)
+            window.ShowStatus();
         window.Show();
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
@@ -164,6 +175,8 @@ public partial class App : Application
             : Localizer.Get(LocKeys.Tray_StatusIdle, brand, status.PhotoCount, status.VideoCount);
         if (phoneActive)
             TrayText += Localizer.Get(LocKeys.Tray_StatusPhoneActiveSuffix);
+        if (Host.Updater.Available is { } availableUpdate)
+            TrayText += Localizer.Get(LocKeys.Tray_StatusUpdateAvailableSuffix, availableUpdate.Manifest.DisplayVersion);
         if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } icon)
             icon.ToolTipText = TrayText;
     }
@@ -172,6 +185,7 @@ public partial class App : Application
     {
         if (_exiting)
             return;
+        RefreshTrayUpdateMenuItem(Host.Updater.Snapshot);
         _ = UpdateBackgroundStateAsync();
         if (Browser is { } browser)
         {
@@ -183,7 +197,7 @@ public partial class App : Application
                 vm.MobileDownloadAction = mobile with { Label = Localizer.Get(LocKeys.TopBar_MobileDownloadTip) };
             if (vm.AboutAction is { } about)
                 vm.AboutAction = about with { Label = Localizer.Get(LocKeys.TopBar_AboutTip) };
-            if (Host.Updater.Available is { } available && !AppVersion.IsDev && vm.Update is not null)
+            if (Host.Updater.Available is { } available && vm.Update is not null)
                 vm.Update = CreateBrowserUpdateAction(available);
         }
     });
@@ -196,6 +210,10 @@ public partial class App : Application
         Log.ZLogInformation($"Exit requested");
         _statusTimer.Stop();
         _companionSyncTimer.Stop();
+        _updateCheckTimer.Stop();
+        Host.Server.SettingsChanged -= OnServerSettingsChanged;
+        Host.Updater.StateChanged -= OnUpdateStateChanged;
+        Host.Updater.AvailableChanged -= OnUpdateAvailableChanged;
         SleepGuard.Update(false);
         DebugMcpServer.Stop();
         AboutWindow.Current?.Close();
@@ -313,11 +331,64 @@ public partial class App : Application
         : Desktop.MainWindow is { IsVisible: true } main ? main
         : null;
 
-    private async Task CheckForUpdatesQuietlyAsync()
+    private void OnServerSettingsChanged() => Dispatcher.UIThread.Post(() =>
     {
-        // Always ensure local Android APK stays up to date at install/update/startup,
+        if (!_exiting)
+            ConfigureUpdateCheckTimer();
+    });
+
+    private void ConfigureUpdateCheckTimer()
+    {
+        var hours = ServerSettings.NormalizeUpdateCheckIntervalHours(Host.Server.Settings.UpdateCheckIntervalHours);
+        if (hours <= 0)
+        {
+            _updateCheckTimer.Stop();
+            return;
+        }
+
+        var interval = TimeSpan.FromHours(hours);
+        if (_updateCheckTimer.Interval != interval)
+            _updateCheckTimer.Interval = interval;
+        if (!_updateCheckTimer.IsEnabled)
+            _updateCheckTimer.Start();
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        // Always ensure local Android APK stays up to date shortly after startup,
         // even when the PC itself has no update or is a dev build.
         var companionTask = SyncCompanionApkQuietlyAsync();
+        try
+        {
+            await Task.Delay(StartupUpdateCheckDelay);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        if (!_exiting && ServerSettings.NormalizeUpdateCheckIntervalHours(Host.Server.Settings.UpdateCheckIntervalHours) > 0)
+            await CheckForUpdatesQuietlyAsync(includeCompanion: false);
+
+        await companionTask;
+    }
+
+    private async Task CheckForUpdatesQuietlyAsync(bool includeCompanion = true)
+    {
+        if (_exiting)
+            return;
+        var hours = ServerSettings.NormalizeUpdateCheckIntervalHours(Host.Server.Settings.UpdateCheckIntervalHours);
+        if (hours <= 0)
+            return;
+
+        if (includeCompanion)
+        {
+            var outcome = await Host.Updater.CheckWithCompanionAsync(manual: false);
+            if (outcome.DesktopError is not null)
+                Log.ZLogDebug($"Background update check failed: {outcome.DesktopError.Message}");
+            return;
+        }
+
         try
         {
             await Host.Updater.CheckAsync(manual: false);
@@ -326,7 +397,6 @@ public partial class App : Application
         {
             Log.ZLogDebug($"Background update check failed: {ex.Message}");
         }
-        await companionTask;
     }
 
     private async Task SyncCompanionApkQuietlyAsync()
@@ -341,16 +411,62 @@ public partial class App : Application
         }
     }
 
-    private void OnUpdateAvailableChanged(UpdateCheckResult? available)
+    internal NativeMenuItem? FindTrayUpdateMenuItem() =>
+        TrayIcon.GetIcons(this)?.FirstOrDefault()?.Menu?.Items
+            .OfType<NativeMenuItem>()
+            .FirstOrDefault(i => string.Equals(i.CommandParameter as string, "update", StringComparison.Ordinal));
+
+    private void RefreshTrayUpdateMenuItem(DesktopUpdateSnapshot snapshot)
     {
-        if (available is null)
+        if (FindTrayUpdateMenuItem() is not { } item)
             return;
-        Dispatcher.UIThread.Post(() =>
+
+        if (snapshot.IsChecking)
         {
-            if (Browser?.Browser is { } vm)
-                vm.Update = CreateBrowserUpdateAction(available);
-        });
+            item.Header = Localizer.Get(LocKeys.Tray_CheckingUpdates);
+            item.IsEnabled = false;
+        }
+        else if (snapshot.IsDownloading)
+        {
+            var progress = snapshot.DownloadProgress;
+            if (progress?.TotalBytes is > 0)
+            {
+                var pct = (int)Math.Round(Math.Clamp((double)progress.ReceivedBytes / progress.TotalBytes.Value, 0, 1) * 100);
+                item.Header = Localizer.Get(LocKeys.Tray_UpdatingPct, pct);
+            }
+            else
+            {
+                item.Header = Localizer.Get(LocKeys.Tray_Updating);
+            }
+            item.IsEnabled = false;
+        }
+        else if (snapshot.Available is { } available)
+        {
+            item.Header = Localizer.Get(LocKeys.Tray_UpdateAvailable, available.Manifest.DisplayVersion);
+            item.IsEnabled = true;
+        }
+        else
+        {
+            item.Header = Localizer.Get(LocKeys.Tray_CheckUpdates);
+            item.IsEnabled = true;
+        }
     }
+
+    private void OnUpdateStateChanged(DesktopUpdateSnapshot snapshot) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_exiting)
+            return;
+        RefreshTrayUpdateMenuItem(snapshot);
+    });
+
+    private void OnUpdateAvailableChanged(UpdateCheckResult? available) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_exiting)
+            return;
+        if (Browser?.Browser is { } vm)
+            vm.Update = available is not null ? CreateBrowserUpdateAction(available) : null;
+        _ = UpdateBackgroundStateAsync();
+    });
 
     private PageAction CreateBrowserUpdateAction(UpdateCheckResult check) =>
         new(Localizer.Get(LocKeys.Update_ActionLabel, check.Manifest.DisplayVersion), () =>
@@ -359,25 +475,65 @@ public partial class App : Application
             return Task.CompletedTask;
         });
 
-    private async Task<AboutUpdateInfo> CheckUpdateForAboutAsync(CancellationToken ct)
+    public async Task ApplyAvailableUpdateAsync(Window? owner, UpdateCheckResult? specific = null)
     {
-        var companionTask = TrySyncCompanionApkAsync(ct);
-        UpdateCheckResult? check = null;
-        Exception? desktopError = null;
+        var check = specific ?? Host.Updater.Available;
+        if (check is null || Host.Updater.Snapshot.IsDownloading)
+            return;
+
+        var dialogOwner = owner ?? Desktop.MainWindow as Window ?? ActiveWindowOrNull();
+        if (dialogOwner is { IsVisible: true })
+        {
+            var prompt = AppVersion.IsDev
+                ? Localizer.Get(LocKeys.Update_ConfirmDevPrompt, check.Manifest.DisplayVersion)
+                : Localizer.Get(LocKeys.Update_ConfirmPrompt, check.Manifest.DisplayVersion);
+            var confirmed = await Dialogs.ConfirmAsync(
+                dialogOwner,
+                Localizer.Get(LocKeys.Update_ConfirmTitle),
+                prompt,
+                Localizer.Get(LocKeys.About_ApplyBtn));
+            if (!confirmed)
+                return;
+        }
+
         try
         {
-            check = await Host.Updater.CheckAsync(manual: true, ct);
+            await Host.Updater.DownloadAndApplyAsync(check, PrepareForSelfUpdateAsync);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            throw;
+            Log.ZLogInformation($"Desktop update cancelled by user");
         }
         catch (Exception ex)
         {
-            desktopError = ex;
+            Log.ZLogWarning(ex, $"Desktop update apply failed");
+        }
+    }
+
+    internal async Task TriggerTrayUpdateActionAsync(bool showPromptIfAvailable = true)
+    {
+        if (_exiting)
+            return;
+
+        ShowMainWindow(selectStatusTab: true);
+        var snapshot = Host.Updater.Snapshot;
+        if (snapshot.IsChecking || snapshot.IsDownloading)
+            return;
+
+        if (snapshot.Available is { } available)
+        {
+            if (showPromptIfAvailable)
+                await ApplyAvailableUpdateAsync(Desktop.MainWindow, available);
+            return;
         }
 
-        var companion = await companionTask;
+        await Host.Updater.CheckWithCompanionAsync(manual: true);
+    }
+
+    private async Task<AboutUpdateInfo> CheckUpdateForAboutAsync(CancellationToken ct)
+    {
+        var outcome = await Host.Updater.CheckWithCompanionAsync(manual: true, ct);
+        var companion = outcome.Companion;
         var apkNote = companion switch
         {
             { Downloaded: true } => Localizer.Get(LocKeys.Update_CompanionUpdated, companion.Release.VersionName),
@@ -385,13 +541,14 @@ public partial class App : Application
             _ => "",
         };
 
-        if (desktopError is not null)
+        if (outcome.DesktopError is not null)
         {
             if (companion is not null)
-                return new AboutUpdateInfo(false, Localizer.Get(LocKeys.Update_DesktopCheckFailedWithApk, desktopError.Message, apkNote), null, null);
-            throw desktopError;
+                return new AboutUpdateInfo(false, Localizer.Get(LocKeys.Update_DesktopCheckFailedWithApk, outcome.DesktopError.Message, apkNote), null, null);
+            throw outcome.DesktopError;
         }
 
+        var check = outcome.Desktop;
         if (check is null)
             return new AboutUpdateInfo(false, string.IsNullOrEmpty(apkNote)
                 ? Localizer.Get(LocKeys.Update_AlreadyLatestSimple, AppVersion.DisplayText)
@@ -409,19 +566,6 @@ public partial class App : Application
             ApplyAsync: (progress, applyCt) => Host.Updater.DownloadAndApplyAsync(check, PrepareForSelfUpdateAsync, progress, applyCt));
     }
 
-    private async Task<CompanionSyncResult?> TrySyncCompanionApkAsync(CancellationToken ct)
-    {
-        try
-        {
-            return await Host.Updater.SyncCompanionApkAsync(cancellationToken: ct);
-        }
-        catch (Exception ex)
-        {
-            Log.ZLogDebug($"Companion APK sync during manual check failed: {ex.Message}");
-            return null;
-        }
-    }
-
     private async Task PrepareForSelfUpdateAsync()
     {
         _exiting = true;
@@ -429,6 +573,7 @@ public partial class App : Application
         {
             _statusTimer.Stop();
             _companionSyncTimer.Stop();
+            _updateCheckTimer.Stop();
             SleepGuard.Update(false);
             DebugMcpServer.Stop();
             AboutWindow.Current?.Close();
@@ -445,6 +590,8 @@ public partial class App : Application
     private void OnSettingsClicked(object? sender, EventArgs e) => ShowSettings();
 
     private void OnMobileDownloadClicked(object? sender, EventArgs e) => ShowMobileDownload();
+
+    private void OnCheckUpdatesClicked(object? sender, EventArgs e) => _ = TriggerTrayUpdateActionAsync();
 
     private void OnAboutClicked(object? sender, EventArgs e) => ShowAbout();
 
@@ -491,7 +638,7 @@ public partial class App : Application
                         ShowAbout(Browser);
                         return Task.CompletedTask;
                     }),
-                    Update = Host.Updater.Available is { } available && !AppVersion.IsDev
+                    Update = Host.Updater.Available is { } available
                         ? CreateBrowserUpdateAction(available)
                         : null,
                     ApplyPhotoRootDirectory = async dir =>

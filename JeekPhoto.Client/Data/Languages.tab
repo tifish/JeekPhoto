@@ -42,6 +42,11 @@ Tray_MobileDownload	Scan to Download Mobile App…	扫码下载手机端…
 Tray_PairPhone	Pair Phone…	配对手机…
 Tray_PauseGeneration	Pause Background Generation	暂停后台生成
 Tray_OpenLogs	Open Logs Folder	打开日志目录
+Tray_CheckUpdates	Check for Updates	检查更新
+Tray_CheckingUpdates	Checking for Updates…	正在检查更新…
+Tray_UpdateAvailable	Update to {0}…	发现新版本 {0}，立即更新…
+Tray_Updating	Downloading Update…	正在下载更新…
+Tray_UpdatingPct	Downloading Update ({0}%)…	正在下载更新（{0}%）…
 Tray_About	About JeekPhoto…	关于 JeekPhoto…
 Tray_Exit	Exit	退出
 Tray_StatusServiceDisabled	{0} · {1:N0} photos, {2:N0} videos (Server port disabled)	{0} · 照片 {1:N0}，视频 {2:N0}（服务端口已关闭）
@@ -58,6 +63,7 @@ Tray_StatusFacesPending	{0} · Detecting faces, {1:N0} remaining	{0} · 识别�
 Tray_StatusFacesGrouping	{0} · Grouping faces	{0} · 正在给人脸分组
 Tray_StatusIdle	{0} · {1:N0} photos, {2:N0} videos	{0} · 照片 {1:N0}，视频 {2:N0}
 Tray_StatusPhoneActiveSuffix	 (Phone accessing)	（手机正在访问）
+Tray_StatusUpdateAvailableSuffix	 · Update {0} available	 · 有新版本 {0}
 Nav_Folders	Folders	文件夹
 Nav_FoldersTip	Folders (Ctrl+1)	文件夹（Ctrl+1）
 Nav_Timeline	Timeline	时间
@@ -418,6 +424,12 @@ Update_DownloadingMbToast	Downloading {0:0} MB…	正在下载 {0:0} MB…
 Update_NotConnected	Not connected to server.	未连接服务器。
 Update_HashMismatch	Downloaded file checksum mismatch. Please try again later.	下载的文件校验失败，请稍后再试。
 Update_IncompletePackage	Update package is incomplete.	安装包不完整。
+Update_AlreadyDownloading	An update download is already in progress.	已有更新正在下载中。
+Update_ConfirmTitle	Install Update	安装更新
+Update_ConfirmPrompt	Download and install JeekPhoto {0} now? The server will restart briefly after downloading.	是否立即下载并安装 JeekPhoto {0}？下载完成后服务将短暂重启以完成更新。
+Update_ConfirmDevPrompt	Download and replace this dev build with release {0} now? The server will restart briefly after downloading.	当前为开发版，是否立即下载并覆盖升级到正式版 {0}？下载完成后服务将短暂重启。
+Update_ApplyWithVersion	Download & Update ({0})	下载并更新（{0}）
+Update_LastCheckedSuffix	 (checked at {0})	（上次检查 {0}）
 MobileDl_Title	Scan to Download Mobile App (Android)	扫码下载手机端 (Android)
 MobileDl_ProbingHeadline	Testing Tencent CNB and GitHub download speeds to pick the faster QR link…	正在测试腾讯 CNB 与 GitHub 下载速度，自动选择更快的扫码地址…
 MobileDl_SwitchSource	Switch Mirror	切换下载源
@@ -519,6 +531,10 @@ Main_QuickBrowse	Browse Photos	浏览照片
 Main_QuickSettings	Pairing & Settings	配对与设置
 Main_QuickMobileDl	Scan to Download Mobile…	扫码下载手机端…
 Main_QuickAbout	About & Updates…	关于与检查更新…
+Main_CardUpdate	Software Update	软件更新
+Main_UpdateBadgeAvailable	New: {0}	新版本 {0}
+Main_UpdateIdleRelease	Auto-check: {0}. Click "Check for Updates" to check now.	自动检查：{0}。也可点击“检查更新”立即检测。
+Main_UpdateIdleDev	Dev build skips automatic updates. Click "Check for Updates" to check the latest release.	开发版默认跳过自动更新，点击“检查更新”可手动检查线上最新版。
 Main_CardNetwork	Network & Security	网络服务与安全
 Main_CopyFingerprint	Copy Fingerprint	复制指纹
 Main_FingerprintLabel	Certificate Fingerprint (SHA-256)	证书指纹（SHA-256）
@@ -665,6 +681,14 @@ Settings_PublicPort	Public Port	对外端口
 Settings_PublicPortPlaceholder	Router-mapped port; leave empty to match listen port	路由器映射的端口，留空表示与监听端口相同
 Settings_SaveAll	Save Settings	保存设置
 Settings_CardSystem	System, Language & Firewall	系统、语言与防火墙
+Settings_UpdateInterval	Auto-Check Updates	自动检查更新
+Settings_UpdateEvery6Hours	Every 6 hours	每 6 小时
+Settings_UpdateDaily	Daily	每天
+Settings_UpdateWeekly	Weekly	每周
+Settings_UpdateNever	Never	从不
+Settings_UpdateChannelHint	Checks Tencent CNB Mirror and GitHub in parallel.	并行检查腾讯 CNB 镜像与 GitHub（固定 latest 通道）。
+Settings_UpdateChannelGitHubOnly	Using GitHub only (mirror disabled).	当前仅使用 GitHub 检查与下载更新。
+Settings_DisableUpdateMirror	Disable mirror (use GitHub only)	禁用镜像（仅使用 GitHub）
 Settings_ServerEnabled	Enable PC network server port (on by default for phone access, sync, and QR download)	启用 PC 网络服务端口（默认开启，供手机连接、同步和扫码下载；可随时手工关闭）
 Settings_AutoStart	Start automatically on Windows sign-in (auto-restart every minute on crash)	登录 Windows 时自动启动（意外退出后每分钟自动重启）
 Settings_FirewallRetry	Retry Firewall Setup…	重试防火墙配置…

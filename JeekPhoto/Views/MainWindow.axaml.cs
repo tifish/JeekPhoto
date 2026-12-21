@@ -23,6 +23,8 @@ public partial class MainWindow : Window
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
+    public void ShowStatus() => Tabs.SelectedItem = StatusTab;
+
     public void ShowSettings(bool expandConnectPc = false)
     {
         Tabs.SelectedItem = SettingsTab;
@@ -41,6 +43,18 @@ public partial class MainWindow : Window
     private void OnMobileDownloadClicked(object? sender, RoutedEventArgs e) => App.ShowMobileDownload(this);
 
     private void OnAboutClicked(object? sender, RoutedEventArgs e) => App.ShowAbout(this);
+
+    private async void OnApplyUpdateClicked(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await App.ApplyAvailableUpdateAsync(this);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Apply update from management window failed");
+        }
+    }
 
     private async void OnCopyFingerprintClicked(object? sender, RoutedEventArgs e)
     {

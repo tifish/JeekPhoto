@@ -9,6 +9,7 @@ using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekPhoto.Services;
+using JeekTools.Update;
 
 namespace JeekPhoto.ViewModels;
 
@@ -23,6 +24,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _host = host;
         _title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Main_WindowTitle));
         _languageOptions = AppLocalization.BuildLanguageOptions();
+        _updateIntervalOptions = BuildUpdateIntervalOptions();
         LoadSettings(host.Server.Settings);
         _ = LoadAutoStartAsync(reportInitializationError: true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -31,11 +33,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _ = RefreshStatusSafeAsync();
         RefreshPairedDevices();
         RefreshSyncStatus();
+        RefreshUpdateState(host.Updater.Snapshot);
         host.Server.Devices.Changed += OnDevicesOrMeshChanged;
         host.Server.Mesh.Changed += OnDevicesOrMeshChanged;
         host.Server.MeshSync.Changed += OnDevicesOrMeshChanged;
         host.Server.Sync.StatusChanged += OnSyncStatusChanged;
         host.Server.SettingsChanged += OnServerSettingsChanged;
+        host.Updater.StateChanged += OnUpdateStateChanged;
         Localizer.LanguageChanged += OnLanguageChanged;
     }
 
@@ -492,6 +496,19 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             _loadingLanguage = false;
         }
+        _loadingUpdateSettings = true;
+        try
+        {
+            UpdateIntervalOptions = BuildUpdateIntervalOptions();
+            SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(Server.Settings.UpdateCheckIntervalHours);
+            DisableUpdateMirror = Server.Settings.DisableUpdateMirror;
+        }
+        finally
+        {
+            _loadingUpdateSettings = false;
+        }
+        OnPropertyChanged(nameof(UpdateChannelHintText));
+        RefreshUpdateState(_host.Updater.Snapshot);
         UpdateDefaultLanHostHint();
         NotifyPhoneSyncDirectoryPreviews();
         OnPropertyChanged(nameof(DeviceListToggleText));
@@ -671,6 +688,221 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private bool _loadingAutoStart;
     private bool _loadingServerEnabled;
+    private bool _loadingUpdateSettings;
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _updateIntervalOptions = [];
+
+    [ObservableProperty]
+    private int _selectedUpdateIntervalIndex;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UpdateChannelHintText))]
+    private bool _disableUpdateMirror;
+
+    public string UpdateChannelHintText => DisableUpdateMirror
+        ? Localizer.Get(LocKeys.Settings_UpdateChannelGitHubOnly)
+        : Localizer.Get(LocKeys.Settings_UpdateChannelHint);
+
+    [ObservableProperty]
+    private string _updateStatusText = "";
+
+    [ObservableProperty]
+    private bool _updateStatusIsError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateNotes))]
+    private string _updateNotesText = "";
+
+    public bool HasUpdateNotes => !string.IsNullOrWhiteSpace(UpdateNotesText);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanApplyUpdate))]
+    private bool _hasAvailableUpdate;
+
+    [ObservableProperty]
+    private string _updateBadgeText = "";
+
+    [ObservableProperty]
+    private string _applyUpdateButtonText = Localizer.Get(LocKeys.About_ApplyBtn);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdate))]
+    [NotifyPropertyChangedFor(nameof(CanApplyUpdate))]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateProgressBar))]
+    private bool _isUpdateChecking;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdate))]
+    [NotifyPropertyChangedFor(nameof(CanApplyUpdate))]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateProgressBar))]
+    private bool _isUpdateDownloading;
+
+    [ObservableProperty]
+    private bool _updateProgressIndeterminate = true;
+
+    [ObservableProperty]
+    private double _updateProgressValue;
+
+    public bool CanCheckUpdate => !IsUpdateChecking && !IsUpdateDownloading;
+
+    public bool CanApplyUpdate => HasAvailableUpdate && !IsUpdateChecking && !IsUpdateDownloading;
+
+    public bool ShowUpdateProgressBar => IsUpdateChecking || IsUpdateDownloading;
+
+    partial void OnSelectedUpdateIntervalIndexChanged(int value)
+    {
+        if (_loadingUpdateSettings || value < 0)
+            return;
+        var hours = ServerSettings.UpdateIntervalIndexToHours(value);
+        if (Server.Settings.UpdateCheckIntervalHours == hours)
+            return;
+        var updated = Server.Settings.Clone();
+        updated.UpdateCheckIntervalHours = hours;
+        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+        RefreshUpdateState(_host.Updater.Snapshot);
+    }
+
+    partial void OnDisableUpdateMirrorChanged(bool value)
+    {
+        if (_loadingUpdateSettings)
+            return;
+        if (Server.Settings.DisableUpdateMirror == value)
+            return;
+        var updated = Server.Settings.Clone();
+        updated.DisableUpdateMirror = value;
+        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        if (!CanCheckUpdate)
+            return;
+        await _host.Updater.CheckWithCompanionAsync(manual: true);
+    }
+
+    [RelayCommand]
+    private void CancelUpdate() => _host.Updater.CancelDownload();
+
+    private void OnUpdateStateChanged(DesktopUpdateSnapshot snapshot) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_disposed)
+            RefreshUpdateState(snapshot);
+    });
+
+    private void RefreshUpdateState(DesktopUpdateSnapshot snapshot)
+    {
+        IsUpdateChecking = snapshot.IsChecking;
+        IsUpdateDownloading = snapshot.IsDownloading;
+        HasAvailableUpdate = snapshot.Available is not null;
+        UpdateStatusIsError = snapshot.State == DesktopUpdateState.Error;
+
+        if (snapshot.Available is { } available)
+        {
+            UpdateBadgeText = Localizer.Get(LocKeys.Main_UpdateBadgeAvailable, available.Manifest.DisplayVersion);
+            ApplyUpdateButtonText = Localizer.Get(LocKeys.Update_ApplyWithVersion, available.Manifest.DisplayVersion);
+            UpdateNotesText = available.Manifest.Notes ?? "";
+        }
+        else
+        {
+            UpdateBadgeText = "";
+            ApplyUpdateButtonText = Localizer.Get(LocKeys.About_ApplyBtn);
+            UpdateNotesText = "";
+        }
+
+        if (snapshot.IsDownloading)
+        {
+            var progress = snapshot.DownloadProgress;
+            if (progress is not null)
+            {
+                var sourceLabel = AppLocalization.SourceDisplayName(progress.SourceName);
+                if (progress.TotalBytes is > 0)
+                {
+                    UpdateProgressIndeterminate = false;
+                    UpdateProgressValue = Math.Clamp((double)progress.ReceivedBytes / progress.TotalBytes.Value, 0, 1);
+                    var pct = (int)Math.Round(UpdateProgressValue * 100);
+                    UpdateStatusText = Localizer.Get(LocKeys.About_DownloadingPct, sourceLabel, pct, progress.ReceivedBytes / (1024.0 * 1024.0), progress.TotalBytes.Value / (1024.0 * 1024.0));
+                }
+                else
+                {
+                    UpdateProgressIndeterminate = true;
+                    UpdateStatusText = Localizer.Get(LocKeys.About_DownloadingSize, sourceLabel, progress.ReceivedBytes / (1024.0 * 1024.0));
+                }
+            }
+            else
+            {
+                UpdateProgressIndeterminate = true;
+                UpdateStatusText = Localizer.Get(LocKeys.About_DownloadingSelect);
+            }
+            return;
+        }
+
+        if (snapshot.IsChecking)
+        {
+            UpdateProgressIndeterminate = true;
+            UpdateStatusText = Localizer.Get(LocKeys.About_Checking);
+            return;
+        }
+
+        if (snapshot.State == DesktopUpdateState.Error)
+        {
+            var apkNote = FormatCompanionNote(snapshot.LastCompanionSync);
+            UpdateStatusText = !string.IsNullOrEmpty(apkNote)
+                ? Localizer.Get(LocKeys.Update_DesktopCheckFailedWithApk, snapshot.LastError ?? "", apkNote)
+                : Localizer.Get(LocKeys.About_CheckFailed, snapshot.LastError ?? "");
+            return;
+        }
+
+        if (snapshot.Available is { } ready)
+        {
+            var sourceLabel = AppLocalization.SourceDisplayName(ready.ManifestSource.Name);
+            var sizeText = ready.Manifest.Size > 0 ? Localizer.Get(LocKeys.Update_SizeSuffix, ready.Manifest.Size / (1024.0 * 1024.0)) : "";
+            UpdateStatusText = AppVersion.IsDev
+                ? Localizer.Get(LocKeys.Update_DevFound, ready.Manifest.DisplayVersion, sourceLabel, sizeText)
+                : Localizer.Get(LocKeys.Update_ReleaseFound, ready.Manifest.DisplayVersion, AppVersion.DisplayText, sourceLabel, sizeText);
+            return;
+        }
+
+        if (snapshot.State == DesktopUpdateState.UpToDate)
+        {
+            var apkNote = FormatCompanionNote(snapshot.LastCompanionSync);
+            var checkedSuffix = snapshot.LastCheckedAt is { } checkedAt
+                ? Localizer.Get(LocKeys.Update_LastCheckedSuffix, $"{checkedAt.ToLocalTime():HH:mm:ss}")
+                : "";
+            UpdateStatusText = (string.IsNullOrEmpty(apkNote)
+                ? Localizer.Get(LocKeys.Update_AlreadyLatestSimple, AppVersion.DisplayText)
+                : Localizer.Get(LocKeys.Update_AlreadyLatest, AppVersion.DisplayText, apkNote)) + checkedSuffix;
+            return;
+        }
+
+        UpdateStatusText = AppVersion.IsDev
+            ? Localizer.Get(LocKeys.Main_UpdateIdleDev)
+            : Localizer.Get(LocKeys.Main_UpdateIdleRelease, FormatUpdateIntervalLabel(Server.Settings.UpdateCheckIntervalHours));
+    }
+
+    private static string FormatCompanionNote(CompanionSyncResult? companion) => companion switch
+    {
+        { Downloaded: true } => Localizer.Get(LocKeys.Update_CompanionUpdated, companion.Release.VersionName),
+        { Release: var rel } => Localizer.Get(LocKeys.Update_CompanionUpToDate, rel.VersionName),
+        _ => "",
+    };
+
+    private static IReadOnlyList<string> BuildUpdateIntervalOptions() =>
+    [
+        Localizer.Get(LocKeys.Settings_UpdateEvery6Hours),
+        Localizer.Get(LocKeys.Settings_UpdateDaily),
+        Localizer.Get(LocKeys.Settings_UpdateWeekly),
+        Localizer.Get(LocKeys.Settings_UpdateNever),
+    ];
+
+    private static string FormatUpdateIntervalLabel(int hours) => ServerSettings.NormalizeUpdateCheckIntervalHours(hours) switch
+    {
+        6 => Localizer.Get(LocKeys.Settings_UpdateEvery6Hours),
+        24 => Localizer.Get(LocKeys.Settings_UpdateDaily),
+        168 => Localizer.Get(LocKeys.Settings_UpdateWeekly),
+        _ => Localizer.Get(LocKeys.Settings_UpdateNever),
+    };
 
     partial void OnAutoStartEnabledChanged(bool value)
     {
@@ -766,6 +998,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadingLanguage = true;
         SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(settings.Language);
         _loadingLanguage = false;
+        _loadingUpdateSettings = true;
+        SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(settings.UpdateCheckIntervalHours);
+        DisableUpdateMirror = settings.DisableUpdateMirror;
+        _loadingUpdateSettings = false;
+        OnPropertyChanged(nameof(UpdateChannelHintText));
         PhotoRoot = settings.PhotoRoot;
         PhonePhotosDirectory = settings.PhonePhotosDirectory;
         PhoneScreenshotsDirectory = settings.PhoneScreenshotsDirectory;
@@ -1115,6 +1352,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             PhotoRoot = Server.Settings.PhotoRoot;
             PhonePhotosDirectory = Server.Settings.PhonePhotosDirectory;
             PhoneScreenshotsDirectory = Server.Settings.PhoneScreenshotsDirectory;
+            _loadingUpdateSettings = true;
+            SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(Server.Settings.UpdateCheckIntervalHours);
+            DisableUpdateMirror = Server.Settings.DisableUpdateMirror;
+            _loadingUpdateSettings = false;
+            OnPropertyChanged(nameof(UpdateChannelHintText));
+            RefreshUpdateState(_host.Updater.Snapshot);
             RefreshPairedDevices();
             RefreshSyncStatus();
         });
@@ -1129,6 +1372,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         Server.MeshSync.Changed -= OnDevicesOrMeshChanged;
         Server.Sync.StatusChanged -= OnSyncStatusChanged;
         Server.SettingsChanged -= OnServerSettingsChanged;
+        _host.Updater.StateChanged -= OnUpdateStateChanged;
         Localizer.LanguageChanged -= OnLanguageChanged;
     }
 }

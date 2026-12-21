@@ -22,7 +22,7 @@ public sealed class AppHost
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
         VideoPlayer.ActivePlaybackChanged += Governor.SetLocalPlaybackActive;
         Models = new ModelInstaller(Paths, Server);
-        Updater = new AppUpdateService(Paths);
+        Updater = new AppUpdateService(Paths, settings.DisableUpdateMirror);
         Server.RefreshAppUpdateAsync = EnsureFreshCompanionApkForPhoneAsync;
         Updater.CleanUp();
         AutoStartInitialization = InitializeAutoStartAsync();
@@ -75,6 +75,7 @@ public sealed class AppHost
         var previousPort = Server.Port;
         var wasRunning = Server.IsRunning;
         await Server.ApplySettingsAsync(settings);
+        Updater.Configure(Server.Settings.DisableUpdateMirror);
         if (Server.Settings.ServerEnabled && Server.IsRunning && (!wasRunning || previousPort != Server.Port))
             EnsureFirewall();
     }
