@@ -12,7 +12,12 @@ public static class DebugMcpContract
     public static JsonArray BuildToolList() => new(
         Tool("describe", "Overview of the running app: instance, windows, server paths and log file. Start here.", new()),
         Tool("visual_tree", "Dump the visual tree below a window or named control.",
-            new() { ["path"] = Prop("string", "Root window name or 'MainWindow.#ControlName' (default MainWindow)."), ["max_depth"] = Prop("integer", "Maximum depth (default 12).") }),
+            new()
+            {
+                ["path"] = Prop("string", "Root window name or 'MainWindow.#ControlName' (default MainWindow)."),
+                ["max_depth"] = Prop("integer", "Maximum depth (default 12)."),
+                ["include_fonts"] = Prop("boolean", "Include font families used by the shaped text runs of visible TextBlocks."),
+            }),
         Tool("screenshot", "Render a window to PNG (the main window unless a path to another window is given).",
             new() { ["path"] = Prop("string", "Window path (default MainWindow).") }),
         Tool("show_main_window", "Open (or activate) the management window.", new()),

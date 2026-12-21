@@ -89,7 +89,7 @@ public sealed class VideoPlayer : UserControl
     private readonly TextBlock _time = new()
     {
         Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0xEA, 0xF3)),
-        FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+        FontFamily = new FontFamily("Consolas"),
         FontSize = 12.5,
         VerticalAlignment = VerticalAlignment.Center,
         Margin = new Thickness(8, 0, 12, 0),

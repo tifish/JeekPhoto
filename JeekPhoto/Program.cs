@@ -1,4 +1,5 @@
 using Avalonia;
+using JeekPhoto.Client;
 using JeekPhoto.Services;
 using JeekTools;
 using JeekTools.Update;
@@ -83,5 +84,6 @@ internal static class Program
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .WithInterFont()
+            .With(AppTheme.CreateFontOptions())
             .LogToTrace();
 }

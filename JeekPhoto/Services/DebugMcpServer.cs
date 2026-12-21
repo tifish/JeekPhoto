@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media.Imaging;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using JeekPhoto.Client;
@@ -1774,6 +1775,7 @@ internal static class DebugMcpServer
     {
         var path = args["path"]?.GetValue<string>() ?? "MainWindow";
         var maxDepth = Math.Max(1, args["max_depth"]?.GetValue<int>() ?? 12);
+        var includeFonts = args["include_fonts"]?.GetValue<bool>() ?? false;
 
         var text = await OnUiAsync(() =>
         {
@@ -1781,7 +1783,7 @@ internal static class DebugMcpServer
 
             var sb = new StringBuilder();
             var count = 0;
-            AppendVisual(sb, root, 0, maxDepth, ref count);
+            AppendVisual(sb, root, 0, maxDepth, includeFonts, ref count);
             if (count >= MaxVisualNodes)
                 sb.AppendLine($"... truncated at {MaxVisualNodes} nodes.");
             return sb.ToString();
@@ -1790,7 +1792,7 @@ internal static class DebugMcpServer
         return ToolText(text);
     }
 
-    private static void AppendVisual(StringBuilder sb, Visual visual, int depth, int maxDepth, ref int count)
+    private static void AppendVisual(StringBuilder sb, Visual visual, int depth, int maxDepth, bool includeFonts, ref int count)
     {
         if (count >= MaxVisualNodes)
             return;
@@ -1807,6 +1809,15 @@ internal static class DebugMcpServer
         {
             case TextBlock { Text.Length: > 0 } textBlock:
                 sb.Append($" Text=\"{McpHost.Truncate(textBlock.Text, 80)}\"");
+                if (includeFonts && textBlock.IsEffectivelyVisible && textBlock.IsArrangeValid)
+                {
+                    var fonts = textBlock.TextLayout.TextLines
+                        .SelectMany(line => line.TextRuns)
+                        .OfType<ShapedTextRun>()
+                        .Select(run => run.ShapedBuffer.GlyphTypeface.FamilyName)
+                        .Distinct();
+                    sb.Append(" Fonts=[").AppendJoin(", ", fonts).Append(']');
+                }
                 break;
             case TextBox textBox:
                 sb.Append($" Text=\"{McpHost.Truncate(textBox.Text ?? "", 80)}\"");
@@ -1820,7 +1831,7 @@ internal static class DebugMcpServer
         if (depth >= maxDepth)
             return;
         foreach (var child in visual.GetVisualChildren())
-            AppendVisual(sb, child, depth + 1, maxDepth, ref count);
+            AppendVisual(sb, child, depth + 1, maxDepth, includeFonts, ref count);
     }
 
     private static async Task<JsonObject> ScreenshotAsync(JsonObject args)

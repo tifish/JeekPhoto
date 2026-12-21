@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Jeek.Avalonia.Localization;
 
@@ -19,6 +20,23 @@ public static class AppTheme
     public static string SavedTheme { get; private set; } = AutoCode;
 
     public static event EventHandler? ThemeChanged;
+
+    // Applies to controls and to FormattedText in both grids, even with an English UI.
+    public static FontManagerOptions CreateFontOptions()
+    {
+        // Han (including extensions), radicals, Bopomofo, CJK punctuation and full-width forms.
+        var chinese = UnicodeRange.Parse(
+            "U+2E80-303F,U+3100-312F,U+31A0-31EF,U+3400-9FFF,U+F900-FAFF," +
+            "U+FE10-FE1F,U+FE30-FE6F,U+FF01-FF60,U+FFE0-FFE6,U+20000-2FA1F,U+30000-33FFF");
+        return new FontManagerOptions
+        {
+            FontFallbacks =
+            [
+                new FontFallback { FontFamily = new FontFamily("Microsoft YaHei UI"), UnicodeRange = chinese },
+                new FontFallback { FontFamily = new FontFamily("Microsoft YaHei"), UnicodeRange = chinese },
+            ],
+        };
+    }
 
     public static string NormalizeSavedTheme(string? value)
     {

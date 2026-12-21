@@ -90,7 +90,7 @@ public static class ShortcutsWindow
                 var keycapText = new TextBlock
                 {
                     Text = items[i].Keys,
-                    FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                    FontFamily = new FontFamily("Consolas"),
                     FontSize = 12,
                 };
                 keycapText.Bind(TextBlock.ForegroundProperty, keycapText.GetResourceObservable("AccentTextBrush"));

@@ -87,6 +87,21 @@ public sealed class LocalizationTests
     }
 
     [Fact]
+    public void DesktopFonts_PreferYaHeiForChineseOnly()
+    {
+        var fallbacks = AppTheme.CreateFontOptions().FontFallbacks;
+        Assert.NotNull(fallbacks);
+        Assert.Equal(["Microsoft YaHei UI", "Microsoft YaHei"], fallbacks.Select(f => f.FontFamily.Name));
+        foreach (var fallback in fallbacks)
+        {
+            foreach (var character in "照片，文件夹。〇（圖）𠀀".EnumerateRunes())
+                Assert.True(fallback.UnicodeRange.IsInRange(character.Value));
+            foreach (var character in "ABC123:/📷".EnumerateRunes())
+                Assert.False(fallback.UnicodeRange.IsInRange(character.Value));
+        }
+    }
+
+    [Fact]
     public void ConfigPersistence_PreservesLanguageAndTheme()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"JeekPhotoLocTest_{Guid.NewGuid():N}");
