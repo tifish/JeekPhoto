@@ -37,6 +37,7 @@ internal sealed class MeshStoreData
 {
     public string DeviceId { get; set; } = "";
     public string MeshId { get; set; } = "";
+    public List<string> AcceptedMeshIds { get; set; } = [];
     public string ProtectedMeshKey { get; set; } = "";
     public List<string> ProtectedAcceptedKeys { get; set; } = [];
     public List<MeshPeerRecord> Peers { get; set; } = [];
@@ -75,6 +76,19 @@ public sealed class MeshStore
     public string MeshId
     {
         get { lock (_gate) return _data.MeshId; }
+    }
+
+    public bool IsAcceptedMeshId(string? meshId)
+    {
+        var norm = MeshTrust.NormalizeHex32(meshId?.Trim());
+        if (norm.Length == 0)
+            return false;
+        lock (_gate)
+        {
+            if (string.Equals(_data.MeshId, norm, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return _data.AcceptedMeshIds.Any(id => string.Equals(id, norm, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     public (string DeviceId, string MeshId, string MeshKey, IReadOnlyList<string> AcceptedKeys) GetIdentity()
@@ -190,11 +204,22 @@ public sealed class MeshStore
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
 
+            var acceptedMeshIds = (_data.AcceptedMeshIds ?? [])
+                .Select(MeshTrust.NormalizeHex32)
+                .Where(id => id.Length == 32)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
             if (adoptAsPrimary)
             {
                 if (normId.Length == 32 && !string.Equals(_data.MeshId, normId, StringComparison.Ordinal))
                 {
+                    var oldMeshId = MeshTrust.NormalizeHex32(_data.MeshId);
+                    if (oldMeshId.Length == 32 && !acceptedMeshIds.Contains(oldMeshId, StringComparer.Ordinal))
+                        acceptedMeshIds.Insert(0, oldMeshId);
+                    acceptedMeshIds.RemoveAll(id => id == normId);
                     _data.MeshId = normId;
+                    _data.AcceptedMeshIds = acceptedMeshIds.Take(MeshTrust.MaxAcceptedKeys).ToList();
                     changed = true;
                 }
                 if (currentPrimary != normKey)
@@ -210,14 +235,25 @@ public sealed class MeshStore
                     changed = true;
                 }
             }
-            else if (normKey != currentPrimary && !accepted.Contains(normKey, StringComparer.Ordinal))
+            else
             {
-                accepted.Insert(0, normKey);
-                _data.ProtectedAcceptedKeys = accepted
-                    .Take(MeshTrust.MaxAcceptedKeys)
-                    .Select(ProtectSecret)
-                    .ToList();
-                changed = true;
+                if (normId.Length == 32
+                    && !string.Equals(_data.MeshId, normId, StringComparison.Ordinal)
+                    && !acceptedMeshIds.Contains(normId, StringComparer.Ordinal))
+                {
+                    acceptedMeshIds.Insert(0, normId);
+                    _data.AcceptedMeshIds = acceptedMeshIds.Take(MeshTrust.MaxAcceptedKeys).ToList();
+                    changed = true;
+                }
+                if (normKey != currentPrimary && !accepted.Contains(normKey, StringComparer.Ordinal))
+                {
+                    accepted.Insert(0, normKey);
+                    _data.ProtectedAcceptedKeys = accepted
+                        .Take(MeshTrust.MaxAcceptedKeys)
+                        .Select(ProtectSecret)
+                        .ToList();
+                    changed = true;
+                }
             }
 
             if (changed)
@@ -228,15 +264,26 @@ public sealed class MeshStore
             Changed?.Invoke();
     }
 
-    public IReadOnlyList<MeshPeerDto> GetDirectorySnapshot(MeshPeerDto selfEntry)
+    public IReadOnlyList<MeshPeerDto> GetDirectorySnapshot(MeshPeerDto selfEntry, bool serversOnly = false)
     {
         lock (_gate)
         {
+            var revokedIds = _data.Revoked
+                .Where(r => r.RevokedAtMs > 0)
+                .ToDictionary(r => r.DeviceId, r => r.RevokedAtMs, StringComparer.Ordinal);
             var list = new List<MeshPeerDto>(_data.Directory.Count + 1) { selfEntry };
             foreach (var item in _data.Directory)
             {
-                if (!string.Equals(item.DeviceId, _data.DeviceId, StringComparison.Ordinal))
-                    list.Add(item);
+                if (string.Equals(item.DeviceId, _data.DeviceId, StringComparison.Ordinal))
+                    continue;
+                if (revokedIds.TryGetValue(item.DeviceId, out var revokedAt) && item.UpdatedAtMs <= revokedAt)
+                    continue;
+                if (serversOnly)
+                {
+                    if (!string.Equals(item.Role, "server", StringComparison.Ordinal) || !IsValidServerDto(item))
+                        continue;
+                }
+                list.Add(item);
             }
             return list;
         }
@@ -248,15 +295,32 @@ public sealed class MeshStore
             return _data.Revoked.ToList();
     }
 
-    public void UpsertDirectoryEntry(MeshPeerDto entry)
+    public bool UpsertDirectoryEntry(MeshPeerDto entry)
     {
-        if (!MeshTrust.IsValidDeviceId(entry.DeviceId))
-            return;
+        if (!IsValidIncomingEntry(entry))
+            return false;
         var sanitized = ToDto(MeshTrust.SanitizeTypedEntry(ToNodeEntry(entry)));
+        var changed = false;
         lock (_gate)
         {
             if (string.Equals(sanitized.DeviceId, _data.DeviceId, StringComparison.Ordinal))
-                return;
+                return false;
+            var revokedAt = _data.Revoked.FirstOrDefault(r => string.Equals(r.DeviceId, sanitized.DeviceId, StringComparison.Ordinal))?.RevokedAtMs ?? 0L;
+            if (revokedAt > 0 && sanitized.UpdatedAtMs <= revokedAt)
+                return false;
+            var existing = _data.Directory.FirstOrDefault(d => string.Equals(d.DeviceId, sanitized.DeviceId, StringComparison.Ordinal));
+            if (existing is not null && !IsFingerprintCompatible(existing.Fingerprint, sanitized.Fingerprint))
+                return false;
+            if (existing is not null
+                && existing.UpdatedAtMs >= sanitized.UpdatedAtMs
+                && string.Equals(existing.Name, sanitized.Name, StringComparison.Ordinal)
+                && string.Equals(existing.Role, sanitized.Role, StringComparison.Ordinal)
+                && string.Equals(existing.Fingerprint, sanitized.Fingerprint, StringComparison.OrdinalIgnoreCase)
+                && existing.LanHosts.SequenceEqual(sanitized.LanHosts, StringComparer.OrdinalIgnoreCase)
+                && string.Equals(existing.PublicHost ?? "", sanitized.PublicHost ?? "", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
             _data.Directory.RemoveAll(d => string.Equals(d.DeviceId, sanitized.DeviceId, StringComparison.Ordinal));
             _data.Directory.Add(sanitized);
             if (_data.Directory.Count > MeshTrust.MaxDirectoryEntries)
@@ -265,7 +329,82 @@ public sealed class MeshStore
                 _data.Directory.RemoveRange(MeshTrust.MaxDirectoryEntries, _data.Directory.Count - MeshTrust.MaxDirectoryEntries);
             }
             SaveLocked();
+            changed = true;
         }
+        if (changed)
+            Changed?.Invoke();
+        return changed;
+    }
+
+    /// <summary>
+    /// Ensures local non-revoked phone/viewer devices from <see cref="DeviceStore"/> are reflected
+    /// in the mesh directory so desktop peers inherit existing paired phones and renames.
+    /// </summary>
+    public bool SyncLocalClientDevices(IEnumerable<PairedDevice> devices, string selfServerName)
+    {
+        var changed = false;
+        lock (_gate)
+        {
+            var revoked = _data.Revoked
+                .Where(r => r.RevokedAtMs > 0)
+                .ToDictionary(r => r.DeviceId, r => r.RevokedAtMs, StringComparer.Ordinal);
+            foreach (var d in devices)
+            {
+                if (!MeshTrust.IsValidDeviceId(d.Id)
+                    || string.Equals(d.Id, _data.DeviceId, StringComparison.Ordinal)
+                    || string.Equals(d.Id, "ephemeral", StringComparison.Ordinal)
+                    || d.Role is not ("phone" or "viewer"))
+                {
+                    continue;
+                }
+
+                var updatedAtMs = d.UpdatedAtMs > 0
+                    ? d.UpdatedAtMs
+                    : Math.Max(1L, d.CreatedAt.ToUnixTimeMilliseconds());
+                if (revoked.TryGetValue(d.Id, out var revokedAt) && updatedAtMs <= revokedAt)
+                    continue;
+
+                var existing = _data.Directory.FirstOrDefault(x => string.Equals(x.DeviceId, d.Id, StringComparison.Ordinal));
+                if (existing is not null
+                    && existing.UpdatedAtMs >= updatedAtMs
+                    && string.Equals(existing.Name, d.Name, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var introducer = !string.IsNullOrWhiteSpace(d.IntroducedBy)
+                    ? d.IntroducedBy
+                    : (d.Source == "direct" ? selfServerName : existing?.IntroducedBy ?? "");
+                var dto = new MeshPeerDto(
+                    DeviceId: d.Id,
+                    Name: d.Name,
+                    Platform: d.Role == "phone" ? "android" : "windows",
+                    Role: d.Role,
+                    Fingerprint: "",
+                    LanHosts: [],
+                    PublicHost: null,
+                    UpdatedAtMs: existing is not null ? Math.Max(existing.UpdatedAtMs, updatedAtMs) : updatedAtMs,
+                    IntroducedBy: string.IsNullOrWhiteSpace(introducer) ? null : introducer);
+                var sanitized = ToDto(MeshTrust.SanitizeTypedEntry(ToNodeEntry(dto)));
+                _data.Directory.RemoveAll(x => string.Equals(x.DeviceId, sanitized.DeviceId, StringComparison.Ordinal));
+                _data.Directory.Add(sanitized);
+                changed = true;
+            }
+
+            if (changed)
+            {
+                if (_data.Directory.Count > MeshTrust.MaxDirectoryEntries)
+                {
+                    _data.Directory.Sort((a, b) => b.UpdatedAtMs.CompareTo(a.UpdatedAtMs));
+                    _data.Directory.RemoveRange(MeshTrust.MaxDirectoryEntries, _data.Directory.Count - MeshTrust.MaxDirectoryEntries);
+                }
+                SaveLocked();
+            }
+        }
+
+        if (changed)
+            Changed?.Invoke();
+        return changed;
     }
 
     public void UpsertDirectPeer(
@@ -335,23 +474,42 @@ public sealed class MeshStore
         Changed?.Invoke();
     }
 
-    public (IReadOnlyList<MeshPeerDto> DiscoveredConnectable, IReadOnlyList<string> NewlyRevoked) MergeGossip(
+    public (IReadOnlyList<MeshPeerDto> DiscoveredConnectable, IReadOnlyList<MeshPeerDto> TrustedClientDevices, IReadOnlyList<string> NewlyRevoked, bool StoreChanged) MergeGossip(
         IEnumerable<MeshPeerDto>? remoteDirectory,
         IEnumerable<MeshRevocationDto>? remoteRevoked,
         string introducerName)
     {
         MeshTypedMergeResult merged;
+        List<MeshPeerDto> trustedClients;
+        var storeChanged = false;
         lock (_gate)
         {
             var localDir = _data.Directory
                 .Where(d => MeshTrust.IsValidDeviceId(d.DeviceId))
                 .GroupBy(d => d.DeviceId, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => ToNodeEntry(g.First()), StringComparer.Ordinal);
+            var pinnedByDeviceId = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var p in _data.Peers)
+            {
+                if (MeshTrust.IsValidDeviceId(p.DeviceId) && MeshTrust.IsValidHex64(p.Fingerprint))
+                    pinnedByDeviceId[p.DeviceId] = p.Fingerprint;
+            }
+            foreach (var d in _data.Directory)
+            {
+                if (MeshTrust.IsValidDeviceId(d.DeviceId) && MeshTrust.IsValidHex64(d.Fingerprint) && !pinnedByDeviceId.ContainsKey(d.DeviceId))
+                    pinnedByDeviceId[d.DeviceId] = d.Fingerprint;
+            }
+
             var localRevoked = _data.Revoked
                 .Where(r => MeshTrust.IsValidDeviceId(r.DeviceId) && r.RevokedAtMs > 0)
                 .GroupBy(r => r.DeviceId, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.Max(x => x.RevokedAtMs), StringComparer.Ordinal);
-            var incomingDir = remoteDirectory?.Select(ToNodeEntry);
+
+            var incomingDir = remoteDirectory?
+                .Where(d => IsValidIncomingEntry(d)
+                    && (!pinnedByDeviceId.TryGetValue(d.DeviceId.Trim(), out var existingPin)
+                        || IsFingerprintCompatible(existingPin, d.Fingerprint)))
+                .Select(ToNodeEntry);
             var incomingRevoked = remoteRevoked?
                 .Where(r => MeshTrust.IsValidDeviceId(r.DeviceId) && r.RevokedAtMs > 0)
                 .GroupBy(r => r.DeviceId, StringComparer.Ordinal)
@@ -377,6 +535,7 @@ public sealed class MeshStore
 
             foreach (var revokedId in merged.NewlyRevokedDeviceIds)
                 _data.Peers.RemoveAll(p => string.Equals(p.DeviceId, revokedId, StringComparison.Ordinal));
+            _data.Peers.RemoveAll(p => merged.Revoked.TryGetValue(p.DeviceId, out var rTs) && p.UpdatedAtMs <= rTs);
 
             // Materialize newly discovered connectable server peers as mesh-authorized peers with SyncEnabled=false.
             foreach (var node in merged.DiscoveredConnectablePeers)
@@ -408,7 +567,7 @@ public sealed class MeshStore
                 {
                     existing.Name = node.Name;
                     existing.Platform = node.Platform;
-                    if (node.Pin.Length == 64 && node.UpdatedAt >= existing.UpdatedAtMs)
+                    if (!MeshTrust.IsValidHex64(existing.Fingerprint) && node.Pin.Length == 64)
                         existing.Fingerprint = node.Pin.ToUpperInvariant();
                     if (node.LanHosts.Count > 0)
                         existing.LanHosts = node.LanHosts.ToList();
@@ -420,20 +579,55 @@ public sealed class MeshStore
                 }
             }
 
+            trustedClients = merged.Directory.Values
+                .Where(e => !string.Equals(e.DeviceId, _data.DeviceId, StringComparison.Ordinal)
+                    && e.Role is "phone" or "viewer")
+                .Select(ToDto)
+                .ToList();
+
             var nextJson = JsonSerializer.Serialize(_data, CoreJsonContext.Default.MeshStoreData);
             if (!string.Equals(prevJson, nextJson, StringComparison.Ordinal))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
                 SharedDataFile.WriteAllTextAtomic(_path, nextJson);
+                storeChanged = true;
             }
         }
 
-        if (merged.DiscoveredConnectablePeers.Count > 0 || merged.NewlyRevokedDeviceIds.Count > 0)
+        if (storeChanged)
             Changed?.Invoke();
 
         return (
             merged.DiscoveredConnectablePeers.Select(ToDto).ToList(),
-            merged.NewlyRevokedDeviceIds);
+            trustedClients,
+            merged.NewlyRevokedDeviceIds,
+            storeChanged);
+    }
+
+    private static bool IsValidServerDto(MeshPeerDto dto)
+        => MeshTrust.IsValidDeviceId(dto.DeviceId)
+            && MeshTrust.IsValidHex64(dto.Fingerprint)
+            && ((dto.LanHosts is not null && dto.LanHosts.Any(MeshTrust.IsValidHostPort))
+                || MeshTrust.IsValidHostPort(dto.PublicHost));
+
+    private static bool IsValidIncomingEntry(MeshPeerDto? dto)
+    {
+        if (dto is null || !MeshTrust.IsValidDeviceId(dto.DeviceId))
+            return false;
+        var role = dto.Role?.Trim() ?? "";
+        if (string.Equals(role, "server", StringComparison.Ordinal))
+            return IsValidServerDto(dto);
+        if (!string.IsNullOrWhiteSpace(dto.Fingerprint) && !MeshTrust.IsValidHex64(dto.Fingerprint))
+            return false;
+        return role is "phone" or "viewer";
+    }
+
+    private static bool IsFingerprintCompatible(string? existingPin, string? incomingPin)
+    {
+        if (!MeshTrust.IsValidHex64(existingPin))
+            return true;
+        return MeshTrust.IsValidHex64(incomingPin)
+            && string.Equals(existingPin, incomingPin, StringComparison.OrdinalIgnoreCase);
     }
 
     public bool SetPeerSyncEnabled(string deviceId, bool enabled)
@@ -509,6 +703,7 @@ public sealed class MeshStore
             _data.ProtectedMeshKey = ProtectSecret(currentKey);
             changed = true;
         }
+        _data.AcceptedMeshIds ??= [];
         _data.ProtectedAcceptedKeys ??= [];
         _data.Peers ??= [];
         _data.Directory ??= [];

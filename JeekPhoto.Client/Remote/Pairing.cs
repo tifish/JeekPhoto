@@ -162,7 +162,7 @@ public static class Pairing
                     MeshRevoked = [.. current.MeshRevoked],
                     Token = authed.Token,
                 };
-                next.MergeMeshDirectory(authed.MeshId, current.MeshKey, authed.MeshDirectory, authed.MeshRevoked, next.ServerName);
+                next.MergeMeshDirectory(authed.MeshId, MeshTrust.IsValidHex64(authed.MeshKey) ? authed.MeshKey : current.MeshKey, authed.MeshDirectory, authed.MeshRevoked, next.ServerName);
                 var entry = next.MeshServers.FirstOrDefault(s => string.Equals(s.DeviceId, next.ServerDeviceId, StringComparison.Ordinal));
                 if (entry is not null)
                     entry.Token = authed.Token;

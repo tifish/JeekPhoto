@@ -32,6 +32,9 @@ public sealed class PairedDevice
 
     /// <summary>Whether folder/metadata sync is enabled for this device on this PC.</summary>
     public bool SyncEnabled { get; set; } = true;
+
+    /// <summary>Last metadata update timestamp (UTC Unix ms) for conflict-free mesh propagation.</summary>
+    public long UpdatedAtMs { get; set; }
 }
 
 /// <summary>
@@ -53,7 +56,12 @@ public sealed class DeviceStore
         _path = path;
         _devices = Load(path);
         foreach (var device in _devices)
-            _byHash[device.TokenHash] = device;
+        {
+            if (device.UpdatedAtMs <= 0 && device.CreatedAt > DateTimeOffset.MinValue)
+                device.UpdatedAtMs = device.CreatedAt.ToUnixTimeMilliseconds();
+            if (!string.IsNullOrEmpty(device.TokenHash))
+                _byHash[device.TokenHash] = device;
+        }
     }
 
     public event Action? Changed;
@@ -84,6 +92,8 @@ public sealed class DeviceStore
         if (cleanIntroducer.Length > 100) cleanIntroducer = cleanIntroducer[..100];
 
         var normalizedId = MeshTrust.IsValidDeviceId(requestedDeviceId) ? requestedDeviceId!.Trim() : null;
+        var now = DateTimeOffset.Now;
+        var nowMs = now.ToUnixTimeMilliseconds();
         PairedDevice result;
         lock (_gate)
         {
@@ -97,7 +107,8 @@ public sealed class DeviceStore
                 existing.Name = cleanName;
                 existing.Role = cleanRole;
                 existing.TokenHash = tokenHash;
-                existing.LastSeenAt = DateTimeOffset.Now;
+                existing.LastSeenAt = now;
+                existing.UpdatedAtMs = Math.Max(existing.UpdatedAtMs, nowMs);
                 if (cleanSource == "direct")
                 {
                     existing.Source = "direct";
@@ -118,11 +129,12 @@ public sealed class DeviceStore
                     Id = normalizedId ?? Base64Url(RandomNumberGenerator.GetBytes(6)),
                     Name = cleanName,
                     TokenHash = tokenHash,
-                    CreatedAt = DateTimeOffset.Now,
+                    CreatedAt = now,
                     Source = cleanSource,
                     Role = cleanRole,
                     IntroducedBy = cleanIntroducer,
                     SyncEnabled = defaultSyncEnabled,
+                    UpdatedAtMs = nowMs,
                 };
                 _devices.Add(device);
                 _byHash[device.TokenHash] = device;
@@ -133,6 +145,85 @@ public sealed class DeviceStore
 
         Changed?.Invoke();
         return (result, token);
+    }
+
+    /// <summary>
+    /// Idempotently merges a trusted phone or viewer device inherited from another desktop peer in the mesh.
+    /// Does not mint a token (the client obtains its own independent token via MeshTrust challenge-response)
+    /// and defaults <see cref="PairedDevice.SyncEnabled"/> to false for newly inherited devices.
+    /// </summary>
+    public bool UpsertMeshDevice(
+        string deviceId,
+        string name,
+        string role,
+        string introducedBy,
+        long updatedAtMs)
+    {
+        if (!MeshTrust.IsValidDeviceId(deviceId))
+            return false;
+        var cleanRole = role is "phone" or "viewer" ? role : null;
+        if (cleanRole is null)
+            return false;
+
+        var id = deviceId.Trim();
+        var cleanName = string.IsNullOrWhiteSpace(name) ? "设备" : name.Trim()[..Math.Min(name.Trim().Length, 60)];
+        var cleanIntroducer = (introducedBy ?? "").Trim();
+        if (cleanIntroducer.Length > 100) cleanIntroducer = cleanIntroducer[..100];
+        var effectiveTs = updatedAtMs > 0 ? updatedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        var changed = false;
+        lock (_gate)
+        {
+            var existing = _devices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.Ordinal));
+            if (existing is null)
+            {
+                _devices.Add(new PairedDevice
+                {
+                    Id = id,
+                    Name = cleanName,
+                    TokenHash = "",
+                    CreatedAt = DateTimeOffset.FromUnixTimeMilliseconds(effectiveTs).ToLocalTime(),
+                    Source = "mesh",
+                    Role = cleanRole,
+                    IntroducedBy = cleanIntroducer,
+                    SyncEnabled = false,
+                    UpdatedAtMs = effectiveTs,
+                });
+                changed = true;
+            }
+            else
+            {
+                if (effectiveTs > existing.UpdatedAtMs)
+                {
+                    if (!string.Equals(existing.Name, cleanName, StringComparison.Ordinal))
+                    {
+                        existing.Name = cleanName;
+                        changed = true;
+                    }
+                    if (!string.Equals(existing.Role, cleanRole, StringComparison.Ordinal))
+                    {
+                        existing.Role = cleanRole;
+                        changed = true;
+                    }
+                    existing.UpdatedAtMs = effectiveTs;
+                }
+
+                if (string.IsNullOrEmpty(existing.IntroducedBy)
+                    && existing.Source == "mesh"
+                    && cleanIntroducer.Length > 0)
+                {
+                    existing.IntroducedBy = cleanIntroducer;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                Save();
+        }
+
+        if (changed)
+            Changed?.Invoke();
+        return changed;
     }
 
     public bool SetSyncEnabled(string id, bool enabled)
@@ -168,7 +259,8 @@ public sealed class DeviceStore
             if (device is null)
                 return false;
             _devices.Remove(device);
-            _byHash.TryRemove(device.TokenHash, out _);
+            if (!string.IsNullOrEmpty(device.TokenHash))
+                _byHash.TryRemove(device.TokenHash, out _);
             Save();
         }
 
@@ -188,6 +280,7 @@ public sealed class DeviceStore
             if (device is null)
                 return false;
             device.Name = cleanName;
+            device.UpdatedAtMs = Math.Max(device.UpdatedAtMs + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             Save();
         }
 
@@ -233,6 +326,7 @@ public sealed class DeviceStore
         Role = string.IsNullOrEmpty(d.Role) ? "phone" : d.Role,
         IntroducedBy = d.IntroducedBy ?? "",
         SyncEnabled = d.SyncEnabled,
+        UpdatedAtMs = d.UpdatedAtMs,
     };
 
     private void Save()

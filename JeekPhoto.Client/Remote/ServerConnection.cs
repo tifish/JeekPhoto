@@ -388,7 +388,7 @@ public sealed class ServerConnection : IDisposable
                 return;
             lock (_configGate)
             {
-                if (_config.MergeMeshDirectory(gossip.MeshId, null, gossip.Directory, gossip.Revoked, gossip.ServerName))
+                if (_config.MergeMeshDirectory(gossip.MeshId, gossip.MeshKey, gossip.Directory, gossip.Revoked, gossip.ServerName))
                     _saveConfig();
             }
         }

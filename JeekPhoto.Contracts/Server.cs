@@ -105,7 +105,8 @@ namespace JeekPhoto.Core.Api
         string? PublicHost,
         string MeshId,
         IReadOnlyList<MeshPeerDto> MeshDirectory,
-        IReadOnlyList<MeshRevocationDto> MeshRevoked);
+        IReadOnlyList<MeshRevocationDto> MeshRevoked,
+        string? MeshKey = null);
 
     public sealed record MeshGossipRequest(
         string MeshId,
@@ -119,7 +120,8 @@ namespace JeekPhoto.Core.Api
         string ServerDeviceId,
         string ServerName,
         IReadOnlyList<MeshPeerDto> Directory,
-        IReadOnlyList<MeshRevocationDto> Revoked);
+        IReadOnlyList<MeshRevocationDto> Revoked,
+        string? MeshKey = null);
 
     public sealed record MeshFavoriteRecord(string Path, bool Favorite, long UpdatedAtMs);
 

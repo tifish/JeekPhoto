@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using JeekPhoto.Core.Sync;
 using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
@@ -62,7 +64,7 @@ internal static class MeshApi
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
                 }
 
-                var (_, meshId, _, acceptedKeys) = server.Mesh.GetIdentity();
+                var (_, meshId, primaryMeshKey, acceptedKeys) = server.Mesh.GetIdentity();
                 if (!MeshTrust.VerifyAuthProof(
                         acceptedKeys,
                         request.Nonce ?? "",
@@ -97,22 +99,27 @@ internal static class MeshApi
                         PublicHost: request.PublicHost,
                         UpdatedAtMs: nowMs,
                         IntroducedBy: "mesh");
-                    server.Mesh.MergeGossip([peerDto], null, "mesh");
+                    var (_, trustedClients, newlyRevoked, storeChanged) = server.Mesh.MergeGossip([peerDto], null, "mesh");
+                    server.MeshSync.ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
                 }
                 else
                 {
-                    server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
+                    if (server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
                         DeviceId: deviceId,
                         Name: device.Name,
                         Platform: request.Platform ?? (role == "phone" ? "android" : "windows"),
                         Role: role,
-                        Fingerprint: request.Fingerprint ?? "",
-                        LanHosts: request.LanHosts ?? [],
-                        PublicHost: request.PublicHost,
+                        Fingerprint: "",
+                        LanHosts: [],
+                        PublicHost: null,
                         UpdatedAtMs: nowMs,
-                        IntroducedBy: "mesh"));
+                        IntroducedBy: string.IsNullOrEmpty(device.IntroducedBy) ? "mesh" : device.IntroducedBy)))
+                    {
+                        server.MeshSync.ScheduleBackgroundGossip();
+                    }
                 }
 
+                server.MeshSync.SyncLocalDevicesIntoDirectory();
                 var self = server.MeshSync.BuildSelfEntry();
                 var addresses = server.GetAddresses();
                 return TypedResults.Ok(new MeshAuthResponse(
@@ -123,8 +130,9 @@ internal static class MeshApi
                     LanHosts: addresses.LanHosts,
                     PublicHost: addresses.PublicHost,
                     MeshId: meshId,
-                    MeshDirectory: server.Mesh.GetDirectorySnapshot(self),
-                    MeshRevoked: server.Mesh.GetRevokedSnapshot()));
+                    MeshDirectory: server.Mesh.GetDirectorySnapshot(self, serversOnly: role != "server"),
+                    MeshRevoked: server.Mesh.GetRevokedSnapshot(),
+                    MeshKey: primaryMeshKey));
             })
             .WithName("meshAuth")
             .Produces(StatusCodes.Status403Forbidden)
@@ -137,24 +145,40 @@ internal static class MeshApi
                 if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
                     return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
 
-                if (!string.Equals(request.MeshId?.Trim(), server.Mesh.MeshId, StringComparison.OrdinalIgnoreCase))
+                if (server.Mesh.IsRevoked(device.Id))
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
-                var introducer = string.IsNullOrWhiteSpace(request.SenderName) ? device.Name : request.SenderName.Trim();
-                var (_, newlyRevoked) = server.Mesh.MergeGossip(request.Directory, request.Revoked, introducer);
-                server.MeshSync.ApplyRemoteRevocations(newlyRevoked);
+                var requestedMeshId = request.MeshId?.Trim();
+                if (!server.Mesh.IsAcceptedMeshId(requestedMeshId))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
+                var isServerCaller = string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase);
+                if (isServerCaller)
+                {
+                    var introducer = string.IsNullOrWhiteSpace(request.SenderName) ? device.Name : request.SenderName.Trim();
+                    var (_, trustedClients, newlyRevoked, storeChanged) = server.Mesh.MergeGossip(request.Directory, request.Revoked, introducer);
+                    server.MeshSync.ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
+                }
+
+                server.MeshSync.SyncLocalDevicesIntoDirectory();
+                var (_, currentMeshId, primaryMeshKey, _) = server.Mesh.GetIdentity();
+                var meshMigrated = !string.Equals(requestedMeshId, currentMeshId, StringComparison.OrdinalIgnoreCase);
                 var self = server.MeshSync.BuildSelfEntry();
                 return TypedResults.Ok(new MeshGossipResponse(
-                    MeshId: server.Mesh.MeshId,
+                    MeshId: currentMeshId,
                     ServerDeviceId: server.Mesh.DeviceId,
                     ServerName: server.Settings.ServerName,
-                    Directory: server.Mesh.GetDirectorySnapshot(self),
-                    Revoked: server.Mesh.GetRevokedSnapshot()));
+                    Directory: server.Mesh.GetDirectorySnapshot(self, serversOnly: !isServerCaller),
+                    Revoked: server.Mesh.GetRevokedSnapshot(),
+                    MeshKey: meshMigrated ? primaryMeshKey : null));
             })
             .WithName("meshGossip")
             .Produces(StatusCodes.Status403Forbidden)
             .WithSummary("Exchanges peer directory entries and revocation tombstones across the mesh.");
+
+        group.MapGet("/events", (HttpContext context, CancellationToken cancellationToken) =>
+                StreamMeshEventsAsync(server, context, cancellationToken))
+            .ExcludeFromDescription();
 
         group.MapPost("/sync", Results<Ok<MeshMetadataState>, StatusCodeHttpResult> (
                 MeshMetadataState request,
@@ -168,6 +192,144 @@ internal static class MeshApi
             })
             .WithName("meshSync")
             .WithSummary("Bidirectionally merges Favorites and People LWW metadata across peer servers in the mesh.");
+    }
+
+    private static async Task StreamMeshEventsAsync(PhotoServer server, HttpContext context, CancellationToken cancellationToken)
+    {
+        if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        context.Response.Headers.ContentType = "text/event-stream; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-cache";
+        context.Response.Headers["X-Accel-Buffering"] = "no";
+
+        var channel = Channel.CreateBounded<bool>(new BoundedChannelOptions(8)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false,
+        });
+        using var deviceClosed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var isRevoked = 0;
+
+        void NotifyUpdate() => channel.Writer.TryWrite(true);
+
+        void OnDevicesChanged()
+        {
+            if (string.Equals(device.Id, "ephemeral", StringComparison.Ordinal))
+                return;
+            var exists = server.Devices.List().Any(d => string.Equals(d.Id, device.Id, StringComparison.Ordinal));
+            if (!exists || server.Mesh.IsRevoked(device.Id))
+            {
+                Interlocked.Exchange(ref isRevoked, 1);
+                channel.Writer.TryWrite(false);
+            }
+        }
+
+        server.Mesh.Changed += NotifyUpdate;
+        server.SettingsChanged += NotifyUpdate;
+        server.Devices.Changed += OnDevicesChanged;
+        try
+        {
+            var lastPayload = SerializeMeshSnapshot(server);
+            await context.Response.WriteAsync($"event: mesh\ndata: {lastPayload}\n\n", deviceClosed.Token);
+            await context.Response.Body.FlushAsync(deviceClosed.Token);
+
+            while (!deviceClosed.IsCancellationRequested)
+            {
+                using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(deviceClosed.Token);
+                heartbeat.CancelAfter(TimeSpan.FromSeconds(60));
+                try
+                {
+                    var keepAlive = await channel.Reader.ReadAsync(heartbeat.Token);
+                    if (!keepAlive || Volatile.Read(ref isRevoked) != 0)
+                    {
+                        var revokedPayload = new JsonObject
+                        {
+                            ["deviceId"] = device.Id,
+                            ["revoked"] = SerializeRevokedArray(server.Mesh.GetRevokedSnapshot()),
+                        }.ToJsonString();
+                        await context.Response.WriteAsync($"event: revoked\ndata: {revokedPayload}\n\n", deviceClosed.Token);
+                        await context.Response.Body.FlushAsync(deviceClosed.Token);
+                        return;
+                    }
+
+                    var nextPayload = SerializeMeshSnapshot(server);
+                    if (!string.Equals(nextPayload, lastPayload, StringComparison.Ordinal))
+                    {
+                        lastPayload = nextPayload;
+                        await context.Response.WriteAsync($"event: mesh\ndata: {nextPayload}\n\n", deviceClosed.Token);
+                        await context.Response.Body.FlushAsync(deviceClosed.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (!deviceClosed.IsCancellationRequested)
+                {
+                    await context.Response.WriteAsync(": keepalive\n\n", deviceClosed.Token);
+                    await context.Response.Body.FlushAsync(deviceClosed.Token);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal client disconnect or server shutdown.
+        }
+        finally
+        {
+            server.Mesh.Changed -= NotifyUpdate;
+            server.SettingsChanged -= NotifyUpdate;
+            server.Devices.Changed -= OnDevicesChanged;
+        }
+    }
+
+    private static string SerializeMeshSnapshot(PhotoServer server)
+    {
+        var self = server.MeshSync.BuildSelfEntry();
+        var directory = server.Mesh.GetDirectorySnapshot(self, serversOnly: true);
+        var dirArray = new JsonArray();
+        foreach (var peer in directory)
+        {
+            var lanArray = new JsonArray();
+            foreach (var h in peer.LanHosts)
+                lanArray.Add((JsonNode)JsonValue.Create(h)!);
+            dirArray.Add((JsonNode)new JsonObject
+            {
+                ["deviceId"] = peer.DeviceId,
+                ["name"] = peer.Name,
+                ["platform"] = peer.Platform,
+                ["role"] = peer.Role,
+                ["fingerprint"] = peer.Fingerprint,
+                ["lanHosts"] = lanArray,
+                ["publicHost"] = peer.PublicHost,
+                ["updatedAtMs"] = peer.UpdatedAtMs,
+                ["introducedBy"] = peer.IntroducedBy,
+            });
+        }
+
+        return new JsonObject
+        {
+            ["meshId"] = server.Mesh.MeshId,
+            ["serverDeviceId"] = server.Mesh.DeviceId,
+            ["serverName"] = server.Settings.ServerName,
+            ["directory"] = dirArray,
+            ["revoked"] = SerializeRevokedArray(server.Mesh.GetRevokedSnapshot()),
+        }.ToJsonString();
+    }
+
+    private static JsonArray SerializeRevokedArray(IReadOnlyList<MeshRevocationDto> revoked)
+    {
+        var arr = new JsonArray();
+        foreach (var r in revoked)
+        {
+            arr.Add((JsonNode)new JsonObject
+            {
+                ["deviceId"] = r.DeviceId,
+                ["revokedAtMs"] = r.RevokedAtMs,
+            });
+        }
+        return arr;
     }
 
     private static string Address(HttpContext context)

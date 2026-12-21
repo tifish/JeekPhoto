@@ -16,6 +16,8 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.tinyfish.jeekphoto.api.models.SyncCategory
+import com.tinyfish.jeekphoto.data.MeshEventClient
+import com.tinyfish.jeekphoto.data.MeshSseSnapshot
 import com.tinyfish.jeekphoto.data.MoveQueueStore
 import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.PhotoSyncStore
@@ -97,6 +99,17 @@ class JeekPhotoApp : Application() {
         )
     }
 
+    /** Passive SSE listener for real-time mesh desktop directory and revocation updates. */
+    private val meshEvents by lazy {
+        MeshEventClient(
+            scope = scope,
+            onMeshSnapshot = { snapshot -> onRemoteMeshSnapshot(snapshot) },
+            onDeviceRevoked = { handleMeshRevocation(localRevoked = true, activeServerRevoked = false) },
+        )
+    }
+
+    private val revocationMutex = kotlinx.coroutines.sync.Mutex()
+
     // Controlled only by the debug receiver in src/debug; Release always uses real network state.
     @Volatile
     internal var forceMeteredForTesting: Boolean = false
@@ -147,6 +160,7 @@ class JeekPhotoApp : Application() {
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         val outcome = com.tinyfish.jeekphoto.net.PairingClient.meshSwitch(current, target, deviceName)
         syncEvents.stop()
+        meshEvents.stop()
         withContext(Dispatchers.IO) { apiCache.clear() }
         withContext(Dispatchers.Main) {
             MediaUpdates.clear()
@@ -172,6 +186,7 @@ class JeekPhotoApp : Application() {
 
     suspend fun unpair() {
         syncEvents.stop()
+        meshEvents.stop()
         MoveQueueStore.cancelWork(this)
         PhotoSyncStore.cancelAllWork(this)
         settings.clearPairing()
@@ -198,8 +213,18 @@ class JeekPhotoApp : Application() {
     private var lastOfflineRefresh = 0L
 
     private fun connect(config: PairingConfig) {
+        meshEvents.stop()
         _connection.value?.close()
-        val connection = ServerConnection(config, settings, scope, apiCache, isLanPreferred = ::isLanPreferredNetwork)
+        val connection = ServerConnection(
+            initialConfig = config,
+            settings = settings,
+            scope = scope,
+            apiCache = apiCache,
+            isLanPreferred = ::isLanPreferredNetwork,
+            onMeshRevoked = { localRevoked, activeServerRevoked ->
+                handleMeshRevocation(localRevoked, activeServerRevoked)
+            },
+        )
         _connection.value = connection
         connection.connect()
         // Whenever the server is reachable (at most hourly), bring downloaded items up to date.
@@ -208,11 +233,64 @@ class JeekPhotoApp : Application() {
             connection.state.collect { state ->
                 val connected = state is com.tinyfish.jeekphoto.net.ConnectionState.Connected
                 val now = System.currentTimeMillis()
-                if (connected && now - lastOfflineRefresh > 60 * 60 * 1000L) {
-                    lastOfflineRefresh = now
-                    offline.refresh(connection)
+                if (connected) {
+                    meshEvents.start(connection)
+                    if (now - lastOfflineRefresh > 60 * 60 * 1000L) {
+                        lastOfflineRefresh = now
+                        offline.refresh(connection)
+                    }
+                } else {
+                    meshEvents.stop()
                 }
                 updateSyncEventStream()
+            }
+        }
+    }
+
+    private fun onRemoteMeshSnapshot(snapshot: MeshSseSnapshot) {
+        scope.launch {
+            val conn = _connection.value ?: return@launch
+            val prevMeshId = conn.config.meshId
+            val result = settings.mergeMeshDirectory(
+                meshId = snapshot.meshId,
+                meshKey = null,
+                remoteDirectory = snapshot.directory,
+                remoteRevoked = snapshot.revoked,
+                introducerName = snapshot.serverName.ifBlank { conn.config.serverName },
+            )
+            conn.applyMergedConfigUpdates(result, snapshot.serverDeviceId, snapshot.serverName)
+            if (result.localDeviceRevoked || result.activeServerRevoked) {
+                handleMeshRevocation(result.localDeviceRevoked, result.activeServerRevoked)
+                return@launch
+            }
+            // If the server merged into a new meshId, fetch the updated meshKey over authenticated gossip.
+            if (result.updatedMeshId != null && prevMeshId.isNotBlank() && !result.updatedMeshId.equals(prevMeshId, ignoreCase = true)) {
+                runCatching { conn.gossipMesh() }
+            }
+        }
+    }
+
+    private fun handleMeshRevocation(localRevoked: Boolean, activeServerRevoked: Boolean) {
+        scope.launch {
+            if (!revocationMutex.tryLock()) return@launch
+            try {
+                if (localRevoked) {
+                    unpair()
+                    return@launch
+                }
+                if (activeServerRevoked) {
+                    val activeFp = _connection.value?.config?.fingerprint.orEmpty()
+                    val fallback = settings.currentMeshServers().firstOrNull {
+                        !it.fingerprint.equals(activeFp, ignoreCase = true)
+                    }
+                    if (fallback != null) {
+                        val switched = runCatching { switchToMeshServer(fallback) }.isSuccess
+                        if (switched) return@launch
+                    }
+                    unpair()
+                }
+            } finally {
+                revocationMutex.unlock()
             }
         }
     }
@@ -444,7 +522,7 @@ class JeekPhotoApp : Application() {
 
     private suspend fun updateSyncEventStream() {
         val conn = _connection.value
-        val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
+        val enabled = (settings.syncPhotosNow() || settings.syncScreenshotsNow()) && settings.isActiveServerSyncEnabled()
         if (conn != null && conn.isConnected && enabled && syncNetworkBlock() == SyncNetworkBlock.None) {
             syncEvents.start(conn)
         } else {
@@ -456,7 +534,7 @@ class JeekPhotoApp : Application() {
         triggerImmediate: Boolean = false,
         trigger: String = PhotoSyncStore.TRIGGER_CONNECT,
     ) {
-        val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
+        val enabled = (settings.syncPhotosNow() || settings.syncScreenshotsNow()) && settings.isActiveServerSyncEnabled()
         val wifiOnly = settings.syncWifiOnlyNow()
         val paired = _connection.value != null
         photoSync.configurePeriodic(enabled && paired, wifiOnly)
@@ -477,7 +555,8 @@ class JeekPhotoApp : Application() {
     ) {
         scope.launch {
             if (_connection.value == null) return@launch
-            val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
+            val enabled = (settings.syncPhotosNow() || settings.syncScreenshotsNow()) &&
+                (manual || settings.isActiveServerSyncEnabled())
             if (!enabled) return@launch
             val wifiOnly = settings.syncWifiOnlyNow()
             when (val block = syncNetworkBlock(allowMeteredOnce)) {

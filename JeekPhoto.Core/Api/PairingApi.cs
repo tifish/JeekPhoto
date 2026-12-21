@@ -39,7 +39,7 @@ internal static class PairingApi
                 server.Mesh.ClearRevocation(paired.Device.Id);
 
                 // If another server pairs inbound carrying its own mesh key, accept it so its existing peers stay authorized.
-                if (!string.IsNullOrEmpty(request.MeshKey))
+                if (role == "server" && !string.IsNullOrEmpty(request.MeshKey))
                     server.Mesh.MergeMeshKey(request.MeshId, request.MeshKey, adoptAsPrimary: false);
 
                 var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -63,16 +63,21 @@ internal static class PairingApi
                         Name: paired.Device.Name,
                         Platform: request.Platform ?? (role == "phone" ? "android" : "windows"),
                         Role: role,
-                        Fingerprint: request.Fingerprint ?? "",
-                        LanHosts: request.LanHosts ?? [],
-                        PublicHost: request.PublicHost,
-                        UpdatedAtMs: nowMs));
+                        Fingerprint: "",
+                        LanHosts: [],
+                        PublicHost: null,
+                        UpdatedAtMs: nowMs,
+                        IntroducedBy: server.Settings.ServerName));
                 }
 
-                if (request.MeshDirectory is not null || request.MeshRevoked is not null)
+                if (role == "server" && (request.MeshDirectory is not null || request.MeshRevoked is not null))
                 {
-                    var (_, newlyRevoked) = server.Mesh.MergeGossip(request.MeshDirectory, request.MeshRevoked, paired.Device.Name);
-                    server.MeshSync.ApplyRemoteRevocations(newlyRevoked);
+                    var (_, trustedClients, newlyRevoked, _) = server.Mesh.MergeGossip(request.MeshDirectory, request.MeshRevoked, paired.Device.Name);
+                    server.MeshSync.ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: true);
+                }
+                else
+                {
+                    server.MeshSync.ScheduleBackgroundGossip();
                 }
 
                 return TypedResults.Ok(BuildPairResponse(server, paired.Device, paired.Token));
@@ -177,16 +182,20 @@ internal static class PairingApi
             Fingerprint: "",
             LanHosts: [],
             PublicHost: null,
-            UpdatedAtMs: nowMs));
+            UpdatedAtMs: nowMs,
+            IntroducedBy: server.Settings.ServerName));
+        server.MeshSync.ScheduleBackgroundGossip();
 
         return (device, BuildPairResponse(server, device, token));
     }
 
     private static PairResponse BuildPairResponse(PhotoServer server, PairedDevice device, string token)
     {
+        server.MeshSync.SyncLocalDevicesIntoDirectory();
         var addresses = server.GetAddresses();
         var (serverDeviceId, meshId, meshKey, _) = server.Mesh.GetIdentity();
         var self = server.MeshSync.BuildSelfEntry();
+        var isServerCaller = string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase);
         return new PairResponse(
             device.Id,
             token,
@@ -196,7 +205,7 @@ internal static class PairingApi
             ServerDeviceId: serverDeviceId,
             MeshId: meshId,
             MeshKey: meshKey,
-            MeshDirectory: server.Mesh.GetDirectorySnapshot(self),
+            MeshDirectory: server.Mesh.GetDirectorySnapshot(self, serversOnly: !isServerCaller),
             MeshRevoked: server.Mesh.GetRevokedSnapshot());
     }
 

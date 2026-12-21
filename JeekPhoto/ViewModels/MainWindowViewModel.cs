@@ -325,7 +325,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     _ => Localizer.Get(LocKeys.Main_RolePhone),
                 };
                 var sourceLabel = device.Source == "mesh"
-                    ? Localizer.Get(LocKeys.RemoteSettings_MeshAuto)
+                    ? (!string.IsNullOrWhiteSpace(device.IntroducedBy) && !string.Equals(device.IntroducedBy, "mesh", StringComparison.OrdinalIgnoreCase)
+                        ? Localizer.Get(LocKeys.RemoteSettings_MeshIntroduced, device.IntroducedBy)
+                        : Localizer.Get(LocKeys.RemoteSettings_MeshAuto))
                     : Localizer.Get(LocKeys.RemoteSettings_DirectPair);
                 var authorizedText = Localizer.Get(LocKeys.Main_DeviceAuthorizedAt, $"{device.CreatedAt:yyyy-MM-dd HH:mm}");
                 var seenText = device.LastSeenAt is { } seen

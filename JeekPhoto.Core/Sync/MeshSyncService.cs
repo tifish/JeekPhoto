@@ -43,7 +43,10 @@ public sealed class MeshSyncService : IDisposable
     private readonly MeshJournalData _journal;
     private CancellationTokenSource? _loopCts;
     private Task _loopTask = Task.CompletedTask;
+    private CancellationTokenSource? _gossipDebounceCts;
+    private volatile bool _disposed;
     private readonly AsyncLocal<bool> _suppressStoreEvents = new();
+    private readonly AsyncLocal<bool> _suppressDeviceEvents = new();
 
     public MeshSyncService(PhotoServer server, string journalPath)
     {
@@ -53,9 +56,12 @@ public sealed class MeshSyncService : IDisposable
         _journal = LoadJournal(journalPath);
         SeedJournalFromStoresLocked();
         SaveJournalLocked();
+        SyncLocalDevicesIntoDirectory();
 
         _server.Favorites.FavoriteChanged += OnLocalFavoriteChanged;
         _server.PeopleStore.Changed += OnLocalPeopleChanged;
+        _server.Devices.Changed += OnLocalDevicesChanged;
+        _server.SettingsChanged += OnLocalSettingsChanged;
     }
 
     public MeshChallengeStore Challenges { get; }
@@ -110,16 +116,22 @@ public sealed class MeshSyncService : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         Task loopTask;
         CancellationTokenSource? cts;
+        CancellationTokenSource? debounceCts;
         lock (_loopGate)
         {
             cts = _loopCts;
             _loopCts = null;
             loopTask = _loopTask;
+            debounceCts = _gossipDebounceCts;
+            _gossipDebounceCts = null;
         }
 
         cts?.Cancel();
+        debounceCts?.Cancel();
+        debounceCts?.Dispose();
         var stopped = false;
         try
         {
@@ -133,8 +145,90 @@ public sealed class MeshSyncService : IDisposable
         cts?.Dispose();
         _server.Favorites.FavoriteChanged -= OnLocalFavoriteChanged;
         _server.PeopleStore.Changed -= OnLocalPeopleChanged;
+        _server.Devices.Changed -= OnLocalDevicesChanged;
+        _server.SettingsChanged -= OnLocalSettingsChanged;
         if (stopped)
             _syncGate.Dispose();
+    }
+
+    public void SyncLocalDevicesIntoDirectory()
+    {
+        _server.Mesh.SyncLocalClientDevices(_server.Devices.List(), _server.Settings.ServerName);
+    }
+
+    /// <summary>
+    /// Schedules a lightweight debounced gossip pass to propagate newly paired phones, renames,
+    /// address updates, or revocations to connected desktop peers without triggering metadata sync.
+    /// </summary>
+    public void ScheduleBackgroundGossip()
+    {
+        if (_disposed || !_server.IsRunning)
+            return;
+        CancellationToken token;
+        lock (_loopGate)
+        {
+            if (_disposed)
+                return;
+            _gossipDebounceCts?.Cancel();
+            _gossipDebounceCts?.Dispose();
+            _gossipDebounceCts = new CancellationTokenSource();
+            token = _gossipDebounceCts.Token;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+                await GossipAllPeersAsync(waitIfBusy: false, token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning(ex, $"Event-driven mesh gossip failed");
+            }
+        }, token);
+    }
+
+    public async Task<(int GossipedPeers, int FailedPeers)> GossipAllPeersAsync(bool waitIfBusy = true, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+            return (0, 0);
+        if (waitIfBusy)
+            await _syncGate.WaitAsync(cancellationToken);
+        else if (!await _syncGate.WaitAsync(0, cancellationToken))
+            return (0, 0);
+
+        try
+        {
+            SyncLocalDevicesIntoDirectory();
+            var peers = _server.Mesh.ListPeers();
+            var gossiped = 0;
+            var failed = 0;
+            foreach (var peer in peers)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    break;
+                try
+                {
+                    if (await SyncPeerCoreAsync(peer.DeviceId, gossipOnly: true, cancellationToken))
+                        gossiped++;
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    Log.ZLogWarning(ex, $"Mesh gossip failed for peer {peer.Name} ({peer.DeviceId})");
+                }
+            }
+            Changed?.Invoke();
+            return (gossiped, failed);
+        }
+        finally
+        {
+            _syncGate.Release();
+        }
     }
 
     public MeshPeerDto BuildSelfEntry()
@@ -165,6 +259,7 @@ public sealed class MeshSyncService : IDisposable
         if (string.Equals(link.Fingerprint, _server.CertificateFingerprint, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("不能与本机自己配对。");
 
+        SyncLocalDevicesIntoDirectory();
         var self = BuildSelfEntry();
         var (_, localMeshId, localMeshKey, _) = _server.Mesh.GetIdentity();
         var directory = _server.Mesh.GetDirectorySnapshot(self);
@@ -235,8 +330,8 @@ public sealed class MeshSyncService : IDisposable
 
                 _server.Mesh.UpsertDirectPeer(peerDto, token: paired.Token, lastHost: host, defaultSyncEnabled: true);
 
-                var (_, newlyRevoked) = _server.Mesh.MergeGossip(paired.MeshDirectory, paired.MeshRevoked, peerDto.Name);
-                ApplyRemoteRevocations(newlyRevoked);
+                var (_, trustedClients, newlyRevoked, storeChanged) = _server.Mesh.MergeGossip(paired.MeshDirectory, paired.MeshRevoked, peerDto.Name);
+                ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
 
                 pairedDeviceId = peerDeviceId;
                 break;
@@ -285,7 +380,7 @@ public sealed class MeshSyncService : IDisposable
                     break;
                 try
                 {
-                    if (await SyncPeerCoreAsync(peer.DeviceId, cancellationToken))
+                    if (await SyncPeerCoreAsync(peer.DeviceId, gossipOnly: false, cancellationToken))
                         synced++;
                 }
                 catch (Exception ex)
@@ -313,7 +408,7 @@ public sealed class MeshSyncService : IDisposable
 
         try
         {
-            var result = await SyncPeerCoreAsync(peerDeviceId, cancellationToken);
+            var result = await SyncPeerCoreAsync(peerDeviceId, gossipOnly: false, cancellationToken);
             Changed?.Invoke();
             return result;
         }
@@ -323,7 +418,7 @@ public sealed class MeshSyncService : IDisposable
         }
     }
 
-    private async Task<bool> SyncPeerCoreAsync(string peerDeviceId, CancellationToken cancellationToken)
+    private async Task<bool> SyncPeerCoreAsync(string peerDeviceId, bool gossipOnly, CancellationToken cancellationToken)
     {
         var peer = _server.Mesh.GetPeer(peerDeviceId);
         if (peer is null || !MeshTrust.IsValidHex64(peer.Fingerprint))
@@ -333,9 +428,10 @@ public sealed class MeshSyncService : IDisposable
         if (hosts.Count == 0)
             return false;
 
-        // Only initiate mesh auto-auth + sync when SyncEnabled=true OR when we already hold a token for gossip.
+        // Initiate mesh auto-auth + gossip for direct peers, peers with SyncEnabled=true, or peers we already hold a token for.
+        // Auto-discovered peers with SyncEnabled=false stay passive until explicitly enabled by the user.
         var token = _server.Mesh.GetPeerToken(peerDeviceId);
-        if (string.IsNullOrEmpty(token) && !peer.SyncEnabled)
+        if (string.IsNullOrEmpty(token) && !peer.SyncEnabled && !string.Equals(peer.Source, "direct", StringComparison.Ordinal))
             return false;
 
         using var client = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromSeconds(15));
@@ -350,6 +446,7 @@ public sealed class MeshSyncService : IDisposable
             activeHost = hosts[0];
         }
 
+        SyncLocalDevicesIntoDirectory();
         var self = BuildSelfEntry();
         var (_, meshId, _, _) = _server.Mesh.GetIdentity();
         var gossipRequest = new MeshGossipRequest(
@@ -365,10 +462,13 @@ public sealed class MeshSyncService : IDisposable
                 ApiJsonContext.Default.MeshGossipRequest, ApiJsonContext.Default.MeshGossipResponse, tok, ct),
             cancellationToken);
 
-        var (_, newlyRevoked) = _server.Mesh.MergeGossip(gossipResp.Directory, gossipResp.Revoked, peer.Name);
-        ApplyRemoteRevocations(newlyRevoked);
+        if (!string.IsNullOrEmpty(gossipResp.MeshKey))
+            _server.Mesh.MergeMeshKey(gossipResp.MeshId, gossipResp.MeshKey, adoptAsPrimary: true);
 
-        if (!peer.SyncEnabled)
+        var (_, trustedClients, newlyRevoked, storeChanged) = _server.Mesh.MergeGossip(gossipResp.Directory, gossipResp.Revoked, peer.Name);
+        ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
+
+        if (gossipOnly || !peer.SyncEnabled)
             return true;
 
         var localState = BuildLocalMetadataState();
@@ -502,9 +602,11 @@ public sealed class MeshSyncService : IDisposable
 
                     var authed = await authResp.Content.ReadFromJsonAsync(ApiJsonContext.Default.MeshAuthResponse, cancellationToken)
                                  ?? throw new HttpRequestException("Empty mesh auth response");
+                    if (!string.IsNullOrEmpty(authed.MeshKey))
+                        _server.Mesh.MergeMeshKey(authed.MeshId, authed.MeshKey, adoptAsPrimary: true);
                     _server.Mesh.UpdatePeerToken(peer.DeviceId, authed.Token, host);
-                    var (_, newlyRevoked) = _server.Mesh.MergeGossip(authed.MeshDirectory, authed.MeshRevoked, peer.Name);
-                    ApplyRemoteRevocations(newlyRevoked);
+                    var (_, trustedClients, newlyRevoked, storeChanged) = _server.Mesh.MergeGossip(authed.MeshDirectory, authed.MeshRevoked, peer.Name);
+                    ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
                     return (authed.Token, host);
                 }
                 catch (MeshRevokedException)
@@ -628,8 +730,78 @@ public sealed class MeshSyncService : IDisposable
 
     public void ApplyRemoteRevocations(IEnumerable<string> revokedDeviceIds)
     {
-        foreach (var id in revokedDeviceIds)
-            _server.Devices.Revoke(id);
+        _suppressDeviceEvents.Value = true;
+        try
+        {
+            foreach (var id in revokedDeviceIds)
+                _server.Devices.Revoke(id);
+        }
+        finally
+        {
+            _suppressDeviceEvents.Value = false;
+        }
+    }
+
+    /// <summary>
+    /// Materializes trusted phone/viewer devices learned from desktop peers into <see cref="DeviceStore"/>
+    /// (idempotently, with SyncEnabled=false by default) and applies remote revocations.
+    /// </summary>
+    public void ApplyMergedDirectoryResult(
+        IEnumerable<MeshPeerDto> trustedClientDevices,
+        IEnumerable<string> newlyRevokedDeviceIds,
+        bool propagateIfChanged)
+    {
+        var anyDeviceChanged = false;
+        _suppressDeviceEvents.Value = true;
+        try
+        {
+            foreach (var id in newlyRevokedDeviceIds)
+            {
+                if (_server.Devices.Revoke(id))
+                    anyDeviceChanged = true;
+            }
+
+            foreach (var client in trustedClientDevices)
+            {
+                if (string.Equals(client.DeviceId, _server.Mesh.DeviceId, StringComparison.Ordinal))
+                    continue;
+                if (_server.Mesh.IsRevoked(client.DeviceId))
+                    continue;
+                if (client.Role is not ("phone" or "viewer"))
+                    continue;
+                if (_server.Devices.UpsertMeshDevice(
+                    client.DeviceId,
+                    client.Name,
+                    client.Role,
+                    client.IntroducedBy ?? "",
+                    client.UpdatedAtMs))
+                {
+                    anyDeviceChanged = true;
+                }
+            }
+        }
+        finally
+        {
+            _suppressDeviceEvents.Value = false;
+        }
+
+        if (propagateIfChanged || anyDeviceChanged)
+            ScheduleBackgroundGossip();
+    }
+
+    private void OnLocalDevicesChanged()
+    {
+        if (_suppressDeviceEvents.Value || _disposed)
+            return;
+        if (_server.Mesh.SyncLocalClientDevices(_server.Devices.List(), _server.Settings.ServerName))
+            ScheduleBackgroundGossip();
+    }
+
+    private void OnLocalSettingsChanged()
+    {
+        if (_disposed)
+            return;
+        ScheduleBackgroundGossip();
     }
 
     private void OnLocalFavoriteChanged(string relPath, bool favorite)

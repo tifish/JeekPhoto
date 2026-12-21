@@ -161,8 +161,19 @@ public sealed class RemoteConfig
             .Where(r => MeshTrust.IsValidDeviceId(r.DeviceId) && r.RevokedAtMs > 0)
             .GroupBy(r => r.DeviceId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Max(x => x.RevokedAtMs), StringComparer.Ordinal);
-        var remoteDir = directory?.Select(d => new MeshNodeEntry(
-            d.DeviceId, d.Name, d.Platform, d.Role, d.Fingerprint, d.LanHosts, d.PublicHost ?? "", d.UpdatedAtMs, d.IntroducedBy ?? ""));
+        var pinnedById = MeshServers
+            .Where(s => MeshTrust.IsValidDeviceId(s.DeviceId) && MeshTrust.IsValidHex64(s.Fingerprint))
+            .GroupBy(s => s.DeviceId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Fingerprint, StringComparer.Ordinal);
+        var remoteDir = directory?
+            .Where(d => string.Equals(d.Role, "server", StringComparison.Ordinal)
+                && MeshTrust.IsValidDeviceId(d.DeviceId)
+                && MeshTrust.IsValidHex64(d.Fingerprint)
+                && ((d.LanHosts is not null && d.LanHosts.Any(MeshTrust.IsValidHostPort)) || MeshTrust.IsValidHostPort(d.PublicHost))
+                && (!pinnedById.TryGetValue(d.DeviceId.Trim(), out var existingPin)
+                    || string.Equals(existingPin, d.Fingerprint, StringComparison.OrdinalIgnoreCase)))
+            .Select(d => new MeshNodeEntry(
+                d.DeviceId, d.Name, d.Platform, d.Role, d.Fingerprint, d.LanHosts, d.PublicHost ?? "", d.UpdatedAtMs, d.IntroducedBy ?? ""));
         var remoteRevoked = revoked?
             .Where(r => MeshTrust.IsValidDeviceId(r.DeviceId) && r.RevokedAtMs > 0)
             .GroupBy(r => r.DeviceId, StringComparer.Ordinal)
@@ -194,7 +205,8 @@ public sealed class RemoteConfig
                 }
 
                 existing.Name = node.Name;
-                existing.Fingerprint = nextFingerprint;
+                if (!MeshTrust.IsValidHex64(existing.Fingerprint))
+                    existing.Fingerprint = nextFingerprint;
                 existing.LanHosts = nextLanHosts;
                 existing.PublicHost = node.PublicHost;
                 existing.IntroducedBy = node.IntroducedBy;

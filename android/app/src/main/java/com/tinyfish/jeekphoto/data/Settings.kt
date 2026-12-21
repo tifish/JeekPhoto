@@ -7,8 +7,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.jeektools.sync.MeshNodeEntry
-import com.jeektools.sync.MeshTrust
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -169,74 +167,45 @@ class Settings(private val context: Context) : LanPairingStore {
         remoteRevoked: List<com.tinyfish.jeekphoto.api.models.MeshRevocationDto>?,
         introducerName: String,
         directServerDeviceId: String? = null,
-    ) {
+    ): MeshMergeResult {
+        lateinit var outcome: MeshMergeResult
         context.dataStore.edit { prefs ->
             val localDeviceId = prefs[Keys.deviceId].orEmpty()
-            if (MeshTrust.isValidHex32(meshId)) prefs[Keys.meshId] = meshId!!.lowercase()
-            if (MeshTrust.isValidHex64(meshKey)) prefs[Keys.meshKey] = meshKey!!.lowercase()
+            val activeServerDeviceId = directServerDeviceId ?: prefs[Keys.serverDeviceId].orEmpty()
+            val activeServerFingerprint = prefs[Keys.fingerprint].orEmpty()
 
-            val existing = decodeMeshServers(prefs[Keys.meshServers])
-            val existingById = existing.associateBy { it.deviceId }
-            val localDir = existing.associate { s ->
-                s.deviceId to MeshNodeEntry(
-                    deviceId = s.deviceId,
-                    name = s.name,
-                    platform = "windows",
-                    role = "server",
-                    pin = s.fingerprint,
-                    lanHosts = s.lanHosts,
-                    publicHost = s.publicHost,
-                    updatedAt = s.updatedAtMs,
-                    introducedBy = s.introducedBy,
-                )
-            }
-            val localRevoked = decodeMeshRevoked(prefs[Keys.meshRevoked])
-            val incomingDir = remoteDirectory?.map { d ->
-                MeshNodeEntry(
-                    deviceId = d.deviceId,
-                    name = d.name,
-                    platform = d.platform,
-                    role = d.role,
-                    pin = d.fingerprint,
-                    lanHosts = d.lanHosts,
-                    publicHost = d.publicHost.orEmpty(),
-                    updatedAt = d.updatedAtMs,
-                    introducedBy = d.introducedBy.orEmpty(),
-                )
-            }
-            val incomingRevoked = remoteRevoked?.associate { it.deviceId to it.revokedAtMs }
-
-            val merged = MeshTrust.mergeTypedDirectory(
-                localDirectory = localDir,
-                localRevoked = localRevoked,
-                remoteDirectory = incomingDir,
-                remoteRevoked = incomingRevoked,
+            outcome = MeshDirectoryMerger.merge(
                 localDeviceId = localDeviceId,
+                activeServerDeviceId = activeServerDeviceId,
+                activeServerFingerprint = activeServerFingerprint,
+                existingServers = decodeMeshServers(prefs[Keys.meshServers]),
+                existingRevoked = decodeMeshRevoked(prefs[Keys.meshRevoked]),
+                meshId = meshId,
+                meshKey = meshKey,
+                remoteDirectory = remoteDirectory,
+                remoteRevoked = remoteRevoked,
                 introducerName = introducerName,
+                directServerDeviceId = directServerDeviceId,
             )
 
-            val nextServers = merged.directory.values
-                .filter { it.role == "server" && MeshTrust.isConnectable(it) }
-                .map { node ->
-                    val prev = existingById[node.deviceId]
-                    val isDirect = directServerDeviceId != null && node.deviceId == directServerDeviceId
-                    MeshServerEntry(
-                        deviceId = node.deviceId,
-                        name = node.name,
-                        fingerprint = node.pin.uppercase(),
-                        lanHosts = node.lanHosts,
-                        publicHost = node.publicHost,
-                        source = if (isDirect || prev?.source == "direct") "direct" else "mesh",
-                        introducedBy = node.introducedBy.ifEmpty { prev?.introducedBy.orEmpty() },
-                        syncEnabled = if (isDirect) true else (prev?.syncEnabled ?: false),
-                        updatedAtMs = maxOf(prev?.updatedAtMs ?: 0L, node.updatedAt),
-                    )
-                }
-                .sortedBy { it.name.lowercase() }
+            outcome.updatedMeshId?.let { prefs[Keys.meshId] = it }
+            outcome.updatedMeshKey?.let { prefs[Keys.meshKey] = it }
+            prefs[Keys.meshServers] = encodeMeshServers(outcome.servers)
+            prefs[Keys.meshRevoked] = encodeMeshRevoked(outcome.revoked)
 
-            prefs[Keys.meshServers] = encodeMeshServers(nextServers)
-            prefs[Keys.meshRevoked] = encodeMeshRevoked(merged.revoked)
+            // Refresh active server's display name and advertised addresses when updated via mesh.
+            val activeMatch = outcome.servers.firstOrNull {
+                (activeServerDeviceId.isNotEmpty() && it.deviceId == activeServerDeviceId) ||
+                    (activeServerFingerprint.isNotEmpty() && it.fingerprint.equals(activeServerFingerprint, ignoreCase = true))
+            }
+            if (activeMatch != null) {
+                if (activeMatch.name.isNotBlank()) prefs[Keys.serverName] = activeMatch.name
+                if (activeMatch.lanHosts.isNotEmpty()) prefs[Keys.lanHosts] = activeMatch.lanHosts.joinToString(",")
+                if (activeMatch.publicHost.isNotBlank()) prefs[Keys.publicHost] = activeMatch.publicHost
+                if (prefs[Keys.serverDeviceId].isNullOrBlank()) prefs[Keys.serverDeviceId] = activeMatch.deviceId
+            }
         }
+        return outcome
     }
 
     suspend fun setMeshServerSyncEnabled(deviceId: String, enabled: Boolean) {

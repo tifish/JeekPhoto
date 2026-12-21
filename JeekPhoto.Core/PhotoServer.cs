@@ -186,6 +186,7 @@ public sealed class PhotoServer : IAsyncDisposable
     {
         var revokedLocal = Devices.Revoke(deviceId);
         Mesh.RecordRevocation(deviceId);
+        MeshSync.ScheduleBackgroundGossip();
         return revokedLocal;
     }
 

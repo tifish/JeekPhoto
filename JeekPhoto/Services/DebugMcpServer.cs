@@ -2288,6 +2288,27 @@ internal static class DebugMcpServer
         foreach (var h in addresses.LanHosts)
             selfLan.Add((JsonNode)JsonValue.Create(h)!);
 
+        var directoryArr = new JsonArray();
+        var selfEntry = Server.MeshSync.BuildSelfEntry();
+        foreach (var entry in Server.Mesh.GetDirectorySnapshot(selfEntry))
+        {
+            var lanArr = new JsonArray();
+            foreach (var h in entry.LanHosts)
+                lanArr.Add((JsonNode)JsonValue.Create(h)!);
+            directoryArr.Add((JsonNode)new JsonObject
+            {
+                ["deviceId"] = entry.DeviceId,
+                ["name"] = entry.Name,
+                ["platform"] = entry.Platform,
+                ["role"] = entry.Role,
+                ["fingerprint"] = entry.Fingerprint,
+                ["lanHosts"] = lanArr,
+                ["publicHost"] = entry.PublicHost,
+                ["introducedBy"] = entry.IntroducedBy,
+                ["updatedAtMs"] = entry.UpdatedAtMs,
+            });
+        }
+
         var payload = new JsonObject
         {
             ["deviceId"] = Server.Mesh.DeviceId,
@@ -2298,6 +2319,7 @@ internal static class DebugMcpServer
             ["publicHost"] = addresses.PublicHost,
             ["peers"] = peers,
             ["authorizedDevices"] = devices,
+            ["directory"] = directoryArr,
             ["revokedCount"] = Server.Mesh.GetRevokedSnapshot().Count,
             ["favoritesCount"] = Server.Favorites.Paths().Count,
             ["peopleCount"] = Server.PeopleStore.Snapshot().Count,

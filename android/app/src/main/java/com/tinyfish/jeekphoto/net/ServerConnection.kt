@@ -55,6 +55,7 @@ class ServerConnection(
     private val scope: CoroutineScope,
     val apiCache: OfflineApiCache,
     private val isLanPreferred: () -> Boolean = { true },
+    private val onMeshRevoked: (localRevoked: Boolean, activeServerRevoked: Boolean) -> Unit = { _, _ -> },
 ) {
     @Volatile
     private var currentConfig: PairingConfig = initialConfig
@@ -62,6 +63,10 @@ class ServerConnection(
     val config: PairingConfig get() = currentConfig
 
     private val selectMutex = Mutex()
+    private val gossipMutex = Mutex()
+
+    @Volatile
+    private var lastGossipAtMs: Long = 0L
 
     @Volatile
     private var currentHost: String? = null
@@ -149,14 +154,20 @@ class ServerConnection(
 
     private var loop: Job? = null
 
-    /** Starts finding a reachable address, and keeps retrying every 10 seconds while offline. */
+    /** Starts finding a reachable address, retries every 10s while offline, and refreshes mesh every 5m while connected. */
     fun connect() {
         loop?.cancel()
         loop = scope.launch(Dispatchers.IO) {
             runCatching { selectHost(force = false) }
             while (true) {
                 kotlinx.coroutines.delay(10_000)
-                if (_state.value is ConnectionState.Offline) runCatching { selectHost(force = true) }
+                if (_state.value is ConnectionState.Offline) {
+                    runCatching { selectHost(force = true) }
+                } else if (_state.value is ConnectionState.Connected) {
+                    if (System.currentTimeMillis() - lastGossipAtMs >= PERIODIC_GOSSIP_INTERVAL_MS) {
+                        runCatching { gossipMesh() }
+                    }
+                }
             }
         }
     }
@@ -266,43 +277,92 @@ class ServerConnection(
         scope.launch(Dispatchers.IO) { runCatching { gossipMesh() } }
     }
 
-    private suspend fun gossipMesh() {
+    /** Triggers a mesh gossip refresh if connected and the last refresh is older than [minIntervalMs]. */
+    fun refreshMeshIfStale(minIntervalMs: Long = 30_000L) {
+        if (_state.value !is ConnectionState.Connected) return
+        if (System.currentTimeMillis() - lastGossipAtMs < minIntervalMs) return
+        scope.launch(Dispatchers.IO) { runCatching { gossipMesh() } }
+    }
+
+    suspend fun gossipMesh() {
+        gossipMutex.withLock {
+            val cfg = currentConfig
+            if (cfg.meshId.isBlank() || cfg.token.isBlank()) return@withLock
+            val localServers = settings.currentMeshServers().map { s ->
+                com.tinyfish.jeekphoto.api.models.MeshPeerDto(
+                    deviceId = s.deviceId,
+                    name = s.name,
+                    platform = "windows",
+                    role = "server",
+                    fingerprint = s.fingerprint,
+                    lanHosts = s.lanHosts,
+                    publicHost = s.publicHost.ifBlank { null },
+                    updatedAtMs = s.updatedAtMs,
+                    introducedBy = s.introducedBy.ifBlank { null },
+                )
+            }
+            val localRevoked = settings.currentMeshRevoked().map { (id, ts) ->
+                com.tinyfish.jeekphoto.api.models.MeshRevocationDto(deviceId = id, revokedAtMs = ts)
+            }
+            val resp = mesh.meshGossip(
+                com.tinyfish.jeekphoto.api.models.MeshGossipRequest(
+                    meshId = cfg.meshId,
+                    directory = localServers,
+                    revoked = localRevoked,
+                    senderDeviceId = cfg.deviceId.ifBlank { null },
+                    senderName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim(),
+                )
+            )
+            if (resp.code() == 401) {
+                onMeshRevoked(true, false)
+                return@withLock
+            }
+            if (!resp.isSuccessful) return@withLock
+            val body = resp.body() ?: return@withLock
+            lastGossipAtMs = System.currentTimeMillis()
+            val mergeResult = settings.mergeMeshDirectory(
+                meshId = body.meshId,
+                meshKey = body.meshKey,
+                remoteDirectory = body.directory,
+                remoteRevoked = body.revoked,
+                introducerName = body.serverName.ifBlank { cfg.serverName },
+            )
+            applyMergedConfigUpdates(mergeResult, body.serverDeviceId, body.serverName)
+            if (mergeResult.localDeviceRevoked || mergeResult.activeServerRevoked) {
+                onMeshRevoked(mergeResult.localDeviceRevoked, mergeResult.activeServerRevoked)
+            }
+        }
+    }
+
+    internal fun applyMergedConfigUpdates(
+        mergeResult: com.tinyfish.jeekphoto.data.MeshMergeResult,
+        serverDeviceId: String = "",
+        serverName: String = "",
+    ) {
         val cfg = currentConfig
-        if (cfg.meshId.isBlank() || cfg.token.isBlank()) return
-        val localServers = settings.currentMeshServers().map { s ->
-            com.tinyfish.jeekphoto.api.models.MeshPeerDto(
-                deviceId = s.deviceId,
-                name = s.name,
-                platform = "windows",
-                role = "server",
-                fingerprint = s.fingerprint,
-                lanHosts = s.lanHosts,
-                publicHost = s.publicHost.ifBlank { null },
-                updatedAtMs = s.updatedAtMs,
-                introducedBy = s.introducedBy.ifBlank { null },
+        val nextMeshId = mergeResult.updatedMeshId ?: cfg.meshId
+        val nextMeshKey = mergeResult.updatedMeshKey ?: cfg.meshKey
+        val nextServerDeviceId = cfg.serverDeviceId.ifBlank { serverDeviceId }
+        val activeEntry = mergeResult.servers.firstOrNull {
+            (nextServerDeviceId.isNotEmpty() && it.deviceId == nextServerDeviceId) ||
+                it.fingerprint.equals(cfg.fingerprint, ignoreCase = true)
+        }
+        val nextName = activeEntry?.name?.ifBlank { serverName } ?: serverName.ifBlank { cfg.serverName }
+        val nextLan = activeEntry?.lanHosts?.takeIf { it.isNotEmpty() } ?: cfg.lanHosts
+        val nextPub = activeEntry?.publicHost?.takeIf { it.isNotBlank() } ?: cfg.publicHost
+        if (nextMeshId != cfg.meshId || nextMeshKey != cfg.meshKey ||
+            nextServerDeviceId != cfg.serverDeviceId || nextName != cfg.serverName ||
+            nextLan != cfg.lanHosts || nextPub != cfg.publicHost
+        ) {
+            currentConfig = cfg.copy(
+                meshId = nextMeshId,
+                meshKey = nextMeshKey,
+                serverDeviceId = nextServerDeviceId,
+                serverName = nextName,
+                lanHosts = nextLan,
+                publicHost = nextPub,
             )
         }
-        val localRevoked = settings.currentMeshRevoked().map { (id, ts) ->
-            com.tinyfish.jeekphoto.api.models.MeshRevocationDto(deviceId = id, revokedAtMs = ts)
-        }
-        val resp = mesh.meshGossip(
-            com.tinyfish.jeekphoto.api.models.MeshGossipRequest(
-                meshId = cfg.meshId,
-                directory = localServers,
-                revoked = localRevoked,
-                senderDeviceId = cfg.deviceId.ifBlank { null },
-                senderName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim(),
-            )
-        )
-        if (!resp.isSuccessful) return
-        val body = resp.body() ?: return
-        settings.mergeMeshDirectory(
-            meshId = body.meshId,
-            meshKey = null,
-            remoteDirectory = body.directory,
-            remoteRevoked = body.revoked,
-            introducerName = body.serverName.ifBlank { cfg.serverName },
-        )
     }
 
     private suspend fun updateAdvertisedAddresses(lanHosts: List<String>, publicHost: String?) {
@@ -376,6 +436,7 @@ class ServerConnection(
     companion object {
         const val PLACEHOLDER_HOST = "jeekphoto.invalid"
         const val BASE_URL = "https://$PLACEHOLDER_HOST/"
+        private const val PERIODIC_GOSSIP_INTERVAL_MS = 5L * 60 * 1000L
     }
 }
 
@@ -549,7 +610,7 @@ object PairingClient {
                                         publicHost = pub,
                                         serverDeviceId = authed.serverDeviceId,
                                         meshId = authed.meshId.ifBlank { current.meshId },
-                                        meshKey = current.meshKey,
+                                        meshKey = authed.meshKey?.takeIf { MeshTrust.isValidHex64(it) }?.lowercase() ?: current.meshKey,
                                     ),
                                     meshDirectory = authed.meshDirectory,
                                     meshRevoked = authed.meshRevoked,
