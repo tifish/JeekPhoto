@@ -645,6 +645,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => server.Api.OrganizePhonePhotosAsync([item.Id], "2026", "1210.旅行"));
         Assert.Throws<DirectoryNotFoundException>(() => server.Api.GetImportFolders("2026", "1210"));
 
+#if DEBUG
         // Non-polluting Debug test override: sets PhotoRoot in memory, allows organizing, and leaves Settings.json untouched on reset!
         await server.SetPhotoRootForTestingAsync(photoRoot);
         Assert.True(server.IsPhotoRootConfigured);
@@ -663,6 +664,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         await server.ResetPhotoRootTestAsync();
         Assert.False(server.IsPhotoRootConfigured);
         Assert.Equal(initialSettingsJson, await File.ReadAllTextAsync(paths.SettingsFile));
+#endif
     }
 
     [Fact]
@@ -903,6 +905,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
                 synced.Dispose();
             }
 
+#if DEBUG
             // Also exercise PhotoServer cache-directory switching (SetPhotoRootForTestingAsync / ResetPhotoRootTestAsync).
             var appDir = Path.Combine(_dir, "ServerApp");
             var photoRoot = Path.Combine(_dir, "ServerPhotoRoot");
@@ -921,6 +924,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
                     await server.ResetPhotoRootTestAsync();
                 }
             }
+#endif
 
             // Force finalization so any unobserved faulted tasks surface immediately.
             for (var i = 0; i < 3; i++)
@@ -939,6 +943,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         }
     }
 
+#if DEBUG
     [Fact]
     public async Task Test_devices_override_and_concurrent_reconcile_return_deterministic_counts()
     {
@@ -995,4 +1000,5 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         await Task.WhenAll(t1, t2, t3);
         Assert.Equal(6, Assert.Single(synced.GetSources().Devices).TotalCount);
     }
+#endif
 }
