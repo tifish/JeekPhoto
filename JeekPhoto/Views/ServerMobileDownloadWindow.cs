@@ -393,7 +393,7 @@ public sealed class ServerMobileDownloadWindow : Window
             _startServiceButton.Content = Localizer.Get(LocKeys.ServerDl_StartingServiceBtn);
             try
             {
-                await Task.Run(() => _host.SetServerEnabledAsync(true));
+                await _host.SetServerEnabledAsync(true);
                 RefreshView(regenerateLinks: true);
                 if (_host.Server.IsRunning && _host.Server.AppUpdates.Current() is null)
                     StartSync(forceShowProgress: true);

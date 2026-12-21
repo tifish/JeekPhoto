@@ -182,7 +182,7 @@ internal static class DebugMcpServer
         {
             var enabled = args["enabled"]?.GetValue<bool>()
                 ?? throw new ArgumentException("enabled (boolean) is required.");
-            await Task.Run(() => CurrentApp.Host.SetServerEnabledAsync(enabled));
+            await CurrentApp.Host.SetServerEnabledAsync(enabled);
             var payload = new JsonObject
             {
                 ["serverEnabled"] = Server.Settings.ServerEnabled,
@@ -212,9 +212,8 @@ internal static class DebugMcpServer
             });
             if (langArg is not null && persist)
             {
-                var updated = Server.Settings.Clone();
-                updated.Language = JeekPhoto.Client.AppLocalization.SavedLanguage;
-                await Task.Run(() => CurrentApp.Host.ApplySettingsAsync(updated));
+                var language = JeekPhoto.Client.AppLocalization.SavedLanguage;
+                await CurrentApp.Host.UpdateSettingsAsync(s => s.Language = language);
             }
             return ToolText(payload.ToJsonString(PrettyOptions));
         });
@@ -243,9 +242,8 @@ internal static class DebugMcpServer
             });
             if (themeArg is not null && persist)
             {
-                var updated = Server.Settings.Clone();
-                updated.Theme = JeekPhoto.Client.AppTheme.SavedTheme;
-                await Task.Run(() => CurrentApp.Host.ApplySettingsAsync(updated));
+                var theme = JeekPhoto.Client.AppTheme.SavedTheme;
+                await CurrentApp.Host.UpdateSettingsAsync(s => s.Theme = theme);
             }
             return ToolText(payload.ToJsonString(PrettyOptions));
         });

@@ -11,10 +11,17 @@ namespace JeekPhoto.Services;
 public sealed class AppHost
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(AppHost));
+    private readonly SemaphoreSlim _settingsGate = new(1, 1);
 
-    public AppHost(AppPreferencesStore? preferences = null)
+    public AppHost(AppPreferencesStore? preferences = null) : this(new AppPaths(AppContext.BaseDirectory), preferences)
     {
-        Paths = new AppPaths(AppContext.BaseDirectory);
+        Updater.CleanUp();
+        AutoStartInitialization = InitializeAutoStartAsync();
+    }
+
+    internal AppHost(AppPaths paths, AppPreferencesStore? preferences)
+    {
+        Paths = paths;
         Preferences = preferences ?? new AppPreferencesStore(DebugInstanceContext.SettingsStorageAppName, legacyAppPaths: Paths);
         IsFirstRun = !File.Exists(Paths.SettingsFile);
         var settings = ServerSettings.Load(Paths);
@@ -27,8 +34,6 @@ public sealed class AppHost
         Models = new ModelInstaller(Paths, Server);
         Updater = new AppUpdateService(Paths, settings.DisableUpdateMirror);
         Server.RefreshAppUpdateAsync = EnsureFreshCompanionApkForPhoneAsync;
-        Updater.CleanUp();
-        AutoStartInitialization = InitializeAutoStartAsync();
     }
 
     private static readonly TimeSpan CompanionRefreshCooldown = TimeSpan.FromMinutes(2);
@@ -75,46 +80,47 @@ public sealed class AppHost
 
     public void EnsureFirewall() => Firewall.Start(Server.Port);
 
-    public async Task ApplySettingsAsync(ServerSettings settings)
+    // Clone inside the gate so a concurrent preference reload or toggle cannot restore an old root.
+    public async Task UpdateSettingsAsync(Action<ServerSettings> edit, bool syncPreferences = true)
     {
-        var previousPort = Server.Port;
-        var wasRunning = Server.IsRunning;
-        Preferences.SyncFromServerSettings(settings);
-        await Server.ApplySettingsAsync(settings);
-        Updater.Configure(Server.Settings.DisableUpdateMirror);
-        if (Server.Settings.ServerEnabled && Server.IsRunning && (!wasRunning || previousPort != Server.Port))
-            EnsureFirewall();
-    }
-
-    private void OnRoamingSettingsReloaded(RoamingSettings roaming)
-    {
-        _ = Task.Run(async () =>
+        await _settingsGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            try
+            await Task.Run(async () =>
             {
-                var updated = Server.Settings.Clone();
-                updated.Language = roaming.Language;
-                updated.Theme = roaming.Theme;
-                updated.UpdateCheckIntervalHours = roaming.UpdateCheckIntervalHours;
-                updated.DisableUpdateMirror = roaming.DisableUpdateMirror;
-                await Server.ApplySettingsAsync(updated);
+                var previousPort = Server.Port;
+                var wasRunning = Server.IsRunning;
+                var settings = Server.Settings.Clone();
+                edit(settings);
+                if (syncPreferences)
+                    Preferences.SyncFromServerSettings(settings);
+                await Server.ApplySettingsAsync(settings);
                 Updater.Configure(Server.Settings.DisableUpdateMirror);
-            }
-            catch (Exception ex)
-            {
-                Log.ZLogWarning(ex, $"Failed to apply reloaded roaming settings");
-            }
-        });
+                if (Server.Settings.ServerEnabled && Server.IsRunning && (!wasRunning || previousPort != Server.Port))
+                    EnsureFirewall();
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _settingsGate.Release();
+        }
     }
 
-    public async Task SetServerEnabledAsync(bool enabled)
+    private async void OnRoamingSettingsReloaded(RoamingSettings roaming)
     {
-        var settings = Server.Settings.Clone();
-        settings.ServerEnabled = enabled;
-        await ApplySettingsAsync(settings);
+        try
+        {
+            await UpdateSettingsAsync(Preferences.ApplyToServerSettings, syncPreferences: false);
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Failed to apply reloaded roaming settings");
+        }
     }
 
-    public Task<string?> AutoStartInitialization { get; }
+    public Task SetServerEnabledAsync(bool enabled) => UpdateSettingsAsync(s => s.ServerEnabled = enabled);
+
+    public Task<string?> AutoStartInitialization { get; } = Task.FromResult<string?>(null);
 
     private async Task<string?> InitializeAutoStartAsync()
     {

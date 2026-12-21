@@ -383,7 +383,8 @@
                                 <TextBlock Text="{loc:Localize Settings_CardRoot}" Classes="sectionTitle" />
                                 <TextBlock Text="{loc:Localize Settings_RootHint}" Classes="caption" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Grid ColumnDefinitions="120,*,Auto,Auto,Auto" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="120,*,Auto,Auto,Auto" ColumnSpacing="8"
+                                  IsEnabled="{Binding !ClearPhotoRootCommand.IsRunning}">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Settings_PhotoRoot}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}"
                                          PlaceholderText="{loc:Localize Settings_PhotoRootPlaceholder}" />
@@ -393,6 +394,8 @@
                                 <Button Grid.Column="4" x:Name="OpenPhotoRootButton" Content="{loc:Localize Settings_StorageOpenDir}"
                                         Command="{Binding OpenPhotoRootCommand}" IsEnabled="{Binding HasPhotoRoot}" />
                             </Grid>
+                            <TextBlock Text="{Binding ClearRootError}" Classes="errorText" TextWrapping="Wrap"
+                                       IsVisible="{Binding ClearRootError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         </StackPanel>
                     </Border>
 

@@ -103,10 +103,11 @@ public partial class DeviceSyncFolderSetupWindow : Window
         SaveButton.IsEnabled = false;
         try
         {
-            var settings = _host.Server.Settings.Clone();
-            settings.PhoneSyncEnabled = true;
-            settings.SetDevicePhoneSyncFolders(DeviceId, photosDir, screenshotsDir);
-            await Task.Run(() => _host.ApplySettingsAsync(settings));
+            await _host.UpdateSettingsAsync(settings =>
+            {
+                settings.PhoneSyncEnabled = true;
+                settings.SetDevicePhoneSyncFolders(DeviceId, photosDir, screenshotsDir);
+            });
             Saved = true;
             Close();
             return true;

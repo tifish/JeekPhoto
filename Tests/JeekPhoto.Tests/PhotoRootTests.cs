@@ -1,6 +1,9 @@
+using JeekPhoto.Client;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Library;
+using JeekPhoto.Services;
+using JeekPhoto.ViewModels;
 using Microsoft.Data.Sqlite;
 
 namespace JeekPhoto.Tests;
@@ -13,6 +16,100 @@ public sealed class PhotoRootTests : IDisposable
     {
         SqliteConnection.ClearAllPools();
         _temp.Delete(recursive: true);
+    }
+
+    private AppHost OpenHost(AppPaths paths)
+    {
+        AppLocalization.EnsureInitialized();
+        return new AppHost(paths, new AppPreferencesStore(
+            Path.Combine(_temp.FullName, "Local"), Path.Combine(_temp.FullName, "Roaming"), paths.AppDirectory, paths));
+    }
+
+    [Fact]
+    public async Task Failed_clear_restores_the_root_and_shows_an_error_then_allows_retry()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        var root = Path.Combine(_temp.FullName, "library");
+        new ServerSettings { PhotoRoot = root, ServerEnabled = false }.Save(paths);
+        var host = OpenHost(paths);
+        try
+        {
+            using var vm = new MainWindowViewModel(host);
+            using (File.OpenRead(paths.SettingsFile)) // Block atomic replacement on Windows.
+                await vm.ClearPhotoRootCommand.ExecuteAsync(null);
+            Assert.NotEmpty(vm.ClearRootError);
+            Assert.Equal(root, vm.PhotoRoot);
+            Assert.Equal(root, ServerSettings.Load(paths).PhotoRoot);
+
+            await Task.WhenAll(vm.ClearPhotoRootCommand.ExecuteAsync(null),
+                host.UpdateSettingsAsync(s => s.PhoneSyncEnabled = false));
+            Assert.Empty(vm.ClearRootError);
+            var saved = ServerSettings.Load(paths);
+            Assert.Empty(saved.PhotoRoot);
+            Assert.False(saved.PhoneSyncEnabled);
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Clear_button_persists_only_the_root_across_reopen_roaming_reload_and_restart()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        Assert.Equal(@"D:\Photo", ServerSettings.Load(paths).PhotoRoot);
+        var root = Path.Combine(_temp.FullName, "library");
+        var phone = Path.Combine(_temp.FullName, "phone");
+        new ServerSettings { PhotoRoot = root, ServerEnabled = false, PhonePhotosDirectory = phone }.Save(paths);
+        var host = OpenHost(paths);
+        try
+        {
+            using (var vm = new MainWindowViewModel(host))
+            {
+                Assert.Equal(root, vm.PhotoRoot);
+                vm.Port = "invalid";
+                vm.PhonePhotosDirectory = "unsaved";
+                await vm.ClearPhotoRootCommand.ExecuteAsync(null);
+                Assert.Empty(vm.ClearRootError);
+                Assert.Empty(vm.PhotoRoot);
+                Assert.Equal("unsaved", vm.PhonePhotosDirectory);
+            }
+            using var reopened = new MainWindowViewModel(host);
+            Assert.Empty(reopened.PhotoRoot);
+            Assert.Equal(phone, reopened.PhonePhotosDirectory);
+            Assert.Empty(ServerSettings.Load(paths).PhotoRoot);
+
+            var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Server.SettingsChanged += () => applied.TrySetResult();
+            File.WriteAllText(host.Preferences.ActiveRoamingSettingsPath, """{"Theme":"dark"}""");
+            Assert.True(host.Preferences.ReloadRoamingIfChanged());
+            await applied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("dark", host.Server.Settings.Theme);
+            Assert.Empty(host.Server.Settings.PhotoRoot);
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+
+        var restarted = OpenHost(paths);
+        try
+        {
+            await restarted.Server.StartAsync();
+            using var vm = new MainWindowViewModel(restarted);
+            Assert.Empty(vm.PhotoRoot);
+            Assert.False(vm.HasPhotoRoot);
+            Assert.True(vm.PhoneSyncEnabled);
+            Assert.Equal(phone, vm.EffectiveGlobalPhonePhotosPath);
+            Assert.Empty(vm.DefaultPhoneScreenshotsDirectory);
+            Assert.False(restarted.Server.IsPhotoRootConfigured);
+            Assert.False(Directory.Exists(root));
+        }
+        finally
+        {
+            await restarted.StopAsync();
+        }
     }
 
     [Fact]

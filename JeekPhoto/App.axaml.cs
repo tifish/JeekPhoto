@@ -650,12 +650,7 @@ public partial class App : Application
                     Update = Host.Updater.Available is { } available
                         ? CreateBrowserUpdateAction(available)
                         : null,
-                    ApplyPhotoRootDirectory = async dir =>
-                    {
-                        var updated = Host.Server.Settings.Clone();
-                        updated.PhotoRoot = dir;
-                        await Task.Run(() => Host.ApplySettingsAsync(updated));
-                    },
+                    ApplyPhotoRootDirectory = dir => Host.UpdateSettingsAsync(s => s.PhotoRoot = dir),
                 };
                 window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle)))
                 {

@@ -26,6 +26,7 @@ public enum StorageSwitchConfirmation
 public partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly AppHost _host;
+    private ServerSettings _lastSettings;
     private readonly DispatcherTimer _timer;
     private bool _disposed;
 
@@ -37,7 +38,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _themeOptions = AppTheme.BuildThemeOptions();
         _storageLocationOptions = BuildStorageLocationOptions();
         _updateIntervalOptions = BuildUpdateIntervalOptions();
-        LoadSettings(host.Server.Settings);
+        _lastSettings = host.Server.Settings;
+        LoadSettings(_lastSettings);
         LoadStorageState(host.Preferences.GetSnapshot());
         _ = LoadAutoStartAsync(reportInitializationError: true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -479,9 +481,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         if (string.Equals(Server.Settings.Language, code, StringComparison.OrdinalIgnoreCase))
             return;
         AppLocalization.ApplyLanguage(code);
-        var updated = Server.Settings.Clone();
-        updated.Language = code;
-        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+        _ = _host.UpdateSettingsAsync(s => s.Language = code);
     }
 
     [ObservableProperty]
@@ -500,9 +500,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         if (string.Equals(Server.Settings.Theme, code, StringComparison.OrdinalIgnoreCase))
             return;
         AppTheme.ApplyTheme(code);
-        var updated = Server.Settings.Clone();
-        updated.Theme = code;
-        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+        _ = _host.UpdateSettingsAsync(s => s.Theme = code);
     }
 
     /// <summary>Provided by the view to show the storage-switch confirmation modal dialog.</summary>
@@ -842,9 +840,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         PhoneSyncToggleBusy = true;
         try
         {
-            var settings = Server.Settings.Clone();
-            settings.PhoneSyncEnabled = value;
-            await Task.Run(() => _host.ApplySettingsAsync(settings));
+            await _host.UpdateSettingsAsync(s => s.PhoneSyncEnabled = value);
             RefreshPairedDevices();
             RefreshSyncStatus();
             SettingsMessage = Localizer.Get(LocKeys.Settings_SavedAt, $"{DateTime.Now:HH:mm:ss}");
@@ -874,10 +870,30 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool HasPhotoRoot => !string.IsNullOrWhiteSpace(PhotoRoot);
 
-    [RelayCommand]
-    private void ClearPhotoRoot() => PhotoRoot = "";
+    [ObservableProperty]
+    private string _clearRootError = "";
 
-    partial void OnPhotoRootChanged(string value) => NotifyDeviceEditorsDefaults();
+    [RelayCommand]
+    private async Task ClearPhotoRootAsync()
+    {
+        ClearRootError = "";
+        PhotoRoot = "";
+        try
+        {
+            await _host.UpdateSettingsAsync(s => s.PhotoRoot = "", syncPreferences: false);
+        }
+        catch (Exception ex)
+        {
+            PhotoRoot = Server.Settings.PhotoRoot;
+            ClearRootError = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
+        }
+    }
+
+    partial void OnPhotoRootChanged(string value)
+    {
+        ClearRootError = "";
+        NotifyDeviceEditorsDefaults();
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCustomPhonePhotos))]
@@ -1127,9 +1143,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         var hours = ServerSettings.UpdateIntervalIndexToHours(value);
         if (Server.Settings.UpdateCheckIntervalHours == hours)
             return;
-        var updated = Server.Settings.Clone();
-        updated.UpdateCheckIntervalHours = hours;
-        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+        _ = _host.UpdateSettingsAsync(s => s.UpdateCheckIntervalHours = hours);
         RefreshUpdateState(_host.Updater.Snapshot);
     }
 
@@ -1139,9 +1153,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         if (Server.Settings.DisableUpdateMirror == value)
             return;
-        var updated = Server.Settings.Clone();
-        updated.DisableUpdateMirror = value;
-        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+        _ = _host.UpdateSettingsAsync(s => s.DisableUpdateMirror = value);
     }
 
     [RelayCommand]
@@ -1291,7 +1303,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         ServerToggleBusy = true;
         try
         {
-            await Task.Run(() => _host.SetServerEnabledAsync(value));
+            await _host.SetServerEnabledAsync(value);
             SystemMessage = value
                 ? Localizer.Get(LocKeys.Settings_ServerEnabledMsg, Server.Port)
                 : Localizer.Get(LocKeys.Settings_ServerDisabledMsg);
@@ -1654,14 +1666,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SaveSettingsAsync()
     {
-        var settings = Server.Settings.Clone();
         var rawRoot = PhotoRoot.Trim();
-        settings.PhotoRoot = ServerSettings.NormalizePhotoRoot(rawRoot);
-        settings.PhoneSyncEnabled = PhoneSyncEnabled;
-        settings.CacheDirectory = CacheDirectory.Trim();
-        settings.LanHost = LanHost.Trim();
-        settings.PublicHost = PublicHost.Trim();
-        settings.ServerName = ServerName.Trim();
+        var root = ServerSettings.NormalizePhotoRoot(rawRoot);
+        var cacheDirectory = CacheDirectory.Trim();
+        var lanHost = LanHost.Trim();
+        var publicHost = PublicHost.Trim();
+        var serverName = ServerName.Trim();
 
         if (!TryParsePort(Port, out var port) || !TryParsePort(PublicPort, out var publicPort))
         {
@@ -1669,15 +1679,13 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (!PairingService.TryValidateConfiguredLanHosts(settings.LanHost, out var lanError))
+        if (!PairingService.TryValidateConfiguredLanHosts(lanHost, out var lanError))
         {
             SettingsMessage = lanError;
             return;
         }
 
-        settings.Port = port;
-        settings.PublicPort = publicPort;
-        if (rawRoot.Length > 0 && settings.PhotoRoot.Length == 0)
+        if (rawRoot.Length > 0 && root.Length == 0)
         {
             SettingsMessage = Localizer.Get(LocKeys.Settings_InvalidPhotoRoot);
             return;
@@ -1714,25 +1722,28 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         try
         {
-            settings.PhonePhotosDirectory = ServerSettings.NormalizePhoneSyncDirectory(
-                settings.PhotoRoot, SyncCategory.Photos, rawPhonePhotos);
-            settings.PhoneScreenshotsDirectory = ServerSettings.NormalizePhoneSyncDirectory(
-                settings.PhotoRoot, SyncCategory.Screenshots, rawPhoneScreenshots);
-            foreach (var editor in PhoneSyncDeviceFolders)
+            var folders = PhoneSyncDeviceFolders.Select(e => (e.DeviceId, e.PhotosDirectory, e.ScreenshotsDirectory)).ToArray();
+            await _host.UpdateSettingsAsync(settings =>
             {
-                settings.SetDevicePhoneSyncFolders(
-                    editor.DeviceId,
-                    editor.PhotosDirectory,
-                    editor.ScreenshotsDirectory);
-            }
-            await Task.Run(() => _host.ApplySettingsAsync(settings));
+                settings.PhotoRoot = root;
+                settings.CacheDirectory = cacheDirectory;
+                settings.LanHost = lanHost;
+                settings.PublicHost = publicHost;
+                settings.ServerName = serverName;
+                settings.Port = port;
+                settings.PublicPort = publicPort;
+                settings.PhonePhotosDirectory = ServerSettings.NormalizePhoneSyncDirectory(root, SyncCategory.Photos, rawPhonePhotos);
+                settings.PhoneScreenshotsDirectory = ServerSettings.NormalizePhoneSyncDirectory(root, SyncCategory.Screenshots, rawPhoneScreenshots);
+                foreach (var (id, photos, screenshots) in folders)
+                    settings.SetDevicePhoneSyncFolders(id, photos, screenshots);
+            });
             LoadSettings(Server.Settings);
             RefreshPairedDevices();
             RefreshSyncStatus();
             await RefreshStatusAsync();
             SettingsMessage = Localizer.Get(LocKeys.Settings_SavedAt, $"{DateTime.Now:HH:mm:ss}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && settings.PhotoRoot.Length > 0 && !Directory.Exists(settings.PhotoRoot))
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && root.Length > 0 && !Directory.Exists(root))
         {
             SettingsMessage = Localizer.Get(LocKeys.Settings_RootCreationFailed);
         }
@@ -1756,14 +1767,23 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             if (_disposed)
                 return;
-            PhotoRoot = Server.Settings.PhotoRoot;
-            CacheDirectory = Server.Settings.CacheDirectory;
-            PhonePhotosDirectory = Server.Settings.PhonePhotosDirectory;
-            PhoneScreenshotsDirectory = Server.Settings.PhoneScreenshotsDirectory;
+            // Refresh only changed paths so an immediate save leaves unrelated drafts intact.
+            var previous = _lastSettings;
+            var current = _lastSettings = Server.Settings;
+            if (current.PhotoRoot != previous.PhotoRoot)
+                PhotoRoot = current.PhotoRoot;
+            if (current.CacheDirectory != previous.CacheDirectory)
+                CacheDirectory = current.CacheDirectory;
+            if (current.PhonePhotosDirectory != previous.PhonePhotosDirectory)
+                PhonePhotosDirectory = current.PhonePhotosDirectory;
+            if (current.PhoneScreenshotsDirectory != previous.PhoneScreenshotsDirectory)
+                PhoneScreenshotsDirectory = current.PhoneScreenshotsDirectory;
+            static (string, string, string) Paths(DeviceSyncConfig c) => (c.DeviceId, c.PhotosDirectory, c.ScreenshotsDirectory);
+            if (!current.DeviceSyncFolders.Select(Paths).SequenceEqual(previous.DeviceSyncFolders.Select(Paths)))
+                SyncPhoneDeviceFolderEditors(Server.Devices.List(), overwriteDrafts: true);
             _loadingPhoneSyncEnabled = true;
             PhoneSyncEnabled = Server.Settings.PhoneSyncEnabled;
             _loadingPhoneSyncEnabled = false;
-            SyncPhoneDeviceFolderEditors(Server.Devices.List(), overwriteDrafts: true);
             _loadingLanguage = true;
             SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(Server.Settings.Language);
             _loadingLanguage = false;

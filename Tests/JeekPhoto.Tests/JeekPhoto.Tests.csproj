@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -21,6 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\JeekPhoto\JeekPhoto.csproj" />
     <ProjectReference Include="..\..\JeekPhoto.Client\JeekPhoto.Client.csproj" />
     <ProjectReference Include="..\..\JeekPhoto.Core\JeekPhoto.Core.csproj" />
   </ItemGroup>
