@@ -53,7 +53,8 @@ public sealed class PhotoService(PhotoServer server)
 
     public IReadOnlyList<MediaItem> GetMonthMedia(string month, bool favorites) => Library?.GetMonthMedia(month, favorites) ?? [];
 
-    public PhonePhotoSourcesResponse GetPhonePhotoSources() => SyncedPhones.GetSources();
+    public PhonePhotoSourcesResponse GetPhonePhotoSources() =>
+        SyncedPhones.GetSources() with { CanOrganize = server.IsPhotoRootConfigured };
 
     public PhonePhotoDaysResponse? GetPhonePhotoDays(string deviceId, SyncCategory category) => SyncedPhones.GetDays(deviceId, category);
 
@@ -80,7 +81,7 @@ public sealed class PhotoService(PhotoServer server)
         string? folderName = null,
         CancellationToken cancellationToken = default)
     {
-        if (Library is not { } library)
+        if (Library is not { HasValidRoot: true } library)
             throw new InvalidOperationException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
         return await SyncedPhones.OrganizeToLibraryAsync(
             ids,
@@ -159,8 +160,8 @@ public sealed class PhotoService(PhotoServer server)
         var syncedIds = ids.Where(SyncedPhoneLibrary.IsSyncedId).ToList();
         if (syncedIds.Count == 0)
             return server.Manager is { } manager ? await manager.MoveMediaAsync(libIds, targetFolderId, targetRelativePath, cancellationToken) : null;
-        if (Library is not { } library)
-            return null;
+        if (Library is not { HasValidRoot: true } library)
+            throw new InvalidOperationException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
         if (libIds.Count == 0)
             return await SyncedPhones.MoveToLibraryAsync(
                 syncedIds,

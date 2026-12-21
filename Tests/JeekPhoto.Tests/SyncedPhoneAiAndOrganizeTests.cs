@@ -1003,4 +1003,85 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         Assert.Equal(6, Assert.Single(synced.GetSources().Devices).TotalCount);
     }
 #endif
+
+    [Fact]
+    public async Task Unconfigured_photo_root_exposes_CanOrganize_false_blocks_api_and_hides_client_organize_ui()
+    {
+        JeekPhoto.Client.AppLocalization.EnsureInitialized();
+        var appDir = Path.Combine(_dir, "OrganizeVisibilityApp");
+        var phoneCam = Path.Combine(_dir, "OrganizeVisibilityPhoneCam");
+        WriteTestJpeg(Path.Combine(phoneCam, "IMG_20261215_100000.jpg"), new DateTime(2026, 12, 15, 10, 0, 0), 190, 120, 90);
+
+        var settings = new ServerSettings
+        {
+            PhotoRoot = "",
+            PhoneSyncEnabled = true,
+            ServerEnabled = false,
+            DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-org", PhotosDirectory = phoneCam }],
+        };
+        await using var server = new PhotoServer(new AppPaths(appDir), settings, 0);
+        server.Devices.AddOrAuthorize("phone-org", "Pixel Org", role: "phone");
+        await server.StartAsync();
+        await server.RescanAsync();
+        await server.SyncedPhones.RefreshAsync();
+
+        // 1) Server API reports CanOrganize=false and PhotoRootConfigured=false, and blocks organize requests.
+        var sourcesUnset = server.Api.GetPhonePhotoSources();
+        Assert.False(sourcesUnset.CanOrganize);
+        Assert.False(server.Api.GetStatus().PhotoRootConfigured);
+        var dev = Assert.Single(sourcesUnset.Devices);
+        var media = Assert.Single(server.Api.GetPhonePhotoAllMedia(dev.DeviceId, SyncCategory.Photos)!);
+        Assert.True(media.Id < 0);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            server.Api.OrganizePhonePhotosAsync([media.Id]));
+        Assert.Equal(PhotoOrganizeRules.PhotoRootNotConfiguredMessage, ex.Message);
+        Assert.True(File.Exists(Path.Combine(phoneCam, "IMG_20261215_100000.jpg")));
+
+        // 2) Client ViewModels hide all organize entries when PhotoRoot is unset.
+        using var localSource = new JeekPhoto.Services.LocalPhotoSource(server);
+        using var session = new JeekPhoto.Client.BrowserSession(localSource, Path.Combine(_dir, "BrowserOrg.json"));
+        using var browser = new JeekPhoto.Client.ViewModels.BrowserViewModel(session);
+        var phoneVm = new JeekPhoto.Client.ViewModels.PhonePhotosViewModel(browser);
+        try
+        {
+            await phoneVm.LoadAsync(silent: false);
+            Assert.False(browser.CanOrganizePhonePhotos);
+            Assert.False(phoneVm.CanOrganize);
+            var section = Assert.Single(phoneVm.Sections);
+            Assert.Null(section.ActionLabel);
+            Assert.DoesNotContain(phoneVm.SelectionActions, a => a.Label.Contains("整理") || a.Label.Contains("Organize", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(phoneVm.SelectionActions, a => a.Label.Contains("照片库") || a.Label.Contains("Library", StringComparison.OrdinalIgnoreCase));
+
+            browser.OpenViewer(new JeekPhoto.Client.Models.FixedMediaList([media]), 0);
+            Assert.NotNull(browser.Viewer);
+            Assert.True(browser.Viewer!.IsPhonePhoto);
+            Assert.False(browser.Viewer.CanOrganizePhonePhoto);
+            Assert.False(browser.Viewer.CanMoveItem);
+
+            // 3) Configuring a valid PhotoRoot restores CanOrganize=true and all organize UI entries.
+            var nextRoot = Path.Combine(_dir, "RestoredPhotoRoot");
+            var nextSettings = server.Settings.Clone();
+            nextSettings.PhotoRoot = nextRoot;
+            await server.ApplySettingsAsync(nextSettings);
+            await server.RescanAsync();
+
+            var sourcesReady = server.Api.GetPhonePhotoSources();
+            Assert.True(sourcesReady.CanOrganize);
+            Assert.True(server.Api.GetStatus().PhotoRootConfigured);
+
+            await phoneVm.LoadAsync(silent: false);
+            Assert.True(browser.CanOrganizePhonePhotos);
+            Assert.True(phoneVm.CanOrganize);
+            var restoredSection = Assert.Single(phoneVm.Sections);
+            Assert.NotNull(restoredSection.ActionLabel);
+            Assert.Contains(phoneVm.SelectionActions, a => a.Label == Jeek.Avalonia.Localization.Localizer.Get(JeekPhoto.Client.LocKeys.Phone_OrganizeToLibrary));
+            Assert.True(browser.Viewer.CanOrganizePhonePhoto);
+            Assert.True(browser.Viewer.CanMoveItem);
+        }
+        finally
+        {
+            phoneVm.Dispose();
+        }
+    }
 }

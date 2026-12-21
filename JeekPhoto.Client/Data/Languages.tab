@@ -111,14 +111,6 @@ Browser_MoveToFolderPrompt	Choose destination folder for {0} (or type a new path
 Browser_MoveNotFound	No files found to move.	找不到要移动的文件。
 Browser_MovedToast	Moved {0} item(s) to "{1}".	已将 {0} 项移动到“{1}”。
 Browser_MoveFailed	Move failed: {0}	移动失败：{0}
-Browser_SetPhotoRootTitle	Set Photo Directory	设置照片目录
-Browser_SetPhotoRootPrompt	No valid photo directory is configured yet.\nWhen organizing phone photos, they are archived into your PC photo directory by Year/Date. Choose a photo directory to continue organizing immediately.	尚未指定有效的照片目录。\n整理手机照片时，照片将按“年份/日期”规则归档到电脑的照片目录中。请先选择照片目录，保存后将立即继续整理。
-Browser_ChoosePhotoRootBtn	Choose Photo Directory…	选择照片目录…
-Browser_ChoosePhotoRootDialogTitle	Select Photo Directory	选择照片目录
-Browser_PhotoRootInvalidToast	The selected photo directory is unavailable. Please choose a valid folder.	所选照片目录不可用，请重新选择有效的文件夹。
-Browser_PhotoRootSetToast	Photo directory saved. Continuing to organize phone photos…	照片目录已设置，继续整理手机照片…
-Browser_ServerNoPhotoRootTitle	Photo Directory Not Set on Server	服务端未设置照片目录
-Browser_ServerNoPhotoRootMessage	The server does not have a valid photo directory configured yet, so phone photos cannot be organized.\nOpen "Management Window → Settings" on the server PC, set "Photo Directory", save, and try again.	服务端尚未指定有效的照片目录，无法整理手机照片。\n请在运行 JeekPhoto 服务的电脑上打开“管理窗口 → 设置”，指定“照片目录”并保存后再试。
 Browser_ServerNoPhotoRootToast	Photo directory not configured on server. Please set it on the server first.	服务端尚未指定照片目录，请先在服务端设置。
 Browser_OrganizeNotFound	No phone photos found to organize.	找不到要整理的手机照片。
 Browser_OrganizeMultiTarget	{0} and {1} folder(s)	{0} 等 {1} 个目录
@@ -621,24 +613,24 @@ Sync_ErrorMain	Photo Sync: {0} last failed: {1}	照片同步：{0} 上次出错�
 Sync_ErrorSummary	{0} last failed: {1}	{0} 上次出错：{1}
 Sync_IdleCompleted	Photo Sync: Idle ({0} at {1}: {2})	照片同步：空闲（{0} 最近于 {1}：{2}）
 Sync_ReadyMain	Photo Sync: Folders ready; enable sync on your phone to start automatically	照片同步：目录已就绪，在手机端开启同步开关后会自动同步
+Sync_NoneConfiguredMain	Photo Sync: Paired phone(s) have no sync folders set	照片同步：已配对手机尚未设置同步目录
 Sync_PhoneDisabledMain	Photo Sync: Phone directory sync is turned off	照片同步：已关闭手机目录同步
 Sync_ReadySummary	{0} phone(s) ready · Enable sync on your phone to start	{0} 台手机已就绪 · 在手机端开启同步后自动同步
+Sync_NoneConfiguredSummary	{0} phone(s) paired · No sync folders set	已配对 {0} 台手机 · 尚未设置同步目录
 Sync_PhoneDisabledSummary	Phone directory sync is off	已关闭手机目录同步
 Sync_NoPhonesMain	Photo Sync: No paired phones yet	照片同步：尚未配对手机
-Sync_RowDefaultSuffix	{0} (default)	{0}（默认）
 Sync_BadgeUnconfigured	Unconfigured	未配置
 Sync_BadgeDisabled	Disabled	已关闭
 Sync_BadgeSyncing	Syncing	同步中
 Sync_BadgeError	Error	出错
 Sync_BadgeReady	Ready	已就绪
 Sync_RowNeverSynced	Not synced yet	尚未同步
+Sync_RowUnconfigured	No sync folders set (won't sync)	未设置同步目录（不同步）
 Sync_RowSyncingCount	Syncing {0} {1}/{2} {3}	正在同步{0} {1}/{2} {3}
 Sync_RowSyncingPhase	Syncing {0} ({1})	正在同步{0}（{1}）
 Sync_RowLastError	Last error: {0}	上次出错：{0}
 Sync_RowLastSync	Last sync {0}: {1}	最近同步 {0}：{1}
 Sync_SaveFailed	Save failed: {0}	保存失败：{0}
-Sync_PhotosDirInvalid	Invalid photos folder: {0}	照片目录无效：{0}
-Sync_ScreenshotsDirInvalid	Invalid screenshots folder: {0}	截图目录无效：{0}
 Sync_PhoneDeviceDirInvalid	Invalid {1} folder for "{0}": {2}	手机“{0}”的{1}目录无效：{2}
 Sync_NeedAbsPath	Please use a full absolute path.	请使用完整的绝对路径。
 Sync_DriveNotFound	Drive or root directory does not exist: {0}	磁盘或根目录不存在：{0}
@@ -651,8 +643,7 @@ Settings_PairingSubtitle	Pair phones, viewers, or other PCs in the same network;
 Settings_ConnectPcToggle	Connect Another PC…	连接另一台电脑…
 Settings_ShowAllDevices	Show All ({0})	展开全部（{0}）
 Settings_NoDevices	No paired devices yet. Click "Pair New Device…" above to scan the QR code.	尚未配对设备。点击上方“配对新设备…”扫码完成配对。
-Settings_DeviceFolderSummary	Folders: {0}	独立目录：{0}
-Settings_DeviceDefaultSummary	Using default phone sync folders	使用默认手机同步目录
+Settings_DeviceFolderSummary	Folders: {0}	同步目录：{0}
 Settings_CardRoot	Photo Root Folder	照片根目录
 Settings_RootHint	Clear takes effect immediately and keeps your files. With no root, only phone folders sync. Save other path edits below. Missing folders are created automatically. Desktop root sync skips nested phone folders.	点击“清空”立即生效，保留原文件，仅同步手机目录。其他路径修改请在下方保存。目录不存在时自动创建，桌面端同步根目录时会排除其中的手机目录。
 Settings_InvalidPhotoRoot	Enter a valid absolute path for the root folder, such as D:\Photo, or leave empty.	请输入有效的根目录绝对路径（例如 D:\Photo），或留空不使用根目录。
@@ -664,16 +655,14 @@ Settings_ClearRoot	Clear	清空
 Settings_CardPhoneSync	Phone Sync Folders	手机同步目录
 Settings_PhoneSyncEnabled	Enable phone directory sync (can be turned off independently of the photo root)	启用手机目录同步（可与照片根目录独立开关）
 Settings_PhoneSyncDisabledHint	Phone directory sync is disabled on this PC. Connected phones will pause syncing until re-enabled.	本机已关闭手机目录同步，已连接手机将暂停目录同步，重新勾选即可恢复。
-Settings_PhoneSyncHint	Configure default Photos/Screenshots sync folders and optional per-phone directories below; leave default folders empty to use subfolders under the photo root.	可配置全局默认「照片/截图」目录，并为每台手机单独指定不同目录；默认目录留空时自动放在照片根目录下（无根目录时请直接指定路径）。
-Settings_PerDevicePhoneSyncTitle	Per-Phone Sync Folders	各手机独立同步目录
-Settings_PerDevicePhoneSyncHint	Each paired phone can have its own Photos and Screenshots directories; leave empty to follow the default folders above.	每台已配对手机可单独设置照片和截图目录，互不冲突；留空时自动沿用上方默认目录。
-Settings_DeviceBadgeCustom	Custom	独立目录
-Settings_DeviceBadgeDefault	Default	默认目录
-Settings_DeviceResetDefault	Restore Default	恢复默认
-Settings_DefaultPathPlaceholder	Default: {0}	默认：{0}
-Settings_NeedRootFirst	Set a root folder above, or pick a folder directly	请设置上方根目录，或直接选择目录
-Settings_ResetDefaultShort	Default	默认
-Settings_EffectivePreviewLabel	Effective sync folders	当前生效目录
+Settings_PhoneSyncHint	Set Photos and Screenshots sync folders independently for each paired phone; unset folders will not sync.	每台已配对手机各自独立设置照片与截图目录；未设置的目录将不会同步。
+Settings_PhoneSyncNoPhones	No paired phones yet. Pair a phone in "Device Pairing" below to configure its sync folders.	尚未配对手机。请在下方“设备配对”中配对手机后，再为其设置同步目录。
+Settings_PhoneDirUnsetPlaceholder	Not set (won't sync)	未设置（不同步）
+Settings_DeviceBadgeUnset	Not set (won't sync)	未设置（不同步）
+Settings_DeviceBadgeBoth	Photos & Screenshots	已设照片和截图
+Settings_DeviceBadgePhotosOnly	Photos only	仅同步照片
+Settings_DeviceBadgeScreenshotsOnly	Screenshots only	仅同步截图
+Settings_DeviceClearAll	Clear All	全部清空
 Settings_SaveDirectories	Save Directory Settings	保存目录设置
 Settings_PickPhonePhotosDir	Select Phone Photos Sync Folder	选择手机照片同步目录
 Settings_PickPhoneScreenshotsDir	Select Phone Screenshots Sync Folder	选择手机截图同步目录
@@ -825,13 +814,13 @@ LanPair_ExpiredTimeout	Pairing request timed out.	配对请求已超时过期。
 LanPair_RemainingSec	{0}s left	剩余 {0} 秒
 FolderSetup_Title	Set Up Photos & Screenshots Folders	设置照片和截图文件夹
 FolderSetup_Headline	Device Authorized — Set Up Sync Folders	已授权连接，设置同步文件夹
-FolderSetup_Subtitle	"{0}" is authorized. Confirm where photos and screenshots should be saved (defaults to subfolders inside your root directory).	已授权“{0}”连接。请确认照片和截图的保存位置（默认放在根目录下的“手机照片”和“手机截图”文件夹）。
+FolderSetup_Subtitle	"{0}" is authorized. Choose where this phone's photos and screenshots should be saved, or skip to leave them unset (won't sync).	已授权“{0}”连接。请为该手机设置照片和截图同步目录，也可稍后设置（未设置的目录不同步）。
 FolderSetup_PhotosLabel	Photos Folder (Phone Camera)	照片文件夹（手机相册）
-FolderSetup_PhotosPlaceholder	Default: <Root>\手机照片	默认：<根目录>\手机照片
+FolderSetup_PhotosPlaceholder	Not set (won't sync)	未设置（不同步）
 FolderSetup_ScreenshotsLabel	Screenshots Folder (Screenshots & Screen Recordings)	截图文件夹（手机截图与录屏）
-FolderSetup_ScreenshotsPlaceholder	Default: <Root>\手机截图	默认：<根目录>\手机截图
-FolderSetup_Hint	Missing folders are created automatically when saved and apply to this phone (matching the default keeps using the shared default rule). You can change or restore defaults later in Management Window → "Settings".	保存时将自动创建不存在的目录，并作为该手机的同步目录（与默认路径相同时自动沿用默认规则）。后续可在管理窗口“设置”页随时修改或恢复默认。
-FolderSetup_ResetDefault	Restore Root Defaults	恢复根目录默认
+FolderSetup_ScreenshotsPlaceholder	Not set (won't sync)	未设置（不同步）
+FolderSetup_Hint	Missing folders are created automatically when saved and apply only to this phone. Leave either field empty to skip syncing that category. You can change or clear folders anytime in Management Window → "Settings".	保存时将自动创建不存在的目录，且仅作用于该手机；留空的分类不同步。后续可在管理窗口“设置”页随时修改或清空。
+FolderSetup_ResetDefault	Fill Suggested Paths	填入建议路径
 FolderSetup_Skip	Set Up Later	稍后设置
 FolderSetup_Save	Save & Enable	保存并启用
 FolderSetup_EmptyError	Please enter at least a photos or screenshots folder path, or click "Set Up Later".	请至少填写照片或截图文件夹路径，或点击“稍后设置”。

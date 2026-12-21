@@ -161,11 +161,9 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             }
                             store.setLiveRemoteCategories(fetched, phoneSyncEnabled = body.phoneSyncEnabled)
                             if (!body.phoneSyncEnabled) {
-                                store.finishRun(
-                                    0, 0, 0, 0,
-                                    error = if (isManual) "电脑端已关闭手机目录同步，请在电脑“设置”页开启" else null,
-                                    showBannerIfIdle = isManual,
-                                )
+                                if (bannerStarted || !store.status.value.error.isNullOrBlank()) {
+                                    store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = false)
+                                }
                                 return@withContext Result.success()
                             }
                             fetched.associateBy { it.category }
@@ -344,13 +342,12 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     }
 
                     if (readyCategories == 0) {
-                        val errorMsg = missingDirError
-                            ?: if (unconfiguredCount > 0) "请先在电脑管理窗口的“设置”页指定根目录或同步目录" else null
-                        if (bannerStarted || errorMsg != null) {
-                            if (errorMsg != null) {
-                                reportServerProgress(connection, active = false, category = null, phase = "完成", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = errorMsg)
-                            }
-                            store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = errorMsg, showBannerIfIdle = isManual)
+                        if (missingDirError != null) {
+                            reportServerProgress(connection, active = false, category = null, phase = "完成", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = missingDirError)
+                            store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = missingDirError, showBannerIfIdle = isManual)
+                        } else if (bannerStarted || !store.status.value.error.isNullOrBlank()) {
+                            // Unconfigured per-phone sync folders are normal ("do not sync"): skip silently without error.
+                            store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = null, showBannerIfIdle = false)
                         }
                         return@withContext Result.success()
                     }

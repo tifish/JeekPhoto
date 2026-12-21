@@ -74,6 +74,19 @@ class ServerConnection(
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     val state: StateFlow<ConnectionState> = _state
 
+    private val _photoRootConfigured = MutableStateFlow(true)
+    val photoRootConfigured: StateFlow<Boolean> = _photoRootConfigured
+
+    fun updatePhotoRootConfigured(configured: Boolean) {
+        _photoRootConfigured.value = configured
+    }
+
+    suspend fun refreshServerStatus() {
+        if (_state.value !is ConnectionState.Connected) return
+        val status = runCatching { server.getStatus().takeIf { it.isSuccessful }?.body() }.getOrNull() ?: return
+        _photoRootConfigured.value = status.photoRootConfigured
+    }
+
     /** Fast probe client for LAN candidates so off-home Wi-Fi falls back quickly. */
     private val lanProbeClient: OkHttpClient = pinnedClientBuilder(initialConfig.fingerprint)
         .connectTimeout(1200, TimeUnit.MILLISECONDS)
@@ -271,6 +284,7 @@ class ServerConnection(
 
     private suspend fun applyWinner(winner: ProbeResult) {
         currentHost = winner.host
+        _photoRootConfigured.value = winner.photoRootConfigured
         _state.value = ConnectionState.Connected(winner.host, winner.isLan)
         if (settings.lastHost() != winner.host) settings.setLastHost(winner.host)
         updateAdvertisedAddresses(winner.advertisedLanHosts, winner.advertisedPublicHost)
@@ -397,6 +411,7 @@ class ServerConnection(
                 isLan = isLan,
                 advertisedLanHosts = status?.lanHosts?.filter { it.isNotBlank() } ?: emptyList(),
                 advertisedPublicHost = status?.publicHost,
+                photoRootConfigured = status?.photoRootConfigured ?: true,
             )
         }
     } catch (_: Exception) {

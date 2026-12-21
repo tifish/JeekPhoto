@@ -102,6 +102,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     val knownWifis by app.settings.knownWifiSsids.collectAsState(initial = emptyList())
     val meshServers by app.settings.meshServers.collectAsState(initial = emptyList())
     val syncStatus by app.photoSync.status.collectAsState()
+    val liveConfigVersion by app.photoSync.liveConfigVersion.collectAsState()
 
     var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
     var configRefreshTick by remember { mutableIntStateOf(0) }
@@ -146,7 +147,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
         configRefreshTick++
     }
 
-    LaunchedEffect(connState is ConnectionState.Connected, connection.config.fingerprint, configRefreshTick) {
+    LaunchedEffect(connState is ConnectionState.Connected, connection.config.fingerprint, configRefreshTick, liveConfigVersion) {
         if (connState is ConnectionState.Connected) {
             pcSyncConfig = withContext(Dispatchers.IO) {
                 runCatching { connection.sync.getSyncConfig().takeIf { it.isSuccessful }?.body() }.getOrNull()
@@ -162,21 +163,24 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     val screenshotsCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
     val anyCategoryEnabled = syncPhotos || syncScreenshots
 
-    val photosIssue = if (syncPhotos && isConnected && pcSyncConfig != null && pcAllowsPhoneSync) describePcCategoryIssue(photosCat) else null
-    val screenshotsIssue = if (syncScreenshots && isConnected && pcSyncConfig != null && pcAllowsPhoneSync) describePcCategoryIssue(screenshotsCat) else null
-    val hasAnyReadyEnabledCategory = (syncPhotos && photosIssue == null) || (syncScreenshots && screenshotsIssue == null)
-    val allEnabledCategoriesBlockedOnPc = anyCategoryEnabled && isConnected && pcSyncConfig != null && pcAllowsPhoneSync && !hasAnyReadyEnabledCategory
-    val anyEnabledCategoryBlockedOnPc = photosIssue != null || screenshotsIssue != null
+    val photosPcState = if (syncPhotos && isConnected && pcSyncConfig != null && pcAllowsPhoneSync) inspectPcCategory(photosCat) else null
+    val screenshotsPcState = if (syncScreenshots && isConnected && pcSyncConfig != null && pcAllowsPhoneSync) inspectPcCategory(screenshotsCat) else null
+    val hasAnyReadyEnabledCategory = (syncPhotos && photosPcState?.kind == PcCategoryStateKind.READY) ||
+        (syncScreenshots && screenshotsPcState?.kind == PcCategoryStateKind.READY)
+    val allEnabledBlockedOnPc = anyCategoryEnabled && isConnected && pcSyncConfig != null && pcAllowsPhoneSync && !hasAnyReadyEnabledCategory
+    val anyEnabledErrorOnPc = photosPcState?.kind == PcCategoryStateKind.ERROR || screenshotsPcState?.kind == PcCategoryStateKind.ERROR
+    val anyEnabledUnconfiguredOnPc = photosPcState?.kind == PcCategoryStateKind.UNCONFIGURED || screenshotsPcState?.kind == PcCategoryStateKind.UNCONFIGURED
+    val allEnabledUnconfiguredOnPc = allEnabledBlockedOnPc && !anyEnabledErrorOnPc
 
-    LaunchedEffect(pcSyncConfig, allEnabledCategoriesBlockedOnPc, syncStatus.state, syncStatus.error) {
+    LaunchedEffect(pcSyncConfig, anyEnabledErrorOnPc, syncStatus.state, syncStatus.error) {
         val err = syncStatus.error
         if (!syncStatus.isRunning &&
             syncStatus.state == SyncRunState.ERROR &&
             !err.isNullOrBlank() &&
             pcSyncConfig != null &&
             pcAllowsPhoneSync &&
-            !allEnabledCategoriesBlockedOnPc &&
-            (err.contains("同步目录") || err.contains("手机目录同步") || err.contains("允许同步") || err.contains("已关闭与此电脑"))
+            !anyEnabledErrorOnPc &&
+            (err.contains("同步目录") || err.contains("手机目录同步") || err.contains("指定根目录") || err.contains("允许同步") || err.contains("已关闭与此电脑"))
         ) {
             app.photoSync.dismissBanner()
         }
@@ -284,13 +288,15 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
             // Card 1: Target PC & Live Sync Status
             val (badgeText, badgeTone) = when {
                 syncStatus.isRunning -> "同步中" to SyncPillTone.INFO
-                !pcAllowsPhoneSync -> "电脑已关闭" to SyncPillTone.WARNING
+                !pcAllowsPhoneSync -> "电脑已关闭" to SyncPillTone.NEUTRAL
                 !anyCategoryEnabled -> "未开启" to SyncPillTone.NEUTRAL
-                allEnabledCategoriesBlockedOnPc -> "需电脑设目录" to SyncPillTone.WARNING
+                allEnabledUnconfiguredOnPc -> "未设目录" to SyncPillTone.NEUTRAL
+                allEnabledBlockedOnPc -> "目录异常" to SyncPillTone.WARNING
                 !isConnected -> "离线" to SyncPillTone.NEUTRAL
                 syncStatus.state == SyncRunState.WAITING_WIFI -> "等待 Wi-Fi" to SyncPillTone.NEUTRAL
                 syncStatus.state == SyncRunState.ERROR -> "上次出错" to SyncPillTone.WARNING
-                anyEnabledCategoryBlockedOnPc -> "部分待配置" to SyncPillTone.WARNING
+                anyEnabledErrorOnPc -> "目录异常" to SyncPillTone.WARNING
+                anyEnabledUnconfiguredOnPc -> "部分同步" to SyncPillTone.INFO
                 else -> "已就绪" to SyncPillTone.SUCCESS
             }
 
@@ -373,19 +379,29 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                             )
                         }
                         !pcAllowsPhoneSync -> {
-                            SyncAlertBox(
+                            SyncInfoBox(
                                 text = "电脑端已关闭手机目录同步，请在电脑管理窗口「设置」页开启手机目录同步。",
+                                isError = false,
                             )
                         }
-                        allEnabledCategoriesBlockedOnPc -> {
-                            SyncAlertBox(
-                                text = "电脑端尚未为已开启的目录设置路径，请在电脑管理窗口「设置」页指定根目录或同步目录。",
+                        allEnabledUnconfiguredOnPc -> {
+                            SyncInfoBox(
+                                text = "电脑未设置此手机的同步目录，当前不会同步。如需同步，请在电脑管理窗口「设置 → 手机同步目录」中为此手机指定目录。",
+                                isError = false,
+                                testTag = "syncPcConfigStatus",
+                            )
+                        }
+                        allEnabledBlockedOnPc -> {
+                            SyncInfoBox(
+                                text = "电脑端为此手机配置的同步目录当前不可用，请检查磁盘或重新配置。",
+                                isError = true,
                                 testTag = "syncPcConfigStatus",
                             )
                         }
                         syncStatus.pendingLocalDeletes.isNotEmpty() -> {
-                            SyncAlertBox(
+                            SyncInfoBox(
                                 text = "电脑端已删除 ${syncStatus.pendingLocalDeletes.size} 个文件，待从手机同步删除。",
+                                isError = true,
                                 actionLabel = "确认删除",
                                 onAction = ::confirmPendingLocalDeletes,
                             )
@@ -422,7 +438,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val canSyncNow = syncStatus.isRunning ||
-                            (isConnected && anyCategoryEnabled && pcAllowsPhoneSync && !allEnabledCategoriesBlockedOnPc)
+                            (isConnected && anyCategoryEnabled && pcAllowsPhoneSync && !allEnabledBlockedOnPc)
                         Button(
                             onClick = {
                                 if (syncStatus.isRunning) {
@@ -474,12 +490,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     SyncCategoryToggleSection(
                         title = "照片（相机相册）",
                         subtitle = "DCIM/Camera",
-                        pcStatusText = if (syncPhotos && pcAllowsPhoneSync && isConnected && pcSyncConfig != null) {
-                            photosIssue ?: "电脑端目录已就绪"
-                        } else {
-                            null
-                        },
-                        pcStatusIsError = photosIssue != null,
+                        pcState = photosPcState,
                         enabled = syncPhotos,
                         direction = syncPhotosDirection,
                         switchTestTag = "syncPhotosSwitch",
@@ -503,12 +514,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     SyncCategoryToggleSection(
                         title = "截图与录屏",
                         subtitle = "Screenshots 及录屏目录",
-                        pcStatusText = if (syncScreenshots && pcAllowsPhoneSync && isConnected && pcSyncConfig != null) {
-                            screenshotsIssue ?: "电脑端目录已就绪"
-                        } else {
-                            null
-                        },
-                        pcStatusIsError = screenshotsIssue != null,
+                        pcState = screenshotsPcState,
                         enabled = syncScreenshots,
                         direction = syncScreenshotsDirection,
                         switchTestTag = "syncScreenshotsSwitch",
@@ -676,8 +682,7 @@ private fun SwitchTargetPcDialog(
 private fun SyncCategoryToggleSection(
     title: String,
     subtitle: String,
-    pcStatusText: String?,
-    pcStatusIsError: Boolean,
+    pcState: PcCategoryState?,
     enabled: Boolean,
     direction: SyncDirection,
     switchTestTag: String,
@@ -706,11 +711,15 @@ private fun SyncCategoryToggleSection(
             Switch(checked = enabled, onCheckedChange = null)
         }
         if (enabled) {
-            pcStatusText?.let { status ->
+            pcState?.let { status ->
                 Text(
-                    status,
+                    status.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (pcStatusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    color = when (status.kind) {
+                        PcCategoryStateKind.READY -> MaterialTheme.colorScheme.primary
+                        PcCategoryStateKind.UNCONFIGURED -> MaterialTheme.colorScheme.onSurfaceVariant
+                        PcCategoryStateKind.ERROR -> MaterialTheme.colorScheme.error
+                    },
                 )
             }
             SyncDirectionChips(
@@ -750,14 +759,15 @@ internal fun SyncStatusPill(text: String, tone: SyncPillTone) {
 }
 
 @Composable
-private fun SyncAlertBox(
+private fun SyncInfoBox(
     text: String,
+    isError: Boolean,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     testTag: String? = null,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
+        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth().let { if (testTag != null) it.testTag(testTag) else it },
     ) {
@@ -769,7 +779,7 @@ private fun SyncAlertBox(
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             if (actionLabel != null && onAction != null) {
@@ -781,9 +791,20 @@ private fun SyncAlertBox(
     }
 }
 
-private fun describePcCategoryIssue(cat: SyncCategoryConfig?): String? = when {
-    cat == null || !cat.configured -> "电脑端未设目录"
-    !cat.directoryExists -> "电脑端目录不存在"
-    !cat.markerValid -> "电脑端目录缺少 .stfolder 保护标记"
-    else -> null
+internal enum class PcCategoryStateKind {
+    READY,
+    UNCONFIGURED,
+    ERROR,
+}
+
+internal data class PcCategoryState(
+    val kind: PcCategoryStateKind,
+    val message: String,
+)
+
+internal fun inspectPcCategory(cat: SyncCategoryConfig?): PcCategoryState = when {
+    cat == null || !cat.configured -> PcCategoryState(PcCategoryStateKind.UNCONFIGURED, "电脑未设置此手机的同步目录（不同步）")
+    !cat.directoryExists -> PcCategoryState(PcCategoryStateKind.ERROR, "电脑端目录不存在")
+    !cat.markerValid -> PcCategoryState(PcCategoryStateKind.ERROR, "电脑端目录缺少 .stfolder 保护标记")
+    else -> PcCategoryState(PcCategoryStateKind.READY, "电脑端目录已就绪")
 }

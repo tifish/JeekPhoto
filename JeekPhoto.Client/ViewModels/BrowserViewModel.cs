@@ -118,10 +118,21 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     private bool _isPhoneSyncActive;
 
     [ObservableProperty]
+    private bool _canOrganizePhonePhotos;
+
+    partial void OnCanOrganizePhonePhotosChanged(bool value)
+    {
+        _phonePhotos?.OnCanOrganizeChanged();
+        Viewer?.RefreshOrganizeAvailability();
+    }
+
+    [ObservableProperty]
     private string _phonePhotosTooltip = Localizer.Get(LocKeys.Nav_PhonePhotosTipDefault);
 
-    internal void UpdatePhonePhotoSummary(IReadOnlyList<PhonePhotoSource> devices)
+    internal void UpdatePhonePhotoSummary(IReadOnlyList<PhonePhotoSource> devices, bool? canOrganize = null)
     {
+        if (canOrganize is { } can)
+            CanOrganizePhonePhotos = can;
         _lastPhoneDevices = devices;
         SyncedPhoneCount = devices.Count;
         IsPhoneSyncActive = devices.Any(d => d.SyncActive);
@@ -168,7 +179,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
         {
             var response = await Session.Source.GetPhonePhotoSourcesAsync();
             if (!_disposed)
-                UpdatePhonePhotoSummary(response.Devices);
+                UpdatePhonePhotoSummary(response.Devices, response.CanOrganize);
         }
         catch (Exception)
         {
@@ -211,12 +222,6 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     /// </summary>
     public Func<IReadOnlyList<MediaItem>, Func<string, string?, Task<ImportFoldersResponse>>, Task<Views.OrganizePickResult?>> PickOrganizeTarget { get; set; } =
         (_, _) => Task.FromResult<Views.OrganizePickResult?>(null);
-
-    /// <summary>Local desktop only: opens the OS folder picker to choose the computer's photo directory.</summary>
-    public Func<string, Task<string?>>? PickPhotoRootDirectory { get; set; }
-
-    /// <summary>Local desktop only: validates, saves, and applies a newly selected photo directory on the server.</summary>
-    public Func<string, Task>? ApplyPhotoRootDirectory { get; set; }
 
     /// <summary>Remote only: whether items can be kept on this computer.</summary>
     public bool CanKeepOffline => Session.Source.Offline is not null;
@@ -564,64 +569,25 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Ensures the server's photo directory (PhotoRoot) is configured before organizing phone photos.
-    /// On the local desktop app, guides the user to pick and save a photo directory so organizing can continue seamlessly.
-    /// On remote / standalone clients, shows clear guidance to configure the photo directory on the server PC.
-    /// </summary>
-    private async Task<bool> EnsurePhotoRootConfiguredAsync()
-    {
-        var status = await Session.Source.GetStatusAsync();
-        if (status is null || status.PhotoRootConfigured)
-            return true;
-
-        if (Session.Source.IsLocal && PickPhotoRootDirectory is not null && ApplyPhotoRootDirectory is not null)
-        {
-            var proceed = await Confirm(
-                Localizer.Get(LocKeys.Browser_SetPhotoRootTitle),
-                Localizer.Get(LocKeys.Browser_SetPhotoRootPrompt),
-                Localizer.Get(LocKeys.Browser_ChoosePhotoRootBtn));
-            if (!proceed)
-                return false;
-
-            var chosen = await PickPhotoRootDirectory(Localizer.Get(LocKeys.Browser_ChoosePhotoRootDialogTitle));
-            if (string.IsNullOrWhiteSpace(chosen))
-                return false;
-
-            await ApplyPhotoRootDirectory(chosen.Trim());
-            var updated = await Session.Source.GetStatusAsync();
-            if (updated is { PhotoRootConfigured: false })
-            {
-                ShowToast(Localizer.Get(LocKeys.Browser_PhotoRootInvalidToast));
-                return false;
-            }
-
-            ShowToast(Localizer.Get(LocKeys.Browser_PhotoRootSetToast));
-            return true;
-        }
-
-        await Notify(
-            Localizer.Get(LocKeys.Browser_ServerNoPhotoRootTitle),
-            Localizer.Get(LocKeys.Browser_ServerNoPhotoRootMessage),
-            Localizer.Get(LocKeys.Common_GotIt));
-        ShowToast(Localizer.Get(LocKeys.Browser_ServerNoPhotoRootToast));
-        return false;
-    }
-
-    /// <summary>
     /// Organizes one or more synced phone photos into the server's photo directory using the same
     /// Year/MMDD[.Location][.Note] dialog and existing-folder auto-matching rules as mobile.
-    /// If the server has no valid photo directory configured yet, guides the user first.
+    /// Available only when the server has a valid photo root configured.
     /// </summary>
     public async Task<bool> OrganizePhonePhotosAsync(IReadOnlyList<MediaItem> items)
     {
         var phoneItems = items.Where(i => i.Id < 0).ToList();
-        if (phoneItems.Count == 0)
+        if (phoneItems.Count == 0 || !CanOrganizePhonePhotos)
             return false;
 
         try
         {
-            if (!await EnsurePhotoRootConfiguredAsync())
+            var status = await Session.Source.GetStatusAsync();
+            if (status is { PhotoRootConfigured: false })
+            {
+                CanOrganizePhonePhotos = false;
+                ShowToast(Localizer.Get(LocKeys.Browser_ServerNoPhotoRootToast));
                 return false;
+            }
 
             var picked = await PickOrganizeTarget(
                 phoneItems,

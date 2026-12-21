@@ -354,7 +354,9 @@ public sealed record PhonePhotoSource(
     int TotalCount,
     IReadOnlyList<PhonePhotoCategory> Categories);
 
-public sealed record PhonePhotoSourcesResponse(IReadOnlyList<PhonePhotoSource> Devices);
+public sealed record PhonePhotoSourcesResponse(
+    IReadOnlyList<PhonePhotoSource> Devices,
+    bool CanOrganize = true);
 
 public sealed record PhonePhotoDaysResponse(
     string DeviceId,

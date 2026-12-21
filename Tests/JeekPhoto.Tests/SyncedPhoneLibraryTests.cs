@@ -74,7 +74,7 @@ public sealed class SyncedPhoneLibraryTests : IDisposable
     }
 
     [Fact]
-    public async Task Empty_when_no_sync_directories_exist_and_follows_PhotoRoot_defaults_with_dedup()
+    public async Task Empty_when_no_per_device_sync_directories_configured_even_if_PhotoRoot_subfolders_exist()
     {
         var settings = new ServerSettings { PhotoRoot = "" };
         var devices = new List<PairedDevice> { Phone("p1", "Pixel 10"), Phone("p2", "Pixel 11") };
@@ -85,22 +85,23 @@ public sealed class SyncedPhoneLibraryTests : IDisposable
             await synced.RefreshAsync();
             Assert.Empty(synced.GetSources().Devices);
 
-            // Setting PhotoRoot without creating default phone sync subfolders keeps list clean.
+            // Setting PhotoRoot and even creating <PhotoRoot>\手机照片 on disk must NOT pull in unconfigured phones.
             var photoRoot = Path.Combine(_dir, "PhotoRoot");
-            Directory.CreateDirectory(photoRoot);
+            var camDir = Path.Combine(photoRoot, ServerSettings.DefaultPhonePhotosFolderName);
+            WriteJpeg(Path.Combine(camDir, "IMG_20261201_100000.jpg"), new DateTime(2026, 12, 1, 10, 0, 0));
             settings.PhotoRoot = photoRoot;
             await synced.RefreshAsync();
             Assert.Empty(synced.GetSources().Devices);
 
-            // Once default <PhotoRoot>\手机照片 exists on disk, it appears automatically without duplicating per phone.
-            var camDir = Path.Combine(photoRoot, ServerSettings.DefaultPhonePhotosFolderName);
-            WriteJpeg(Path.Combine(camDir, "IMG_20261201_100000.jpg"), new DateTime(2026, 12, 1, 10, 0, 0));
+            // Explicitly configuring p1's Photos directory makes ONLY p1 and ONLY Photos appear.
+            settings.SetDevicePhoneSyncFolders("p1", camDir, "");
             await synced.RefreshAsync();
             var after = synced.GetSources();
-            Assert.Single(after.Devices);
-            Assert.Equal(1, after.Devices[0].TotalCount);
-            Assert.Single(after.Devices[0].Categories);
-            Assert.Equal(SyncCategory.Photos, after.Devices[0].Categories[0].Category);
+            var dev = Assert.Single(after.Devices);
+            Assert.Equal("p1", dev.DeviceId);
+            Assert.Equal(1, dev.TotalCount);
+            Assert.Single(dev.Categories);
+            Assert.Equal(SyncCategory.Photos, dev.Categories[0].Category);
         }
     }
 

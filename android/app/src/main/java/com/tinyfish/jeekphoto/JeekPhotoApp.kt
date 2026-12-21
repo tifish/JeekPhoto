@@ -93,7 +93,9 @@ class JeekPhotoApp : Application() {
     private val syncEvents by lazy {
         SyncEventClient(
             scope = scope,
-            onInit = { categories, phoneSyncEnabled -> onRemoteSyncInit(categories, phoneSyncEnabled) },
+            onInit = { categories, phoneSyncEnabled, photoRootConfigured ->
+                onRemoteSyncInit(categories, phoneSyncEnabled, photoRootConfigured)
+            },
             onRemoteChange = { event -> onRemoteSyncEvent(event) },
             onDisconnect = { photoSync.clearLiveRemoteCategories() },
         )
@@ -469,7 +471,14 @@ class JeekPhotoApp : Application() {
 
     private val remoteSyncDebounceJob = AtomicReference<Job?>(null)
 
-    private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>, phoneSyncEnabled: Boolean) {
+    private fun onRemoteSyncInit(
+        categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>,
+        phoneSyncEnabled: Boolean,
+        photoRootConfigured: Boolean?,
+    ) {
+        if (photoRootConfigured != null) {
+            _connection.value?.updatePhotoRootConfigured(photoRootConfigured)
+        }
         photoSync.setLiveRemoteCategories(categories, phoneSyncEnabled)
         if (!phoneSyncEnabled) return
         scope.launch {

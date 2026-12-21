@@ -293,10 +293,10 @@ public partial class App : Application
     }
 
     /// <summary>Opens the management window directly on the unified Settings tab.</summary>
-    public void ShowSettings(bool expandConnectPc = false)
+    public void ShowSettings(bool expandConnectPc = false, string? section = null)
     {
         ShowMainWindow();
-        (Desktop.MainWindow as MainWindow)?.ShowSettings(expandConnectPc);
+        (Desktop.MainWindow as MainWindow)?.ShowSettings(expandConnectPc, section);
     }
 
     private WindowIcon? _appWindowIcon;
@@ -650,25 +650,10 @@ public partial class App : Application
                     Update = Host.Updater.Available is { } available
                         ? CreateBrowserUpdateAction(available)
                         : null,
-                    ApplyPhotoRootDirectory = dir => Host.UpdateSettingsAsync(s => s.PhotoRoot = dir),
                 };
                 window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle)))
                 {
                     Icon = AppWindowIcon,
-                };
-                vm.PickPhotoRootDirectory = async title =>
-                {
-                    var current = Host.Server.Settings.PhotoRoot;
-                    var start = !string.IsNullOrWhiteSpace(current) && Directory.Exists(current)
-                        ? await window.StorageProvider.TryGetFolderFromPathAsync(current)
-                        : null;
-                    var picked = await window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-                    {
-                        Title = title,
-                        AllowMultiple = false,
-                        SuggestedStartLocation = start,
-                    });
-                    return picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
                 };
             }
             finally

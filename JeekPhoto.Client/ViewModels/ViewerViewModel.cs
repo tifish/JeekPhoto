@@ -128,10 +128,22 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private bool _isFavorite;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanMoveItem))]
     private bool _isLibraryItem = true;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOrganizePhonePhoto))]
     private bool _isPhonePhoto;
+
+    public bool CanOrganizePhonePhoto => IsPhonePhoto && _browser.CanOrganizePhonePhotos;
+
+    public bool CanMoveItem => IsLibraryItem || _browser.CanOrganizePhonePhotos;
+
+    internal void RefreshOrganizeAvailability()
+    {
+        OnPropertyChanged(nameof(CanOrganizePhonePhoto));
+        OnPropertyChanged(nameof(CanMoveItem));
+    }
 
     [ObservableProperty]
     private bool _canLoadOriginal;
@@ -735,7 +747,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task OrganizeAsync()
     {
-        if (Item is not { Id: < 0 } item)
+        if (Item is not { Id: < 0 } item || !CanOrganizePhonePhoto)
             return;
         if (await _browser.OrganizePhonePhotosAsync([item]) && !_disposed)
             _browser.CloseViewer();

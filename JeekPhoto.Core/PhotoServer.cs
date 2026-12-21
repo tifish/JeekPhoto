@@ -448,6 +448,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var nowEnabled = settings.ServerEnabled;
         var portChanged = settings.Port != Settings.Port;
         var cacheChanged = !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
+        var prevPhotoRootConfigured = IsPhotoRootConfigured;
         var prevExcluded = Settings.GetExcludedPhoneRelativeDirectories();
         var nextExcluded = settings.GetExcludedPhoneRelativeDirectories();
         var excludedChanged = !prevExcluded.SequenceEqual(nextExcluded, StringComparer.OrdinalIgnoreCase);
@@ -487,6 +488,8 @@ public sealed class PhotoServer : IAsyncDisposable
         else
         {
             SyncedPhones.ReloadSources();
+            if (restartLibrary || prevPhotoRootConfigured != IsPhotoRootConfigured)
+                PhonePhotosChanged?.Invoke();
         }
 
         if (!nowEnabled)

@@ -131,43 +131,13 @@ public sealed class PhotoSyncService : IDisposable
             _engine.PruneUnusedWatchers([]);
             return;
         }
-        foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
-        {
-            var globalDir = settings.ResolveGlobalPhoneSyncDirectory(category);
-            if (!string.IsNullOrWhiteSpace(globalDir) && Directory.Exists(globalDir))
-            {
-                active.Add(globalDir);
-                _engine.GetOrWatch(globalDir);
-            }
-        }
 
-        foreach (var cfg in settings.DeviceSyncFolders ?? [])
+        foreach (var dir in settings.GetAllConfiguredPhoneSyncDirectories())
         {
-            if (!string.IsNullOrWhiteSpace(cfg.PhotosDirectory) && Directory.Exists(cfg.PhotosDirectory))
+            if (Directory.Exists(dir))
             {
-                active.Add(cfg.PhotosDirectory);
-                _engine.GetOrWatch(cfg.PhotosDirectory);
-            }
-            if (!string.IsNullOrWhiteSpace(cfg.ScreenshotsDirectory) && Directory.Exists(cfg.ScreenshotsDirectory))
-            {
-                active.Add(cfg.ScreenshotsDirectory);
-                _engine.GetOrWatch(cfg.ScreenshotsDirectory);
-            }
-        }
-
-        if (pairedDevices is not null)
-        {
-            foreach (var device in pairedDevices)
-            {
-                foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
-                {
-                    var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: false);
-                    if (dir is not null && Directory.Exists(dir))
-                    {
-                        active.Add(dir);
-                        _engine.GetOrWatch(dir);
-                    }
-                }
+                active.Add(dir);
+                _engine.GetOrWatch(dir);
             }
         }
 
@@ -186,11 +156,8 @@ public sealed class PhotoSyncService : IDisposable
     public static string ComputeDirectoryKey(string fullPath) => SyncPathGuard.ComputeDirectoryKey(fullPath);
 
     /// <summary>
-    /// Resolves the PC local directory for a device and sync category, or null when unconfigured.
-    /// Priority (per category independently):
-    /// 1. Explicit per-device override in DeviceSyncFolders for that category.
-    /// 2. Global custom PhonePhotosDirectory / PhoneScreenshotsDirectory.
-    /// 3. Default subfolder under PhotoRoot (&lt;PhotoRoot&gt;\手机照片 or &lt;PhotoRoot&gt;\手机截图).
+    /// Resolves the explicitly configured PC local directory for a device and sync category,
+    /// or null when that phone/category has no configured directory (never falls back to global or PhotoRoot paths).
     /// </summary>
     public string? ResolveDirectory(string deviceId, string deviceName, SyncCategory category, bool createFallbackIfRootExists = false)
     {
@@ -203,18 +170,8 @@ public sealed class PhotoSyncService : IDisposable
             return testDir;
         }
 #endif
-        var settings = _getSettings();
-        var explicitPath = settings.GetExplicitDevicePhoneSyncDirectory(deviceId, category);
-        if (explicitPath.Length > 0)
-            return explicitPath;
-
-        var fallback = settings.ResolveGlobalPhoneSyncDirectory(category);
-        if (fallback.Length == 0)
-            return null;
-        // Only the drive or UNC share must exist. Create the default/global fallback directory when requested.
-        if (createFallbackIfRootExists && Directory.Exists(Path.GetPathRoot(fallback)))
-            Directory.CreateDirectory(fallback);
-        return fallback;
+        var explicitPath = _getSettings().ResolvePhoneSyncDirectory(deviceId, category);
+        return explicitPath.Length > 0 ? explicitPath : null;
     }
 
     public SyncConfigResponse GetConfig(PairedDevice device)
@@ -480,7 +437,7 @@ public sealed class PhotoSyncService : IDisposable
             throw new PhoneSyncDisabledException("电脑端已关闭手机目录同步，请在电脑管理窗口的“设置”页开启。");
         var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
         if (dir is null)
-            throw new DirectoryNotFoundException("电脑端尚未配置此目录的同步路径，请在电脑管理窗口的“设置”页指定根目录或手机同步目录。");
+            throw new DirectoryNotFoundException("电脑未设置此手机的同步目录，请在电脑管理窗口的“设置”页为此手机配置同步目录。");
         if (!Directory.Exists(dir))
             throw new DirectoryNotFoundException($"电脑端的同步目录不存在：{dir}。请检查磁盘或重新配置。");
         return dir;

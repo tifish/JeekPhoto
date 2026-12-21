@@ -55,10 +55,11 @@ internal static class GridActions
         if (page is not OfflineSetPageViewModel)
         {
             items.Add(new Separator());
-            if (!isLibraryItem)
+            if (!isLibraryItem && browser.CanOrganizePhonePhotos)
                 items.Add(MenuItem(Localizer.Get(LocKeys.Phone_OrganizeToLibraryEllipsis), () => _ = browser.OrganizePhonePhotosAsync([item])));
             items.Add(MenuItem(Localizer.Get(LocKeys.Common_RenameEllipsis), () => _ = browser.RenameMediaAsync(item)));
-            items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToEllipsis), () => _ = browser.MoveMediaAsync([item])));
+            if (isLibraryItem || browser.CanOrganizePhonePhotos)
+                items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToEllipsis), () => _ = browser.MoveMediaAsync([item])));
             items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToRecycleBinEllipsis), () => _ = browser.DeleteMediaAsync([item])));
         }
         if (browser.Session.Source.LocalPath(item.Id) is { } path)

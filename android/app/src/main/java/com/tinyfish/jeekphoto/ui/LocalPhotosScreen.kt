@@ -91,7 +91,9 @@ import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.saket.telephoto.ExperimentalTelephotoApi
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
@@ -133,6 +135,9 @@ fun LocalPhotosScreen(
     val movePaused by moveQueue.paused.collectAsState()
     val localMoveUpdates by moveQueue.localUpdates.collectAsState()
     val localSyncUpdates by app.photoSync.localUpdates.collectAsState()
+    val connState by (connection?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow<com.tinyfish.jeekphoto.net.ConnectionState>(com.tinyfish.jeekphoto.net.ConnectionState.Offline("")) }).collectAsState()
+    val serverPhotoRootConfigured by (connection?.photoRootConfigured ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val canMoveToPc = connection != null && serverPhotoRootConfigured
     val hiddenUris = remember(moveJobs) { hiddenUrisOf(moveJobs) }
     val savedAlbums by settings.localAlbums.collectAsState(initial = null)
     val custom = savedAlbums ?: return
@@ -481,11 +486,17 @@ fun LocalPhotosScreen(
             }
         }
         if (connection != null) {
+            scope.launch(Dispatchers.IO) { connection.refreshServerStatus() }
             moveQueue.schedulePendingWork(canSilentDeleteAwaiting = nowGranted)
         }
     }
-    LaunchedEffect(connection, builtin, hasAccess, manageMediaGranted, silentDeletePromptDismissed, viewing, moveCandidates, pendingNetworkChoice) {
-        if (connection != null &&
+    LaunchedEffect(connection, connState is com.tinyfish.jeekphoto.net.ConnectionState.Connected) {
+        if (connection != null && connState is com.tinyfish.jeekphoto.net.ConnectionState.Connected) {
+            withContext(Dispatchers.IO) { connection.refreshServerStatus() }
+        }
+    }
+    LaunchedEffect(canMoveToPc, builtin, hasAccess, manageMediaGranted, silentDeletePromptDismissed, viewing, moveCandidates, pendingNetworkChoice) {
+        if (canMoveToPc &&
             builtin &&
             hasAccess &&
             supportsSilentMediaDelete() &&
@@ -578,7 +589,7 @@ fun LocalPhotosScreen(
                                 }
                             },
                             actions = {
-                                if (connection != null) {
+                                if (canMoveToPc) {
                                     IconButton(
                                         onClick = {
                                             val selectedPhotos = photos.filter { it.uri in picked }
@@ -867,7 +878,7 @@ fun LocalPhotosScreen(
                                                         enabled = !busy,
                                                         modifier = Modifier.testTag("selectDay_$day"),
                                                     ) { Text(if (allPicked) "取消全选" else "全选当天") }
-                                                } else if (connection != null) {
+                                                } else if (canMoveToPc) {
                                                     TextButton(
                                                         onClick = { openMoveDialog(items) },
                                                         enabled = !busy && !loading,
@@ -994,7 +1005,7 @@ fun LocalPhotosScreen(
             }) { Text("取消") } },
         )
     }
-    if (showSilentDeletePrompt && connection != null && canOfferSilentDeletePermission) {
+    if (showSilentDeletePrompt && canMoveToPc && canOfferSilentDeletePermission) {
         SilentDeletePermissionDialog(
             forMoveAction = pendingMoveAfterPermission != null,
             onOpenSettings = ::launchManageAllFilesSettings,
@@ -1010,7 +1021,7 @@ fun LocalPhotosScreen(
         )
     }
     val candidates = moveCandidates
-    if (candidates != null && connection != null) {
+    if (candidates != null && canMoveToPc) {
         MoveToPcConfirmDialog(
             photos = candidates,
             albumId = album.id,
@@ -1021,7 +1032,7 @@ fun LocalPhotosScreen(
         )
     }
     val networkChoice = pendingNetworkChoice
-    if (networkChoice != null && connection != null) {
+    if (networkChoice != null && canMoveToPc) {
         MoveNetworkChoiceDialog(
             targetPath = "${networkChoice.year}/${networkChoice.folderName}",
             count = networkChoice.photos.size,

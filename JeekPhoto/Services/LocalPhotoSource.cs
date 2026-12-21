@@ -154,7 +154,7 @@ public sealed class LocalPhotoSource : IPhotoSource
         {
             return await Task.Run(action);
         }
-        catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             throw new PhotoSourceException(ex.Message, ex);
         }

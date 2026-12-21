@@ -141,6 +141,9 @@ class PhotoSyncStore(
     private val _remoteUpdates = MutableStateFlow(0L)
     val remoteUpdates: StateFlow<Long> = _remoteUpdates
 
+    private val _liveConfigVersion = MutableStateFlow(0L)
+    val liveConfigVersion: StateFlow<Long> = _liveConfigVersion
+
     fun baselineKey(deviceId: String, category: SyncCategory): String = "$deviceId:${category.name}"
 
     fun getBaseline(deviceId: String, category: SyncCategory): CategorySyncBaseline = synchronized(lock) {
@@ -181,10 +184,13 @@ class PhotoSyncStore(
         snapshot.categories[baselineKey(deviceId, category)]?.lastRemoteRevision ?: 0L
     }
 
-    fun setLiveRemoteCategories(categories: List<LiveRemoteCategory>, phoneSyncEnabled: Boolean = true) = synchronized(lock) {
-        liveRemotePhoneSyncEnabled = phoneSyncEnabled
-        liveRemote.clear()
-        for (cat in categories) liveRemote[cat.category] = cat
+    fun setLiveRemoteCategories(categories: List<LiveRemoteCategory>, phoneSyncEnabled: Boolean = true) {
+        synchronized(lock) {
+            liveRemotePhoneSyncEnabled = phoneSyncEnabled
+            liveRemote.clear()
+            for (cat in categories) liveRemote[cat.category] = cat
+        }
+        _liveConfigVersion.value++
     }
 
     fun isLiveRemotePhoneSyncEnabled(): Boolean? = synchronized(lock) { liveRemotePhoneSyncEnabled }

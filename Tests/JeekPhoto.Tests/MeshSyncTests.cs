@@ -517,7 +517,16 @@ public class MeshSyncTests
                 Port = portA,
                 LanHost = $"127.0.0.1:{portA}",
                 ServerEnabled = true,
-                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-pixel", PhotosDirectory = customPhoneADir }],
+                DeviceSyncFolders =
+                [
+                    new DeviceSyncConfig { DeviceId = "phone-pixel", PhotosDirectory = customPhoneADir },
+                    new DeviceSyncConfig
+                    {
+                        DeviceId = "phone-default",
+                        PhotosDirectory = Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName),
+                        ScreenshotsDirectory = Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName),
+                    },
+                ],
             };
             var portB = GetFreeTcpPort();
             var settingsB = new ServerSettings
@@ -623,6 +632,7 @@ public class MeshSyncTests
             {
                 PhotoRoot = rootA,
                 PhoneSyncEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-shared-1", PhotosDirectory = phoneDirA }],
                 ServerName = "PC-A-Full",
                 Port = portA,
                 LanHost = $"127.0.0.1:{portA}",
@@ -634,7 +644,7 @@ public class MeshSyncTests
             {
                 PhotoRoot = "", // Rootless! Phone sync only!
                 PhoneSyncEnabled = true,
-                PhonePhotosDirectory = phoneDirB,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-shared-1", PhotosDirectory = phoneDirB }],
                 ServerName = "PC-B-PhoneOnly",
                 Port = portB,
                 LanHost = $"127.0.0.1:{portB}",

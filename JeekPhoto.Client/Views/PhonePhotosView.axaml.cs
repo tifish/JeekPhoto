@@ -21,7 +21,7 @@ public partial class PhonePhotosView : PageView
             {
                 if (vm.HasSelection)
                     await vm.ToggleSelectDayAsync(day);
-                else
+                else if (vm.CanOrganize)
                     await vm.OrganizeDayAsync(day);
             }
             else if (vm.Browser.CanKeepOffline)

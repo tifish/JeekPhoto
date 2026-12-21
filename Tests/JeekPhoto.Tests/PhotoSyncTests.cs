@@ -17,61 +17,87 @@ public class PhotoSyncTests
     };
 
     [Fact]
-    public void Default_sync_folders_follow_PhotoRoot_support_independent_custom_overrides_and_load_legacy_settings()
+    public void Per_device_sync_folders_never_fallback_to_global_or_PhotoRoot_and_load_legacy_settings_cleanly()
     {
         var temp = Directory.CreateTempSubdirectory();
         try
         {
             var rootA = Path.Combine(temp.FullName, "RootA");
-            var rootB = Path.Combine(temp.FullName, "RootB");
-            var customShots = Path.Combine(temp.FullName, "CustomScreenshots");
+            var phoneACam = Path.Combine(temp.FullName, "PhoneA", "Camera");
+            var phoneAShots = Path.Combine(temp.FullName, "PhoneA", "Screenshots");
+            var phoneBCam = Path.Combine(temp.FullName, "PhoneB", "Camera");
+            var phoneCShots = Path.Combine(temp.FullName, "PhoneC", "Screenshots");
+            var underRootCam = Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName);
+            Directory.CreateDirectory(rootA);
+            Directory.CreateDirectory(phoneACam);
+            Directory.CreateDirectory(phoneAShots);
+            Directory.CreateDirectory(phoneBCam);
+            Directory.CreateDirectory(phoneCShots);
+            Directory.CreateDirectory(underRootCam);
 
-            var settings = new ServerSettings { PhotoRoot = rootA };
+            var settings = new ServerSettings { PhotoRoot = rootA, PhoneSyncEnabled = true };
+            settings.SetDevicePhoneSyncFolders("dev-a", phoneACam, phoneAShots);
+            settings.SetDevicePhoneSyncFolders("dev-b", phoneBCam, "");
+            settings.SetDevicePhoneSyncFolders("dev-c", "", phoneCShots);
+            // Explicitly setting a path under PhotoRoot\手机照片 is kept verbatim (never collapsed away).
+            settings.SetDevicePhoneSyncFolders("dev-under-root", underRootCam, "");
+
             using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
-            var device = TestDevice();
+            var devA = TestDevice("dev-a", "Phone A");
+            var devB = TestDevice("dev-b", "Phone B");
+            var devC = TestDevice("dev-c", "Phone C");
+            var devUnset = TestDevice("dev-unset", "Phone Unset");
+            var devUnderRoot = TestDevice("dev-under-root", "Phone Root");
 
-            // Defaults sit directly under PhotoRoot and are created on demand.
-            var defaultPhotosA = service.ResolveDirectory(device.Id, device.Name, SyncCategory.Photos, createFallbackIfRootExists: true);
-            var defaultShotsA = service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots, createFallbackIfRootExists: false);
-            Assert.Equal(Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName), defaultPhotosA);
-            Assert.Equal(Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName), defaultShotsA);
-            Assert.True(Directory.Exists(defaultPhotosA));
-            Assert.False(Directory.Exists(defaultShotsA));
+            // Phone A: both Photos and Screenshots configured.
+            Assert.Equal(Path.GetFullPath(phoneACam), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Photos, createFallbackIfRootExists: true));
+            Assert.Equal(Path.GetFullPath(phoneAShots), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Screenshots, createFallbackIfRootExists: true));
+            var cfgA = service.GetConfig(devA);
+            Assert.All(cfgA.Categories, c => Assert.True(c.Configured));
 
-            // Changing PhotoRoot updates uncustomized defaults automatically.
-            settings.PhotoRoot = rootB;
-            Assert.Equal(
-                Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName),
-                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Photos));
-            Assert.Equal(
-                Path.Combine(rootB, ServerSettings.DefaultPhoneScreenshotsFolderName),
-                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots));
-            Assert.False(Directory.Exists(rootB));
-            var shots = service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots, createFallbackIfRootExists: true);
-            Assert.True(Directory.Exists(shots));
+            // Phone B: only Photos configured -> Screenshots stays null (does not fall back to PhotoRoot or Phone A).
+            Assert.Equal(Path.GetFullPath(phoneBCam), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Photos));
+            Assert.Null(service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Screenshots, createFallbackIfRootExists: true));
+            var cfgB = service.GetConfig(devB);
+            Assert.True(cfgB.Categories.Single(c => c.Category == SyncCategory.Photos).Configured);
+            Assert.False(cfgB.Categories.Single(c => c.Category == SyncCategory.Screenshots).Configured);
+            Assert.Throws<DirectoryNotFoundException>(() => service.GetManifest(devB, SyncCategory.Screenshots));
 
-            // Customizing Screenshots independently leaves Photos tracking PhotoRoot.
-            settings.PhoneScreenshotsDirectory = customShots;
-            Assert.Equal(
-                Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName),
-                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Photos));
-            Assert.Equal(
-                Path.GetFullPath(customShots),
-                service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots));
+            // Phone C: only Screenshots configured -> Photos stays null.
+            Assert.Null(service.ResolveDirectory(devC.Id, devC.Name, SyncCategory.Photos, createFallbackIfRootExists: true));
+            Assert.Equal(Path.GetFullPath(phoneCShots), service.ResolveDirectory(devC.Id, devC.Name, SyncCategory.Screenshots));
+            var cfgC = service.GetConfig(devC);
+            Assert.False(cfgC.Categories.Single(c => c.Category == SyncCategory.Photos).Configured);
+            Assert.True(cfgC.Categories.Single(c => c.Category == SyncCategory.Screenshots).Configured);
+            Assert.Throws<DirectoryNotFoundException>(() => service.GetManifest(devC, SyncCategory.Photos));
 
-            // Normalizing an explicit path that equals the default collapses back to "" (tracks PhotoRoot).
-            Assert.Equal("", ServerSettings.NormalizePhoneSyncDirectory(rootB, SyncCategory.Photos, Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName)));
-            Assert.Equal(Path.GetFullPath(customShots), ServerSettings.NormalizePhoneSyncDirectory(rootB, SyncCategory.Screenshots, customShots));
+            // Unset phone: neither category resolves or auto-creates folders under PhotoRoot.
+            Assert.Null(service.ResolveDirectory(devUnset.Id, devUnset.Name, SyncCategory.Photos, createFallbackIfRootExists: true));
+            Assert.Null(service.ResolveDirectory(devUnset.Id, devUnset.Name, SyncCategory.Screenshots, createFallbackIfRootExists: true));
+            Assert.False(Directory.Exists(Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName)));
+            var cfgUnset = service.GetConfig(devUnset);
+            Assert.True(cfgUnset.PhoneSyncEnabled);
+            Assert.All(cfgUnset.Categories, c => Assert.False(c.Configured));
+            Assert.Throws<DirectoryNotFoundException>(() => service.GetManifest(devUnset, SyncCategory.Photos));
 
-            // Legacy Settings.json containing obsolete SyncDirectory and per-device overrides loads cleanly.
+            // Phone explicitly configured to <PhotoRoot>\手机照片 keeps that explicit path.
+            Assert.Equal(Path.GetFullPath(underRootCam), service.ResolveDirectory(devUnderRoot.Id, devUnderRoot.Name, SyncCategory.Photos));
+            Assert.Null(service.ResolveDirectory(devUnderRoot.Id, devUnderRoot.Name, SyncCategory.Screenshots));
+
+            // Legacy Settings.json containing obsolete PhonePhotosDirectory / PhoneScreenshotsDirectory / SyncDirectory
+            // deserializes without error and NEVER silently applies old global directories to unconfigured phones.
             var legacyAppDir = Path.Combine(temp.FullName, "LegacyApp");
             var paths = new AppPaths(legacyAppDir);
             Directory.CreateDirectory(paths.DataDirectory);
             var legacyCam = Path.Combine(temp.FullName, "LegacyCam");
+            var oldGlobalCam = Path.Combine(temp.FullName, "OldGlobalCam");
+            var oldGlobalShots = Path.Combine(temp.FullName, "OldGlobalShots");
             File.WriteAllText(paths.SettingsFile, $$"""
             {
               "PhotoRoot": "{{rootA.Replace("\\", "\\\\")}}",
               "SyncDirectory": "Z:\\ObsoleteSyncRoot",
+              "PhonePhotosDirectory": "{{oldGlobalCam.Replace("\\", "\\\\")}}",
+              "PhoneScreenshotsDirectory": "{{oldGlobalShots.Replace("\\", "\\\\")}}",
               "DeviceSyncFolders": [
                 { "DeviceId": "dev-legacy", "PhotosDirectory": "{{legacyCam.Replace("\\", "\\\\")}}", "ScreenshotsDirectory": "" }
               ]
@@ -79,18 +105,13 @@ public class PhotoSyncTests
             """);
             var loaded = ServerSettings.Load(paths);
             Assert.Equal(rootA, loaded.PhotoRoot);
-            Assert.Equal("", loaded.PhonePhotosDirectory);
-            Assert.Equal("", loaded.PhoneScreenshotsDirectory);
             Assert.Single(loaded.DeviceSyncFolders);
             using var legacyService = new PhotoSyncService(() => loaded, Path.Combine(temp.FullName, "LegacyState.json"), () => null);
             Assert.Equal(legacyCam, legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Photos));
-            // Per-category independent fallback: unconfigured Screenshots falls back to default rule under PhotoRoot.
-            Assert.Equal(
-                Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName),
-                legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Screenshots));
-            Assert.Equal(
-                Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName),
-                legacyService.ResolveDirectory("dev-new", "New Phone", SyncCategory.Photos));
+            Assert.Null(legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Screenshots));
+            Assert.Null(legacyService.ResolveDirectory("dev-new", "New Phone", SyncCategory.Photos));
+            Assert.Null(legacyService.ResolveDirectory("dev-new", "New Phone", SyncCategory.Screenshots));
+            Assert.Equal([legacyCam], loaded.GetAllConfiguredPhoneSyncDirectories());
         }
         finally
         {
@@ -99,7 +120,7 @@ public class PhotoSyncTests
     }
 
     [Fact]
-    public async Task Multiple_phones_support_independent_sync_directories_and_restore_default_without_conflict()
+    public async Task Multiple_phones_support_independent_sync_directories_and_clearing_stops_sync_without_conflict()
     {
         var temp = Directory.CreateTempSubdirectory();
         try
@@ -119,15 +140,16 @@ public class PhotoSyncTests
 
             var devA = TestDevice("phone-a", "Pixel A");
             var devB = TestDevice("phone-b", "Xiaomi B");
-            var devC = TestDevice("phone-c", "Default C");
+            var devC = TestDevice("phone-c", "Unconfigured C");
 
             using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null, Path.Combine(temp.FullName, "SyncIndex"));
 
             Assert.Equal(Path.GetFullPath(phoneAPhotos), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Photos));
             Assert.Equal(Path.GetFullPath(phoneAShots), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Screenshots));
             Assert.Equal(Path.GetFullPath(phoneBPhotos), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Photos));
-            Assert.Equal(Path.Combine(photoRoot, ServerSettings.DefaultPhoneScreenshotsFolderName), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Screenshots));
-            Assert.Equal(Path.Combine(photoRoot, ServerSettings.DefaultPhonePhotosFolderName), service.ResolveDirectory(devC.Id, devC.Name, SyncCategory.Photos));
+            Assert.Null(service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Screenshots));
+            Assert.Null(service.ResolveDirectory(devC.Id, devC.Name, SyncCategory.Photos));
+            Assert.Null(service.ResolveDirectory(devC.Id, devC.Name, SyncCategory.Screenshots));
 
             // Uploads to phone-a and phone-b stay completely isolated in their own directories.
             using (var msA = new MemoryStream([0xFF, 0xD8, 0xFF, 0xD9]))
@@ -135,14 +157,23 @@ public class PhotoSyncTests
             using (var msB = new MemoryStream([0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xD9]))
                 await service.SaveUploadAsync(devB, SyncCategory.Photos, "B_001.jpg", msB, null, false, CancellationToken.None);
 
+            // Unconfigured category or unconfigured phone cannot upload.
+            using (var msBShot = new MemoryStream([0xFF, 0xD8, 0xFF, 0xD9]))
+                await Assert.ThrowsAsync<DirectoryNotFoundException>(() =>
+                    service.SaveUploadAsync(devB, SyncCategory.Screenshots, "B_SHOT.jpg", msBShot, null, false, CancellationToken.None));
+            using (var msC = new MemoryStream([0xFF, 0xD8, 0xFF, 0xD9]))
+                await Assert.ThrowsAsync<DirectoryNotFoundException>(() =>
+                    service.SaveUploadAsync(devC, SyncCategory.Photos, "C_001.jpg", msC, null, false, CancellationToken.None));
+
             Assert.Contains(service.GetManifest(devA, SyncCategory.Photos).Files, f => f.FileName == "A_001.jpg");
             Assert.DoesNotContain(service.GetManifest(devA, SyncCategory.Photos).Files, f => f.FileName == "B_001.jpg");
             Assert.Contains(service.GetManifest(devB, SyncCategory.Photos).Files, f => f.FileName == "B_001.jpg");
             Assert.DoesNotContain(service.GetManifest(devB, SyncCategory.Photos).Files, f => f.FileName == "A_001.jpg");
 
-            // Restoring phone-a to default removes its per-device override without affecting phone-b.
+            // Clearing phone-a removes its sync folders without falling back and without affecting phone-b.
             settings.SetDevicePhoneSyncFolders("phone-a", "", "");
-            Assert.Equal(Path.Combine(photoRoot, ServerSettings.DefaultPhonePhotosFolderName), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Photos));
+            Assert.Null(service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Photos));
+            Assert.Null(service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Screenshots));
             Assert.Equal(Path.GetFullPath(phoneBPhotos), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Photos));
         }
         finally
@@ -163,7 +194,7 @@ public class PhotoSyncTests
             {
                 PhotoRoot = "",
                 PhoneSyncEnabled = true,
-                PhonePhotosDirectory = camDir,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-1", PhotosDirectory = camDir }],
             };
             var dev = TestDevice("phone-1", "Pixel");
             using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null, Path.Combine(temp.FullName, "SyncIndex"));

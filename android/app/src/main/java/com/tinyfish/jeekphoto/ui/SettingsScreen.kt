@@ -142,7 +142,8 @@ fun SettingsScreen(
             usedBytes = thumbBytes + (loader.diskCache?.size ?: 0)
         }
     }
-    LaunchedEffect(state is ConnectionState.Connected, connection.config.fingerprint) {
+    val liveConfigVersion by app.photoSync.liveConfigVersion.collectAsState()
+    LaunchedEffect(state is ConnectionState.Connected, connection.config.fingerprint, liveConfigVersion) {
         if (state is ConnectionState.Connected) {
             pcSyncConfig = withContext(Dispatchers.IO) {
                 runCatching { connection.sync.getSyncConfig().takeIf { it.isSuccessful }?.body() }.getOrNull()
@@ -185,23 +186,26 @@ fun SettingsScreen(
     val photosCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.PHOTOS }
     val screenshotsCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
     val pcAllowsPhoneSync = pcSyncConfig?.phoneSyncEnabled ?: true
-    val photosIssue = syncPhotos && pcSyncConfig != null && pcAllowsPhoneSync &&
-        (photosCat == null || !photosCat.configured || !photosCat.directoryExists || !photosCat.markerValid)
-    val screenshotsIssue = syncScreenshots && pcSyncConfig != null && pcAllowsPhoneSync &&
-        (screenshotsCat == null || !screenshotsCat.configured || !screenshotsCat.directoryExists || !screenshotsCat.markerValid)
-    val allEnabledBlocked = anySyncCategory && pcSyncConfig != null && pcAllowsPhoneSync &&
-        !(syncPhotos && !photosIssue) && !(syncScreenshots && !screenshotsIssue)
-    val anyEnabledBlocked = photosIssue || screenshotsIssue
+    val photosPcState = if (syncPhotos && pcSyncConfig != null && pcAllowsPhoneSync) inspectPcCategory(photosCat) else null
+    val screenshotsPcState = if (syncScreenshots && pcSyncConfig != null && pcAllowsPhoneSync) inspectPcCategory(screenshotsCat) else null
+    val hasReadyCategory = (syncPhotos && photosPcState?.kind == PcCategoryStateKind.READY) ||
+        (syncScreenshots && screenshotsPcState?.kind == PcCategoryStateKind.READY)
+    val allEnabledBlocked = anySyncCategory && pcSyncConfig != null && pcAllowsPhoneSync && !hasReadyCategory
+    val anyEnabledError = photosPcState?.kind == PcCategoryStateKind.ERROR || screenshotsPcState?.kind == PcCategoryStateKind.ERROR
+    val anyEnabledUnconfigured = photosPcState?.kind == PcCategoryStateKind.UNCONFIGURED || screenshotsPcState?.kind == PcCategoryStateKind.UNCONFIGURED
+    val allEnabledUnconfigured = allEnabledBlocked && !anyEnabledError
 
     val (syncPillText, syncPillTone) = when {
         syncStatus.isRunning -> "同步中" to SyncPillTone.INFO
         !anySyncCategory -> "未开启" to SyncPillTone.NEUTRAL
         state is ConnectionState.Offline -> "离线" to SyncPillTone.NEUTRAL
-        !pcAllowsPhoneSync -> "电脑已关闭" to SyncPillTone.WARNING
-        allEnabledBlocked -> "需电脑设目录" to SyncPillTone.WARNING
+        !pcAllowsPhoneSync -> "电脑已关闭" to SyncPillTone.NEUTRAL
+        allEnabledUnconfigured -> "未设目录" to SyncPillTone.NEUTRAL
+        allEnabledBlocked -> "目录异常" to SyncPillTone.WARNING
         syncStatus.state == SyncRunState.WAITING_WIFI -> "等待 Wi-Fi" to SyncPillTone.NEUTRAL
         syncStatus.state == SyncRunState.ERROR -> "上次出错" to SyncPillTone.WARNING
-        anyEnabledBlocked -> "部分待配置" to SyncPillTone.WARNING
+        anyEnabledError -> "目录异常" to SyncPillTone.WARNING
+        anyEnabledUnconfigured -> "部分同步" to SyncPillTone.INFO
         else -> "已开启" to SyncPillTone.SUCCESS
     }
     val syncPillWarning = syncPillTone == SyncPillTone.WARNING
@@ -215,7 +219,9 @@ fun SettingsScreen(
         syncWifiOnly,
         pcAllowsPhoneSync,
         allEnabledBlocked,
-        anyEnabledBlocked,
+        allEnabledUnconfigured,
+        anyEnabledError,
+        anyEnabledUnconfigured,
     ) {
         when {
             syncStatus.isRunning -> if (syncStatus.total > 0) {
@@ -225,9 +231,11 @@ fun SettingsScreen(
             }
             !pcAllowsPhoneSync -> "电脑端已关闭手机目录同步 · 点击查看详情"
             !anySyncCategory -> "同步手机「照片」和「截图」到电脑"
-            allEnabledBlocked -> "电脑端尚未配置同步目录 · 点击查看详情"
+            allEnabledUnconfigured -> "电脑未设置此手机的同步目录 · 点击查看详情"
+            allEnabledBlocked -> "电脑端同步目录不可用 · 点击查看详情"
             !syncStatus.error.isNullOrBlank() -> "上次出错：${syncStatus.error}"
-            anyEnabledBlocked -> "部分已开启目录尚未在电脑端配置"
+            anyEnabledError -> "部分电脑端同步目录不可用 · 点击查看详情"
+            anyEnabledUnconfigured -> "部分目录未在电脑端设置（将跳过）"
             else -> buildList {
                 if (syncPhotos) add("照片（${syncDirectionLabel(syncPhotosDirection)}）")
                 if (syncScreenshots) add("截图（${syncDirectionLabel(syncScreenshotsDirection)}）")

@@ -49,6 +49,7 @@
                         <Button x:Name="BusyDaysFilterButton" Classes="Chip" Classes.selected="{Binding OnlyBusyDays}"
                                 Content="{loc:Localize Phone_BusyDays}"
                                 Command="{Binding ToggleBusyDaysCommand}"
+                                IsVisible="{Binding CanOrganize}"
                                 ToolTip.Tip="{loc:Localize Phone_BusyDaysTip}" />
                         <Button x:Name="OpenSyncSettingsButton" Content="{loc:Localize Phone_SyncSettings}" FontSize="12.5" Padding="10,4.5"
                                 Command="{Binding OpenSyncSettingsCommand}"

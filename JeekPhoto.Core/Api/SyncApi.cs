@@ -317,7 +317,7 @@ internal static class SyncApi
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
-        catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is PhoneSyncDisabledException or SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
@@ -359,7 +359,7 @@ internal static class SyncApi
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
-        catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is PhoneSyncDisabledException or SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
@@ -386,7 +386,7 @@ internal static class SyncApi
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
-        catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
         {
             return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
@@ -468,7 +468,7 @@ internal static class SyncApi
         try
         {
             var initial = server.Sync.GetConfig(currentDevice);
-            await context.Response.WriteAsync($"event: init\ndata: {SerializeSyncConfigEvent(initial)}\n\n", deviceClosed.Token);
+            await context.Response.WriteAsync($"event: init\ndata: {SerializeSyncConfigEvent(initial, server.IsPhotoRootConfigured)}\n\n", deviceClosed.Token);
             await context.Response.Body.FlushAsync(deviceClosed.Token);
 
             while (!deviceClosed.IsCancellationRequested)
@@ -480,7 +480,7 @@ internal static class SyncApi
                     var item = await channel.Reader.ReadAsync(heartbeat.Token);
                     if (item.Config is { } config)
                     {
-                        await context.Response.WriteAsync($"event: config\ndata: {SerializeSyncConfigEvent(config)}\n\n", deviceClosed.Token);
+                        await context.Response.WriteAsync($"event: config\ndata: {SerializeSyncConfigEvent(config, server.IsPhotoRootConfigured)}\n\n", deviceClosed.Token);
                         await context.Response.Body.FlushAsync(deviceClosed.Token);
                         continue;
                     }
@@ -539,7 +539,7 @@ internal static class SyncApi
 
     private sealed record SseItem(SyncCategory? Category, SyncDirectoryChange? Change, SyncConfigResponse? Config);
 
-    private static string SerializeSyncConfigEvent(SyncConfigResponse config)
+    private static string SerializeSyncConfigEvent(SyncConfigResponse config, bool photoRootConfigured)
     {
         var categories = new System.Text.Json.Nodes.JsonArray();
         foreach (var c in config.Categories)
@@ -558,6 +558,7 @@ internal static class SyncApi
         return new System.Text.Json.Nodes.JsonObject
         {
             ["phoneSyncEnabled"] = config.PhoneSyncEnabled,
+            ["photoRootConfigured"] = photoRootConfigured,
             ["categories"] = categories,
         }.ToJsonString();
     }

@@ -106,6 +106,23 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     public bool HasSyncAction => Browser.SettingsAction is not null;
 
+    public bool CanOrganize => Browser.CanOrganizePhonePhotos;
+
+    internal void OnCanOrganizeChanged()
+    {
+        OnPropertyChanged(nameof(CanOrganize));
+        OnPropertyChanged(nameof(SelectionActions));
+        if (!CanOrganize && OnlyBusyDays)
+        {
+            OnlyBusyDays = false;
+            ApplyDayFilterAndEmptyState();
+        }
+        else if (_dayList.Count > 0)
+        {
+            RebuildSections();
+        }
+    }
+
     [ObservableProperty]
     private bool _onlyBusyDays;
 
@@ -168,12 +185,13 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     private IReadOnlyList<PageAction> BuildSelectionActions()
     {
-        var list = new List<PageAction>
+        var list = new List<PageAction>();
+        if (CanOrganize)
         {
-            new(Localizer.Get(LocKeys.Phone_OrganizeToLibrary), OrganizeSelectionAsync),
-            new(Localizer.Get(LocKeys.Phone_MoveToLibraryEllipsis), MoveSelectionAsync),
-            new(Localizer.Get(LocKeys.Common_Delete), DeleteSelectionAsync, IsDanger: true),
-        };
+            list.Add(new(Localizer.Get(LocKeys.Phone_OrganizeToLibrary), OrganizeSelectionAsync));
+            list.Add(new(Localizer.Get(LocKeys.Phone_MoveToLibraryEllipsis), MoveSelectionAsync));
+        }
+        list.Add(new(Localizer.Get(LocKeys.Common_Delete), DeleteSelectionAsync, IsDanger: true));
         if (Browser.CanKeepOffline)
             list.Add(new(Localizer.Get(LocKeys.Common_KeepOffline), KeepSelectionOfflineAsync));
         return list;
@@ -188,6 +206,8 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
 
     public async Task OrganizeDayAsync(string day)
     {
+        if (!CanOrganize)
+            return;
         var items = await LoadDayAsync(day);
         if (items is null || items.Count == 0)
             return;
@@ -331,7 +351,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
                 return;
 
             _rawDevices = response.Devices;
-            Browser.UpdatePhonePhotoSummary(_rawDevices);
+            Browser.UpdatePhonePhotoSummary(_rawDevices, response.CanOrganize);
             Error = null;
 
             if (_rawDevices.Count == 0)
@@ -616,7 +636,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
         for (var i = 0; i < _dayList.Count; i++)
         {
             var day = _dayList[i];
-            string actionLabel;
+            string? actionLabel;
             if (selecting)
             {
                 var loaded = _days.TryGetValue(day.Day, out var items) && items.Count > 0 && items.All(item => Selection.Contains(item.Id));
@@ -624,7 +644,7 @@ public sealed partial class PhonePhotosViewModel : PageViewModel, IMediaList, ID
             }
             else
             {
-                actionLabel = Localizer.Get(LocKeys.Phone_OrganizeToLibrary);
+                actionLabel = CanOrganize ? Localizer.Get(LocKeys.Phone_OrganizeToLibrary) : null;
             }
 
             sections.Add(new MediaSection(Localizer.Get(LocKeys.Timeline_DayHeader, Format.Day(day.Day), day.Count), this, _starts[i], day.Count)

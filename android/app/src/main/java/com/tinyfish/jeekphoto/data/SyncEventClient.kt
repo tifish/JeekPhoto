@@ -34,7 +34,7 @@ data class RemoteSyncChangeEvent(
  */
 class SyncEventClient(
     private val scope: CoroutineScope,
-    private val onInit: (categories: List<LiveRemoteCategory>, phoneSyncEnabled: Boolean) -> Unit,
+    private val onInit: (categories: List<LiveRemoteCategory>, phoneSyncEnabled: Boolean, photoRootConfigured: Boolean?) -> Unit,
     private val onRemoteChange: (event: RemoteSyncChangeEvent) -> Unit,
     private val onDisconnect: () -> Unit,
 ) {
@@ -157,6 +157,11 @@ class SyncEventClient(
                     } else {
                         obj.optBoolean("syncEnabled", true)
                     }
+                    val photoRootConfigured = if (obj.has("photoRootConfigured")) {
+                        obj.optBoolean("photoRootConfigured", true)
+                    } else {
+                        null
+                    }
                     val categories = obj.optJSONArray("categories") ?: return
                     val list = ArrayList<LiveRemoteCategory>(categories.length())
                     for (i in 0 until categories.length()) {
@@ -171,7 +176,7 @@ class SyncEventClient(
                             markerValid = item.optBoolean("markerValid", true),
                         )
                     }
-                    onInit(list, phoneSyncEnabled)
+                    onInit(list, phoneSyncEnabled, photoRootConfigured)
                 }
             }
         }

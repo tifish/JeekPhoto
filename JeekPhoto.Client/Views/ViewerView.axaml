@@ -166,7 +166,7 @@
                             <PathIcon Data="{x:Static views:Icons.RotateRight}" />
                         </Button>
                         <Button Classes="Bar" x:Name="OrganizeButton" Command="{Binding OrganizeCommand}"
-                                IsVisible="{Binding IsPhonePhoto}" Padding="10,0" ToolTip.Tip="{loc:Localize Phone_OrganizeToLibrary}">
+                                IsVisible="{Binding CanOrganizePhonePhoto}" Padding="10,0" ToolTip.Tip="{loc:Localize Phone_OrganizeToLibrary}">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <PathIcon Data="{x:Static views:Icons.Organize}" Width="18" Height="18" VerticalAlignment="Center" />
                                 <TextBlock Text="{loc:Localize Phone_OrganizeToLibrary}" FontSize="12.5" VerticalAlignment="Center" />
@@ -188,9 +188,9 @@
                                     <MenuItem Header="{loc:Localize Grid_ShowInFolder}" Command="{Binding ShowInFolderCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <MenuItem Header="{loc:Localize Grid_ShowInTimeline}" Command="{Binding ShowInTimelineCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <Separator IsVisible="{Binding IsLibraryItem}" />
-                                    <MenuItem Header="{loc:Localize Phone_OrganizeToLibraryEllipsis}" Command="{Binding OrganizeCommand}" IsVisible="{Binding IsPhonePhoto}" />
+                                    <MenuItem x:Name="ViewerOrganizeMenuItem" Header="{loc:Localize Phone_OrganizeToLibraryEllipsis}" Command="{Binding OrganizeCommand}" IsVisible="{Binding CanOrganizePhonePhoto}" />
                                     <MenuItem Header="{loc:Localize Viewer_MenuRename}" Command="{Binding RenameCommand}" />
-                                    <MenuItem Header="{loc:Localize Common_MoveToEllipsis}" Command="{Binding MoveCommand}" />
+                                    <MenuItem x:Name="ViewerMoveMenuItem" Header="{loc:Localize Common_MoveToEllipsis}" Command="{Binding MoveCommand}" IsVisible="{Binding CanMoveItem}" />
                                     <MenuItem Header="{loc:Localize Viewer_MenuDelete}" Command="{Binding DeleteCommand}" />
                                     <Separator IsVisible="{Binding IsLocal}" />
                                     <MenuItem Header="{loc:Localize Viewer_MenuOpenDefault}" Command="{Binding OpenFileCommand}" IsVisible="{Binding IsLocal}" />

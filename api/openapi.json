@@ -4508,7 +4508,8 @@
       },
       "PhonePhotoSourcesResponse": {
         "required": [
-          "devices"
+          "devices",
+          "canOrganize"
         ],
         "type": "object",
         "properties": {
@@ -4517,6 +4518,10 @@
             "items": {
               "$ref": "#/components/schemas/PhonePhotoSource"
             }
+          },
+          "canOrganize": {
+            "type": "boolean",
+            "default": true
           }
         }
       },

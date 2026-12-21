@@ -83,13 +83,14 @@ internal static class DebugMcpServer
         host.AddTool("show_settings_window", async args =>
         {
             var expandConnectPc = args["expandConnectPc"]?.GetValue<bool>() == true;
+            var section = args["section"]?.GetValue<string>();
             var summary = await OnUiAsync(() =>
             {
-                CurrentApp.ShowSettings(expandConnectPc);
+                CurrentApp.ShowSettings(expandConnectPc, section);
                 if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
                 {
                     var storage = CurrentApp.Host.Preferences.GetSnapshot();
-                    return $"Settings tab shown (theme='{JeekPhoto.Client.AppTheme.SavedTheme}', language='{JeekPhoto.Client.AppLocalization.SavedLanguage}', storage={storage.EffectiveLocation}, roamingDir='{storage.ActiveRoamingConfigDir}', pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', photos='{vm.EffectivePhonePhotosText}', screenshots='{vm.EffectivePhoneScreenshotsText}', expandConnectPc={vm.IsConnectPcExpanded}).";
+                    return $"Settings tab shown (theme='{JeekPhoto.Client.AppTheme.SavedTheme}', language='{JeekPhoto.Client.AppLocalization.SavedLanguage}', storage={storage.EffectiveLocation}, roamingDir='{storage.ActiveRoamingConfigDir}', pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', phoneSyncEnabled={vm.PhoneSyncEnabled}, phoneEditors={vm.PhoneSyncDeviceFolders.Count}, expandConnectPc={vm.IsConnectPcExpanded}).";
                 }
                 return "Settings tab shown.";
             });
@@ -105,7 +106,7 @@ internal static class DebugMcpServer
                 CurrentApp.ShowSettings(expandConnectPc);
                 if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
                 {
-                    return $"Settings tab shown (pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', photos='{vm.EffectivePhonePhotosText}', screenshots='{vm.EffectivePhoneScreenshotsText}', expandConnectPc={vm.IsConnectPcExpanded}).";
+                    return $"Settings tab shown (pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', phoneSyncEnabled={vm.PhoneSyncEnabled}, phoneEditors={vm.PhoneSyncDeviceFolders.Count}, expandConnectPc={vm.IsConnectPcExpanded}).";
                 }
                 return "Settings tab shown.";
             });
@@ -762,12 +763,6 @@ internal static class DebugMcpServer
             ["photoRoot"] = Server.Settings.PhotoRoot,
             ["photoRootConfigured"] = Server.IsPhotoRootConfigured,
             ["phoneSyncEnabled"] = Server.Settings.PhoneSyncEnabled,
-            ["phonePhotosDirectory"] = Server.Settings.PhonePhotosDirectory,
-            ["phoneScreenshotsDirectory"] = Server.Settings.PhoneScreenshotsDirectory,
-            ["defaultPhonePhotosDirectory"] = ServerSettings.GetDefaultPhonePhotosDirectory(Server.Settings.PhotoRoot),
-            ["defaultPhoneScreenshotsDirectory"] = ServerSettings.GetDefaultPhoneScreenshotsDirectory(Server.Settings.PhotoRoot),
-            ["effectivePhonePhotosDirectory"] = Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Photos),
-            ["effectivePhoneScreenshotsDirectory"] = Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Screenshots),
             ["excludedPhoneRelativeDirs"] = new JsonArray(
                 Server.Settings.GetExcludedPhoneRelativeDirectories().Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()),
             ["deviceConfigs"] = JsonSerializer.SerializeToNode(
@@ -1422,9 +1417,6 @@ internal static class DebugMcpServer
                 case "organize_current":
                 case "organize_day":
                 {
-                    var pickPhotoRoot = args["pickPhotoRoot"]?.GetValue<string>();
-                    var cancelPhotoRootGuidance = args["cancelPhotoRootGuidance"]?.GetValue<bool>() == true;
-                    var cancelPhotoRootPicker = args["cancelPhotoRootPicker"]?.GetValue<bool>() == true;
                     var cancelOrganize = args["cancelOrganize"]?.GetValue<bool>() == true;
                     var explicitYear = args["year"]?.GetValue<string>();
                     var explicitFolder = args["folderName"]?.GetValue<string>();
@@ -1432,42 +1424,8 @@ internal static class DebugMcpServer
                     var explicitNote = args["note"]?.GetValue<string>();
                     var autoConfirmOrganize = args["autoConfirmOrganize"]?.GetValue<bool>() != false;
 
-                    var originalConfirm = browser.Confirm;
-                    var originalNotify = browser.Notify;
-                    var originalPickRoot = browser.PickPhotoRootDirectory;
                     var originalPickOrganize = browser.PickOrganizeTarget;
-
-                    var photoRootGuidancePrompted = false;
-                    string? photoRootGuidanceTitle = null;
-                    string? photoRootGuidanceMessage = null;
-                    var remoteNoticePrompted = false;
-                    string? remoteNoticeTitle = null;
-                    string? remoteNoticeMessage = null;
                     JsonObject? organizeDialogInfo = null;
-
-                    if (pickPhotoRoot is not null || cancelPhotoRootGuidance || cancelPhotoRootPicker)
-                    {
-                        browser.Confirm = (title, message, _) =>
-                        {
-                            photoRootGuidancePrompted = true;
-                            photoRootGuidanceTitle = title;
-                            photoRootGuidanceMessage = message;
-                            return Task.FromResult(!cancelPhotoRootGuidance);
-                        };
-                        if (originalPickRoot is not null)
-                        {
-                            browser.PickPhotoRootDirectory = _ =>
-                                Task.FromResult<string?>(cancelPhotoRootPicker ? null : pickPhotoRoot);
-                        }
-                    }
-
-                    browser.Notify = (title, message, _) =>
-                    {
-                        remoteNoticePrompted = true;
-                        remoteNoticeTitle = title;
-                        remoteNoticeMessage = message;
-                        return Task.CompletedTask;
-                    };
 
                     if (autoConfirmOrganize || cancelOrganize || explicitYear is not null || explicitFolder is not null || explicitLocation is not null || explicitNote is not null)
                     {
@@ -1544,22 +1502,9 @@ internal static class DebugMcpServer
                     }
                     finally
                     {
-                        browser.Confirm = originalConfirm;
-                        browser.Notify = originalNotify;
-                        browser.PickPhotoRootDirectory = originalPickRoot;
                         browser.PickOrganizeTarget = originalPickOrganize;
                     }
 
-                    if (photoRootGuidancePrompted)
-                    {
-                        args["__photoRootGuidanceTitle"] = photoRootGuidanceTitle ?? "";
-                        args["__photoRootGuidanceMessage"] = photoRootGuidanceMessage ?? "";
-                    }
-                    if (remoteNoticePrompted)
-                    {
-                        args["__remoteNoticeTitle"] = remoteNoticeTitle ?? "";
-                        args["__remoteNoticeMessage"] = remoteNoticeMessage ?? "";
-                    }
                     if (organizeDialogInfo is not null)
                         args["__organizeDialog"] = organizeDialogInfo;
                     break;
@@ -1665,9 +1610,16 @@ internal static class DebugMcpServer
                         ["isSelected"] = c.IsSelected,
                     });
                 }
+                var busyDaysBtn = FindDescendantByName(win, "BusyDaysFilterButton") as Control;
+                var selActionsArr = new JsonArray();
+                foreach (var act in phonePage.SelectionActions)
+                    selActionsArr.Add(act.Label);
                 phonePhotosObj = new JsonObject
                 {
                     ["hasDevices"] = phonePage.HasDevices,
+                    ["canOrganize"] = phonePage.CanOrganize,
+                    ["busyDaysButtonVisible"] = busyDaysBtn?.IsVisible,
+                    ["selectionActionLabels"] = selActionsArr,
                     ["selectedDeviceId"] = phonePage.SelectedDeviceId,
                     ["selectedDeviceName"] = phonePage.SelectedDeviceName,
                     ["selectedCategory"] = phonePage.SelectedCategory.ToString(),
@@ -1696,14 +1648,11 @@ internal static class DebugMcpServer
                 ["selectionCount"] = browser.Page?.Selection.Count ?? 0,
                 ["toast"] = browser.Toast,
                 ["photoRootConfigured"] = Server.IsPhotoRootConfigured,
-                ["photoRootGuidancePrompted"] = args.ContainsKey("__photoRootGuidanceTitle"),
-                ["photoRootGuidanceTitle"] = args["__photoRootGuidanceTitle"]?.GetValue<string>(),
-                ["photoRootGuidanceMessage"] = args["__photoRootGuidanceMessage"]?.GetValue<string>(),
-                ["remoteNoticePrompted"] = args.ContainsKey("__remoteNoticeTitle"),
-                ["remoteNoticeTitle"] = args["__remoteNoticeTitle"]?.GetValue<string>(),
-                ["remoteNoticeMessage"] = args["__remoteNoticeMessage"]?.GetValue<string>(),
+                ["canOrganizePhonePhotos"] = browser.CanOrganizePhonePhotos,
                 ["organizeDialogPrompted"] = args.ContainsKey("__organizeDialog"),
                 ["organizeDialog"] = args["__organizeDialog"]?.DeepClone(),
+                ["viewerCanOrganize"] = viewer?.CanOrganizePhonePhoto,
+                ["viewerCanMove"] = viewer?.CanMoveItem,
                 ["phonePhotosTabVisible"] = phoneTab?.IsVisible,
                 ["phonePhotosTabChecked"] = phoneTab?.IsChecked,
                 ["phonePhotosTooltip"] = browser.PhonePhotosTooltip,

@@ -93,14 +93,26 @@ public partial class MainWindow : Window
 
     public void ShowStatus() => StatusTab.IsChecked = true;
 
-    public void ShowSettings(bool expandConnectPc = false)
+    public void ShowSettings(bool expandConnectPc = false, string? section = null)
     {
         SettingsTab.IsChecked = true;
         if (expandConnectPc && Vm is { } vm)
-        {
             vm.IsConnectPcExpanded = true;
+        Control? target = section?.ToLowerInvariant() switch
+        {
+            "appearance" => AppearanceCard,
+            "storage" => StorageCard,
+            "root" => RootDirectoryCard,
+            "phone_sync" => PhoneSyncCard,
+            "pairing" => PairingCard,
+            "network" => CacheNetworkCard,
+            "system" => SystemCard,
+            _ => expandConnectPc ? PairingCard : null,
+        };
+        if (target is not null)
+        {
             Avalonia.Threading.Dispatcher.UIThread.Post(
-                () => ScrollToSection(PairingCard),
+                () => ScrollToSection(target),
                 Avalonia.Threading.DispatcherPriority.Loaded);
         }
     }
@@ -261,9 +273,7 @@ public partial class MainWindow : Window
             {
                 var start = !string.IsNullOrWhiteSpace(editor.PhotosDirectory)
                     ? editor.PhotosDirectory
-                    : !string.IsNullOrWhiteSpace(editor.DefaultPhotosDirectory) && Directory.Exists(editor.DefaultPhotosDirectory)
-                        ? editor.DefaultPhotosDirectory
-                        : Vm?.PhotoRoot ?? "";
+                    : Vm?.PhotoRoot ?? "";
                 if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhonePhotosDir), start) is { } path)
                     editor.PhotosDirectory = path;
             }
@@ -282,9 +292,7 @@ public partial class MainWindow : Window
             {
                 var start = !string.IsNullOrWhiteSpace(editor.ScreenshotsDirectory)
                     ? editor.ScreenshotsDirectory
-                    : !string.IsNullOrWhiteSpace(editor.DefaultScreenshotsDirectory) && Directory.Exists(editor.DefaultScreenshotsDirectory)
-                        ? editor.DefaultScreenshotsDirectory
-                        : Vm?.PhotoRoot ?? "";
+                    : Vm?.PhotoRoot ?? "";
                 if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhoneScreenshotsDir), start) is { } path)
                     editor.ScreenshotsDirectory = path;
             }
@@ -305,42 +313,6 @@ public partial class MainWindow : Window
                 vm.PhotoRoot = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick photo root failed"); }
-    }
-
-    private async void OnBrowsePhonePhotosDirectory(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (Vm is { } vm)
-            {
-                var start = !string.IsNullOrWhiteSpace(vm.PhonePhotosDirectory)
-                    ? vm.PhonePhotosDirectory
-                    : !string.IsNullOrWhiteSpace(vm.DefaultPhonePhotosDirectory) && Directory.Exists(vm.DefaultPhonePhotosDirectory)
-                        ? vm.DefaultPhonePhotosDirectory
-                        : vm.PhotoRoot;
-                if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhonePhotosDir), start) is { } path)
-                    vm.PhonePhotosDirectory = path;
-            }
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick phone photos directory failed"); }
-    }
-
-    private async void OnBrowsePhoneScreenshotsDirectory(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (Vm is { } vm)
-            {
-                var start = !string.IsNullOrWhiteSpace(vm.PhoneScreenshotsDirectory)
-                    ? vm.PhoneScreenshotsDirectory
-                    : !string.IsNullOrWhiteSpace(vm.DefaultPhoneScreenshotsDirectory) && Directory.Exists(vm.DefaultPhoneScreenshotsDirectory)
-                        ? vm.DefaultPhoneScreenshotsDirectory
-                        : vm.PhotoRoot;
-                if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhoneScreenshotsDir), start) is { } path)
-                    vm.PhoneScreenshotsDirectory = path;
-            }
-        }
-        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick phone screenshots directory failed"); }
     }
 
     private async void OnBrowseCacheDirectory(object? sender, RoutedEventArgs e)

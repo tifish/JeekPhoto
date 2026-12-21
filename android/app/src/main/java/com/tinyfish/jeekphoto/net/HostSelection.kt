@@ -17,6 +17,7 @@ data class ProbeResult(
     val isLan: Boolean,
     val advertisedLanHosts: List<String> = emptyList(),
     val advertisedPublicHost: String? = null,
+    val photoRootConfigured: Boolean = true,
 )
 
 /**

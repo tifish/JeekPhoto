@@ -61,23 +61,29 @@ public sealed class PhotoRootTests : IDisposable
         Assert.Equal(@"D:\Photo", ServerSettings.Load(paths).PhotoRoot);
         var root = Path.Combine(_temp.FullName, "library");
         var phone = Path.Combine(_temp.FullName, "phone");
-        new ServerSettings { PhotoRoot = root, ServerEnabled = false, PhonePhotosDirectory = phone }.Save(paths);
+        new ServerSettings
+        {
+            PhotoRoot = root,
+            ServerEnabled = false,
+            DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "dev1", PhotosDirectory = phone }],
+        }.Save(paths);
         var host = OpenHost(paths);
         try
         {
+            host.Server.Devices.AddOrAuthorize("dev1", "Pixel 10", role: "phone");
             using (var vm = new MainWindowViewModel(host))
             {
                 Assert.Equal(root, vm.PhotoRoot);
                 vm.Port = "invalid";
-                vm.PhonePhotosDirectory = "unsaved";
+                vm.PhoneSyncDeviceFolders[0].PhotosDirectory = "unsaved";
                 await vm.ClearPhotoRootCommand.ExecuteAsync(null);
                 Assert.Empty(vm.ClearRootError);
                 Assert.Empty(vm.PhotoRoot);
-                Assert.Equal("unsaved", vm.PhonePhotosDirectory);
+                Assert.Equal("unsaved", vm.PhoneSyncDeviceFolders[0].PhotosDirectory);
             }
             using var reopened = new MainWindowViewModel(host);
             Assert.Empty(reopened.PhotoRoot);
-            Assert.Equal(phone, reopened.PhonePhotosDirectory);
+            Assert.Equal(phone, reopened.PhoneSyncDeviceFolders[0].PhotosDirectory);
             Assert.Empty(ServerSettings.Load(paths).PhotoRoot);
 
             var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -101,8 +107,8 @@ public sealed class PhotoRootTests : IDisposable
             Assert.Empty(vm.PhotoRoot);
             Assert.False(vm.HasPhotoRoot);
             Assert.True(vm.PhoneSyncEnabled);
-            Assert.Equal(phone, vm.EffectiveGlobalPhonePhotosPath);
-            Assert.Empty(vm.DefaultPhoneScreenshotsDirectory);
+            Assert.Equal(phone, restarted.Server.Settings.ResolvePhoneSyncDirectory("dev1", SyncCategory.Photos));
+            Assert.Empty(restarted.Server.Settings.ResolvePhoneSyncDirectory("dev1", SyncCategory.Screenshots));
             Assert.False(restarted.Server.IsPhotoRootConfigured);
             Assert.False(Directory.Exists(root));
         }
@@ -133,7 +139,7 @@ public sealed class PhotoRootTests : IDisposable
         Assert.Equal(next.PhotoRoot, ServerSettings.Load(paths).PhotoRoot);
         Assert.Equal(next.PhotoRoot, server.Library!.Root);
         Assert.Null(server.Library.State.LastError);
-        Assert.False(Directory.Exists(next.ResolveDefaultPhoneSyncDirectory(SyncCategory.Photos)));
+        Assert.False(Directory.Exists(ServerSettings.GetDefaultPhonePhotosDirectory(next.PhotoRoot)));
     }
 
     [Fact]
@@ -168,7 +174,7 @@ public sealed class PhotoRootTests : IDisposable
         {
             next.PhotoRoot = invalid;
             await Assert.ThrowsAsync<ArgumentException>(() => server.ApplySettingsAsync(next));
-            Assert.Empty(next.ResolveDefaultPhoneSyncDirectory(SyncCategory.Photos));
+            Assert.Empty(ServerSettings.GetDefaultPhonePhotosDirectory(next.PhotoRoot));
             Assert.Throws<DirectoryNotFoundException>(() => PhotoImporter.ResolvePathInsideRoot(invalid, "2026"));
         }
 
@@ -221,7 +227,7 @@ public sealed class PhotoRootTests : IDisposable
         {
             PhotoRoot = "",
             PhoneSyncEnabled = true,
-            PhonePhotosDirectory = phoneCam,
+            DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-only", PhotosDirectory = phoneCam }],
             ServerEnabled = false,
         };
         await using var server = new PhotoServer(paths, settings, 0);

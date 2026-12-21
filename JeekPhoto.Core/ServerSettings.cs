@@ -42,13 +42,7 @@ public sealed class ServerSettings
     /// <summary>Image generation workers while the user is away from the computer.</summary>
     public int MaxParallelism { get; set; } = 16;
 
-    /// <summary>Custom local directory for synced phone photos; empty uses &lt;PhotoRoot&gt;\手机照片.</summary>
-    public string PhonePhotosDirectory { get; set; } = "";
-
-    /// <summary>Custom local directory for synced phone screenshots; empty uses &lt;PhotoRoot&gt;\手机截图.</summary>
-    public string PhoneScreenshotsDirectory { get; set; } = "";
-
-    /// <summary>Per-device local sync directory overrides (each phone may specify its own Photos/Screenshots paths).</summary>
+    /// <summary>Per-device local sync directories (each phone independently configures its own Photos/Screenshots paths; unset means do not sync).</summary>
     public List<DeviceSyncConfig> DeviceSyncFolders { get; set; } = [];
 
     /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
@@ -129,28 +123,9 @@ public sealed class ServerSettings
     public static (string PhotosDirectory, string ScreenshotsDirectory) GetDefaultPhoneSyncFolders(string? photoRoot) =>
         (GetDefaultPhonePhotosDirectory(photoRoot), GetDefaultPhoneScreenshotsDirectory(photoRoot));
 
-    public string ResolveDefaultPhoneSyncDirectory(SyncCategory category) => category switch
-    {
-        SyncCategory.Photos => GetDefaultPhonePhotosDirectory(PhotoRoot),
-        SyncCategory.Screenshots => GetDefaultPhoneScreenshotsDirectory(PhotoRoot),
-        _ => throw new ArgumentOutOfRangeException(nameof(category), category, null),
-    };
-
-    public string ResolveGlobalPhoneSyncDirectory(SyncCategory category)
-    {
-        var custom = category switch
-        {
-            SyncCategory.Photos => PhonePhotosDirectory,
-            SyncCategory.Screenshots => PhoneScreenshotsDirectory,
-            _ => throw new ArgumentOutOfRangeException(nameof(category), category, null),
-        };
-        if (!string.IsNullOrWhiteSpace(custom))
-            return NormalizePhotoRoot(custom);
-        return ResolveDefaultPhoneSyncDirectory(category);
-    }
-
     /// <summary>
-    /// Returns the explicit per-device override for a specific phone and category, or empty if unset.
+    /// Returns the explicitly configured local sync directory for a specific phone and category,
+    /// or empty if unset (never falls back to global paths or PhotoRoot subfolders).
     /// </summary>
     public string GetExplicitDevicePhoneSyncDirectory(string? deviceId, SyncCategory category)
     {
@@ -170,29 +145,23 @@ public sealed class ServerSettings
     }
 
     /// <summary>
-    /// Resolves the effective local directory for a specific phone and category:
-    /// per-device override for that category first, falling back independently to the global/default rule.
+    /// Resolves the effective local directory for a specific phone and category.
+    /// Returns empty when that device has not configured a directory for the category.
     /// </summary>
-    public string ResolvePhoneSyncDirectory(string? deviceId, SyncCategory category)
-    {
-        var explicitPath = GetExplicitDevicePhoneSyncDirectory(deviceId, category);
-        if (explicitPath.Length > 0)
-            return explicitPath;
-
-        return ResolveGlobalPhoneSyncDirectory(category);
-    }
+    public string ResolvePhoneSyncDirectory(string? deviceId, SyncCategory category) =>
+        GetExplicitDevicePhoneSyncDirectory(deviceId, category);
 
     /// <summary>
-    /// Updates per-device sync folder overrides for <paramref name="deviceId"/>.
-    /// Empty values or paths equal to the current global/default directory clear that category's override.
+    /// Updates per-device sync directories for <paramref name="deviceId"/>.
+    /// Empty values clear that category (so it will not sync).
     /// </summary>
     public void SetDevicePhoneSyncFolders(string deviceId, string? rawPhotosDirectory, string? rawScreenshotsDirectory)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
             throw new ArgumentException("设备 ID 不能为空。", nameof(deviceId));
 
-        var photos = NormalizePerDeviceSyncDirectory(SyncCategory.Photos, rawPhotosDirectory);
-        var screenshots = NormalizePerDeviceSyncDirectory(SyncCategory.Screenshots, rawScreenshotsDirectory);
+        var photos = NormalizePerDeviceSyncDirectory(rawPhotosDirectory);
+        var screenshots = NormalizePerDeviceSyncDirectory(rawScreenshotsDirectory);
 
         DeviceSyncFolders ??= [];
         DeviceSyncFolders.RemoveAll(d => string.Equals(d.DeviceId, deviceId, StringComparison.Ordinal));
@@ -207,7 +176,7 @@ public sealed class ServerSettings
         }
     }
 
-    private string NormalizePerDeviceSyncDirectory(SyncCategory category, string? rawPath)
+    private static string NormalizePerDeviceSyncDirectory(string? rawPath)
     {
         var trimmed = (rawPath ?? "").Trim();
         if (trimmed.Length == 0)
@@ -215,26 +184,16 @@ public sealed class ServerSettings
         var normalized = NormalizePhotoRoot(trimmed);
         if (normalized.Length == 0)
             throw new ArgumentException("手机同步目录无效，请使用完整的绝对路径。", nameof(rawPath));
-        var globalPath = ResolveGlobalPhoneSyncDirectory(category);
-        if (globalPath.Length > 0 && string.Equals(normalized, globalPath, StringComparison.OrdinalIgnoreCase))
-            return "";
         return normalized;
     }
 
     /// <summary>
-    /// Returns all configured phone sync directories (global defaults + all per-device overrides),
+    /// Returns all explicitly configured per-device phone sync directories,
     /// normalized and deduplicated case-insensitively.
     /// </summary>
     public IReadOnlyList<string> GetAllConfiguredPhoneSyncDirectories()
     {
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
-        {
-            var global = ResolveGlobalPhoneSyncDirectory(category);
-            if (global.Length > 0)
-                dirs.Add(global);
-        }
-
         foreach (var cfg in DeviceSyncFolders ?? [])
         {
             var photos = NormalizePhotoRoot(cfg.PhotosDirectory);
@@ -303,25 +262,6 @@ public sealed class ServerSettings
         return false;
     }
 
-    public static string NormalizePhoneSyncDirectory(string? photoRoot, SyncCategory category, string? rawPath)
-    {
-        var trimmed = (rawPath ?? "").Trim();
-        if (trimmed.Length == 0)
-            return "";
-        var normalized = NormalizePhotoRoot(trimmed);
-        if (normalized.Length == 0)
-            throw new ArgumentException("手机同步目录无效，请使用完整的绝对路径。", nameof(rawPath));
-        var defaultPath = category switch
-        {
-            SyncCategory.Photos => GetDefaultPhonePhotosDirectory(photoRoot),
-            SyncCategory.Screenshots => GetDefaultPhoneScreenshotsDirectory(photoRoot),
-            _ => "",
-        };
-        if (string.Equals(normalized, defaultPath, StringComparison.OrdinalIgnoreCase))
-            return "";
-        return normalized;
-    }
-
     /// <summary>Returns an absolute library path or an empty string. Never resolve against the working directory.</summary>
     public static string NormalizePhotoRoot(string? photoRoot)
     {
@@ -357,8 +297,6 @@ public sealed class ServerSettings
     {
         JsonSettingsFile.TryLoad(paths.SettingsFile, CoreJsonContext.Default.ServerSettings, out ServerSettings settings);
         settings.PhotoRoot ??= "";
-        settings.PhonePhotosDirectory ??= "";
-        settings.PhoneScreenshotsDirectory ??= "";
         settings.DeviceSyncFolders ??= [];
         settings.Language = NormalizeLanguage(settings.Language);
         settings.Theme = NormalizeTheme(settings.Theme);

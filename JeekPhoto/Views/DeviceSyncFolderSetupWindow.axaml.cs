@@ -37,19 +37,13 @@ public partial class DeviceSyncFolderSetupWindow : Window
         var (defaultPhotos, defaultScreenshots) = LanPairingService.GetDefaultSyncFolders(host.Server.Settings.PhotoRoot);
         var existing = host.Server.Settings.DeviceSyncFolders?
             .FirstOrDefault(c => string.Equals(c.DeviceId, device.Id, StringComparison.Ordinal));
-        var globalPhotos = host.Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Photos);
-        var globalScreenshots = host.Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Screenshots);
 
         PhotosDirectoryBox.Text = !string.IsNullOrWhiteSpace(existing?.PhotosDirectory)
             ? existing.PhotosDirectory
-            : !string.IsNullOrWhiteSpace(globalPhotos)
-                ? globalPhotos
-                : defaultPhotos;
+            : defaultPhotos;
         ScreenshotsDirectoryBox.Text = !string.IsNullOrWhiteSpace(existing?.ScreenshotsDirectory)
             ? existing.ScreenshotsDirectory
-            : !string.IsNullOrWhiteSpace(globalScreenshots)
-                ? globalScreenshots
-                : defaultScreenshots;
+            : defaultScreenshots;
     }
 
     public string DeviceId { get; } = "";
