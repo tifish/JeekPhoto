@@ -649,7 +649,10 @@ Sync_PhotosDirInvalid	Invalid photos folder: {0}	照片目录无效：{0}
 Sync_ScreenshotsDirInvalid	Invalid screenshots folder: {0}	截图目录无效：{0}
 Sync_NeedAbsPath	Please use a full absolute path.	请使用完整的绝对路径。
 Sync_DriveNotFound	Drive or root directory does not exist: {0}	磁盘或根目录不存在：{0}
-Settings_Title	Settings	设置
+Settings_NavAppearance	Theme & Language	外观与语言
+Settings_NavStorage	Settings Storage	设置存储
+Settings_NavCacheNetwork	Cache & Network	缓存与网络
+Settings_NavSystem	System & Updates	系统与更新
 Settings_CardPairing	Device Pairing	设备配对
 Settings_PairingSubtitle	Pair phones, viewers, or other PCs in the same network; lost devices can be revoked individually.	配对手机、查看器或其他电脑；同网络设备自动互通，丢失时可单独吊销。
 Settings_ConnectPcToggle	Connect Another PC…	连接另一台电脑…
@@ -658,14 +661,14 @@ Settings_NoDevices	No paired devices yet. Click "Pair New Device…" above to sc
 Settings_DeviceLegacyFolders	Custom folders: {0}	独立目录：{0}
 Settings_UseGlobalFolders	Use Shared Folders	改用统一目录
 Settings_LegacyFolderCleared	Switched "{0}" to shared phone sync folders.	已将“{0}”切换为统一手机同步目录。
-Settings_CardRoot	Root Directory	根目录设置
+Settings_CardRoot	Photo Root Folder	照片根目录
 Settings_RootHint	The photo library and phone sync share this root folder. If missing, it is created when you start the app, save settings or open the folder.	照片库与手机同步共用此根目录。目录不存在时，启动应用、保存设置或打开目录会自动创建。
 Settings_InvalidPhotoRoot	Enter a valid absolute path for the root folder, such as D:\Photo.	请输入有效的根目录绝对路径，例如 D:\Photo。
 Settings_RootCreationFailed	Could not create the root folder. Check that the drive is available, the path is not a file and you have write access.	无法创建根目录。请检查磁盘是否可用、是否存在同名文件，以及是否有写入权限。
 Settings_OpenRootFailed	Could not create or open the root folder: {0}	无法创建或打开根目录：{0}
 Settings_PhotoRoot	Root Folder	根目录
 Settings_PhotoRootPlaceholder	Select the photo library root folder on this PC	请选择电脑上的照片根目录
-Settings_CardPhoneSync	Phone Sync Folders	手机同步目录设置
+Settings_CardPhoneSync	Phone Sync Folders	手机同步目录
 Settings_PhoneSyncHint	Configure Photos and Screenshots sync folders separately; leave empty to use default subfolders inside the root directory.	可分别设置「照片」和「截图」同步目录；留空时默认保存在根目录下的「手机照片」和「手机截图」中。
 Settings_DefaultPathPlaceholder	Default: {0}	默认：{0}
 Settings_NeedRootFirst	Set a root directory above, or pick a folder	请先设置上方根目录，或直接选择目录

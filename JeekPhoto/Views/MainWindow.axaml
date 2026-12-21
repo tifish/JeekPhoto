@@ -8,41 +8,17 @@
         Icon="/Assets/Icon.ico"
         Title="{Binding Title}"
         Background="{DynamicResource SurfaceCanvasBrush}"
-        Width="860" Height="680"
-        MinWidth="640" MinHeight="500"
+        Width="920" Height="700"
+        MinWidth="720" MinHeight="500"
         WindowStartupLocation="CenterScreen">
 
     <Window.Styles>
-        <Style Selector="TabControl.sidebar">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <DockPanel>
-                        <Border DockPanel.Dock="Left" Width="156"
-                                Background="{DynamicResource SurfaceRailBrush}"
-                                BorderBrush="{DynamicResource BorderHairlineBrush}"
-                                BorderThickness="0,0,1,0"
-                                Padding="10,14">
-                            <ItemsPresenter x:Name="PART_ItemsPresenter"
-                                            ItemsPanel="{TemplateBinding ItemsPanel}" />
-                        </Border>
-                        <ContentPresenter x:Name="PART_SelectedContentHost"
-                                          Background="{DynamicResource SurfaceCanvasBrush}"
-                                          Content="{TemplateBinding SelectedContent}"
-                                          ContentTemplate="{TemplateBinding SelectedContentTemplate}"
-                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                    </DockPanel>
-                </ControlTemplate>
-            </Setter>
-        </Style>
-        <Style Selector="TabControl.sidebar TabItem">
+        <Style Selector="RadioButton.nav">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="FontSize" Value="13.5" />
             <Setter Property="MinHeight" Value="40" />
             <Setter Property="Padding" Value="14,9" />
             <Setter Property="Margin" Value="0,2" />
-            <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Cursor" Value="Hand" />
@@ -51,8 +27,8 @@
                     <Grid>
                         <Border x:Name="PART_Pill" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}">
                             <ContentPresenter x:Name="PART_ContentPresenter"
-                                              Content="{TemplateBinding Header}"
-                                              ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="Center" />
                         </Border>
@@ -63,49 +39,93 @@
                 </ControlTemplate>
             </Setter>
         </Style>
-        <Style Selector="TabControl.sidebar TabItem:pointerover /template/ Border#PART_Pill">
-            <Setter Property="Background" Value="{DynamicResource SurfaceSubtleBrush}" />
+        <Style Selector="RadioButton.nav:pointerover /template/ Border#PART_Pill">
+            <Setter Property="Background" Value="{DynamicResource NavItemHoverBrush}" />
         </Style>
-        <Style Selector="TabControl.sidebar TabItem:pointerover">
+        <Style Selector="RadioButton.nav:pointerover">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         </Style>
-        <Style Selector="TabControl.sidebar TabItem:selected">
+        <Style Selector="RadioButton.nav:checked">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style Selector="TabControl.sidebar TabItem:selected /template/ Border#PART_Pill">
+        <Style Selector="RadioButton.destination:checked /template/ Border#PART_Pill">
             <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
         </Style>
-        <Style Selector="TabControl.sidebar TabItem:selected /template/ Border#PART_Indicator">
+        <Style Selector="RadioButton.destination:checked /template/ Border#PART_Indicator">
             <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="RadioButton.section">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="12,7,6,7" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+        <Style Selector="RadioButton#SettingsTab:checked, RadioButton.section:checked">
+            <Setter Property="Foreground" Value="{DynamicResource NavItemActiveTextBrush}" />
+        </Style>
+        <Style Selector="StackPanel#SettingsSections TextBox">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="MaxHeight" Value="84" />
+        </Style>
+        <Style Selector="StackPanel#SettingsSections TextBlock.muted">
+            <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
     </Window.Styles>
 
-    <TabControl x:Name="Tabs" Classes="sidebar" TabStripPlacement="Left">
-        <!-- Tab 1: Status -->
-        <TabItem x:Name="StatusTab">
-            <TabItem.Header>
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <PathIcon Data="{x:Static cviews:Icons.Status}" Width="18" Height="18" />
-                    <TextBlock Text="{loc:Localize Main_TabStatus}" VerticalAlignment="Center" />
+    <Grid ColumnDefinitions="184,*">
+        <Border Background="{DynamicResource SurfaceRailBrush}"
+                BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="0,0,1,0" Padding="10,14">
+            <StackPanel>
+                <RadioButton x:Name="StatusTab" Classes="nav destination" GroupName="Management" IsChecked="True">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <PathIcon Data="{x:Static cviews:Icons.Status}" Width="18" Height="18" />
+                        <TextBlock Text="{loc:Localize Main_TabStatus}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="SettingsTab" Classes="nav" GroupName="Management">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <PathIcon Data="{x:Static cviews:Icons.Settings}" Width="18" Height="18" />
+                        <TextBlock Text="{loc:Localize Main_TabSettings}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </RadioButton>
+
+                <StackPanel x:Name="SettingsNavigation" IsVisible="{Binding #SettingsTab.IsChecked}"
+                            Margin="14,2,0,0" Spacing="3">
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_NavAppearance}"
+                                 Tag="{Binding #AppearanceCard}" Click="OnSectionClicked" />
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_NavStorage}"
+                                 Tag="{Binding #StorageCard}" Click="OnSectionClicked" />
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_CardRoot}"
+                                 Tag="{Binding #RootDirectoryCard}" Click="OnSectionClicked" />
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_CardPhoneSync}"
+                                 Tag="{Binding #PhoneSyncCard}" Click="OnSectionClicked" />
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_CardPairing}"
+                                 Tag="{Binding #PairingCard}" Click="OnSectionClicked" />
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_NavCacheNetwork}"
+                                 Tag="{Binding #CacheNetworkCard}" Click="OnSectionClicked" />
+                    <RadioButton Classes="nav section destination" GroupName="Sections" Content="{loc:Localize Settings_NavSystem}"
+                                 Tag="{Binding #SystemCard}" Click="OnSectionClicked" />
                 </StackPanel>
-            </TabItem.Header>
-            <ScrollViewer Padding="24,20">
+            </StackPanel>
+        </Border>
+
+        <Panel Grid.Column="1">
+            <ScrollViewer IsVisible="{Binding #StatusTab.IsChecked}" Padding="24,20">
                 <StackPanel Spacing="14" MaxWidth="720" HorizontalAlignment="Stretch">
                     <!-- Hero quick actions card -->
                     <Border Classes="card">
                         <StackPanel Spacing="14">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Right" Classes="badge" VerticalAlignment="Center">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="4">
+                                <TextBlock Text="{loc:Localize Main_HeroTitle}" FontSize="18" FontWeight="SemiBold"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Border Grid.Column="1" Classes="badge" VerticalAlignment="Center">
                                     <TextBlock x:Name="VersionText" Text="{Binding VersionText}" FontSize="12"
                                                Foreground="{DynamicResource TextSecondaryBrush}" />
                                 </Border>
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="{loc:Localize Main_HeroTitle}" FontSize="18" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="{loc:Localize Main_HeroSubtitle}" Classes="muted" />
-                                </StackPanel>
-                            </DockPanel>
+                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{loc:Localize Main_HeroSubtitle}"
+                                           TextWrapping="Wrap" Classes="muted" />
+                            </Grid>
 
                             <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
                                 <Button x:Name="BrowseButton" Classes="primary" Click="OnBrowseClicked" Padding="16,8">
@@ -258,33 +278,23 @@
                     </Border>
                 </StackPanel>
             </ScrollViewer>
-        </TabItem>
 
-        <!-- Tab 2: Unified Settings (Appearance & Language, Settings Storage, Root & Phone Sync, Pairing, Network & System) -->
-        <TabItem x:Name="SettingsTab">
-            <TabItem.Header>
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <PathIcon Data="{x:Static cviews:Icons.Settings}" Width="18" Height="18" />
-                    <TextBlock Text="{loc:Localize Main_TabSettings}" VerticalAlignment="Center" />
-                </StackPanel>
-            </TabItem.Header>
-            <ScrollViewer x:Name="SettingsScrollViewer" Padding="24,20">
-                <StackPanel Spacing="14" MaxWidth="720" HorizontalAlignment="Stretch">
-                    <TextBlock Text="{loc:Localize Settings_Title}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-
+            <ScrollViewer x:Name="SettingsScrollViewer" IsVisible="{Binding #SettingsTab.IsChecked}"
+                          ScrollChanged="OnSettingsScrollChanged" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="SettingsSections" Spacing="14" Margin="20,14,20,0" MaxWidth="760">
                     <!-- 1. Appearance & Language Card -->
                     <Border Classes="card" x:Name="AppearanceCard">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{loc:Localize Settings_CardAppearance}" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="132,Auto,*" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="120,Auto,*" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="10">
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Theme_Label}" VerticalAlignment="Center" Classes="muted" />
-                                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="ThemeComboBox" Width="210"
+                                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="ThemeComboBox" Width="170"
                                           ItemsSource="{Binding ThemeOptions}"
                                           SelectedIndex="{Binding SelectedThemeIndex}" />
                                 <TextBlock Grid.Row="0" Grid.Column="2" Text="{loc:Localize Theme_Hint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
 
                                 <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Lang_Label}" VerticalAlignment="Center" Classes="muted" />
-                                <ComboBox Grid.Row="1" Grid.Column="1" x:Name="LanguageComboBox" Width="210"
+                                <ComboBox Grid.Row="1" Grid.Column="1" x:Name="LanguageComboBox" Width="170"
                                           ItemsSource="{Binding LanguageOptions}"
                                           SelectedIndex="{Binding SelectedLanguageIndex}" />
                                 <TextBlock Grid.Row="1" Grid.Column="2" Text="{loc:Localize Lang_Hint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
@@ -306,7 +316,7 @@
                                 </StackPanel>
                             </DockPanel>
 
-                            <Grid ColumnDefinitions="132,*" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="120,*" ColumnSpacing="10">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Settings_StorageMode}" VerticalAlignment="Center" Classes="muted" />
                                 <ComboBox Grid.Column="1" x:Name="StorageLocationComboBox" MinWidth="290" HorizontalAlignment="Left"
                                           ItemsSource="{Binding StorageLocationOptions}"
@@ -319,7 +329,7 @@
                                        Classes="caption" TextWrapping="Wrap"
                                        IsVisible="{Binding IsPortableForced}" />
 
-                            <Grid ColumnDefinitions="132,*,Auto,Auto" ColumnSpacing="8"
+                            <Grid ColumnDefinitions="120,*,Auto,Auto" ColumnSpacing="10"
                                   IsVisible="{Binding IsCustomStorageSelected}">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Settings_StorageCustomDir}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Column="1" x:Name="CustomConfigDirectoryBox" Text="{Binding CustomConfigDirectory}"
@@ -335,7 +345,7 @@
                             <Border Background="{DynamicResource SurfaceElevatedBrush}"
                                     BorderBrush="{DynamicResource BorderHairlineBrush}"
                                     BorderThickness="1" CornerRadius="8" Padding="12,9">
-                                <Grid ColumnDefinitions="120,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
                                     <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Settings_StorageActiveDir}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
                                     <SelectableTextBlock Grid.Row="0" Grid.Column="1" x:Name="ActiveRoamingConfigDirText"
                                                          Text="{Binding ActiveRoamingConfigDir}" ToolTip.Tip="{Binding ActiveRoamingConfigDir}"
@@ -373,7 +383,7 @@
                                 <TextBlock Text="{loc:Localize Settings_CardRoot}" Classes="sectionTitle" />
                                 <TextBlock Text="{loc:Localize Settings_RootHint}" Classes="caption" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Grid ColumnDefinitions="96,*,Auto,Auto" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="120,*,Auto,Auto" ColumnSpacing="10">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Settings_PhotoRoot}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}"
                                          PlaceholderText="{loc:Localize Settings_PhotoRootPlaceholder}" />
@@ -387,13 +397,13 @@
                     <!-- 4. Phone Sync Directories Card -->
                     <Border Classes="card" x:Name="PhoneSyncCard">
                         <StackPanel Spacing="11">
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Right" x:Name="SyncTabStatusText"
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                <TextBlock Grid.Column="1" HorizontalAlignment="Right" x:Name="SyncTabStatusText"
                                            Text="{Binding PhoneSyncSummaryText}"
                                            Classes.errorText="{Binding PhoneSyncSummaryIsError}"
                                            Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
                                 <TextBlock Text="{loc:Localize Settings_CardPhoneSync}" Classes="sectionTitle" VerticalAlignment="Center" />
-                            </DockPanel>
+                            </Grid>
 
                             <ProgressBar x:Name="SyncTabProgressBar"
                                          IsVisible="{Binding SyncActive}"
@@ -405,7 +415,7 @@
 
                             <TextBlock Text="{loc:Localize Settings_PhoneSyncHint}" Classes="caption" TextWrapping="Wrap" />
 
-                            <Grid ColumnDefinitions="96,*,Auto,Auto" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="120,*,Auto,Auto" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="10">
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhonePhotosDirectoryBox" Text="{Binding PhonePhotosDirectory}"
                                          PlaceholderText="{Binding PhonePhotosPlaceholder}" />
@@ -457,7 +467,7 @@
                     <Border Classes="card" x:Name="PairingCard">
                         <StackPanel Spacing="10">
                             <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0" Spacing="6" VerticalAlignment="Center">
                                     <Button x:Name="SyncAllMeshPeersButton" Content="{loc:Localize Sync_SyncAllPeers}"
                                             FontSize="12" Padding="10,4"
                                             Command="{Binding SyncAllMeshPeersCommand}"
@@ -533,7 +543,7 @@
 
                                                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                                         <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
-                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="13.5" VerticalAlignment="Center" />
                                                             <Border Classes="badge">
                                                                 <TextBlock Text="{Binding RoleBadgeText}" FontSize="11" />
                                                             </Border>
@@ -594,10 +604,10 @@
                     </Border>
 
                     <!-- 6. Cache, Identity & Network Card -->
-                    <Border Classes="card">
+                    <Border Classes="card" x:Name="CacheNetworkCard">
                         <StackPanel Spacing="12">
                             <TextBlock Text="{loc:Localize Settings_CardCacheNetwork}" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="108,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="120,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="10">
                                 <TextBlock Grid.Row="0" Text="{loc:Localize Settings_CacheDir}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="CacheDirectoryBox" Text="{Binding CacheDirectory}"
                                          PlaceholderText="{Binding DefaultCacheDirectory}" />
@@ -627,38 +637,44 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 7. System, Updates & Firewall Card -->
-                    <Border Classes="card">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="{loc:Localize Settings_CardSystem}" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="132,Auto,*" ColumnSpacing="10">
-                                <TextBlock Grid.Column="0" Text="{loc:Localize Settings_UpdateInterval}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
-                                <ComboBox Grid.Column="1" x:Name="UpdateIntervalComboBox" Width="180"
-                                          ItemsSource="{Binding UpdateIntervalOptions}"
-                                          SelectedIndex="{Binding SelectedUpdateIntervalIndex}" />
-                                <TextBlock Grid.Column="2" x:Name="UpdateChannelHintText" Text="{Binding UpdateChannelHintText}"
-                                           VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
-                            </Grid>
-                            <CheckBox x:Name="DisableUpdateMirrorCheckBox" IsChecked="{Binding DisableUpdateMirror}"
-                                      Content="{loc:Localize Settings_DisableUpdateMirror}" />
-                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
-                            <CheckBox x:Name="ServerEnabledCheckBox" IsChecked="{Binding ServerEnabled}" IsEnabled="{Binding !ServerToggleBusy}"
-                                      Content="{loc:Localize Settings_ServerEnabled}" />
-                            <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
-                                      Content="{loc:Localize Settings_AutoStart}" />
-                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
-                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button x:Name="FirewallButton" Content="{loc:Localize Settings_FirewallRetry}" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />
-                                <TextBlock Text="{loc:Localize Settings_FirewallHint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                    <!-- Reserve enough trailing space to align the last section with the top of the viewport. -->
+                    <Panel x:Name="SystemCard" MinHeight="{Binding #SettingsScrollViewer.Viewport.Height}">
+                        <Border Classes="card" VerticalAlignment="Top" Margin="0,0,0,14">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="{loc:Localize Settings_CardSystem}" Classes="sectionTitle" />
+                                <Grid ColumnDefinitions="120,Auto,*" ColumnSpacing="10">
+                                    <TextBlock Grid.Column="0" Text="{loc:Localize Settings_UpdateInterval}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                                    <ComboBox Grid.Column="1" x:Name="UpdateIntervalComboBox" Width="170"
+                                              ItemsSource="{Binding UpdateIntervalOptions}"
+                                              SelectedIndex="{Binding SelectedUpdateIntervalIndex}" />
+                                    <TextBlock Grid.Column="2" x:Name="UpdateChannelHintText" Text="{Binding UpdateChannelHintText}"
+                                               VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                                </Grid>
+                                <CheckBox x:Name="DisableUpdateMirrorCheckBox" IsChecked="{Binding DisableUpdateMirror}"
+                                          Content="{loc:Localize Settings_DisableUpdateMirror}" />
+                                <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
+                                <CheckBox x:Name="ServerEnabledCheckBox" IsChecked="{Binding ServerEnabled}" IsEnabled="{Binding !ServerToggleBusy}"
+                                          HorizontalContentAlignment="Stretch">
+                                    <TextBlock Text="{loc:Localize Settings_ServerEnabled}" TextWrapping="Wrap" />
+                                </CheckBox>
+                                <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
+                                          HorizontalContentAlignment="Stretch">
+                                    <TextBlock Text="{loc:Localize Settings_AutoStart}" TextWrapping="Wrap" />
+                                </CheckBox>
+                                <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                    <Button x:Name="FirewallButton" Content="{loc:Localize Settings_FirewallRetry}" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />
+                                    <TextBlock Grid.Column="1" Text="{loc:Localize Settings_FirewallHint}" VerticalAlignment="Center" Classes="muted" />
+                                </Grid>
+                                <TextBlock x:Name="SystemMessageText" Text="{Binding SystemMessage}" TextWrapping="Wrap" Classes="muted"
+                                           IsVisible="{Binding SystemMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <TextBlock x:Name="FirewallText" Text="{Binding FirewallText}" TextWrapping="Wrap" Classes="muted"
+                                           IsVisible="{Binding FirewallText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                             </StackPanel>
-                            <TextBlock x:Name="SystemMessageText" Text="{Binding SystemMessage}" TextWrapping="Wrap" Classes="muted"
-                                       IsVisible="{Binding SystemMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            <TextBlock x:Name="FirewallText" Text="{Binding FirewallText}" TextWrapping="Wrap" Classes="muted"
-                                       IsVisible="{Binding FirewallText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        </StackPanel>
-                    </Border>
+                        </Border>
+                    </Panel>
                 </StackPanel>
             </ScrollViewer>
-        </TabItem>
-    </TabControl>
+        </Panel>
+    </Grid>
 </Window>

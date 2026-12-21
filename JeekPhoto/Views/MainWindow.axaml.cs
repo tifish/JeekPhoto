@@ -91,17 +91,60 @@ public partial class MainWindow : Window
         };
     }
 
-    public void ShowStatus() => Tabs.SelectedItem = StatusTab;
+    public void ShowStatus() => StatusTab.IsChecked = true;
 
     public void ShowSettings(bool expandConnectPc = false)
     {
-        Tabs.SelectedItem = SettingsTab;
+        SettingsTab.IsChecked = true;
         if (expandConnectPc && Vm is { } vm)
         {
             vm.IsConnectPcExpanded = true;
             Avalonia.Threading.Dispatcher.UIThread.Post(
-                () => PairingCard.BringIntoView(),
+                () => ScrollToSection(PairingCard),
                 Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    private Control? _alignedSection;
+
+    private void OnSectionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: Control section })
+            ScrollToSection(section);
+    }
+
+    private void ScrollToSection(Control section)
+    {
+        // All anchors share the stack's coordinates. Its outer margin stays above the target.
+        _alignedSection = section;
+        SettingsScrollViewer.Offset = new(0, section.Bounds.Y);
+    }
+
+    private void OnSettingsScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (!SettingsScrollViewer.IsVisible || SettingsScrollViewer.Viewport.Height <= 0)
+            return;
+
+        // Preserve a jump through reflow, but release it as soon as the user scrolls away.
+        if (_alignedSection is { } target)
+        {
+            if (e.ViewportDelta != default || e.ExtentDelta != default)
+                ScrollToSection(target);
+            else if (Math.Abs(SettingsScrollViewer.Offset.Y - target.Bounds.Y) > 1)
+                _alignedSection = null;
+        }
+
+        // Only clicks navigate. Updating the check mark cannot trigger another jump.
+        var threshold = SettingsScrollViewer.Offset.Y + SettingsSections.Spacing / 2;
+        for (var i = SettingsNavigation.Children.Count - 1; i >= 0; i--)
+        {
+            if (SettingsNavigation.Children[i] is RadioButton { Tag: Control section } item
+                && section.Bounds.Y <= threshold)
+            {
+                if (item.IsChecked != true)
+                    item.IsChecked = true;
+                break;
+            }
         }
     }
 
