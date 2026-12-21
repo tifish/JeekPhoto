@@ -25,8 +25,6 @@ public class PhotoSyncTests
             var rootA = Path.Combine(temp.FullName, "RootA");
             var rootB = Path.Combine(temp.FullName, "RootB");
             var customShots = Path.Combine(temp.FullName, "CustomScreenshots");
-            Directory.CreateDirectory(rootA);
-            Directory.CreateDirectory(rootB);
 
             var settings = new ServerSettings { PhotoRoot = rootA };
             using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null);
@@ -48,6 +46,9 @@ public class PhotoSyncTests
             Assert.Equal(
                 Path.Combine(rootB, ServerSettings.DefaultPhoneScreenshotsFolderName),
                 service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots));
+            Assert.False(Directory.Exists(rootB));
+            var shots = service.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots, createFallbackIfRootExists: true);
+            Assert.True(Directory.Exists(shots));
 
             // Customizing Screenshots independently leaves Photos tracking PhotoRoot.
             settings.PhoneScreenshotsDirectory = customShots;

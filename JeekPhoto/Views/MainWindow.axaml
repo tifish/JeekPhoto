@@ -373,11 +373,13 @@
                                 <TextBlock Text="{loc:Localize Settings_CardRoot}" Classes="sectionTitle" />
                                 <TextBlock Text="{loc:Localize Settings_RootHint}" Classes="caption" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Grid ColumnDefinitions="96,*,Auto" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="96,*,Auto,Auto" ColumnSpacing="10">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Settings_PhotoRoot}" VerticalAlignment="Center" Classes="muted" />
                                 <TextBox Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}"
                                          PlaceholderText="{loc:Localize Settings_PhotoRootPlaceholder}" />
                                 <Button Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhotoRoot" />
+                                <Button Grid.Column="3" x:Name="OpenPhotoRootButton" Content="{loc:Localize Settings_StorageOpenDir}"
+                                        Command="{Binding OpenPhotoRootCommand}" />
                             </Grid>
                         </StackPanel>
                     </Border>

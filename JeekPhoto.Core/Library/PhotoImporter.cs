@@ -296,20 +296,20 @@ public static class PhotoImporter
 
     public static string ResolvePathInsideRoot(string root, params string[] segments)
     {
-        if (string.IsNullOrWhiteSpace(root))
+        var fullRoot = ServerSettings.NormalizePhotoRoot(root);
+        if (fullRoot.Length == 0)
             throw new DirectoryNotFoundException("未配置照片库目录。");
-        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var combined = fullRoot;
         foreach (var segment in segments)
             combined = Path.Combine(combined, segment);
         var fullTarget = Path.GetFullPath(combined);
-        var prefix = fullRoot + Path.DirectorySeparatorChar;
+        var prefix = Path.EndsInDirectorySeparator(fullRoot) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
         if (!fullTarget.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("目标路径超出照片库范围。");
         return fullTarget;
     }
 
-    private static void ValidateSegment(string value, int maxLength, string label, string paramName)
+    internal static void ValidateSegment(string value, int maxLength, string label, string paramName)
     {
         if (value.Length == 0)
             throw new ArgumentException($"{label}不能为空。", paramName);

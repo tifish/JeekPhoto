@@ -1,0 +1,144 @@
+using JeekPhoto.Core;
+using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
+using Microsoft.Data.Sqlite;
+
+namespace JeekPhoto.Tests;
+
+public sealed class PhotoRootTests : IDisposable
+{
+    private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("JeekPhotoRoot_");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        _temp.Delete(recursive: true);
+    }
+
+    [Fact]
+    public async Task Startup_and_settings_switch_create_and_index_missing_roots()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        var first = Path.Combine(_temp.FullName, "first", "library");
+        var settings = new ServerSettings { PhotoRoot = first, ServerEnabled = false };
+        await using var server = new PhotoServer(paths, settings, 0);
+        await server.StartAsync();
+        Assert.True(Directory.Exists(first));
+        await server.RescanAsync();
+        Assert.Null(server.Library!.State.LastError);
+        Assert.True(server.GetStatus().PhotoRootConfigured);
+
+        var next = settings.Clone();
+        next.PhotoRoot = Path.Combine(_temp.FullName, "second", "library");
+        await server.ApplySettingsAsync(next);
+        await server.RescanAsync();
+        Assert.True(Directory.Exists(next.PhotoRoot));
+        Assert.Equal(next.PhotoRoot, ServerSettings.Load(paths).PhotoRoot);
+        Assert.Equal(next.PhotoRoot, server.Library!.Root);
+        Assert.Null(server.Library.State.LastError);
+        Assert.False(Directory.Exists(next.ResolveDefaultPhoneSyncDirectory(SyncCategory.Photos)));
+    }
+
+    [Fact]
+    public async Task Failed_startup_reports_the_problem_and_allows_repairing_the_same_path()
+    {
+        var root = Path.Combine(_temp.FullName, "blocked");
+        File.WriteAllText(root, "existing");
+        var settings = new ServerSettings { PhotoRoot = root, ServerEnabled = false };
+        await using var server = new PhotoServer(new AppPaths(_temp.FullName), settings, 0);
+        await server.StartAsync();
+        await server.RescanAsync();
+        Assert.False(server.IsPhotoRootConfigured);
+        Assert.Contains(root, server.Library!.State.LastError);
+        File.Delete(root);
+        await server.ApplySettingsAsync(settings);
+        await server.RescanAsync();
+        Assert.True(server.IsPhotoRootConfigured);
+        Assert.Null(server.Library!.State.LastError);
+    }
+
+    [Fact]
+    public async Task Invalid_root_or_creation_failure_keeps_current_settings_and_library()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        var settings = new ServerSettings { PhotoRoot = Path.Combine(_temp.FullName, "library"), ServerEnabled = false };
+        settings.Save(paths);
+        await using var server = new PhotoServer(paths, settings, 0);
+        await server.StartAsync();
+        var library = server.Library;
+        var next = settings.Clone();
+        foreach (var invalid in new[] { "", " ", ".", @"D:relative", "relative", Path.Combine(_temp.FullName, "bad*name"), @"C:\NUL" })
+        {
+            next.PhotoRoot = invalid;
+            await Assert.ThrowsAsync<ArgumentException>(() => server.ApplySettingsAsync(next));
+            Assert.Empty(next.ResolveDefaultPhoneSyncDirectory(SyncCategory.Photos));
+            Assert.Throws<DirectoryNotFoundException>(() => PhotoImporter.ResolvePathInsideRoot(invalid, "2026"));
+        }
+
+        next.PhotoRoot = Path.Combine(_temp.FullName, "file");
+        File.WriteAllText(next.PhotoRoot, "existing");
+        await Assert.ThrowsAnyAsync<IOException>(() => server.ApplySettingsAsync(next));
+        Assert.Equal("existing", File.ReadAllText(next.PhotoRoot));
+        Assert.Same(library, server.Library);
+        Assert.Equal(settings.PhotoRoot, server.Settings.PhotoRoot);
+        Assert.Equal(settings.PhotoRoot, ServerSettings.Load(paths).PhotoRoot);
+    }
+
+#if DEBUG
+    [Fact]
+    public async Task Saving_from_a_window_opened_before_a_test_override_keeps_the_cache_isolated()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        var settings = new ServerSettings { PhotoRoot = Path.Combine(_temp.FullName, "original"), ServerEnabled = false };
+        settings.Save(paths);
+        await using var server = new PhotoServer(paths, settings, 0);
+        await server.StartAsync();
+        var pending = server.Settings.Clone();
+        await server.SetPhotoRootForTestingAsync(Path.Combine(_temp.FullName, "temporary"));
+        var isolatedCache = server.CacheDirectory;
+        try
+        {
+            pending.PhotoRoot = Path.Combine(_temp.FullName, "new");
+            await server.ApplySettingsAsync(pending);
+            Assert.Equal(pending.PhotoRoot, server.Library!.Root);
+            Assert.NotEqual(paths.DefaultCacheDirectory, isolatedCache);
+            Assert.Equal(isolatedCache, server.CacheDirectory);
+            Assert.Equal(settings.PhotoRoot, ServerSettings.Load(paths).PhotoRoot);
+        }
+        finally
+        {
+            await server.ResetPhotoRootTestAsync();
+        }
+        Assert.Equal(paths.DefaultCacheDirectory, server.CacheDirectory);
+        Assert.Equal(settings.PhotoRoot, server.Library!.Root);
+    }
+#endif
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative")]
+    [InlineData(@"C:\bad?name")]
+    public async Task Invalid_startup_root_does_not_use_working_directory(string root)
+    {
+        var settings = new ServerSettings { PhotoRoot = root, ServerEnabled = false };
+        await using var server = new PhotoServer(new AppPaths(_temp.FullName), settings, 0);
+        await server.StartAsync();
+        await server.RescanAsync();
+        Assert.False(server.IsPhotoRootConfigured);
+        Assert.NotNull(server.Library!.State.LastError);
+        Assert.Null(server.Sync.ResolveDirectory("device", "phone", SyncCategory.Photos, createFallbackIfRootExists: true));
+        Assert.Throws<DirectoryNotFoundException>(() => server.Api.GetImportFolders("2026", null));
+    }
+
+    [Fact]
+    public async Task Import_creates_missing_root_only_after_validating_the_target()
+    {
+        var root = Path.Combine(_temp.FullName, "new", "library");
+        using var bytes = new MemoryStream([1, 2, 3]);
+        await Assert.ThrowsAsync<ArgumentException>(() => PhotoImporter.SavePhotoAsync(
+            root, "2026", @"..\outside", "photo.jpg", bytes, null, null, default));
+        Assert.False(Directory.Exists(root));
+        await PhotoImporter.SavePhotoAsync(root, "2026", "1221", "photo.jpg", bytes, null, null, default);
+        Assert.True(File.Exists(Path.Combine(root, "2026", "1221", "photo.jpg")));
+    }
+}

@@ -11,7 +11,7 @@ namespace JeekPhoto.Core.Library;
 /// <summary>
 /// The index of one photo root. Reconciles the database with the file system by path, size and
 /// modification time: unchanged files are only stat-ed, new or changed files are inspected.
-/// The photo root is never written to.
+/// Creates the configured root before the first scan. Reconciliation itself only reads the library.
 /// </summary>
 public sealed partial class PhotoLibrary : IDisposable
 {
@@ -19,6 +19,7 @@ public sealed partial class PhotoLibrary : IDisposable
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly MediaInspector _inspector;
+    private readonly string? _rootError;
     private LibraryWatcher? _watcher;
     private volatile bool _disposed;
     private readonly CancellationTokenSource _stop = new();
@@ -26,7 +27,21 @@ public sealed partial class PhotoLibrary : IDisposable
 
     public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector, FavoriteStore? favorites = null)
     {
-        Root = string.IsNullOrWhiteSpace(root) ? "" : Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        Root = ServerSettings.NormalizePhotoRoot(root);
+        if (Root.Length == 0)
+            _rootError = string.IsNullOrWhiteSpace(root) ? "尚未指定照片目录" : "照片根目录无效，请使用完整的绝对路径。";
+        else
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(Root);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Keep the server and settings available even when the configured drive is offline.
+                _rootError = $"无法创建照片根目录 {Root}：{ex.Message}";
+            }
+        }
         Database = database;
         _inspector = inspector;
         if (favorites is not null)
@@ -76,13 +91,11 @@ public sealed partial class PhotoLibrary : IDisposable
         State.Begin(relativeDirectories is null);
         try
         {
-            if (string.IsNullOrWhiteSpace(Root))
+            if (!HasValidRoot)
             {
-                State.Finish(0, 0, 0, "尚未指定照片目录");
+                State.Finish(0, 0, 0, _rootError ?? $"照片根目录不可用：{Root}");
                 return;
             }
-            if (!System.IO.Directory.Exists(Root))
-                throw new DirectoryNotFoundException($"Photo root not found: {Root}");
 
             await BackgroundWork.WaitAsync(paused, cancellationToken);
             using var connection = Database.Open();

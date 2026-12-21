@@ -703,18 +703,30 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenLocalConfigDirectory() => OpenFolderInExplorer(LocalConfigDir);
 
-    private static void OpenFolderInExplorer(string path)
+    [RelayCommand]
+    private void OpenPhotoRoot()
+    {
+        var root = ServerSettings.NormalizePhotoRoot(PhotoRoot);
+        SettingsMessage = root.Length == 0
+            ? Localizer.Get(LocKeys.Settings_InvalidPhotoRoot)
+            : OpenFolderInExplorer(root) is { } error
+                ? Localizer.Get(LocKeys.Settings_OpenRootFailed, error)
+                : "";
+    }
+
+    private static string? OpenFolderInExplorer(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
-            return;
+            return null;
         try
         {
             Directory.CreateDirectory(path);
             Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+            return null;
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore shell launch errors.
+            return ex.Message;
         }
     }
 
@@ -1582,7 +1594,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task SaveSettingsAsync()
     {
         var settings = Server.Settings.Clone();
-        settings.PhotoRoot = PhotoRoot.Trim();
+        settings.PhotoRoot = ServerSettings.NormalizePhotoRoot(PhotoRoot);
         settings.CacheDirectory = CacheDirectory.Trim();
         settings.LanHost = LanHost.Trim();
         settings.PublicHost = PublicHost.Trim();
@@ -1602,9 +1614,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         settings.Port = port;
         settings.PublicPort = publicPort;
-        if (!Directory.Exists(settings.PhotoRoot))
+        if (settings.PhotoRoot.Length == 0)
         {
-            SettingsMessage = Localizer.Get(LocKeys.Browser_PhotoRootNotFound, settings.PhotoRoot);
+            SettingsMessage = Localizer.Get(LocKeys.Settings_InvalidPhotoRoot);
             return;
         }
 
@@ -1621,19 +1633,22 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        settings.PhonePhotosDirectory = ServerSettings.NormalizePhoneSyncDirectory(
-            settings.PhotoRoot, SyncCategory.Photos, rawPhonePhotos);
-        settings.PhoneScreenshotsDirectory = ServerSettings.NormalizePhoneSyncDirectory(
-            settings.PhotoRoot, SyncCategory.Screenshots, rawPhoneScreenshots);
-
         try
         {
+            settings.PhonePhotosDirectory = ServerSettings.NormalizePhoneSyncDirectory(
+                settings.PhotoRoot, SyncCategory.Photos, rawPhonePhotos);
+            settings.PhoneScreenshotsDirectory = ServerSettings.NormalizePhoneSyncDirectory(
+                settings.PhotoRoot, SyncCategory.Screenshots, rawPhoneScreenshots);
             await Task.Run(() => _host.ApplySettingsAsync(settings));
             LoadSettings(Server.Settings);
             RefreshPairedDevices();
             RefreshSyncStatus();
             await RefreshStatusAsync();
             SettingsMessage = Localizer.Get(LocKeys.Settings_SavedAt, $"{DateTime.Now:HH:mm:ss}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && !Directory.Exists(settings.PhotoRoot))
+        {
+            SettingsMessage = Localizer.Get(LocKeys.Settings_RootCreationFailed);
         }
         catch (Exception ex)
         {
@@ -1656,6 +1671,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             if (_disposed)
                 return;
             PhotoRoot = Server.Settings.PhotoRoot;
+            CacheDirectory = Server.Settings.CacheDirectory;
             PhonePhotosDirectory = Server.Settings.PhonePhotosDirectory;
             PhoneScreenshotsDirectory = Server.Settings.PhoneScreenshotsDirectory;
             _loadingLanguage = true;

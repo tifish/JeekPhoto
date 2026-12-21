@@ -209,34 +209,13 @@ public sealed class PhotoSyncService : IDisposable
             return !string.IsNullOrWhiteSpace(explicitPath) ? Path.GetFullPath(explicitPath.Trim()) : null;
         }
 
-        var globalCustom = category switch
-        {
-            SyncCategory.Photos => settings.PhonePhotosDirectory,
-            SyncCategory.Screenshots => settings.PhoneScreenshotsDirectory,
-            _ => null,
-        };
-        if (!string.IsNullOrWhiteSpace(globalCustom))
-        {
-            var resolved = Path.GetFullPath(globalCustom.Trim());
-            if (createFallbackIfRootExists)
-            {
-                var pathRoot = Path.GetPathRoot(resolved);
-                if (!string.IsNullOrEmpty(pathRoot) && Directory.Exists(pathRoot))
-                    Directory.CreateDirectory(resolved);
-            }
-            return resolved;
-        }
-
-        if (!string.IsNullOrWhiteSpace(settings.PhotoRoot))
-        {
-            var root = Path.GetFullPath(settings.PhotoRoot.Trim());
-            var resolved = settings.ResolveDefaultPhoneSyncDirectory(category);
-            if (createFallbackIfRootExists && Directory.Exists(root))
-                Directory.CreateDirectory(resolved);
-            return resolved;
-        }
-
-        return null;
+        var fallback = settings.ResolveGlobalPhoneSyncDirectory(category);
+        if (fallback.Length == 0)
+            return null;
+        // Only the drive or UNC share must exist. Create the library and category in one operation.
+        if (createFallbackIfRootExists && Directory.Exists(Path.GetPathRoot(fallback)))
+            Directory.CreateDirectory(fallback);
+        return fallback;
     }
 
     public SyncConfigResponse GetConfig(PairedDevice device)

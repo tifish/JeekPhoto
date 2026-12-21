@@ -652,8 +652,6 @@ public partial class App : Application
                         : null,
                     ApplyPhotoRootDirectory = async dir =>
                     {
-                        if (!Directory.Exists(dir))
-                            throw new DirectoryNotFoundException(Localizer.Get(LocKeys.Browser_PhotoRootNotFound, dir));
                         var updated = Host.Server.Settings.Clone();
                         updated.PhotoRoot = dir;
                         await Task.Run(() => Host.ApplySettingsAsync(updated));

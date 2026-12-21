@@ -1267,7 +1267,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
         LibraryManager? libraryManager = null,
         CancellationToken cancellationToken = default)
     {
-        if (!library.HasValidRoot)
+        if (library.Root.Length == 0)
             throw new InvalidOperationException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
 
         string? explicitTargetWindows = null;
@@ -1278,6 +1278,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
         if (rowIds.Count == 0)
             return null;
 
+        Directory.CreateDirectory(library.Root);
         var result = await MoveRowsToLibraryCoreAsync(
             rowIds,
             library,

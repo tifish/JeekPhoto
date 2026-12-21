@@ -1,4 +1,5 @@
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
 using JeekTools;
 
 namespace JeekPhoto.Core;
@@ -141,7 +142,7 @@ public sealed class ServerSettings
             _ => throw new ArgumentOutOfRangeException(nameof(category), category, null),
         };
         if (!string.IsNullOrWhiteSpace(custom))
-            return NormalizeFullPath(custom);
+            return NormalizePhotoRoot(custom);
         return ResolveDefaultPhoneSyncDirectory(category);
     }
 
@@ -150,52 +151,55 @@ public sealed class ServerSettings
         var trimmed = (rawPath ?? "").Trim();
         if (trimmed.Length == 0)
             return "";
-        var normalized = NormalizeFullPath(trimmed);
+        var normalized = NormalizePhotoRoot(trimmed);
+        if (normalized.Length == 0)
+            throw new ArgumentException("手机同步目录无效，请使用完整的绝对路径。", nameof(rawPath));
         var defaultPath = category switch
         {
             SyncCategory.Photos => GetDefaultPhonePhotosDirectory(photoRoot),
             SyncCategory.Screenshots => GetDefaultPhoneScreenshotsDirectory(photoRoot),
             _ => "",
         };
-        if (defaultPath.Length > 0 && string.Equals(normalized, NormalizeFullPath(defaultPath), StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(normalized, defaultPath, StringComparison.OrdinalIgnoreCase))
             return "";
         return normalized;
     }
 
-    private static string ResolveDefaultUnderRoot(string? photoRoot, string subfolder)
+    /// <summary>Returns an absolute library path or an empty string. Never resolve against the working directory.</summary>
+    public static string NormalizePhotoRoot(string? photoRoot)
     {
-        var trimmed = (photoRoot ?? "").Trim();
-        if (trimmed.Length == 0)
+        var path = photoRoot?.Trim();
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
             return "";
         try
         {
-            return Path.Combine(NormalizeFullPath(trimmed), subfolder);
+            var full = Path.GetFullPath(path);
+            // Validate the UNC server/share too, and exclude device paths (\\.\ and \\?\).
+            var unc = full.StartsWith(@"\\", StringComparison.Ordinal);
+            var components = unc ? full[2..] : full[Path.GetPathRoot(full)!.Length..];
+            var names = components.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+            if (unc && names.Length < 2)
+                return "";
+            foreach (var name in names)
+                PhotoImporter.ValidateSegment(name, 255, "根目录", nameof(photoRoot));
+            return Path.TrimEndingDirectorySeparator(full);
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
-            return Path.Combine(trimmed, subfolder);
+            return "";
         }
     }
 
-    private static string NormalizeFullPath(string path)
+    private static string ResolveDefaultUnderRoot(string? photoRoot, string subfolder)
     {
-        try
-        {
-            var full = Path.GetFullPath(path.Trim());
-            var root = Path.GetPathRoot(full);
-            if (!string.IsNullOrEmpty(root) && string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
-                return full;
-            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch
-        {
-            return path.Trim();
-        }
+        var root = NormalizePhotoRoot(photoRoot);
+        return root.Length == 0 ? "" : Path.Combine(root, subfolder);
     }
 
     public static ServerSettings Load(AppPaths paths)
     {
         JsonSettingsFile.TryLoad(paths.SettingsFile, CoreJsonContext.Default.ServerSettings, out ServerSettings settings);
+        settings.PhotoRoot ??= "";
         settings.PhonePhotosDirectory ??= "";
         settings.PhoneScreenshotsDirectory ??= "";
         settings.DeviceSyncFolders ??= [];

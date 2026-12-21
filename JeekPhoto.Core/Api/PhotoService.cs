@@ -71,8 +71,6 @@ public sealed class PhotoService(PhotoServer server)
     public ImportFoldersResponse GetImportFolders(string year, string? prefix)
     {
         var root = server.ResolveImportRoot();
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
-            throw new DirectoryNotFoundException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
         return PhotoImporter.ListExistingFolders(root, year, prefix);
     }
 
@@ -82,7 +80,7 @@ public sealed class PhotoService(PhotoServer server)
         string? folderName = null,
         CancellationToken cancellationToken = default)
     {
-        if (!server.IsPhotoRootConfigured || Library is not { HasValidRoot: true } library)
+        if (Library is not { } library)
             throw new InvalidOperationException(PhotoOrganizeRules.PhotoRootNotConfiguredMessage);
         return await SyncedPhones.OrganizeToLibraryAsync(
             ids,

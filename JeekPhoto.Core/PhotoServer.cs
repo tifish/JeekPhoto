@@ -236,7 +236,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var next = Settings.Clone();
         next.PhotoRoot = directory?.Trim() ?? "";
         next.CacheDirectory = _testCacheDirectory!;
-        await ApplySettingsAsync(next);
+        await ApplySettingsCoreAsync(next);
         if (entering)
             await SyncedPhones.RefreshAsync();
     }
@@ -254,7 +254,7 @@ public sealed class PhotoServer : IAsyncDisposable
         next.CacheDirectory = restoreCache;
         try
         {
-            await ApplySettingsAsync(next);
+            await ApplySettingsCoreAsync(next);
         }
         finally
         {
@@ -282,8 +282,8 @@ public sealed class PhotoServer : IAsyncDisposable
 #endif
 
     /// <summary>True when a photo library directory is configured and currently exists on disk.</summary>
-    public bool IsPhotoRootConfigured =>
-        !string.IsNullOrWhiteSpace(Settings.PhotoRoot) && Directory.Exists(Settings.PhotoRoot);
+    public bool IsPhotoRootConfigured => Library?.HasValidRoot
+        ?? Directory.Exists(ServerSettings.NormalizePhotoRoot(Settings.PhotoRoot));
 
     /// <summary>The standalone PC client offered for download and self-update.</summary>
     public WindowsClientUpdates WindowsClient { get; }
@@ -413,19 +413,37 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Applies new settings, restarting the parts they affect.</summary>
     public async Task ApplySettingsAsync(ServerSettings settings)
     {
+        var next = settings.Clone();
+        var root = ServerSettings.NormalizePhotoRoot(next.PhotoRoot);
+        var changed = !string.Equals(next.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase);
+        if (changed && root.Length == 0)
+            throw new ArgumentException("照片根目录无效，请使用完整的绝对路径。", nameof(settings));
+        var missing = root.Length > 0 && !Directory.Exists(root);
+        if (changed || missing)
+        {
+            // Validate the destination before replacing the saved settings or stopping the active index.
+            Directory.CreateDirectory(root);
+            next.PhotoRoot = root;
+        }
+#if DEBUG
+        // A settings window opened before the override may still submit the real cache path.
+        if (_photoRootTestActive)
+            next.CacheDirectory = _testCacheDirectory!;
+        else
+#endif
+            next.Save(_paths);
+        await ApplySettingsCoreAsync(next, recreatedRoot: missing);
+    }
+
+    private async Task ApplySettingsCoreAsync(ServerSettings settings, bool recreatedRoot = false)
+    {
         var wasEnabled = Settings.ServerEnabled;
         var nowEnabled = settings.ServerEnabled;
         var portChanged = settings.Port != Settings.Port;
         var cacheChanged = !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
-        var restartLibrary = !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase)
-                             || cacheChanged;
-        Settings = settings.Clone();
-#if DEBUG
-        if (!_photoRootTestActive)
-            Settings.Save(_paths);
-#else
-        Settings.Save(_paths);
-#endif
+        var restartLibrary = recreatedRoot || cacheChanged
+            || !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase);
+        Settings = settings;
         Sync.ReloadWatchers(Devices.List());
         if (restartLibrary)
             await StopLibraryAsync();
@@ -578,7 +596,7 @@ public sealed class PhotoServer : IAsyncDisposable
                 await library.ScanAsync(token);
                 if (token.IsCancellationRequested)
                     return;
-                if (Directory.Exists(library.Root))
+                if (library.HasValidRoot)
                     library.StartWatching();
                 images.Start();
                 videos.Start();
