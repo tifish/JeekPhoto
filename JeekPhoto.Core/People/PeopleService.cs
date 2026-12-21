@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Dapper;
+using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Sync;
@@ -68,10 +70,13 @@ public sealed class PeopleService : IDisposable
     private readonly Dictionary<long, FaceEntry> _faces = [];
     private readonly Dictionary<long, List<FaceEntry>> _byMedia = [];
     private readonly Dictionary<long, string> _paths = [];
+    private readonly Dictionary<long, string> _legacyPaths = [];
     private readonly Dictionary<string, long> _mediaByPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<long, string> _syncedClusterKeyByFaceId = [];
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly Lock _regroupLock = new();
+    private readonly Lock _syncApplyLock = new();
     private Task _background = Task.CompletedTask;
     private volatile Assignment _assignment = Assignment.Empty;
     private int _newSinceGrouping;
@@ -94,11 +99,11 @@ public sealed class PeopleService : IDisposable
             _model = new FaceModel(modelDirectory);
         else
             Log.ZLogInformation($"No face models in {modelDirectory}");
-        library.Changed += Wake;
+        library.Changed += OnMediaInventoryChanged;
         library.MediaRemoved += Forget;
         if (syncedPhones is not null)
         {
-            syncedPhones.Changed += Wake;
+            syncedPhones.Changed += OnMediaInventoryChanged;
             syncedPhones.ImagesRendered += Wake;
             syncedPhones.MediaRemoved += Forget;
             syncedPhones.MediaRenamed += OnPathsRenamed;
@@ -107,6 +112,12 @@ public sealed class PeopleService : IDisposable
     }
 
     public bool Available => _model is not null;
+
+    /// <summary>True when either local face models are installed or synced face/people data is available.</summary>
+    public bool HasPeopleData => Available || FaceCount > 0 || People.Count > 0 || Groups.Count > 0;
+
+    /// <summary>Raised when local face scanning or grouping updates the face database.</summary>
+    public event Action? FacesChanged;
 
     /// <summary>Set from the tray menu together with thumbnail generation.</summary>
     public bool Paused { get; set; }
@@ -183,6 +194,8 @@ public sealed class PeopleService : IDisposable
                 if (_paths.TryGetValue(mediaId, out var oldPath))
                 {
                     _mediaByPath.Remove(oldPath);
+                    if (_legacyPaths.Remove(mediaId, out var oldLegacy))
+                        _mediaByPath.Remove(oldLegacy);
                     _paths[mediaId] = newPath;
                     _mediaByPath[newPath] = mediaId;
                     changed = true;
@@ -206,20 +219,35 @@ public sealed class PeopleService : IDisposable
         }
     }
 
+    private void OnMediaInventoryChanged()
+    {
+        try
+        {
+            ApplySyncedFaceRecords();
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Could not apply synced face records after media inventory change");
+        }
+        Wake();
+    }
+
     public void Start()
     {
-        if (_model is null)
-            return;
         _background = Task.Run(async () =>
         {
             try
             {
+                ApplySyncedFaceRecords();
                 Load();
             }
             catch (Exception ex)
             {
                 Log.ZLogError(ex, $"Could not load faces");
             }
+
+            if (_model is null)
+                return;
 
             await BackgroundWork.WaitAsync(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
             if (NewSinceGroupingCount() > 0)
@@ -325,6 +353,7 @@ public sealed class PeopleService : IDisposable
             _faces.Clear();
             _byMedia.Clear();
             _paths.Clear();
+            _legacyPaths.Clear();
             _mediaByPath.Clear();
             foreach (var row in rows)
                 AddFace(ToEntry(row));
@@ -370,9 +399,14 @@ public sealed class PeopleService : IDisposable
         if (!_byMedia.Remove(mediaId, out var list))
             return;
         foreach (var face in list)
+        {
             _faces.Remove(face.Id);
+            _syncedClusterKeyByFaceId.Remove(face.Id);
+        }
         if (_paths.Remove(mediaId, out var path))
             _mediaByPath.Remove(path);
+        if (_legacyPaths.Remove(mediaId, out var legacy))
+            _mediaByPath.Remove(legacy);
     }
 
     private void LoadPaths(SqliteConnection connection, IReadOnlyList<long> mediaIds)
@@ -391,10 +425,15 @@ public sealed class PeopleService : IDisposable
 
         if (negative.Count > 0 && _syncedPhones is not null)
         {
-            foreach (var (id, path) in _syncedPhones.GetFacePaths(negative))
+            foreach (var (id, pair) in _syncedPhones.GetFacePathAliases(negative))
             {
-                _paths[id] = path;
-                _mediaByPath[path] = id;
+                _paths[id] = pair.CanonicalPath;
+                _mediaByPath[pair.CanonicalPath] = id;
+                if (!string.Equals(pair.LegacyPath, pair.CanonicalPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _legacyPaths[id] = pair.LegacyPath;
+                    _mediaByPath.TryAdd(pair.LegacyPath, id);
+                }
             }
         }
     }
@@ -583,7 +622,10 @@ public sealed class PeopleService : IDisposable
         }
 
         if (added.Count > 0)
+        {
             Reassign();
+            FacesChanged?.Invoke();
+        }
     }
 
     private List<(long Id, string Path)> QueryPaths(SqliteConnection connection, IReadOnlyList<long> mediaIds)
@@ -701,6 +743,7 @@ public sealed class PeopleService : IDisposable
             }
 
             Reassign();
+            FacesChanged?.Invoke();
         }
     }
 
@@ -713,25 +756,51 @@ public sealed class PeopleService : IDisposable
         public required Dictionary<long, PeopleEntry> GroupsById { get; init; }
     }
 
+    private sealed class RemoteSeedFace
+    {
+        public required float[] Vector { get; init; }
+        public required string ClusterKey { get; init; }
+    }
+
+    internal sealed record MeshFaceDbRow(
+        string MediaKey,
+        long Size,
+        long Mtime,
+        int FaceCount,
+        string FacesJson,
+        long UpdatedAtMs,
+        int Deleted);
+
     /// <summary>
     /// Works out who is who: faces the family named belong to that person, the rest of a group
     /// follows the named faces in it (to the most similar person when it holds several), faces
     /// said not to be someone never go to them, and groups without a name stay unnamed.
+    /// Also consults synced mesh_face_records for named faces whose files live on another PC
+    /// (e.g., PC-A's PhotoRoot) so PC-B (phone-only) still classifies its local phone photos.
     /// </summary>
     private void Reassign()
     {
         var people = _store.Snapshot();
+        var remoteFaceIndex = LoadSyncedFaceIndexForMissingRefs(people);
         lock (_gate)
         {
             var owner = new Dictionary<long, int>();
             var seeds = people.Select(_ => new List<FaceEntry>()).ToArray();
+            var remoteSeeds = people.Select(_ => new List<RemoteSeedFace>()).ToArray();
             var rejected = people.Select(_ => new HashSet<long>()).ToArray();
             for (var p = 0; p < people.Count; p++)
             {
-                foreach (var face in people[p].Faces.Select(Resolve).OfType<FaceEntry>())
+                foreach (var faceRef in people[p].Faces)
                 {
-                    owner[face.Id] = p;
-                    seeds[p].Add(face);
+                    if (Resolve(faceRef) is { } localFace)
+                    {
+                        owner[localFace.Id] = p;
+                        seeds[p].Add(localFace);
+                    }
+                    else if (TryResolveRemoteSeed(faceRef, remoteFaceIndex) is { } remoteSeed)
+                    {
+                        remoteSeeds[p].Add(remoteSeed);
+                    }
                 }
 
                 foreach (var face in people[p].NotFaces.Select(Resolve).OfType<FaceEntry>())
@@ -747,18 +816,42 @@ public sealed class PeopleService : IDisposable
                 }
             }
 
+            // Map remote cluster keys owned by a named person so local synced faces sharing that cluster key follow them.
+            var remoteClusterOwners = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+            for (var p = 0; p < people.Count; p++)
+            {
+                foreach (var rs in remoteSeeds[p])
+                {
+                    if (string.IsNullOrEmpty(rs.ClusterKey))
+                        continue;
+                    if (!remoteClusterOwners.TryGetValue(rs.ClusterKey, out var set))
+                        remoteClusterOwners[rs.ClusterKey] = set = [];
+                    set.Add(p);
+                }
+            }
+
             var unnamed = new List<List<FaceEntry>>();
             foreach (var group in _faces.Values.Where(f => f.Group >= 0).GroupBy(f => f.Group))
             {
                 var members = group.ToList();
-                var named = members.Where(f => owner.ContainsKey(f.Id)).Select(f => owner[f.Id]).Distinct().ToList();
+                var namedSet = new HashSet<int>(members.Where(f => owner.ContainsKey(f.Id)).Select(f => owner[f.Id]));
+                foreach (var f in members)
+                {
+                    if (_syncedClusterKeyByFaceId.TryGetValue(f.Id, out var cKey)
+                        && remoteClusterOwners.TryGetValue(cKey, out var remoteOwners))
+                    {
+                        namedSet.UnionWith(remoteOwners);
+                    }
+                }
+
+                var named = namedSet.ToList();
                 if (named.Count == 0)
                 {
                     unnamed.Add(members);
                     continue;
                 }
 
-                var samples = named.ToDictionary(p => p, p => Sample(seeds[p]));
+                var samples = named.ToDictionary(p => p, p => SampleVectors(seeds[p], remoteSeeds[p]));
                 foreach (var face in members)
                 {
                     if (owner.ContainsKey(face.Id))
@@ -776,9 +869,11 @@ public sealed class PeopleService : IDisposable
                     var bestSimilarity = float.MinValue;
                     foreach (var p in candidates)
                     {
-                        foreach (var seed in samples[p])
+                        foreach (var seedVec in samples[p])
                         {
-                            var similarity = TensorPrimitives.Dot(face.Vector, seed.Vector);
+                            if (seedVec.Length != face.Vector.Length)
+                                continue;
+                            var similarity = TensorPrimitives.Dot(face.Vector, seedVec);
                             if (similarity > bestSimilarity)
                             {
                                 bestSimilarity = similarity;
@@ -789,6 +884,63 @@ public sealed class PeopleService : IDisposable
 
                     owner[face.Id] = best;
                 }
+            }
+
+            // Also match any remaining unassigned local faces (e.g. single synced phone photo on a rootless PC)
+            // against remote seeds by cluster key or ArcFace embedding similarity >= FaceClustering.Threshold.
+            var hasRemoteSeeds = remoteSeeds.Any(s => s.Count > 0);
+            if (hasRemoteSeeds)
+            {
+                var allRemoteSamples = new Dictionary<int, List<float[]>>();
+                for (var p = 0; p < people.Count; p++)
+                {
+                    if (remoteSeeds[p].Count > 0)
+                        allRemoteSamples[p] = SampleVectors(seeds[p], remoteSeeds[p]);
+                }
+
+                foreach (var face in _faces.Values)
+                {
+                    if (owner.ContainsKey(face.Id))
+                        continue;
+
+                    if (_syncedClusterKeyByFaceId.TryGetValue(face.Id, out var cKey)
+                        && remoteClusterOwners.TryGetValue(cKey, out var cOwners))
+                    {
+                        var valid = cOwners.Where(p => !rejected[p].Contains(face.Id)).ToList();
+                        if (valid.Count == 1)
+                        {
+                            owner[face.Id] = valid[0];
+                            continue;
+                        }
+                    }
+
+                    var bestPerson = -1;
+                    var bestSim = FaceClustering.Threshold;
+                    foreach (var (p, vectors) in allRemoteSamples)
+                    {
+                        if (rejected[p].Contains(face.Id))
+                            continue;
+                        foreach (var seedVec in vectors)
+                        {
+                            if (seedVec.Length != face.Vector.Length)
+                                continue;
+                            var sim = TensorPrimitives.Dot(face.Vector, seedVec);
+                            if (sim >= bestSim)
+                            {
+                                bestSim = sim;
+                                bestPerson = p;
+                            }
+                        }
+                    }
+
+                    if (bestPerson >= 0)
+                        owner[face.Id] = bestPerson;
+                }
+
+                unnamed = unnamed
+                    .Select(members => members.Where(f => !owner.ContainsKey(f.Id)).ToList())
+                    .Where(members => members.Count > 0)
+                    .ToList();
             }
 
             var byPerson = owner.GroupBy(o => o.Value).ToDictionary(g => g.Key, g => g.Select(o => _faces[o.Key]).ToList());
@@ -802,6 +954,442 @@ public sealed class PeopleService : IDisposable
                 GroupsById = groups.ToDictionary(g => long.Parse(g.Id)),
             };
         }
+    }
+
+    private Dictionary<string, List<MeshFaceBoxDto>> LoadSyncedFaceIndexForMissingRefs(IReadOnlyList<PersonRecord> people)
+    {
+        var result = new Dictionary<string, List<MeshFaceBoxDto>>(StringComparer.OrdinalIgnoreCase);
+        if (people.Count == 0)
+            return result;
+
+        var neededPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        lock (_gate)
+        {
+            foreach (var person in people)
+            {
+                foreach (var faceRef in person.Faces)
+                {
+                    if (!_mediaByPath.ContainsKey(faceRef.Path))
+                        neededPaths.Add(faceRef.Path);
+                }
+            }
+        }
+
+        if (neededPaths.Count == 0)
+            return result;
+
+        try
+        {
+            using var connection = _library.Database.Open();
+            foreach (var chunk in neededPaths.Chunk(200))
+            {
+                var rows = connection.Query<(string MediaKey, string FacesJson)>(
+                    "SELECT media_key AS MediaKey, faces_json AS FacesJson FROM mesh_face_records WHERE deleted = 0 AND media_key IN @keys",
+                    new { keys = chunk });
+                foreach (var (mediaKey, facesJson) in rows)
+                {
+                    var boxes = DeserializeFaceBoxes(facesJson);
+                    if (boxes.Count > 0)
+                        result[mediaKey] = boxes;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Could not read synced mesh_face_records for remote face seed resolution");
+        }
+
+        return result;
+    }
+
+    private static RemoteSeedFace? TryResolveRemoteSeed(FaceRef faceRef, Dictionary<string, List<MeshFaceBoxDto>> remoteIndex)
+    {
+        if (!remoteIndex.TryGetValue(faceRef.Path, out var boxes) || boxes.Count == 0)
+            return null;
+        var best = boxes
+            .Select(b => (Box: b, Overlap: faceRef.Iou(b.X, b.Y, b.W, b.H)))
+            .Where(x => x.Overlap >= 0.5f)
+            .MaxBy(x => x.Overlap)
+            .Box;
+        if (best is null || string.IsNullOrEmpty(best.EmbeddingBase64))
+            return null;
+        var vec = DecodeHalfVector(best.EmbeddingBase64);
+        if (vec.Length == 0)
+            return null;
+        return new RemoteSeedFace { Vector = vec, ClusterKey = best.ClusterKey ?? "" };
+    }
+
+    private static List<float[]> SampleVectors(List<FaceEntry> local, List<RemoteSeedFace> remote)
+    {
+        var vectors = new List<float[]>(Math.Min(SeedSample, local.Count + remote.Count));
+        foreach (var f in Sample(local))
+            vectors.Add(f.Vector);
+        var remaining = SeedSample - vectors.Count;
+        if (remaining > 0)
+        {
+            foreach (var r in remote.Take(remaining))
+                vectors.Add(r.Vector);
+        }
+        return vectors;
+    }
+
+    /// <summary>
+    /// Exports all known face detection records (both local media and previously synced records for
+    /// files on other PCs) keyed by cross-machine canonical media keys.
+    /// </summary>
+    public List<MeshMediaFaceRecord> ExportSyncedFaceRecords(string selfServerId)
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var connection = _library.Database.Open();
+
+        // 1. Read existing persisted mesh_face_records (preserves records for files this PC does not store).
+        var byKey = connection.Query<MeshFaceDbRow>(
+                "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, face_count AS FaceCount, faces_json AS FacesJson, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_face_records")
+            .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+
+        // 2. Gather local scanned media (main library + active synced phone directories).
+        var localMedia = new Dictionary<long, (string MediaKey, long Size, long Mtime)>();
+        foreach (var (id, relPath, size, mtime) in connection.Query<(long, string, long, long)>(
+                     "SELECT id, rel_path, size, mtime FROM media WHERE width > 0"))
+        {
+            localMedia[id] = (relPath, size, mtime);
+        }
+        if (_syncedPhones is not null)
+        {
+            foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
+                localMedia[info.PublicId] = (info.MediaKey, info.Size, info.Mtime);
+        }
+
+        var scans = connection.Query<(long MediaId, int FaceCount)>("SELECT media_id, face_count FROM face_scans").AsList();
+        var facesByMedia = connection.Query<FaceRow>(
+                "SELECT id AS Id, media_id AS MediaId, x AS X, y AS Y, w AS W, h AS H, score AS Score, size AS Size, embedding AS Embedding, cluster AS Cluster FROM faces ORDER BY id")
+            .GroupBy(f => f.MediaId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        // Map local cluster IDs to stable cluster keys (preferring synced cluster keys or person IDs).
+        var clusterKeys = new Dictionary<long, string>();
+        var currentPeople = _assignment.People;
+        foreach (var person in currentPeople)
+        {
+            lock (_gate)
+            {
+                foreach (var fid in person.FaceIds)
+                {
+                    if (_faces.TryGetValue(fid, out var fe) && fe.Group >= 0)
+                        clusterKeys.TryAdd(fe.Group, $"person:{person.Id}");
+                }
+            }
+        }
+        lock (_gate)
+        {
+            foreach (var (fid, ck) in _syncedClusterKeyByFaceId)
+            {
+                if (!string.IsNullOrEmpty(ck) && _faces.TryGetValue(fid, out var fe) && fe.Group >= 0)
+                    clusterKeys.TryAdd(fe.Group, ck);
+            }
+        }
+
+        var toUpsert = new List<MeshFaceDbRow>();
+        foreach (var (mediaId, faceCount) in scans)
+        {
+            if (!localMedia.TryGetValue(mediaId, out var meta))
+                continue;
+            var faceRows = facesByMedia.GetValueOrDefault(mediaId) ?? [];
+            var boxes = new List<MeshFaceBoxDto>(faceRows.Count);
+            foreach (var fr in faceRows)
+            {
+                string ck = "";
+                if (fr.Cluster >= 0)
+                {
+                    if (!clusterKeys.TryGetValue(fr.Cluster, out ck!))
+                    {
+                        ck = $"cluster:{selfServerId}:{fr.Cluster}";
+                        clusterKeys[fr.Cluster] = ck;
+                    }
+                }
+                boxes.Add(new MeshFaceBoxDto(
+                    X: (float)fr.X,
+                    Y: (float)fr.Y,
+                    W: (float)fr.W,
+                    H: (float)fr.H,
+                    Score: (float)fr.Score,
+                    Size: (float)fr.Size,
+                    EmbeddingBase64: Convert.ToBase64String(fr.Embedding),
+                    ClusterKey: ck));
+            }
+
+            var json = SerializeFaceBoxes(boxes);
+            if (byKey.TryGetValue(meta.MediaKey, out var existing)
+                && existing.Deleted == 0
+                && existing.Size == meta.Size
+                && existing.Mtime == meta.Mtime
+                && existing.FaceCount == faceCount
+                && string.Equals(existing.FacesJson, json, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var updatedTs = Math.Max(nowMs, (byKey.TryGetValue(meta.MediaKey, out var prev) ? prev.UpdatedAtMs : 0L) + 1);
+            var row = new MeshFaceDbRow(meta.MediaKey, meta.Size, meta.Mtime, faceCount, json, updatedTs, 0);
+            byKey[meta.MediaKey] = row;
+            toUpsert.Add(row);
+        }
+
+        if (toUpsert.Count > 0)
+        {
+            using var tx = connection.BeginTransaction();
+            connection.Execute("""
+                INSERT OR REPLACE INTO mesh_face_records(media_key, size, mtime, face_count, faces_json, updated_at_ms, deleted)
+                VALUES (@MediaKey, @Size, @Mtime, @FaceCount, @FacesJson, @UpdatedAtMs, @Deleted)
+                """, toUpsert, tx);
+            tx.Commit();
+        }
+
+        return byKey.Values
+            .OrderBy(r => r.MediaKey, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new MeshMediaFaceRecord(
+                r.MediaKey,
+                r.Size,
+                r.Mtime,
+                r.FaceCount,
+                DeserializeFaceBoxes(r.FacesJson),
+                r.Deleted != 0,
+                r.UpdatedAtMs))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Merges incoming cross-desktop face records using LWW by MediaKey without ever erasing
+    /// records for files absent on this PC, then materializes matching local media immediately.
+    /// </summary>
+    public int MergeSyncedFaceRecords(IReadOnlyList<MeshMediaFaceRecord>? incoming)
+    {
+        if (incoming is null || incoming.Count == 0)
+            return 0;
+
+        var changed = 0;
+        using (var connection = _library.Database.Open())
+        {
+            var existing = connection.Query<(string MediaKey, long UpdatedAtMs, int Deleted)>(
+                    "SELECT media_key, updated_at_ms, deleted FROM mesh_face_records")
+                .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+
+            var toWrite = new List<MeshFaceDbRow>();
+            foreach (var rec in incoming)
+            {
+                if (string.IsNullOrWhiteSpace(rec.MediaKey))
+                    continue;
+                if (existing.TryGetValue(rec.MediaKey, out var cur) && rec.UpdatedAtMs <= cur.UpdatedAtMs)
+                    continue;
+
+                var json = SerializeFaceBoxes(rec.Faces ?? []);
+                toWrite.Add(new MeshFaceDbRow(
+                    rec.MediaKey,
+                    rec.Size,
+                    rec.Mtime,
+                    rec.FaceCount,
+                    json,
+                    rec.UpdatedAtMs > 0 ? rec.UpdatedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    rec.Deleted ? 1 : 0));
+                changed++;
+            }
+
+            if (toWrite.Count > 0)
+            {
+                using var tx = connection.BeginTransaction();
+                connection.Execute("""
+                    INSERT OR REPLACE INTO mesh_face_records(media_key, size, mtime, face_count, faces_json, updated_at_ms, deleted)
+                    VALUES (@MediaKey, @Size, @Mtime, @FaceCount, @FacesJson, @UpdatedAtMs, @Deleted)
+                    """, toWrite, tx);
+                tx.Commit();
+            }
+        }
+
+        if (changed > 0)
+            ApplySyncedFaceRecords();
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Materializes any synced <c>mesh_face_records</c> matching currently indexed local media
+    /// (main library or synced phone directories) into local <c>faces</c> and <c>face_scans</c>.
+    /// </summary>
+    public int ApplySyncedFaceRecords()
+    {
+        lock (_syncApplyLock)
+        {
+            using var connection = _library.Database.Open();
+            var records = connection.Query<MeshFaceDbRow>(
+                    "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, face_count AS FaceCount, faces_json AS FacesJson, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_face_records WHERE deleted = 0")
+                .AsList();
+            if (records.Count == 0)
+                return 0;
+
+            var byKey = records.ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+            var localCandidates = new List<(long MediaId, string MediaKey, string? LegacyKey, long Mtime, int ImageRev)>();
+
+            foreach (var (id, relPath, mtime, imageRev) in connection.Query<(long, string, long, int)>(
+                         "SELECT id, rel_path, mtime, image_rev FROM media WHERE width > 0"))
+            {
+                localCandidates.Add((id, relPath, null, mtime, imageRev));
+            }
+            if (_syncedPhones is not null)
+            {
+                foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
+                    localCandidates.Add((info.PublicId, info.MediaKey, info.LegacyFacePath, info.Mtime, info.ImageRev));
+            }
+
+            if (localCandidates.Count == 0)
+                return 0;
+
+            var existingScans = connection.Query<(long MediaId, long ThumbStamp, int ImageRev)>(
+                    "SELECT media_id, thumb_stamp, image_rev FROM face_scans")
+                .ToDictionary(r => r.MediaId);
+
+            var clusterIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+            var applied = 0;
+            var newClusterKeyAssignments = new List<(long FaceId, string ClusterKey)>();
+
+            using (var tx = connection.BeginTransaction())
+            {
+                foreach (var item in localCandidates)
+                {
+                    if (!byKey.TryGetValue(item.MediaKey, out var rec)
+                        && (item.LegacyKey is null || !byKey.TryGetValue(item.LegacyKey, out rec)))
+                    {
+                        continue;
+                    }
+
+                    // Do not overwrite an already-scanned local item with matching mtime/rev.
+                    if (existingScans.TryGetValue(item.MediaId, out var scan)
+                        && scan.ThumbStamp == item.Mtime
+                        && scan.ImageRev == item.ImageRev)
+                    {
+                        // Still hydrate synced cluster key mapping in memory if needed.
+                        var boxesExisting = DeserializeFaceBoxes(rec.FacesJson);
+                        if (boxesExisting.Count > 0)
+                        {
+                            var localRows = connection.Query<(long Id, double X, double Y, double W, double H)>(
+                                "SELECT id, x, y, w, h FROM faces WHERE media_id = @MediaId",
+                                new { item.MediaId }, tx).AsList();
+                            foreach (var b in boxesExisting)
+                            {
+                                if (string.IsNullOrEmpty(b.ClusterKey)) continue;
+                                var fRef = new FaceRef(item.MediaKey, b.X, b.Y, b.W, b.H);
+                                var match = localRows
+                                    .Select(l => (l.Id, Overlap: fRef.Iou((float)l.X, (float)l.Y, (float)l.W, (float)l.H)))
+                                    .Where(x => x.Overlap >= 0.5f)
+                                    .MaxBy(x => x.Overlap);
+                                if (match.Overlap >= 0.5f)
+                                    newClusterKeyAssignments.Add((match.Id, b.ClusterKey));
+                            }
+                        }
+                        continue;
+                    }
+
+                    var boxes = DeserializeFaceBoxes(rec.FacesJson);
+                    connection.Execute("DELETE FROM faces WHERE media_id = @MediaId", new { item.MediaId }, tx);
+                    foreach (var box in boxes)
+                    {
+                        var embedding = string.IsNullOrEmpty(box.EmbeddingBase64)
+                            ? Array.Empty<byte>()
+                            : DecodeBase64Safe(box.EmbeddingBase64);
+                        var good = box.Score >= MinScore && box.Size >= MinSize && embedding.Length > 0;
+                        long cluster = good ? Unclustered : NoGroup;
+                        if (good && !string.IsNullOrEmpty(box.ClusterKey) && clusterIdByKey.TryGetValue(box.ClusterKey, out var assignedCluster))
+                            cluster = assignedCluster;
+
+                        var faceId = connection.ExecuteScalar<long>(
+                            "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@MediaId, @X, @Y, @W, @H, @Score, @Size, @Embedding, @Cluster) RETURNING id",
+                            new
+                            {
+                                item.MediaId,
+                                box.X,
+                                box.Y,
+                                box.W,
+                                box.H,
+                                box.Score,
+                                box.Size,
+                                Embedding = embedding,
+                                Cluster = cluster,
+                            },
+                            tx);
+
+                        if (good && !string.IsNullOrEmpty(box.ClusterKey))
+                        {
+                            if (!clusterIdByKey.TryGetValue(box.ClusterKey, out assignedCluster))
+                            {
+                                assignedCluster = faceId;
+                                clusterIdByKey[box.ClusterKey] = assignedCluster;
+                                connection.Execute("UPDATE faces SET cluster = @Cluster WHERE id = @Id",
+                                    new { Cluster = assignedCluster, Id = faceId }, tx);
+                            }
+                            newClusterKeyAssignments.Add((faceId, box.ClusterKey));
+                        }
+                    }
+
+                    connection.Execute(
+                        "INSERT OR REPLACE INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@MediaId, @Stamp, @Rev, @Count)",
+                        new { item.MediaId, Stamp = item.Mtime, Rev = item.ImageRev, Count = rec.FaceCount },
+                        tx);
+                    applied++;
+                }
+
+                tx.Commit();
+            }
+
+            if (newClusterKeyAssignments.Count > 0)
+            {
+                lock (_gate)
+                {
+                    foreach (var (faceId, clusterKey) in newClusterKeyAssignments)
+                        _syncedClusterKeyByFaceId[faceId] = clusterKey;
+                }
+            }
+
+            if (applied > 0)
+            {
+                Load();
+            }
+            else if (newClusterKeyAssignments.Count > 0)
+            {
+                Reassign();
+            }
+
+            return applied;
+        }
+    }
+
+    private static string SerializeFaceBoxes(IReadOnlyList<MeshFaceBoxDto> boxes) =>
+        JsonSerializer.Serialize(boxes is List<MeshFaceBoxDto> list ? list : boxes.ToList(), CoreJsonContext.Default.ListMeshFaceBoxDto);
+
+    private static List<MeshFaceBoxDto> DeserializeFaceBoxes(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return [];
+        try
+        {
+            return JsonSerializer.Deserialize(json, CoreJsonContext.Default.ListMeshFaceBoxDto) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static byte[] DecodeBase64Safe(string base64)
+    {
+        try { return Convert.FromBase64String(base64); }
+        catch (FormatException) { return []; }
+    }
+
+    private static float[] DecodeHalfVector(string base64)
+    {
+        var bytes = DecodeBase64Safe(base64);
+        if (bytes.Length == 0 || bytes.Length % 2 != 0)
+            return [];
+        return ToSingle(MemoryMarshal.Cast<byte, Half>(bytes));
     }
 
     private static List<FaceEntry> Sample(List<FaceEntry> faces) =>
@@ -1104,11 +1692,11 @@ public sealed class PeopleService : IDisposable
 
     public void Dispose()
     {
-        _library.Changed -= Wake;
+        _library.Changed -= OnMediaInventoryChanged;
         _library.MediaRemoved -= Forget;
         if (_syncedPhones is not null)
         {
-            _syncedPhones.Changed -= Wake;
+            _syncedPhones.Changed -= OnMediaInventoryChanged;
             _syncedPhones.ImagesRendered -= Wake;
             _syncedPhones.MediaRemoved -= Forget;
             _syncedPhones.MediaRenamed -= OnPathsRenamed;

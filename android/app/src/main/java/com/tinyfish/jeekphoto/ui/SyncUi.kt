@@ -130,14 +130,10 @@ fun SyncProgressBanner(
     val syncScreenshots by app.settings.syncScreenshots.collectAsState(initial = false)
     val syncWifiOnly by app.settings.syncWifiOnly.collectAsState(initial = true)
     val excludedWifis by app.settings.syncExcludedWifis.collectAsState(initial = emptyList())
-    val meshServers by app.settings.meshServers.collectAsState(initial = emptyList())
     var showDetailSheet by remember { mutableStateOf(false) }
     var showMeteredConfirm by remember { mutableStateOf(false) }
     var meteredBlockedSsid by remember { mutableStateOf<String?>(null) }
     var deleteConsent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
-
-    val currentPeer = meshServers.firstOrNull { it.fingerprint.equals(connection.config.fingerprint, ignoreCase = true) }
-    val activePeerSyncEnabled = currentPeer?.syncEnabled ?: true
 
     val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         deleteConsent?.complete(it.resultCode == Activity.RESULT_OK)
@@ -167,10 +163,6 @@ fun SyncProgressBanner(
     }
 
     fun startSyncRequested() {
-        if (!activePeerSyncEnabled) {
-            Toast.makeText(context, "未开启与当前电脑的照片同步，请先在同步设置中开启", Toast.LENGTH_SHORT).show()
-            return
-        }
         if (!syncPhotos && !syncScreenshots) {
             Toast.makeText(context, "请先在同步设置中开启要同步的目录（照片或截图）", Toast.LENGTH_SHORT).show()
             return
@@ -212,7 +204,7 @@ fun SyncProgressBanner(
             SyncDetailSheetContent(
                 serverName = connection.config.serverName,
                 status = status,
-                canStartSync = activePeerSyncEnabled && (syncPhotos || syncScreenshots),
+                canStartSync = syncPhotos || syncScreenshots,
                 onSyncNow = { startSyncRequested() },
                 onCancelSync = { app.photoSync.requestCancel() },
                 onConfirmDeletes = { confirmPendingLocalDeletes() },

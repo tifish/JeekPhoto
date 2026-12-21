@@ -96,7 +96,7 @@ public sealed class PairingService(DeviceStore devices)
             _code = null;
         }
 
-        return devices.AddOrAuthorize(requestedDeviceId, deviceName, source: "direct", role: role, defaultSyncEnabled: true);
+        return devices.AddOrAuthorize(requestedDeviceId, deviceName, source: "direct", role: role);
     }
 
     /// <summary>

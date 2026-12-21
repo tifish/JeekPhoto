@@ -63,14 +63,18 @@ public sealed class PhotoServer : IAsyncDisposable
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
         Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory);
+        RootSync = new PhotoRootSyncService(() => Settings, paths.RootSyncIndexDirectory);
         SyncedPhones = CreateSyncedPhoneLibrary(CacheDirectory);
         Devices.Changed += OnDevicesChanged;
-        MeshSync = new MeshSyncService(this, paths.MeshJournalFile);
+        MeshSync = new MeshSyncService(this, paths.MeshJournalFile, paths.MeshRootBaselinesFile);
         Api = new PhotoService(this);
     }
 
     /// <summary>Bidirectional phone-to-PC photo and screenshot sync.</summary>
     public PhotoSyncService Sync { get; }
+
+    /// <summary>Desktop-to-desktop PhotoRoot sync with strict exclusion of nested phone sync directories.</summary>
+    public PhotoRootSyncService RootSync { get; }
 
     /// <summary>Index and on-demand media serving for phone photos synced to this PC.</summary>
     public SyncedPhoneLibrary SyncedPhones { get; private set; }
@@ -398,6 +402,7 @@ public sealed class PhotoServer : IAsyncDisposable
     {
         StartLibrary();
         Sync.ReloadWatchers(Devices.List());
+        RootSync.Reload();
         SyncedPhones.StartBackgroundScan();
         if (Settings.ServerEnabled)
         {
@@ -415,17 +420,18 @@ public sealed class PhotoServer : IAsyncDisposable
     public async Task ApplySettingsAsync(ServerSettings settings)
     {
         var next = settings.Clone();
-        var root = ServerSettings.NormalizePhotoRoot(next.PhotoRoot);
-        var changed = !string.Equals(next.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase);
-        if (changed && root.Length == 0)
+        var rawRoot = (next.PhotoRoot ?? "").Trim();
+        var root = ServerSettings.NormalizePhotoRoot(rawRoot);
+        if (rawRoot.Length > 0 && root.Length == 0)
             throw new ArgumentException("照片根目录无效，请使用完整的绝对路径。", nameof(settings));
+        var changed = !string.Equals(root, ServerSettings.NormalizePhotoRoot(Settings.PhotoRoot), StringComparison.OrdinalIgnoreCase);
         var missing = root.Length > 0 && !Directory.Exists(root);
-        if (changed || missing)
+        if (root.Length > 0 && (changed || missing))
         {
             // Validate the destination before replacing the saved settings or stopping the active index.
             Directory.CreateDirectory(root);
-            next.PhotoRoot = root;
         }
+        next.PhotoRoot = root;
 #if DEBUG
         // A settings window opened before the override may still submit the real cache path.
         if (_photoRootTestActive)
@@ -442,10 +448,14 @@ public sealed class PhotoServer : IAsyncDisposable
         var nowEnabled = settings.ServerEnabled;
         var portChanged = settings.Port != Settings.Port;
         var cacheChanged = !string.Equals(settings.CacheDirectory, Settings.CacheDirectory, StringComparison.OrdinalIgnoreCase);
+        var prevExcluded = Settings.GetExcludedPhoneRelativeDirectories();
+        var nextExcluded = settings.GetExcludedPhoneRelativeDirectories();
+        var excludedChanged = !prevExcluded.SequenceEqual(nextExcluded, StringComparer.OrdinalIgnoreCase);
         var restartLibrary = recreatedRoot || cacheChanged
             || !string.Equals(settings.PhotoRoot, Settings.PhotoRoot, StringComparison.OrdinalIgnoreCase);
         Settings = settings;
         Sync.ReloadWatchers(Devices.List());
+        RootSync.Reload();
         if (restartLibrary)
             await StopLibraryAsync();
 
@@ -466,6 +476,8 @@ public sealed class PhotoServer : IAsyncDisposable
 
         if (restartLibrary)
             StartLibrary();
+        else if (excludedChanged && Library is { HasValidRoot: true })
+            _ = RescanAsync();
 
         if (cacheChanged)
         {
@@ -554,7 +566,8 @@ public sealed class PhotoServer : IAsyncDisposable
             addresses.LanHosts,
             addresses.PublicHost,
             Settings.ServerEnabled,
-            IsPhotoRootConfigured);
+            IsPhotoRootConfigured,
+            Settings.PhoneSyncEnabled);
     }
 
     private string? OfferedAppVersion() => AppUpdates.Current()?.Release.VersionCode.ToString();
@@ -564,7 +577,12 @@ public sealed class PhotoServer : IAsyncDisposable
         var cacheDirectory = CacheDirectory;
         Directory.CreateDirectory(cacheDirectory);
         var database = new LibraryDatabase(Path.Combine(cacheDirectory, "Index.db"));
-        var library = new PhotoLibrary(Settings.PhotoRoot, database, new MediaInspector(Ffmpeg), Favorites)
+        var library = new PhotoLibrary(
+            Settings.PhotoRoot,
+            database,
+            new MediaInspector(Ffmpeg),
+            Favorites,
+            () => Settings.GetExcludedPhoneRelativeDirectories())
         {
             BackgroundPaused = () => GenerationPaused || Governor.AllowedParallelism(1) == 0,
         };
@@ -575,6 +593,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var videos = new VideoService(cacheDirectory, library, Ffmpeg, Governor) { Paused = GenerationPaused };
         var content = new ContentSearch(_paths.ContentModelDirectory, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
         var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
+        people.FacesChanged += MeshSync.OnLocalFacesChanged;
         var cts = new CancellationTokenSource();
         var token = cts.Token;
         lock (_scanGate)
@@ -637,7 +656,10 @@ public sealed class PhotoServer : IAsyncDisposable
             if (People is not { Available: true } && FaceModel.IsInstalled(_paths.FaceModelDirectory))
             {
                 var old = People;
+                if (old is not null)
+                    old.FacesChanged -= MeshSync.OnLocalFacesChanged;
                 var people = new PeopleService(_paths.FaceModelDirectory, PeopleStore, library, images, Governor, SyncedPhones) { Paused = GenerationPaused };
+                people.FacesChanged += MeshSync.OnLocalFacesChanged;
                 People = people;
                 old?.Dispose();
                 if (_modelsStarted)
@@ -682,7 +704,11 @@ public sealed class PhotoServer : IAsyncDisposable
         {
             Content?.Dispose();
             Content = null;
-            People?.Dispose();
+            if (People is { } people)
+            {
+                people.FacesChanged -= MeshSync.OnLocalFacesChanged;
+                people.Dispose();
+            }
             People = null;
             _modelsStarted = false;
         }
@@ -860,6 +886,7 @@ public sealed class PhotoServer : IAsyncDisposable
         await StopLibraryAsync();
         SyncedPhones.Changed -= OnSyncedPhonesChanged;
         SyncedPhones.Dispose();
+        RootSync.Dispose();
         Sync.Dispose();
         Certificate.Dispose();
     }

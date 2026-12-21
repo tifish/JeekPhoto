@@ -67,7 +67,7 @@ public sealed class PhotoRootTests : IDisposable
         await server.StartAsync();
         var library = server.Library;
         var next = settings.Clone();
-        foreach (var invalid in new[] { "", " ", ".", @"D:relative", "relative", Path.Combine(_temp.FullName, "bad*name"), @"C:\NUL" })
+        foreach (var invalid in new[] { ".", @"D:relative", "relative", Path.Combine(_temp.FullName, "bad*name"), @"C:\NUL" })
         {
             next.PhotoRoot = invalid;
             await Assert.ThrowsAsync<ArgumentException>(() => server.ApplySettingsAsync(next));
@@ -114,8 +114,47 @@ public sealed class PhotoRootTests : IDisposable
     }
 #endif
 
+    [Fact]
+    public async Task Empty_photo_root_is_allowed_for_phone_sync_only_mode_without_scan_errors()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        var phoneCam = Path.Combine(_temp.FullName, "StandalonePhoneCam");
+        Directory.CreateDirectory(phoneCam);
+        var settings = new ServerSettings
+        {
+            PhotoRoot = "",
+            PhoneSyncEnabled = true,
+            PhonePhotosDirectory = phoneCam,
+            ServerEnabled = false,
+        };
+        await using var server = new PhotoServer(paths, settings, 0);
+        var (phone, _) = server.Devices.AddOrAuthorize("phone-only", "Pixel Solo", role: "phone");
+        await server.StartAsync();
+        await server.RescanAsync();
+
+        Assert.False(server.IsPhotoRootConfigured);
+        Assert.False(server.GetStatus().PhotoRootConfigured);
+        Assert.True(server.GetStatus().PhoneSyncEnabled);
+        Assert.Null(server.Library!.State.LastError);
+        Assert.Equal(Path.GetFullPath(phoneCam), server.Sync.ResolveDirectory(phone.Id, phone.Name, SyncCategory.Photos));
+
+        // Clearing PhotoRoot from a configured root succeeds cleanly without error.
+        var configured = settings.Clone();
+        configured.PhotoRoot = Path.Combine(_temp.FullName, "TempRoot");
+        await server.ApplySettingsAsync(configured);
+        Assert.True(server.IsPhotoRootConfigured);
+
+        var cleared = server.Settings.Clone();
+        cleared.PhotoRoot = "";
+        await server.ApplySettingsAsync(cleared);
+        await server.RescanAsync();
+        Assert.False(server.IsPhotoRootConfigured);
+        Assert.Equal("", ServerSettings.Load(paths).PhotoRoot);
+        Assert.Null(server.Library!.State.LastError);
+        Assert.Equal(Path.GetFullPath(phoneCam), server.Sync.ResolveDirectory(phone.Id, phone.Name, SyncCategory.Photos));
+    }
+
     [Theory]
-    [InlineData("")]
     [InlineData("relative")]
     [InlineData(@"C:\bad?name")]
     public async Task Invalid_startup_root_does_not_use_working_directory(string root)

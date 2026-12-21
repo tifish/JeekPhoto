@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Sync;
 using JeekTools.Sync;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
 
@@ -83,8 +86,7 @@ internal static class MeshApi
                     name: request.DeviceName ?? "",
                     source: "mesh",
                     role: role,
-                    introducedBy: "mesh",
-                    defaultSyncEnabled: false);
+                    introducedBy: "mesh");
 
                 var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (role == "server" && MeshTrust.IsValidHex64(request.Fingerprint))
@@ -180,18 +182,198 @@ internal static class MeshApi
                 StreamMeshEventsAsync(server, context, cancellationToken))
             .ExcludeFromDescription();
 
-        group.MapPost("/sync", Results<Ok<MeshMetadataState>, StatusCodeHttpResult> (
-                MeshMetadataState request,
-                HttpContext context) =>
+        group.MapPost("/sync", async Task<Results<Ok<MeshMetadataState>, StatusCodeHttpResult>> (
+                HttpContext context,
+                CancellationToken cancellationToken) =>
             {
                 if (PairingApi.GetAuthenticatedDevice(context) is not { } _)
                     return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+
+                var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+                if (sizeFeature is { IsReadOnly: false })
+                    sizeFeature.MaxRequestBodySize = 64L * 1024 * 1024;
+
+                var request = await System.Text.Json.JsonSerializer.DeserializeAsync(
+                    context.Request.Body, ApiJsonContext.Default.MeshMetadataState, cancellationToken);
+                if (request is null)
+                    return TypedResults.StatusCode(StatusCodes.Status400BadRequest);
 
                 server.MeshSync.MergeRemoteMetadataState(request);
                 return TypedResults.Ok(server.MeshSync.BuildLocalMetadataState());
             })
             .WithName("meshSync")
-            .WithSummary("Bidirectionally merges Favorites and People LWW metadata across peer servers in the mesh.");
+            .Accepts<MeshMetadataState>("application/json")
+            .WithSummary("Bidirectionally merges Favorites, People, Face detections, Content vectors, and Media metadata across peer servers in the mesh.");
+
+        var rootGroup = group.MapGroup("/root").ExcludeFromDescription();
+
+        rootGroup.MapGet("/config", Results<Ok<MeshRootSyncConfigResponse>, StatusCodeHttpResult> (HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                return TypedResults.Ok(server.RootSync.GetConfig());
+            });
+
+        rootGroup.MapGet("/manifest", Results<Ok<MeshRootSyncManifestResponse>, ProblemHttpResult, StatusCodeHttpResult> (
+                long? sinceRevision,
+                bool? refresh,
+                HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                try
+                {
+                    return TypedResults.Ok(server.RootSync.GetManifest(sinceRevision, refresh ?? false));
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        rootGroup.MapPost("/upload", async Task<Results<Ok<SyncUploadResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                string path,
+                long? lastModifiedMs,
+                bool? overwrite,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+
+                var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+                if (sizeFeature is { IsReadOnly: false })
+                    sizeFeature.MaxRequestBodySize = PhotoImporter.MaxUploadBytes;
+
+                try
+                {
+                    var result = await server.RootSync.SaveUploadAsync(path, context.Request.Body, lastModifiedMs, overwrite ?? false, device.Id, cancellationToken);
+                    if (server.Library is { HasValidRoot: true } library)
+                    {
+                        var norm = result.FileName.Replace('/', '\\').Trim('\\');
+                        var slash = norm.LastIndexOf('\\');
+                        var relDir = slash > 0 ? norm[..slash] : "";
+                        _ = library.ReconcileAsync([relDir], CancellationToken.None, honorPause: false);
+                    }
+                    return TypedResults.Ok(result);
+                }
+                catch (ExcludedPhoneDirectoryException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        rootGroup.MapGet("/download", IResult (string path, HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                try
+                {
+                    if (!server.RootSync.TryResolveDownload(path, out var fullPath, out _, out var lastModifiedMs))
+                        return TypedResults.Problem("文件不存在。", statusCode: StatusCodes.Status404NotFound);
+                    context.Response.Headers["X-JeekPhoto-LastModifiedMs"] = lastModifiedMs.ToString(CultureInfo.InvariantCulture);
+                    return TypedResults.PhysicalFile(fullPath, MediaTypes.ContentTypeOf(fullPath), enableRangeProcessing: true);
+                }
+                catch (ExcludedPhoneDirectoryException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        rootGroup.MapPost("/delete", async Task<Results<Ok<SyncDeleteResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                MeshRootSyncDeleteRequest request,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                try
+                {
+                    var result = await server.RootSync.DeleteFileAsync(request.Path, request.ExpectedSize, request.ExpectedLastModifiedMs, device.Id, cancellationToken);
+                    if (result.Deleted && server.Library is { HasValidRoot: true } library)
+                    {
+                        var norm = request.Path.Replace('/', '\\').Trim('\\');
+                        var slash = norm.LastIndexOf('\\');
+                        var relDir = slash > 0 ? norm[..slash] : "";
+                        _ = library.ReconcileAsync([relDir], CancellationToken.None, honorPause: false);
+                    }
+                    return TypedResults.Ok(result);
+                }
+                catch (ExcludedPhoneDirectoryException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        rootGroup.MapPost("/conflict-rename", async Task<Results<Ok<SyncConflictRenameResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                MeshRootSyncConflictRenameRequest request,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                try
+                {
+                    var result = await server.RootSync.RenameConflictAsync(request.Path, device.Id, cancellationToken);
+                    return TypedResults.Ok(result);
+                }
+                catch (ExcludedPhoneDirectoryException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+                }
+                catch (FileNotFoundException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
     }
 
     private static async Task StreamMeshEventsAsync(PhotoServer server, HttpContext context, CancellationToken cancellationToken)

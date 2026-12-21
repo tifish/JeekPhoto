@@ -93,7 +93,7 @@ class JeekPhotoApp : Application() {
     private val syncEvents by lazy {
         SyncEventClient(
             scope = scope,
-            onInit = { categories, syncEnabled -> onRemoteSyncInit(categories, syncEnabled) },
+            onInit = { categories, phoneSyncEnabled -> onRemoteSyncInit(categories, phoneSyncEnabled) },
             onRemoteChange = { event -> onRemoteSyncEvent(event) },
             onDisconnect = { photoSync.clearLiveRemoteCategories() },
         )
@@ -469,9 +469,9 @@ class JeekPhotoApp : Application() {
 
     private val remoteSyncDebounceJob = AtomicReference<Job?>(null)
 
-    private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>, syncEnabled: Boolean) {
-        photoSync.setLiveRemoteCategories(categories, syncEnabled)
-        if (!syncEnabled) return
+    private fun onRemoteSyncInit(categories: List<com.tinyfish.jeekphoto.data.LiveRemoteCategory>, phoneSyncEnabled: Boolean) {
+        photoSync.setLiveRemoteCategories(categories, phoneSyncEnabled)
+        if (!phoneSyncEnabled) return
         scope.launch {
             val conn = _connection.value ?: return@launch
             val deviceId = conn.config.deviceId.ifBlank { "default" }
@@ -496,7 +496,7 @@ class JeekPhotoApp : Application() {
 
     private fun onRemoteSyncEvent(event: com.tinyfish.jeekphoto.data.RemoteSyncChangeEvent) {
         val conn = _connection.value ?: return
-        if (photoSync.isLiveRemoteSyncEnabled() == false) return
+        if (photoSync.isLiveRemotePhoneSyncEnabled() == false) return
         val deviceId = conn.config.deviceId.ifBlank { "default" }
         if (!photoSync.stageInlineRemoteDelta(deviceId, event)) {
             photoSync.bumpLiveRemoteRevision(event.category, event.revision)
@@ -522,7 +522,7 @@ class JeekPhotoApp : Application() {
 
     private suspend fun updateSyncEventStream() {
         val conn = _connection.value
-        val enabled = (settings.syncPhotosNow() || settings.syncScreenshotsNow()) && settings.isActiveServerSyncEnabled()
+        val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
         if (conn != null && conn.isConnected && enabled && syncNetworkBlock() == SyncNetworkBlock.None) {
             syncEvents.start(conn)
         } else {
@@ -534,7 +534,7 @@ class JeekPhotoApp : Application() {
         triggerImmediate: Boolean = false,
         trigger: String = PhotoSyncStore.TRIGGER_CONNECT,
     ) {
-        val enabled = (settings.syncPhotosNow() || settings.syncScreenshotsNow()) && settings.isActiveServerSyncEnabled()
+        val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
         val wifiOnly = settings.syncWifiOnlyNow()
         val paired = _connection.value != null
         photoSync.configurePeriodic(enabled && paired, wifiOnly)
@@ -555,8 +555,7 @@ class JeekPhotoApp : Application() {
     ) {
         scope.launch {
             if (_connection.value == null) return@launch
-            val enabled = (settings.syncPhotosNow() || settings.syncScreenshotsNow()) &&
-                (manual || settings.isActiveServerSyncEnabled())
+            val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
             if (!enabled) return@launch
             val wifiOnly = settings.syncWifiOnlyNow()
             when (val block = syncNetworkBlock(allowMeteredOnce)) {

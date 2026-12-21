@@ -257,7 +257,7 @@ public sealed class PhotoService(PhotoServer server)
 
     public PeopleOverview GetPeople()
     {
-        if (server.People is not { Available: true } people || Library is null)
+        if (server.People is not { HasPeopleData: true } people || Library is null)
             return new PeopleOverview(false, 0, false, [], []);
         return new PeopleOverview(true, people.CountPending(), people.Grouping, Summaries(people.People), Summaries(people.Groups));
     }

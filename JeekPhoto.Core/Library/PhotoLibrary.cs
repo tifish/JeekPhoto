@@ -19,17 +19,24 @@ public sealed partial class PhotoLibrary : IDisposable
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly MediaInspector _inspector;
+    private readonly Func<IReadOnlyList<string>>? _getExcludedRelativeDirs;
     private readonly string? _rootError;
     private LibraryWatcher? _watcher;
     private volatile bool _disposed;
     private readonly CancellationTokenSource _stop = new();
     public Func<bool> BackgroundPaused { get; set; } = () => false;
 
-    public PhotoLibrary(string root, LibraryDatabase database, MediaInspector inspector, FavoriteStore? favorites = null)
+    public PhotoLibrary(
+        string root,
+        LibraryDatabase database,
+        MediaInspector inspector,
+        FavoriteStore? favorites = null,
+        Func<IReadOnlyList<string>>? getExcludedRelativeDirs = null)
     {
         Root = ServerSettings.NormalizePhotoRoot(root);
+        _getExcludedRelativeDirs = getExcludedRelativeDirs;
         if (Root.Length == 0)
-            _rootError = string.IsNullOrWhiteSpace(root) ? "尚未指定照片目录" : "照片根目录无效，请使用完整的绝对路径。";
+            _rootError = string.IsNullOrWhiteSpace(root) ? null : "照片根目录无效，请使用完整的绝对路径。";
         else
         {
             try
@@ -93,6 +100,27 @@ public sealed partial class PhotoLibrary : IDisposable
         {
             if (!HasValidRoot)
             {
+                if (string.IsNullOrWhiteSpace(Root) && _rootError is null)
+                {
+                    // PhotoRoot intentionally unconfigured (phone-sync-only mode): clear stale root rows without error.
+                    using var emptyConn = Database.Open();
+                    var removedIds = emptyConn.Query<long>("SELECT id FROM media").AsList();
+                    var hadFolders = emptyConn.ExecuteScalar<long>("SELECT COUNT(*) FROM folders") > 0;
+                    if (removedIds.Count > 0 || hadFolders)
+                    {
+                        using var tx = emptyConn.BeginTransaction();
+                        emptyConn.Execute("DELETE FROM media; DELETE FROM folders;", transaction: tx);
+                        tx.Commit();
+                    }
+
+                    State.Finish(0, removedIds.Count, 0, null);
+                    if (removedIds.Count > 0)
+                        MediaRemoved?.Invoke(removedIds);
+                    if (removedIds.Count > 0 || hadFolders)
+                        Changed?.Invoke();
+                    return;
+                }
+
                 State.Finish(0, 0, 0, _rootError ?? $"照片根目录不可用：{Root}");
                 return;
             }
@@ -162,6 +190,7 @@ public sealed partial class PhotoLibrary : IDisposable
     private ReconcilePlan PlanReconcile(SqliteConnection connection, IReadOnlyCollection<string>? relativeDirectories, Func<bool> paused, CancellationToken cancellationToken)
     {
         var plan = new ReconcilePlan();
+        var excludedDirs = _getExcludedRelativeDirs?.Invoke() ?? [];
         var folders = connection.Query<FolderRow>("SELECT id, parent_id AS ParentId, rel_path AS RelPath FROM folders")
             .ToDictionary(f => f.RelPath, StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -170,14 +199,18 @@ public sealed partial class PhotoLibrary : IDisposable
         foreach (var start in NormalizeStarts(relativeDirectories))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var fullStart = ToFullPath(start);
-            if (System.IO.Directory.Exists(fullStart))
+            if (!ServerSettings.IsRelativePathExcluded(start, excludedDirs))
             {
-                EnsureFolder(connection, folders, start, plan);
-                Walk(connection, folders, start, visited, failedDirs, plan, paused, cancellationToken);
+                var fullStart = ToFullPath(start);
+                if (System.IO.Directory.Exists(fullStart))
+                {
+                    EnsureFolder(connection, folders, start, plan);
+                    Walk(connection, folders, start, visited, failedDirs, excludedDirs, plan, paused, cancellationToken);
+                }
             }
 
-            // Folders below the start that no longer exist on disk (skip subtrees whose parent failed to list).
+            // Folders below the start that no longer exist on disk or are now excluded phone sync folders
+            // (skip subtrees whose parent failed to list).
             foreach (var folder in folders.Values.Where(f => IsSameOrBelow(f.RelPath, start)
                                                              && !visited.Contains(f.RelPath)
                                                              && !failedDirs.Any(failed => IsSameOrBelow(f.RelPath, failed))).ToList())
@@ -197,6 +230,7 @@ public sealed partial class PhotoLibrary : IDisposable
         string start,
         HashSet<string> visited,
         List<string> failedDirs,
+        IReadOnlyList<string> excludedDirs,
         ReconcilePlan plan,
         Func<bool> paused,
         CancellationToken cancellationToken)
@@ -207,6 +241,8 @@ public sealed partial class PhotoLibrary : IDisposable
         {
             BackgroundWork.Wait(paused, cancellationToken);
             var relDir = stack.Pop();
+            if (ServerSettings.IsRelativePathExcluded(relDir, excludedDirs))
+                continue;
             visited.Add(relDir);
             var folderId = EnsureFolder(connection, folders, relDir, plan);
 
@@ -228,7 +264,11 @@ public sealed partial class PhotoLibrary : IDisposable
                 if (entry is DirectoryInfo directory)
                 {
                     if (!MediaTypes.IsIgnoredDirectory(directory.Name) && !directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                        stack.Push(Combine(relDir, directory.Name));
+                    {
+                        var childRel = Combine(relDir, directory.Name);
+                        if (!ServerSettings.IsRelativePathExcluded(childRel, excludedDirs))
+                            stack.Push(childRel);
+                    }
                 }
                 else if (entry is FileInfo file && !MediaTypes.IsIgnoredFile(file.Name) && MediaTypes.TryGetFormat(file.Name, out var format))
                 {

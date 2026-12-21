@@ -78,11 +78,17 @@ public class DatabaseReadCacheTests
             }
             using var database = new LibraryDatabase(path);
             using var connection = database.Open();
-            Assert.Equal(12, connection.ExecuteScalar<int>("PRAGMA user_version"));
+            Assert.Equal(13, connection.ExecuteScalar<int>("PRAGMA user_version"));
             Assert.Equal(2, connection.ExecuteScalar<int>("SELECT length(vector) FROM content_vectors WHERE media_id=42"));
             Assert.Equal(1, connection.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE name='content_vectors_stamp'"));
-            SqliteConnection.ClearPool(connection);
+            Assert.Equal(1, connection.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='mesh_face_records'"));
+            Assert.Equal(1, connection.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='mesh_content_records'"));
+            Assert.Equal(1, connection.ExecuteScalar<int>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='mesh_media_meta'"));
         }
-        finally { directory.Delete(true); }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            directory.Delete(true);
+        }
     }
 }

@@ -3,6 +3,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Dapper;
+using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Imaging;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Sync;
@@ -65,11 +66,11 @@ public sealed partial class ContentSearch : IDisposable
         else
             Log.ZLogInformation($"No content search model in {modelDirectory}");
         _idleTimer = new Timer(_ => UnloadIdleText(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
-        library.Changed += Wake;
+        library.Changed += OnMediaInventoryChanged;
         library.MediaRemoved += Forget;
         if (syncedPhones is not null)
         {
-            syncedPhones.Changed += Wake;
+            syncedPhones.Changed += OnMediaInventoryChanged;
             syncedPhones.ImagesRendered += Wake;
             syncedPhones.MediaRemoved += Forget;
         }
@@ -148,20 +149,29 @@ public sealed partial class ContentSearch : IDisposable
         }
     }
 
+    private void OnMediaInventoryChanged()
+    {
+        try { ApplySyncedContentVectors(); }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Could not apply synced content vectors after inventory change"); }
+        Wake();
+    }
+
     public void Start()
     {
-        if (_model is null)
-            return;
         _background = Task.Run(async () =>
         {
             try
             {
+                ApplySyncedContentVectors();
                 Load();
             }
             catch (Exception ex)
             {
                 Log.ZLogError(ex, $"Could not load content vectors");
             }
+
+            if (_model is null)
+                return;
 
             await BackgroundWork.WaitAsync(() => Paused || _governor.AllowedParallelism(1) == 0, _stop.Token);
             await BackgroundLoopAsync(_stop.Token);
@@ -641,13 +651,162 @@ public sealed partial class ContentSearch : IDisposable
         }
     }
 
+    internal sealed record MeshContentDbRow(string MediaKey, long Size, long Mtime, byte[] Vector, long UpdatedAtMs, int Deleted);
+
+    public List<MeshContentVectorRecord> ExportSyncedContentVectors()
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var connection = _library.Database.Open();
+        var byKey = connection.Query<MeshContentDbRow>(
+                "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_content_records")
+            .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+
+        var localMedia = new Dictionary<long, (string MediaKey, long Size, long Mtime)>();
+        foreach (var (id, relPath, size, mtime) in connection.Query<(long, string, long, long)>("SELECT id, rel_path, size, mtime FROM media WHERE width > 0"))
+            localMedia[id] = (relPath, size, mtime);
+        if (_syncedPhones is not null)
+        {
+            foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
+                localMedia[info.PublicId] = (info.MediaKey, info.Size, info.Mtime);
+        }
+
+        var toUpsert = new List<MeshContentDbRow>();
+        foreach (var (mediaId, vector) in connection.Query<(long, byte[])>("SELECT media_id, vector FROM content_vectors WHERE length(vector) > 0"))
+        {
+            if (!localMedia.TryGetValue(mediaId, out var meta))
+                continue;
+            if (byKey.TryGetValue(meta.MediaKey, out var existing)
+                && existing.Deleted == 0
+                && existing.Size == meta.Size
+                && existing.Mtime == meta.Mtime
+                && existing.Vector.SequenceEqual(vector))
+            {
+                continue;
+            }
+            var ts = Math.Max(nowMs, (byKey.TryGetValue(meta.MediaKey, out var prev) ? prev.UpdatedAtMs : 0L) + 1);
+            var row = new MeshContentDbRow(meta.MediaKey, meta.Size, meta.Mtime, vector, ts, 0);
+            byKey[meta.MediaKey] = row;
+            toUpsert.Add(row);
+        }
+
+        if (toUpsert.Count > 0)
+        {
+            using var tx = connection.BeginTransaction();
+            connection.Execute("""
+                INSERT OR REPLACE INTO mesh_content_records(media_key, size, mtime, vector, updated_at_ms, deleted)
+                VALUES (@MediaKey, @Size, @Mtime, @Vector, @UpdatedAtMs, @Deleted)
+                """, toUpsert, tx);
+            tx.Commit();
+        }
+
+        return byKey.Values
+            .OrderBy(r => r.MediaKey, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new MeshContentVectorRecord(r.MediaKey, r.Size, r.Mtime, Convert.ToBase64String(r.Vector), r.Deleted != 0, r.UpdatedAtMs))
+            .ToList();
+    }
+
+    public int MergeSyncedContentVectors(IReadOnlyList<MeshContentVectorRecord>? incoming)
+    {
+        if (incoming is null || incoming.Count == 0)
+            return 0;
+
+        var changed = 0;
+        using (var connection = _library.Database.Open())
+        {
+            var existing = connection.Query<(string MediaKey, long UpdatedAtMs)>("SELECT media_key, updated_at_ms FROM mesh_content_records")
+                .ToDictionary(r => r.MediaKey, r => r.UpdatedAtMs, StringComparer.OrdinalIgnoreCase);
+
+            var toWrite = new List<MeshContentDbRow>();
+            foreach (var rec in incoming)
+            {
+                if (string.IsNullOrWhiteSpace(rec.MediaKey))
+                    continue;
+                if (existing.TryGetValue(rec.MediaKey, out var curTs) && rec.UpdatedAtMs <= curTs)
+                    continue;
+                byte[] vecBytes;
+                try { vecBytes = string.IsNullOrEmpty(rec.VectorBase64) ? [] : Convert.FromBase64String(rec.VectorBase64); }
+                catch (FormatException) { vecBytes = []; }
+                toWrite.Add(new MeshContentDbRow(
+                    rec.MediaKey,
+                    rec.Size,
+                    rec.Mtime,
+                    vecBytes,
+                    rec.UpdatedAtMs > 0 ? rec.UpdatedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    rec.Deleted ? 1 : 0));
+                changed++;
+            }
+
+            if (toWrite.Count > 0)
+            {
+                using var tx = connection.BeginTransaction();
+                connection.Execute("""
+                    INSERT OR REPLACE INTO mesh_content_records(media_key, size, mtime, vector, updated_at_ms, deleted)
+                    VALUES (@MediaKey, @Size, @Mtime, @Vector, @UpdatedAtMs, @Deleted)
+                    """, toWrite, tx);
+                tx.Commit();
+            }
+        }
+
+        if (changed > 0)
+            ApplySyncedContentVectors();
+        return changed;
+    }
+
+    public int ApplySyncedContentVectors()
+    {
+        using var connection = _library.Database.Open();
+        var records = connection.Query<MeshContentDbRow>(
+                "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_content_records WHERE deleted = 0 AND length(vector) > 0")
+            .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+        if (records.Count == 0)
+            return 0;
+
+        var localCandidates = new List<(long MediaId, string MediaKey, string? LegacyKey, long Mtime, int ImageRev)>();
+        foreach (var (id, relPath, mtime, imageRev) in connection.Query<(long, string, long, int)>("SELECT id, rel_path, mtime, image_rev FROM media WHERE width > 0"))
+            localCandidates.Add((id, relPath, null, mtime, imageRev));
+        if (_syncedPhones is not null)
+        {
+            foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
+                localCandidates.Add((info.PublicId, info.MediaKey, info.LegacyFacePath, info.Mtime, info.ImageRev));
+        }
+
+        var existing = connection.Query<(long MediaId, long ThumbStamp, int ImageRev)>("SELECT media_id, thumb_stamp, image_rev FROM content_vectors")
+            .ToDictionary(r => r.MediaId);
+
+        var applied = 0;
+        using (var tx = connection.BeginTransaction())
+        {
+            foreach (var item in localCandidates)
+            {
+                if (!records.TryGetValue(item.MediaKey, out var rec)
+                    && (item.LegacyKey is null || !records.TryGetValue(item.LegacyKey, out rec)))
+                {
+                    continue;
+                }
+                if (existing.TryGetValue(item.MediaId, out var cur) && cur.ThumbStamp == item.Mtime && cur.ImageRev == item.ImageRev)
+                    continue;
+
+                connection.Execute(
+                    "INSERT OR REPLACE INTO content_vectors(media_id, thumb_stamp, image_rev, vector) VALUES (@MediaId, @Stamp, @Rev, @Vector)",
+                    new { item.MediaId, Stamp = item.Mtime, Rev = item.ImageRev, rec.Vector },
+                    tx);
+                applied++;
+            }
+            tx.Commit();
+        }
+
+        if (applied > 0)
+            Load();
+        return applied;
+    }
+
     public void Dispose()
     {
-        _library.Changed -= Wake;
+        _library.Changed -= OnMediaInventoryChanged;
         _library.MediaRemoved -= Forget;
         if (_syncedPhones is not null)
         {
-            _syncedPhones.Changed -= Wake;
+            _syncedPhones.Changed -= OnMediaInventoryChanged;
             _syncedPhones.ImagesRendered -= Wake;
             _syncedPhones.MediaRemoved -= Forget;
         }

@@ -41,7 +41,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Ok(server.Sync.GetManifest(device, category, sinceRevision, refresh ?? false));
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -76,7 +76,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -116,7 +116,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -163,7 +163,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -224,7 +224,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -259,7 +259,7 @@ internal static class SyncApi
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
                 }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
                 {
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
@@ -416,11 +416,12 @@ internal static class SyncApi
         });
         using var deviceClosed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var currentDevice = device;
-        var lastSyncEnabled = device.SyncEnabled;
         var lastDeviceName = device.Name;
 
         void OnDirectoryChanged(SyncDirectoryChange change)
         {
+            if (!server.Sync.IsPhoneSyncEnabled)
+                return;
             // Skip echoing this device's own upload/delete/rename back to itself.
             if (string.Equals(change.OriginDeviceId, device.Id, StringComparison.Ordinal))
                 return;
@@ -448,9 +449,8 @@ internal static class SyncApi
             }
 
             Volatile.Write(ref currentDevice, latest);
-            if (latest.SyncEnabled != lastSyncEnabled || !string.Equals(latest.Name, lastDeviceName, StringComparison.Ordinal))
+            if (!string.Equals(latest.Name, lastDeviceName, StringComparison.Ordinal))
             {
-                lastSyncEnabled = latest.SyncEnabled;
                 lastDeviceName = latest.Name;
                 channel.Writer.TryWrite(new SseItem(null, null, server.Sync.GetConfig(latest)));
             }
@@ -557,7 +557,7 @@ internal static class SyncApi
 
         return new System.Text.Json.Nodes.JsonObject
         {
-            ["syncEnabled"] = config.SyncEnabled,
+            ["phoneSyncEnabled"] = config.PhoneSyncEnabled,
             ["categories"] = categories,
         }.ToJsonString();
     }

@@ -588,10 +588,9 @@ internal static class DebugMcpServer
                     var deviceName = obj["deviceName"]?.GetValue<string>() ?? deviceId;
                     var photosDir = obj["photosDirectory"]?.GetValue<string>();
                     var screenshotsDir = obj["screenshotsDirectory"]?.GetValue<string>();
-                    var syncEnabled = obj["syncEnabled"]?.GetValue<bool>() ?? true;
                     var syncActive = obj["syncActive"]?.GetValue<bool>() ?? false;
                     var statusText = obj["statusText"]?.GetValue<string>() ?? "";
-                    list.Add(new JeekPhoto.Core.Sync.SyncedPhoneTestDevice(deviceId, deviceName, photosDir, screenshotsDir, syncEnabled, syncActive, statusText));
+                    list.Add(new JeekPhoto.Core.Sync.SyncedPhoneTestDevice(deviceId, deviceName, photosDir, screenshotsDir, syncActive, statusText));
                 }
                 Server.SyncedPhones.SetTestDevicesForTesting(list, triggerReload: false);
                 await Server.SyncedPhones.RefreshAsync();
@@ -622,7 +621,6 @@ internal static class DebugMcpServer
                 {
                     ["deviceId"] = d.DeviceId,
                     ["deviceName"] = d.DeviceName,
-                    ["syncEnabled"] = d.SyncEnabled,
                     ["syncActive"] = d.SyncActive,
                     ["statusText"] = d.StatusText,
                     ["totalCount"] = d.TotalCount,
@@ -764,12 +762,16 @@ internal static class DebugMcpServer
         host.AddTool("sync_status", _ => Task.FromResult(ToolText(new JsonObject
         {
             ["photoRoot"] = Server.Settings.PhotoRoot,
+            ["photoRootConfigured"] = Server.IsPhotoRootConfigured,
+            ["phoneSyncEnabled"] = Server.Settings.PhoneSyncEnabled,
             ["phonePhotosDirectory"] = Server.Settings.PhonePhotosDirectory,
             ["phoneScreenshotsDirectory"] = Server.Settings.PhoneScreenshotsDirectory,
             ["defaultPhonePhotosDirectory"] = ServerSettings.GetDefaultPhonePhotosDirectory(Server.Settings.PhotoRoot),
             ["defaultPhoneScreenshotsDirectory"] = ServerSettings.GetDefaultPhoneScreenshotsDirectory(Server.Settings.PhotoRoot),
             ["effectivePhonePhotosDirectory"] = Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Photos),
             ["effectivePhoneScreenshotsDirectory"] = Server.Settings.ResolveGlobalPhoneSyncDirectory(Core.Api.SyncCategory.Screenshots),
+            ["excludedPhoneRelativeDirs"] = new JsonArray(
+                Server.Settings.GetExcludedPhoneRelativeDirectories().Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()),
             ["deviceConfigs"] = JsonSerializer.SerializeToNode(
                 Server.Settings.DeviceSyncFolders, JeekPhotoJsonContext.Default.ListDeviceSyncConfig),
             ["overridden"] = Server.Sync.IsSyncRootOverridden,
@@ -2261,7 +2263,6 @@ internal static class DebugMcpServer
                 ["publicHost"] = p.PublicHost,
                 ["source"] = p.Source,
                 ["introducedBy"] = p.IntroducedBy,
-                ["syncEnabled"] = p.SyncEnabled,
                 ["hasToken"] = p.HasToken,
                 ["lastSyncedAt"] = p.LastSyncedAt?.ToString("O"),
                 ["lastSyncSummary"] = p.LastSyncSummary,
@@ -2279,7 +2280,6 @@ internal static class DebugMcpServer
                 ["role"] = d.Role,
                 ["source"] = d.Source,
                 ["introducedBy"] = d.IntroducedBy,
-                ["syncEnabled"] = d.SyncEnabled,
                 ["lastSeenAt"] = d.LastSeenAt?.ToString("O"),
             });
         }
@@ -2317,12 +2317,17 @@ internal static class DebugMcpServer
             ["fingerprint"] = Server.CertificateFingerprint,
             ["lanHosts"] = selfLan,
             ["publicHost"] = addresses.PublicHost,
+            ["photoRootConfigured"] = Server.IsPhotoRootConfigured,
+            ["phoneSyncEnabled"] = Server.Settings.PhoneSyncEnabled,
+            ["rootSyncExcludedDirs"] = new JsonArray(
+                Server.RootSync.ExcludedRelativeDirectories.Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()),
             ["peers"] = peers,
             ["authorizedDevices"] = devices,
             ["directory"] = directoryArr,
             ["revokedCount"] = Server.Mesh.GetRevokedSnapshot().Count,
             ["favoritesCount"] = Server.Favorites.Paths().Count,
             ["peopleCount"] = Server.PeopleStore.Snapshot().Count,
+            ["faceCount"] = Server.People?.FaceCount ?? 0,
         };
         return ToolText(payload.ToJsonString(PrettyOptions));
     }
@@ -2341,32 +2346,9 @@ internal static class DebugMcpServer
                     ["action"] = "pair",
                     ["deviceId"] = peer.DeviceId,
                     ["name"] = peer.Name,
-                    ["syncEnabled"] = peer.SyncEnabled,
                     ["source"] = peer.Source,
                 };
                 return ToolText(obj.ToJsonString(PrettyOptions));
-            }
-            case "set_peer_sync":
-            {
-                var deviceId = McpHost.RequiredString(args, "deviceId");
-                var enabled = args["enabled"]?.GetValue<bool>()
-                    ?? throw new ArgumentException("enabled (boolean) is required.");
-                var ok = Server.Mesh.SetPeerSyncEnabled(deviceId, enabled);
-                if (!ok)
-                    return ToolText($"Mesh peer '{deviceId}' not found.", isError: true);
-                if (enabled)
-                    await Server.MeshSync.SyncPeerAsync(deviceId, waitIfBusy: true);
-                return MeshStatus();
-            }
-            case "set_device_sync":
-            {
-                var deviceId = McpHost.RequiredString(args, "deviceId");
-                var enabled = args["enabled"]?.GetValue<bool>()
-                    ?? throw new ArgumentException("enabled (boolean) is required.");
-                var ok = Server.Devices.SetSyncEnabled(deviceId, enabled);
-                if (!ok)
-                    return ToolText($"Device '{deviceId}' not found.", isError: true);
-                return MeshStatus();
             }
             case "sync_now":
             {
@@ -2386,7 +2368,7 @@ internal static class DebugMcpServer
                 return MeshStatus();
             }
             default:
-                throw new ArgumentException($"Unknown mesh_control action '{action}'. Expected pair, set_peer_sync, set_device_sync, sync_now, or revoke.");
+                throw new ArgumentException($"Unknown mesh_control action '{action}'. Expected pair, sync_now, or revoke.");
         }
     }
 

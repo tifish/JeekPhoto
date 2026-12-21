@@ -30,12 +30,11 @@ public sealed class SyncedPhoneLibraryTests : IDisposable
         }
     }
 
-    private static PairedDevice Phone(string id, string name, bool syncEnabled = true) => new()
+    private static PairedDevice Phone(string id, string name) => new()
     {
         Id = id,
         Name = name,
         Role = "phone",
-        SyncEnabled = syncEnabled,
         CreatedAt = DateTimeOffset.Now,
     };
 
@@ -118,6 +117,7 @@ public sealed class SyncedPhoneLibraryTests : IDisposable
 
         var settings = new ServerSettings
         {
+            PhotoRoot = "",
             DeviceSyncFolders =
             [
                 new DeviceSyncConfig { DeviceId = "vivo1", PhotosDirectory = vivoCam, ScreenshotsDirectory = vivoShot },
@@ -173,6 +173,7 @@ public sealed class SyncedPhoneLibraryTests : IDisposable
         Directory.CreateDirectory(cam);
         var settings = new ServerSettings
         {
+            PhotoRoot = "",
             DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "dev1", PhotosDirectory = cam }],
         };
         var device = Phone("dev1", "Pixel 10");
@@ -262,6 +263,7 @@ public sealed class SyncedPhoneLibraryTests : IDisposable
         WriteJpeg(Path.Combine(cam, "IMG_001.jpg"), new DateTime(2026, 12, 10, 8, 0, 0));
         var settings = new ServerSettings
         {
+            PhotoRoot = "",
             DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "real1", PhotosDirectory = cam }],
         };
         var (synced, sync, _) = CreateSynced(settings, [Phone("real1", "Real Phone")]);

@@ -4,7 +4,9 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Web;
+using Dapper;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
 using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekTools;
@@ -20,13 +22,36 @@ internal sealed class MeshJournalData
     public List<MeshPersonRecord> People { get; set; } = [];
 }
 
+internal sealed class MeshRootBaselineEntry
+{
+    public string RelativePath { get; set; } = "";
+    public long Size { get; set; }
+    public long LocalLastModifiedMs { get; set; }
+    public long RemoteLastModifiedMs { get; set; }
+}
+
+internal sealed class MeshPeerRootBaseline
+{
+    public string LocalDirectoryKey { get; set; } = "";
+    public string RemoteDirectoryKey { get; set; } = "";
+    public List<MeshRootBaselineEntry> Entries { get; set; } = [];
+}
+
+internal sealed class MeshRootSyncBaselinesData
+{
+    public Dictionary<string, MeshPeerRootBaseline> Peers { get; set; } = new(StringComparer.Ordinal);
+}
+
 /// <summary>
 /// Peer-to-peer mesh coordinator for JeekPhoto PC servers:
 /// - Handles outbound pairing with other JeekPhoto PCs (merging meshes without sync groups).
 /// - Handles zero-re-pair transitive auto-authentication via POST /api/v1/mesh/challenge + /api/v1/mesh/auth
 ///   using JeekTools.Sync.MeshTrust (service = "jeekphoto").
 /// - Runs peer directory + revocation gossip across mesh peers.
-/// - Bidirectionally syncs Favorites and People metadata (LWW) with peers that have SyncEnabled = true.
+/// - Automatically syncs database records (Favorites, People, Faces/Clusters, Content Vectors, Media Metadata)
+///   across all connected desktop peers regardless of which photo directories each machine holds.
+/// - Bidirectionally syncs PhotoRoot files when both desktop peers have PhotoRoot configured, strictly
+///   excluding any phone photo/screenshot directories nested inside PhotoRoot.
 /// </summary>
 public sealed class MeshSyncService : IDisposable
 {
@@ -37,23 +62,29 @@ public sealed class MeshSyncService : IDisposable
 
     private readonly PhotoServer _server;
     private readonly string _journalPath;
+    private readonly string _rootBaselinesPath;
     private readonly Lock _journalGate = new();
+    private readonly Lock _baselinesGate = new();
     private readonly Lock _loopGate = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly MeshJournalData _journal;
+    private readonly MeshRootSyncBaselinesData _rootBaselines;
     private CancellationTokenSource? _loopCts;
     private Task _loopTask = Task.CompletedTask;
     private CancellationTokenSource? _gossipDebounceCts;
+    private CancellationTokenSource? _syncDebounceCts;
     private volatile bool _disposed;
     private readonly AsyncLocal<bool> _suppressStoreEvents = new();
     private readonly AsyncLocal<bool> _suppressDeviceEvents = new();
 
-    public MeshSyncService(PhotoServer server, string journalPath)
+    public MeshSyncService(PhotoServer server, string journalPath, string? rootBaselinesPath = null)
     {
         _server = server;
         _journalPath = journalPath;
+        _rootBaselinesPath = rootBaselinesPath ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "MeshRootBaselines.json");
         Challenges = new MeshChallengeStore();
         _journal = LoadJournal(journalPath);
+        _rootBaselines = LoadRootBaselines(_rootBaselinesPath);
         SeedJournalFromStoresLocked();
         SaveJournalLocked();
         SyncLocalDevicesIntoDirectory();
@@ -62,6 +93,7 @@ public sealed class MeshSyncService : IDisposable
         _server.PeopleStore.Changed += OnLocalPeopleChanged;
         _server.Devices.Changed += OnLocalDevicesChanged;
         _server.SettingsChanged += OnLocalSettingsChanged;
+        _server.RootSync.DirectoryChanged += OnLocalRootDirectoryChanged;
     }
 
     public MeshChallengeStore Challenges { get; }
@@ -78,11 +110,13 @@ public sealed class MeshSyncService : IDisposable
             var token = _loopCts.Token;
             _loopTask = Task.Run(async () =>
             {
+                var first = true;
                 while (!token.IsCancellationRequested)
                 {
                     try
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(60), token);
+                        await Task.Delay(first ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(60), token);
+                        first = false;
                         await SyncAllPeersAsync(waitIfBusy: false, token);
                     }
                     catch (OperationCanceledException)
@@ -120,6 +154,7 @@ public sealed class MeshSyncService : IDisposable
         Task loopTask;
         CancellationTokenSource? cts;
         CancellationTokenSource? debounceCts;
+        CancellationTokenSource? syncDebounceCts;
         lock (_loopGate)
         {
             cts = _loopCts;
@@ -127,11 +162,15 @@ public sealed class MeshSyncService : IDisposable
             loopTask = _loopTask;
             debounceCts = _gossipDebounceCts;
             _gossipDebounceCts = null;
+            syncDebounceCts = _syncDebounceCts;
+            _syncDebounceCts = null;
         }
 
         cts?.Cancel();
         debounceCts?.Cancel();
         debounceCts?.Dispose();
+        syncDebounceCts?.Cancel();
+        syncDebounceCts?.Dispose();
         var stopped = false;
         try
         {
@@ -147,6 +186,7 @@ public sealed class MeshSyncService : IDisposable
         _server.PeopleStore.Changed -= OnLocalPeopleChanged;
         _server.Devices.Changed -= OnLocalDevicesChanged;
         _server.SettingsChanged -= OnLocalSettingsChanged;
+        _server.RootSync.DirectoryChanged -= OnLocalRootDirectoryChanged;
         if (stopped)
             _syncGate.Dispose();
     }
@@ -249,9 +289,58 @@ public sealed class MeshSyncService : IDisposable
     }
 
     /// <summary>
+    /// Schedules a debounced background full sync (database + PhotoRoot) to all connected desktop peers.
+    /// </summary>
+    public void ScheduleBackgroundSync()
+    {
+        if (_disposed || !_server.IsRunning)
+            return;
+        CancellationToken token;
+        lock (_loopGate)
+        {
+            if (_disposed)
+                return;
+            _syncDebounceCts?.Cancel();
+            _syncDebounceCts?.Dispose();
+            _syncDebounceCts = new CancellationTokenSource();
+            token = _syncDebounceCts.Token;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(1500), token);
+                await SyncAllPeersAsync(waitIfBusy: false, token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning(ex, $"Event-driven mesh sync failed");
+            }
+        }, token);
+    }
+
+    public void OnLocalFacesChanged()
+    {
+        if (_suppressStoreEvents.Value || _disposed)
+            return;
+        ScheduleBackgroundSync();
+    }
+
+    private void OnLocalRootDirectoryChanged(SyncDirectoryChange _)
+    {
+        if (_disposed)
+            return;
+        ScheduleBackgroundSync();
+    }
+
+    /// <summary>
     /// Pairs this JeekPhoto PC server with another JeekPhoto PC server using its jeekphoto://pair?... link.
-    /// Joins/merges the shared mesh, stores the remote PC as a direct peer (SyncEnabled=true),
-    /// gossips peer directories, and runs an initial metadata sync.
+    /// Joins/merges the shared mesh, stores the remote PC as a direct peer, gossips peer directories,
+    /// and runs an initial database + PhotoRoot sync.
     /// </summary>
     public async Task<MeshPeerRecord> PairWithServerAsync(string pairingUri, CancellationToken cancellationToken = default)
     {
@@ -328,7 +417,7 @@ public sealed class MeshSyncService : IDisposable
                     PublicHost: peerPublicHost,
                     UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
-                _server.Mesh.UpsertDirectPeer(peerDto, token: paired.Token, lastHost: host, defaultSyncEnabled: true);
+                _server.Mesh.UpsertDirectPeer(peerDto, token: paired.Token, lastHost: host);
 
                 var (_, trustedClients, newlyRevoked, storeChanged) = _server.Mesh.MergeGossip(paired.MeshDirectory, paired.MeshRevoked, peerDto.Name);
                 ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
@@ -428,13 +517,10 @@ public sealed class MeshSyncService : IDisposable
         if (hosts.Count == 0)
             return false;
 
-        // Initiate mesh auto-auth + gossip for direct peers, peers with SyncEnabled=true, or peers we already hold a token for.
-        // Auto-discovered peers with SyncEnabled=false stay passive until explicitly enabled by the user.
+        // Connected/discovered mesh desktop peers participate in automatic sync without per-device toggles.
         var token = _server.Mesh.GetPeerToken(peerDeviceId);
-        if (string.IsNullOrEmpty(token) && !peer.SyncEnabled && !string.Equals(peer.Source, "direct", StringComparison.Ordinal))
-            return false;
 
-        using var client = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromSeconds(15));
+        using var client = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromSeconds(30));
         string? activeHost = null;
 
         if (string.IsNullOrEmpty(token))
@@ -468,24 +554,29 @@ public sealed class MeshSyncService : IDisposable
         var (_, trustedClients, newlyRevoked, storeChanged) = _server.Mesh.MergeGossip(gossipResp.Directory, gossipResp.Revoked, peer.Name);
         ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: storeChanged);
 
-        if (gossipOnly || !peer.SyncEnabled)
+        if (gossipOnly)
             return true;
 
+        // 1. Automatic cross-desktop database sync (Favorites, People, Faces, Content Vectors, Media Metadata).
         var localState = BuildLocalMetadataState();
-        var (remoteMerged, _, _) = await SendWithMeshAuthRetryAsync(
+        var (remoteMerged, dbHost, dbToken) = await SendWithMeshAuthRetryAsync(
             client, peer, hosts, usedHost, currentToken,
             (host, tok, ct) => PostJsonAsync(client, $"https://{host}/api/v1/mesh/sync", localState,
                 ApiJsonContext.Default.MeshMetadataState, ApiJsonContext.Default.MeshMetadataState, tok, ct),
             cancellationToken);
 
-        var (favChanges, peopleChanges) = MergeRemoteMetadataState(remoteMerged);
-        var summary = (favChanges, peopleChanges) switch
-        {
-            (0, 0) => "已是最新",
-            (> 0, 0) => $"同步收藏 {favChanges} 项",
-            (0, > 0) => $"同步人物 {peopleChanges} 项",
-            _ => $"同步收藏 {favChanges} 项、人物 {peopleChanges} 项",
-        };
+        var (favChanges, peopleChanges, dbChanges) = MergeRemoteMetadataState(remoteMerged);
+
+        // 2. Automatic PhotoRoot bidirectional file sync (only when both desktops have PhotoRoot configured;
+        //    strictly excludes any phone sync directories nested under PhotoRoot).
+        var rootFileChanges = await SyncRootDirectoryWithPeerAsync(client, peer, hosts, dbHost, dbToken, cancellationToken);
+
+        var parts = new List<string>(4);
+        if (favChanges > 0) parts.Add($"收藏 {favChanges}");
+        if (peopleChanges > 0) parts.Add($"人物 {peopleChanges}");
+        if (dbChanges > 0) parts.Add($"数据库 {dbChanges}");
+        if (rootFileChanges > 0) parts.Add($"根目录文件 {rootFileChanges}");
+        var summary = parts.Count > 0 ? $"同步 {string.Join("、", parts)} 项" : "已是最新";
         _server.Mesh.UpdatePeerSyncResult(peerDeviceId, DateTimeOffset.Now, summary, error: null);
         return true;
     }
@@ -624,21 +715,353 @@ public sealed class MeshSyncService : IDisposable
         throw lastError ?? new InvalidOperationException($"无法自动授权连接 {peer.Name}");
     }
 
-    public MeshMetadataState BuildLocalMetadataState()
+    private async Task<int> SyncRootDirectoryWithPeerAsync(
+        HttpClient client,
+        MeshPeerRecord peer,
+        List<string> hosts,
+        string preferredHost,
+        string token,
+        CancellationToken cancellationToken)
     {
-        lock (_journalGate)
+        var localConfig = _server.RootSync.GetConfig();
+        if (!localConfig.Configured || !localConfig.DirectoryExists || !localConfig.MarkerValid)
+            return 0;
+
+        var (remoteConfig, host, currentToken) = await SendWithMeshAuthRetryAsync(
+            client, peer, hosts, preferredHost, token,
+            (h, tok, ct) => GetJsonAsync(client, $"https://{h}/api/v1/mesh/root/config",
+                ApiJsonContext.Default.MeshRootSyncConfigResponse, tok, ct),
+            cancellationToken);
+
+        if (!remoteConfig.Configured || !remoteConfig.DirectoryExists || !remoteConfig.MarkerValid)
+            return 0;
+
+        var localManifest = _server.RootSync.GetManifest(sinceRevision: null, forceRefresh: true);
+        var (remoteManifest, activeHost, activeToken) = await SendWithMeshAuthRetryAsync(
+            client, peer, hosts, host, currentToken,
+            (h, tok, ct) => GetJsonAsync(client, $"https://{h}/api/v1/mesh/root/manifest?refresh=true",
+                ApiJsonContext.Default.MeshRootSyncManifestResponse, tok, ct),
+            cancellationToken);
+
+        // Defensively filter out any remote paths that fall inside THIS PC's phone sync directories too.
+        var localFiles = localManifest.Files
+            .Where(f => !_server.RootSync.IsPathExcluded(f.FileName))
+            .Select(f => new SyncedFileInfo(f.FileName, f.Size, f.LastModifiedMs))
+            .ToList();
+        var remoteFiles = remoteManifest.Files
+            .Where(f => !_server.RootSync.IsPathExcluded(f.FileName))
+            .Select(f => new SyncedFileInfo(f.FileName, f.Size, f.LastModifiedMs))
+            .ToList();
+
+        var baseline = GetOrResetPeerRootBaseline(peer.DeviceId, localConfig.DirectoryKey, remoteConfig.DirectoryKey);
+        var baselineMap = baseline.Entries.ToDictionary(
+            e => e.RelativePath,
+            e => new SyncBaselineRecord(e.RelativePath, e.Size, e.LocalLastModifiedMs, e.RemoteLastModifiedMs),
+            StringComparer.OrdinalIgnoreCase);
+
+        var actions = SyncPlanner.Plan(
+            localFiles,
+            remoteFiles,
+            baselineMap,
+            SyncDirection.SendReceive,
+            PhotoImporter.SyncTimestampToleranceMs);
+
+        if (actions.Count == 0)
+            return 0;
+
+        var baselineChanged = false;
+        var fileOps = 0;
+        var localMutatedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var selfId = _server.Mesh.DeviceId;
+
+        foreach (var action in actions)
         {
-            SeedJournalFromStoresLocked();
-            return new MeshMetadataState(
-                Favorites: _journal.Favorites.ToList(),
-                People: _journal.People.ToList());
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_server.RootSync.IsPathExcluded(action.RelativePath))
+                continue;
+
+            switch (action)
+            {
+                case SyncPlanAction.RecordBaselineOnly rec:
+                    baselineMap[rec.RelativePath] = new SyncBaselineRecord(rec.RelativePath, rec.Size, rec.LocalLastModifiedMs, rec.RemoteLastModifiedMs);
+                    baselineChanged = true;
+                    break;
+
+                case SyncPlanAction.PruneBaseline prune:
+                    if (baselineMap.Remove(prune.RelativePath))
+                        baselineChanged = true;
+                    break;
+
+                case SyncPlanAction.Upload upload:
+                    if (_server.RootSync.TryResolveDownload(upload.Local.RelativePath, out var localPath, out _, out var localMtime))
+                    {
+                        var uploaded = await UploadRootFileToPeerAsync(
+                            client, activeHost, activeToken, upload.Local.RelativePath, localPath, localMtime, upload.Overwrite, cancellationToken);
+                        if (uploaded is not null)
+                        {
+                            baselineMap[uploaded.FileName] = new SyncBaselineRecord(uploaded.FileName, uploaded.Size, localMtime, uploaded.LastModifiedMs);
+                            baselineChanged = true;
+                            fileOps++;
+                        }
+                    }
+                    break;
+
+                case SyncPlanAction.Download download:
+                {
+                    var committed = await DownloadRootFileFromPeerAsync(
+                        client, activeHost, activeToken, download.Remote.RelativePath, download.Remote.LastModifiedMs,
+                        overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
+                    if (committed is not null)
+                    {
+                        baselineMap[committed.FileName] = new SyncBaselineRecord(committed.FileName, committed.Size, committed.LastModifiedMs, download.Remote.LastModifiedMs);
+                        baselineChanged = true;
+                        fileOps++;
+                        AddTouchedRelativeDir(localMutatedDirs, committed.FileName);
+                    }
+                    break;
+                }
+
+                case SyncPlanAction.DeleteRemote delRemote:
+                {
+                    var (status, body) = await PostJsonAsync(
+                        client,
+                        $"https://{activeHost}/api/v1/mesh/root/delete",
+                        new MeshRootSyncDeleteRequest(delRemote.Remote.RelativePath, delRemote.Remote.Size, delRemote.Remote.LastModifiedMs),
+                        ApiJsonContext.Default.MeshRootSyncDeleteRequest,
+                        ApiJsonContext.Default.SyncDeleteResponse,
+                        activeToken,
+                        cancellationToken);
+                    if (status == HttpStatusCode.OK && body is { Deleted: true })
+                    {
+                        baselineMap.Remove(delRemote.Remote.RelativePath);
+                        baselineChanged = true;
+                        fileOps++;
+                    }
+                    break;
+                }
+
+                case SyncPlanAction.DeleteLocal delLocal:
+                {
+                    var delRes = await _server.RootSync.DeleteFileAsync(
+                        delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
+                    if (delRes.Deleted)
+                    {
+                        baselineMap.Remove(delLocal.Local.RelativePath);
+                        baselineChanged = true;
+                        fileOps++;
+                        AddTouchedRelativeDir(localMutatedDirs, delLocal.Local.RelativePath);
+                    }
+                    break;
+                }
+
+                case SyncPlanAction.ResolveConflict conflict:
+                {
+                    var (cStatus, conflictRenamed) = await PostJsonAsync(
+                        client,
+                        $"https://{activeHost}/api/v1/mesh/root/conflict-rename",
+                        new MeshRootSyncConflictRenameRequest(conflict.Remote.RelativePath),
+                        ApiJsonContext.Default.MeshRootSyncConflictRenameRequest,
+                        ApiJsonContext.Default.SyncConflictRenameResponse,
+                        activeToken,
+                        cancellationToken);
+                    if (cStatus == HttpStatusCode.OK && conflictRenamed is not null
+                        && _server.RootSync.TryResolveDownload(conflict.Local.RelativePath, out var conflictLocalPath, out _, out var conflictLocalMtime))
+                    {
+                        var uploaded = await UploadRootFileToPeerAsync(
+                            client, activeHost, activeToken, conflict.Local.RelativePath, conflictLocalPath, conflictLocalMtime, overwrite: true, cancellationToken);
+                        if (uploaded is not null)
+                        {
+                            baselineMap[uploaded.FileName] = new SyncBaselineRecord(uploaded.FileName, uploaded.Size, conflictLocalMtime, uploaded.LastModifiedMs);
+                            baselineChanged = true;
+                            fileOps++;
+                        }
+
+                        var downloadedConflict = await DownloadRootFileFromPeerAsync(
+                            client, activeHost, activeToken, conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
+                            overwrite: false, selfId, cancellationToken);
+                        if (downloadedConflict is not null)
+                        {
+                            baselineMap[downloadedConflict.FileName] = new SyncBaselineRecord(
+                                downloadedConflict.FileName, downloadedConflict.Size, downloadedConflict.LastModifiedMs, conflictRenamed.LastModifiedMs);
+                            baselineChanged = true;
+                            fileOps++;
+                            AddTouchedRelativeDir(localMutatedDirs, downloadedConflict.FileName);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (baselineChanged)
+            SavePeerRootBaseline(peer.DeviceId, localConfig.DirectoryKey, remoteConfig.DirectoryKey, baselineMap.Values);
+
+        if (localMutatedDirs.Count > 0 && _server.Library is { HasValidRoot: true } library)
+        {
+            try
+            {
+                await library.ReconcileAsync(localMutatedDirs, cancellationToken, honorPause: false);
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning(ex, $"Could not reconcile PhotoLibrary after mesh root sync");
+            }
+        }
+
+        return fileOps;
+    }
+
+    private static void AddTouchedRelativeDir(HashSet<string> dirs, string relativeFilePath)
+    {
+        var norm = relativeFilePath.Replace('/', '\\').Trim('\\');
+        var slash = norm.LastIndexOf('\\');
+        dirs.Add(slash > 0 ? norm[..slash] : "");
+    }
+
+    private static async Task<SyncUploadResponse?> UploadRootFileToPeerAsync(
+        HttpClient client,
+        string host,
+        string token,
+        string relativePath,
+        string localFullPath,
+        long lastModifiedMs,
+        bool overwrite,
+        CancellationToken cancellationToken)
+    {
+        var url = $"https://{host}/api/v1/mesh/root/upload?path={Uri.EscapeDataString(relativePath)}&lastModifiedMs={lastModifiedMs}&overwrite={(overwrite ? "true" : "false")}";
+        await using var stream = new FileStream(localFullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.Asynchronous);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StreamContent(stream),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return null;
+        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.SyncUploadResponse, cancellationToken);
+    }
+
+    private async Task<SyncUploadResponse?> DownloadRootFileFromPeerAsync(
+        HttpClient client,
+        string host,
+        string token,
+        string relativePath,
+        long fallbackLastModifiedMs,
+        bool overwrite,
+        string originDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var url = $"https://{host}/api/v1/mesh/root/download?path={Uri.EscapeDataString(relativePath)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var mtimeMs = fallbackLastModifiedMs;
+        if (response.Headers.TryGetValues("X-JeekPhoto-LastModifiedMs", out var values)
+            && long.TryParse(values.FirstOrDefault(), out var headerMs) && headerMs > 0)
+        {
+            mtimeMs = headerMs;
+        }
+
+        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+        return await _server.RootSync.SaveUploadAsync(relativePath, body, mtimeMs, overwrite, originDeviceId, cancellationToken);
+    }
+
+    private MeshPeerRootBaseline GetOrResetPeerRootBaseline(string peerDeviceId, string localDirKey, string remoteDirKey)
+    {
+        lock (_baselinesGate)
+        {
+            if (_rootBaselines.Peers.TryGetValue(peerDeviceId, out var existing)
+                && string.Equals(existing.LocalDirectoryKey, localDirKey, StringComparison.Ordinal)
+                && string.Equals(existing.RemoteDirectoryKey, remoteDirKey, StringComparison.Ordinal))
+            {
+                return new MeshPeerRootBaseline
+                {
+                    LocalDirectoryKey = existing.LocalDirectoryKey,
+                    RemoteDirectoryKey = existing.RemoteDirectoryKey,
+                    Entries = existing.Entries.Select(e => new MeshRootBaselineEntry
+                    {
+                        RelativePath = e.RelativePath,
+                        Size = e.Size,
+                        LocalLastModifiedMs = e.LocalLastModifiedMs,
+                        RemoteLastModifiedMs = e.RemoteLastModifiedMs,
+                    }).ToList(),
+                };
+            }
+
+            var fresh = new MeshPeerRootBaseline
+            {
+                LocalDirectoryKey = localDirKey,
+                RemoteDirectoryKey = remoteDirKey,
+                Entries = [],
+            };
+            _rootBaselines.Peers[peerDeviceId] = fresh;
+            SaveRootBaselinesLocked();
+            return new MeshPeerRootBaseline
+            {
+                LocalDirectoryKey = localDirKey,
+                RemoteDirectoryKey = remoteDirKey,
+                Entries = [],
+            };
         }
     }
 
-    public (int FavoritesChanged, int PeopleChanged) MergeRemoteMetadataState(MeshMetadataState remote)
+    private void SavePeerRootBaseline(
+        string peerDeviceId,
+        string localDirKey,
+        string remoteDirKey,
+        IEnumerable<SyncBaselineRecord> records)
+    {
+        lock (_baselinesGate)
+        {
+            _rootBaselines.Peers[peerDeviceId] = new MeshPeerRootBaseline
+            {
+                LocalDirectoryKey = localDirKey,
+                RemoteDirectoryKey = remoteDirKey,
+                Entries = records
+                    .OrderBy(r => r.RelativePath, StringComparer.OrdinalIgnoreCase)
+                    .Select(r => new MeshRootBaselineEntry
+                    {
+                        RelativePath = r.RelativePath,
+                        Size = r.Size,
+                        LocalLastModifiedMs = r.LocalLastModifiedMs,
+                        RemoteLastModifiedMs = r.RemoteLastModifiedMs,
+                    })
+                    .ToList(),
+            };
+            SaveRootBaselinesLocked();
+        }
+    }
+
+    public MeshMetadataState BuildLocalMetadataState()
+    {
+        List<MeshFavoriteRecord> favorites;
+        List<MeshPersonRecord> people;
+        lock (_journalGate)
+        {
+            SeedJournalFromStoresLocked();
+            favorites = _journal.Favorites.ToList();
+            people = _journal.People.ToList();
+        }
+
+        var faceRecords = _server.People?.ExportSyncedFaceRecords(_server.Mesh.DeviceId) ?? [];
+        var contentVectors = _server.Content?.ExportSyncedContentVectors() ?? [];
+        var mediaMeta = ExportLocalMediaMeta();
+        return new MeshMetadataState(
+            Favorites: favorites,
+            People: people,
+            FaceRecords: faceRecords,
+            ContentVectors: contentVectors,
+            MediaMeta: mediaMeta);
+    }
+
+    public (int FavoritesChanged, int PeopleChanged, int DatabaseRecordsChanged) MergeRemoteMetadataState(MeshMetadataState remote)
     {
         var favChanges = 0;
         var peopleChanges = 0;
+        var dbChanges = 0;
         List<MeshFavoriteRecord> favSnapshot;
         List<MeshPersonRecord> peopleSnapshot;
 
@@ -680,52 +1103,159 @@ public sealed class MeshSyncService : IDisposable
             peopleSnapshot = _journal.People.ToList();
         }
 
-        if (favChanges > 0 || peopleChanges > 0)
+        _suppressStoreEvents.Value = true;
+        try
         {
-            _suppressStoreEvents.Value = true;
-            try
+            if (favChanges > 0)
             {
-                if (favChanges > 0)
-                {
-                    _server.Favorites.SetBatch(favSnapshot.Select(fav => (fav.Path, fav.Favorite)));
-                    _server.Library?.ReloadFavorites();
-                }
-
-                if (peopleChanges > 0)
-                {
-                    _server.PeopleStore.Update(list =>
-                    {
-                        var byId = list.ToDictionary(p => p.Id, StringComparer.Ordinal);
-                        foreach (var rec in peopleSnapshot)
-                        {
-                            if (rec.Deleted)
-                            {
-                                byId.Remove(rec.Id);
-                            }
-                            else
-                            {
-                                byId[rec.Id] = new PersonRecord
-                                {
-                                    Id = rec.Id,
-                                    Name = rec.Name,
-                                    Faces = (rec.Faces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
-                                    NotFaces = (rec.NotFaces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
-                                };
-                            }
-                        }
-                        list.Clear();
-                        list.AddRange(byId.Values);
-                        return true;
-                    });
-                }
+                _server.Favorites.SetBatch(favSnapshot.Select(fav => (fav.Path, fav.Favorite)));
+                _server.Library?.ReloadFavorites();
             }
-            finally
+
+            // Merge face records BEFORE updating PeopleStore so Reassign() sees both local faces and remote seeds immediately.
+            if (remote.FaceRecords is { Count: > 0 } && _server.People is { } peopleService)
+                dbChanges += peopleService.MergeSyncedFaceRecords(remote.FaceRecords);
+
+            if (remote.ContentVectors is { Count: > 0 } && _server.Content is { } contentSearch)
+                dbChanges += contentSearch.MergeSyncedContentVectors(remote.ContentVectors);
+
+            if (remote.MediaMeta is { Count: > 0 })
+                dbChanges += MergeRemoteMediaMeta(remote.MediaMeta);
+
+            if (peopleChanges > 0)
             {
-                _suppressStoreEvents.Value = false;
+                _server.PeopleStore.Update(list =>
+                {
+                    var byId = list.ToDictionary(p => p.Id, StringComparer.Ordinal);
+                    foreach (var rec in peopleSnapshot)
+                    {
+                        if (rec.Deleted)
+                        {
+                            byId.Remove(rec.Id);
+                        }
+                        else
+                        {
+                            byId[rec.Id] = new PersonRecord
+                            {
+                                Id = rec.Id,
+                                Name = rec.Name,
+                                Faces = (rec.Faces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                                NotFaces = (rec.NotFaces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                            };
+                        }
+                    }
+                    list.Clear();
+                    list.AddRange(byId.Values);
+                    return true;
+                });
             }
         }
+        finally
+        {
+            _suppressStoreEvents.Value = false;
+        }
 
-        return (favChanges, peopleChanges);
+        return (favChanges, peopleChanges, dbChanges);
+    }
+
+    internal sealed record MeshMediaMetaDbRow(
+        string MediaKey,
+        string? TakenAt,
+        double? Latitude,
+        double? Longitude,
+        string? Make,
+        string? Model,
+        long UpdatedAtMs,
+        int Deleted);
+
+    private List<MeshMediaMetaRecord> ExportLocalMediaMeta()
+    {
+        if (_server.Library is not { } library)
+            return [];
+
+        using var conn = library.Database.Open();
+        var byKey = conn.Query<MeshMediaMetaDbRow>(
+                "SELECT media_key AS MediaKey, taken_at AS TakenAt, latitude AS Latitude, longitude AS Longitude, make AS Make, model AS Model, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_media_meta")
+            .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var toUpsert = new List<MeshMediaMetaDbRow>();
+        foreach (var row in conn.Query<(string RelPath, string? TakenAt, double? Latitude, double? Longitude, string? Make, string? Model)>(
+                     "SELECT rel_path, taken_at, latitude, longitude, make, model FROM media WHERE width > 0"))
+        {
+            if (byKey.TryGetValue(row.RelPath, out var existing)
+                && existing.Deleted == 0
+                && string.Equals(existing.TakenAt, row.TakenAt, StringComparison.Ordinal)
+                && Nullable.Equals(existing.Latitude, row.Latitude)
+                && Nullable.Equals(existing.Longitude, row.Longitude)
+                && string.Equals(existing.Make, row.Make, StringComparison.Ordinal)
+                && string.Equals(existing.Model, row.Model, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var ts = Math.Max(nowMs, (byKey.TryGetValue(row.RelPath, out var prev) ? prev.UpdatedAtMs : 0L) + 1);
+            var item = new MeshMediaMetaDbRow(row.RelPath, row.TakenAt, row.Latitude, row.Longitude, row.Make, row.Model, ts, 0);
+            byKey[row.RelPath] = item;
+            toUpsert.Add(item);
+        }
+
+        if (toUpsert.Count > 0)
+        {
+            using var tx = conn.BeginTransaction();
+            conn.Execute("""
+                INSERT OR REPLACE INTO mesh_media_meta(media_key, taken_at, latitude, longitude, make, model, updated_at_ms, deleted)
+                VALUES (@MediaKey, @TakenAt, @Latitude, @Longitude, @Make, @Model, @UpdatedAtMs, @Deleted)
+                """, toUpsert, tx);
+            tx.Commit();
+        }
+
+        return byKey.Values
+            .OrderBy(r => r.MediaKey, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new MeshMediaMetaRecord(r.MediaKey, r.TakenAt, r.Latitude, r.Longitude, r.Make, r.Model, r.Deleted != 0, r.UpdatedAtMs))
+            .ToList();
+    }
+
+    private int MergeRemoteMediaMeta(IReadOnlyList<MeshMediaMetaRecord> incoming)
+    {
+        if (_server.Library is not { } library)
+            return 0;
+
+        var changed = 0;
+        using var conn = library.Database.Open();
+        var existing = conn.Query<(string MediaKey, long UpdatedAtMs)>("SELECT media_key, updated_at_ms FROM mesh_media_meta")
+            .ToDictionary(r => r.MediaKey, r => r.UpdatedAtMs, StringComparer.OrdinalIgnoreCase);
+
+        var toWrite = new List<MeshMediaMetaDbRow>();
+        foreach (var rec in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(rec.MediaKey))
+                continue;
+            if (existing.TryGetValue(rec.MediaKey, out var curTs) && rec.UpdatedAtMs <= curTs)
+                continue;
+            toWrite.Add(new MeshMediaMetaDbRow(
+                rec.MediaKey,
+                rec.TakenAt,
+                rec.Latitude,
+                rec.Longitude,
+                rec.Make,
+                rec.Model,
+                rec.UpdatedAtMs > 0 ? rec.UpdatedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                rec.Deleted ? 1 : 0));
+            changed++;
+        }
+
+        if (toWrite.Count > 0)
+        {
+            using var tx = conn.BeginTransaction();
+            conn.Execute("""
+                INSERT OR REPLACE INTO mesh_media_meta(media_key, taken_at, latitude, longitude, make, model, updated_at_ms, deleted)
+                VALUES (@MediaKey, @TakenAt, @Latitude, @Longitude, @Make, @Model, @UpdatedAtMs, @Deleted)
+                """, toWrite, tx);
+            tx.Commit();
+        }
+
+        return changed;
     }
 
     public void ApplyRemoteRevocations(IEnumerable<string> revokedDeviceIds)
@@ -744,7 +1274,7 @@ public sealed class MeshSyncService : IDisposable
 
     /// <summary>
     /// Materializes trusted phone/viewer devices learned from desktop peers into <see cref="DeviceStore"/>
-    /// (idempotently, with SyncEnabled=false by default) and applies remote revocations.
+    /// (idempotently) and applies remote revocations.
     /// </summary>
     public void ApplyMergedDirectoryResult(
         IEnumerable<MeshPeerDto> trustedClientDevices,
@@ -814,6 +1344,7 @@ public sealed class MeshSyncService : IDisposable
             _journal.Favorites.Add(new MeshFavoriteRecord(relPath, favorite, nowMs));
             SaveJournalLocked();
         }
+        ScheduleBackgroundSync();
     }
 
     private void OnLocalPeopleChanged()
@@ -862,6 +1393,7 @@ public sealed class MeshSyncService : IDisposable
                 SaveJournalLocked();
             }
         }
+        ScheduleBackgroundSync();
     }
 
     private void SeedJournalFromStoresLocked()
@@ -915,6 +1447,22 @@ public sealed class MeshSyncService : IDisposable
                 wan.Insert(0, lastHost);
         }
         return [.. lan, .. wan];
+    }
+
+    private static async Task<(HttpStatusCode Status, TResp? Body)> GetJsonAsync<TResp>(
+        HttpClient client,
+        string url,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResp> respType,
+        string bearerToken,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return (response.StatusCode, default);
+        var parsed = await response.Content.ReadFromJsonAsync(respType, cancellationToken);
+        return (response.StatusCode, parsed);
     }
 
     private static async Task<(HttpStatusCode Status, TResp? Body)> PostJsonAsync<TReq, TResp>(
@@ -973,6 +1521,28 @@ public sealed class MeshSyncService : IDisposable
         if (hosts.Count == 0 || !MeshTrust.IsValidHex64(fp) || code.Length == 0)
             throw new InvalidOperationException("配对链接缺少有效地址、证书指纹或配对码。");
         return new ParsedPairingLink(name.Length > 0 ? name : hosts[0], hosts, fp.ToUpperInvariant(), code);
+    }
+
+    private void SaveRootBaselinesLocked()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_rootBaselinesPath)!);
+        SharedDataFile.WriteAllTextAtomic(
+            _rootBaselinesPath,
+            JsonSerializer.Serialize(_rootBaselines, CoreJsonContext.Default.MeshRootSyncBaselinesData));
+    }
+
+    private static MeshRootSyncBaselinesData LoadRootBaselines(string path)
+    {
+        try
+        {
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize(File.ReadAllText(path), CoreJsonContext.Default.MeshRootSyncBaselinesData) ?? new MeshRootSyncBaselinesData()
+                : new MeshRootSyncBaselinesData();
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return new MeshRootSyncBaselinesData();
+        }
     }
 
     private void SaveJournalLocked()

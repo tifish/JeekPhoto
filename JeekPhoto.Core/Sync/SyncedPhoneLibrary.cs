@@ -27,13 +27,22 @@ public sealed record SyncedAiMedia(
     string ThumbPath,
     string PreviewPath);
 
+/// <summary>Cross-machine canonical identity and version metadata of one indexed synced phone item.</summary>
+public sealed record SyncedMediaKeyInfo(
+    long PublicId,
+    string MediaKey,
+    string LegacyFacePath,
+    long Size,
+    long Mtime,
+    long ThumbStamp,
+    int ImageRev);
+
 #if DEBUG
 public sealed record SyncedPhoneTestDevice(
     string DeviceId,
     string DeviceName,
     string? PhotosDirectory = null,
     string? ScreenshotsDirectory = null,
-    bool SyncEnabled = true,
     bool SyncActive = false,
     string StatusText = "");
 #endif
@@ -151,8 +160,19 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
     public static long ToPublicId(long rowId) => -rowId;
 
-    /// <summary>Stable path key used in People.json and PeopleService for synced phone photos (never collides with library rel_path).</summary>
+    /// <summary>Legacy local-directory path key used in older People.json entries.</summary>
     public static string FacePathOf(string dirKey, string fileName) => $"phone://{dirKey}/{fileName}";
+
+    /// <summary>Cross-machine canonical path key independent of local PC folder paths.</summary>
+    public static string CanonicalFacePathOf(string deviceId, SyncCategory category, string fileName) =>
+        $"phone-device://{deviceId}/{CategoryKey(category)}/{fileName}";
+
+    public static string CategoryKey(SyncCategory category) => category switch
+    {
+        SyncCategory.Photos => "photos",
+        SyncCategory.Screenshots => "screenshots",
+        _ => category.ToString().ToLowerInvariant(),
+    };
 
     public static bool TryToRowId(long publicId, out long rowId)
     {
@@ -463,7 +483,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
             devices.Add(new PhonePhotoSource(
                 dev.DeviceId,
                 dev.DeviceName,
-                dev.SyncEnabled,
                 dev.SyncActive,
                 dev.StatusText,
                 total,
@@ -617,13 +636,13 @@ public sealed class SyncedPhoneLibrary : IDisposable
     }
 
     /// <summary>
-    /// All rendered synced phone items in configured directories outside the main photo library root,
-    /// newest first. Directories inside PhotoLibrary.Root are excluded so AI never double-indexes them.
+    /// All rendered synced phone items in active phone sync directories, newest first.
+    /// PhotoLibrary excludes phone sync directories nested inside PhotoRoot, so AI never double-indexes them.
     /// </summary>
     public IReadOnlyList<SyncedAiMedia> GetRenderedExternalMedia()
     {
-        var dirKeys = GetActiveExternalDirKeys();
-        if (dirKeys.Count == 0)
+        var dirOwners = BuildDirKeyOwnerMap();
+        if (dirOwners.Count == 0)
             return [];
 
         using var connection = OpenConnection();
@@ -638,7 +657,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
         var result = new List<SyncedAiMedia>();
         foreach (var r in rows)
         {
-            if (!dirKeys.Contains(r.DirKey))
+            if (!dirOwners.TryGetValue(r.DirKey, out var owner))
                 continue;
             result.Add(new SyncedAiMedia(
                 ToPublicId(r.Id),
@@ -646,7 +665,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 (int)r.ImageRev,
                 r.Hdr != 0,
                 r.TakenAt,
-                FacePathOf(r.DirKey, r.FileName),
+                CanonicalFacePathOf(owner.DeviceId, owner.Category, r.FileName),
                 PathOf(r.Id, ImageVariant.Thumb, false),
                 PathOf(r.Id, ImageVariant.Preview, r.Hdr != 0)));
         }
@@ -654,23 +673,64 @@ public sealed class SyncedPhoneLibrary : IDisposable
         return result;
     }
 
-    /// <summary>All negative public IDs currently indexed in synced_media whose directory lies outside the main photo library.</summary>
+    /// <summary>All negative public IDs currently indexed in active phone sync directories.</summary>
     public HashSet<long> GetAllExternalPublicIds()
     {
+        var activeKeys = GetActiveExternalDirKeys();
+        if (activeKeys.Count == 0)
+            return [];
+
         using var connection = OpenConnection();
-        var rows = connection.Query<(long Id, string DirPath)>("SELECT id, dir_path FROM synced_media WHERE width > 0");
+        var rows = connection.Query<(long Id, string DirKey)>("SELECT id, dir_key FROM synced_media WHERE width > 0");
         var result = new HashSet<long>();
-        foreach (var (id, dirPath) in rows)
+        foreach (var (id, dirKey) in rows)
         {
-            if (!IsInsideLibraryRoot(dirPath))
+            if (activeKeys.Contains(dirKey))
                 result.Add(ToPublicId(id));
         }
 
         return result;
     }
 
-    /// <summary>Maps negative public IDs to their PeopleStore face path keys.</summary>
+    /// <summary>Returns canonical cross-machine keys and metadata for all indexed items in active phone sync directories.</summary>
+    public IReadOnlyList<SyncedMediaKeyInfo> GetAllMediaKeyInfos()
+    {
+        var dirOwners = BuildDirKeyOwnerMap();
+        if (dirOwners.Count == 0)
+            return [];
+
+        using var connection = OpenConnection();
+        var rows = connection.Query<(long Id, string DirKey, string FileName, long Size, long Mtime, long ThumbStamp, int ImageRev)>(
+            "SELECT id, dir_key, file_name, size, mtime, thumb_stamp, image_rev FROM synced_media WHERE width > 0");
+        var result = new List<SyncedMediaKeyInfo>();
+        foreach (var row in rows)
+        {
+            if (!dirOwners.TryGetValue(row.DirKey, out var owner))
+                continue;
+            result.Add(new SyncedMediaKeyInfo(
+                PublicId: ToPublicId(row.Id),
+                MediaKey: CanonicalFacePathOf(owner.DeviceId, owner.Category, row.FileName),
+                LegacyFacePath: FacePathOf(row.DirKey, row.FileName),
+                Size: row.Size,
+                Mtime: row.Mtime,
+                ThumbStamp: row.ThumbStamp,
+                ImageRev: row.ImageRev));
+        }
+        return result;
+    }
+
+    /// <summary>Maps negative public IDs to their canonical PeopleStore face path keys.</summary>
     public Dictionary<long, string> GetFacePaths(IReadOnlyCollection<long> publicIds)
+    {
+        var aliases = GetFacePathAliases(publicIds);
+        var map = new Dictionary<long, string>(aliases.Count);
+        foreach (var (id, pair) in aliases)
+            map[id] = pair.CanonicalPath;
+        return map;
+    }
+
+    /// <summary>Maps negative public IDs to both their canonical cross-machine key and legacy dirKey path.</summary>
+    public Dictionary<long, (string CanonicalPath, string LegacyPath)> GetFacePathAliases(IReadOnlyCollection<long> publicIds)
     {
         var rowIds = new List<long>(publicIds.Count);
         foreach (var id in publicIds)
@@ -679,21 +739,49 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 rowIds.Add(rowId);
         }
 
-        var map = new Dictionary<long, string>(rowIds.Count);
+        var map = new Dictionary<long, (string CanonicalPath, string LegacyPath)>(rowIds.Count);
         if (rowIds.Count == 0)
             return map;
 
+        var dirOwners = BuildDirKeyOwnerMap();
         using var connection = OpenConnection();
         foreach (var chunk in rowIds.Distinct().Chunk(500))
         {
             foreach (var (id, dirKey, fileName) in connection.Query<(long, string, string)>(
                          $"SELECT id, dir_key, file_name FROM synced_media WHERE id IN ({string.Join(',', chunk)})"))
             {
-                map[ToPublicId(id)] = FacePathOf(dirKey, fileName);
+                var legacy = FacePathOf(dirKey, fileName);
+                var canonical = dirOwners.TryGetValue(dirKey, out var owner)
+                    ? CanonicalFacePathOf(owner.DeviceId, owner.Category, fileName)
+                    : legacy;
+                map[ToPublicId(id)] = (canonical, legacy);
             }
         }
 
         return map;
+    }
+
+    private Dictionary<string, (string DeviceId, SyncCategory Category)> BuildDirKeyOwnerMap()
+    {
+        var map = new Dictionary<string, (string DeviceId, SyncCategory Category)>(StringComparer.Ordinal);
+        foreach (var dev in ResolveConfiguredDevices())
+        {
+            foreach (var cat in dev.Categories)
+                map.TryAdd(cat.DirKey, (dev.DeviceId, cat.Category));
+        }
+        return map;
+    }
+
+    private (string CanonicalPath, string LegacyPath) ResolveFacePathsForDir(
+        Dictionary<string, (string DeviceId, SyncCategory Category)> dirOwners,
+        string dirKey,
+        string fileName)
+    {
+        var legacy = FacePathOf(dirKey, fileName);
+        var canonical = dirOwners.TryGetValue(dirKey, out var owner)
+            ? CanonicalFacePathOf(owner.DeviceId, owner.Category, fileName)
+            : legacy;
+        return (canonical, legacy);
     }
 
     /// <summary>Negative public IDs of external synced items whose taken_at matches all given date prefixes (e.g. "2026", "2026-12").</summary>
@@ -1069,6 +1157,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 foreach (var chunk in rowIds.Chunk(500))
                     rows.AddRange(connection.Query<SyncedMediaRow>($"SELECT {RowColumns} FROM synced_media WHERE id IN ({string.Join(',', chunk)})"));
 
+                var dirOwners = BuildDirKeyOwnerMap();
                 var removedRowIds = new List<long>(rows.Count);
                 foreach (var row in rows)
                 {
@@ -1076,7 +1165,9 @@ public sealed class SyncedPhoneLibrary : IDisposable
                         _recycleBin(row.FullPath);
                     removedRowIds.Add(row.Id);
                     deletedPublicIds.Add(ToPublicId(row.Id));
-                    deletedFacePaths.Add(FacePathOf(row.DirKey, row.FileName));
+                    var (canonical, legacy) = ResolveFacePathsForDir(dirOwners, row.DirKey, row.FileName);
+                    deletedFacePaths.Add(canonical);
+                    deletedFacePaths.Add(legacy);
                     touchedDirs.Add(row.DirPath);
                 }
 
@@ -1102,7 +1193,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
             _peopleStore?.RemovePaths(deletedFacePaths);
             MediaRemoved?.Invoke(deletedPublicIds);
             RefreshExternalDirectories(touchedDirs);
-            await ReconcileInsideLibraryIfNeededAsync(touchedDirs, cancellationToken);
             NotifyChanged();
         }
 
@@ -1115,8 +1205,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
             return null;
         var trimmed = LibraryManager.ValidateSegment(newName, 200, "文件名", isFolder: false);
         string? touchedDir = null;
-        string? oldFacePath = null;
-        string? newFacePath = null;
+        string? oldCanonicalPath = null;
+        string? newCanonicalPath = null;
+        string? oldLegacyPath = null;
+        string? newLegacyPath = null;
         RenameMediaResponse? response = null;
 
         if (!TryBeginOperation(out var op, out _))
@@ -1161,8 +1253,9 @@ public sealed class SyncedPhoneLibrary : IDisposable
                         new { id = row.Id, finalName, mtime = info.LastWriteTimeUtc.Ticks, size = info.Length });
                 }
 
-                oldFacePath = FacePathOf(row.DirKey, row.FileName);
-                newFacePath = FacePathOf(row.DirKey, finalName);
+                var dirOwners = BuildDirKeyOwnerMap();
+                (oldCanonicalPath, oldLegacyPath) = ResolveFacePathsForDir(dirOwners, row.DirKey, row.FileName);
+                (newCanonicalPath, newLegacyPath) = ResolveFacePathsForDir(dirOwners, row.DirKey, finalName);
                 touchedDir = row.DirPath;
                 var updatedItem = GetMediaItems([publicId]).First();
                 var updatedDetail = GetMediaDetail(publicId)!;
@@ -1176,13 +1269,18 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
         if (touchedDir is not null)
         {
-            if (oldFacePath is not null && newFacePath is not null)
+            if (oldCanonicalPath is not null && newCanonicalPath is not null)
             {
-                _peopleStore?.RenamePaths(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [oldFacePath] = newFacePath });
-                MediaRenamed?.Invoke(new Dictionary<long, string> { [publicId] = newFacePath });
+                var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [oldCanonicalPath] = newCanonicalPath,
+                };
+                if (oldLegacyPath is not null && newLegacyPath is not null)
+                    renames[oldLegacyPath] = newLegacyPath;
+                _peopleStore?.RenamePaths(renames);
+                MediaRenamed?.Invoke(new Dictionary<long, string> { [publicId] = newCanonicalPath });
             }
             RefreshExternalDirectories([touchedDir]);
-            await ReconcileInsideLibraryIfNeededAsync([touchedDir], cancellationToken);
             NotifyChanged();
         }
 
@@ -1536,7 +1634,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
                         }
 
                         var oldPublicId = ToPublicId(p.Row.Id);
-                        var oldFacePath = FacePathOf(p.Row.DirKey, p.Row.FileName);
+                        var dirOwners = BuildDirKeyOwnerMap();
+                        var (oldFacePath, oldLegacyFacePath) = ResolveFacePathsForDir(dirOwners, p.Row.DirKey, p.Row.FileName);
 
                         if (libRow is null)
                         {
@@ -1545,6 +1644,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                                 duplicateContentForgetIds.Add(oldPublicId);
                                 duplicateFaceForgetIds.Add(oldPublicId);
                                 duplicateOldFacePaths.Add(oldFacePath);
+                                duplicateOldFacePaths.Add(oldLegacyFacePath);
                             }
                             continue;
                         }
@@ -1593,6 +1693,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                             {
                                 duplicateFaceForgetIds.Add(oldPublicId);
                                 duplicateOldFacePaths.Add(oldFacePath);
+                                duplicateOldFacePaths.Add(oldLegacyFacePath);
                             }
                         }
                     }
@@ -1653,7 +1754,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
             library.NotifyChanged();
         }
 
-        await ReconcileInsideLibraryIfNeededAsync(touchedDirs, cancellationToken);
         RefreshExternalDirectories(touchedDirs);
         NotifyChanged();
 
@@ -2015,7 +2115,14 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
                 foreach (var rid in removedIds)
                     DeleteCachedFiles(rid);
-                var removedFacePaths = removedRows.Select(r => FacePathOf(dirKey, r.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var dirOwners = BuildDirKeyOwnerMap();
+                var removedFacePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var r in removedRows)
+                {
+                    var (canonical, legacy) = ResolveFacePathsForDir(dirOwners, dirKey, r.FileName);
+                    removedFacePaths.Add(canonical);
+                    removedFacePaths.Add(legacy);
+                }
                 _peopleStore?.RemovePaths(removedFacePaths);
                 MediaRemoved?.Invoke(removedIds.Select(ToPublicId).ToList());
                 anyChanges = true;
@@ -2149,7 +2256,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
         foreach (var (id, _) in removed)
             DeleteCachedFiles(id);
-        _peopleStore?.RemovePaths(removed.Select(r => FacePathOf(dirKey, r.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase));
         MediaRemoved?.Invoke(removed.Select(r => ToPublicId(r.Id)).ToList());
         return true;
     }
@@ -2220,7 +2326,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
     private sealed record ResolvedDevice(
         string DeviceId,
         string DeviceName,
-        bool SyncEnabled,
         bool SyncActive,
         string StatusText,
         IReadOnlyList<ResolvedCategory> Categories);
@@ -2248,7 +2353,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
                     cats.Add(new ResolvedCategory(SyncCategory.Screenshots, full, PhotoSyncService.ComputeDirectoryKey(full)));
                 }
                 if (cats.Count > 0)
-                    overridden.Add(new ResolvedDevice(d.DeviceId, d.DeviceName, d.SyncEnabled, d.SyncActive, d.StatusText, cats));
+                    overridden.Add(new ResolvedDevice(d.DeviceId, d.DeviceName, d.SyncActive, d.StatusText, cats));
             }
             return overridden;
         }
@@ -2261,11 +2366,14 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 var dir = Path.GetFullPath(Path.Combine(testRoot, PhotoSyncService.CategorySubfolder(category)));
                 cats.Add(new ResolvedCategory(category, dir, PhotoSyncService.ComputeDirectoryKey(dir)));
             }
-            return [new ResolvedDevice("__test__", "测试手机", SyncEnabled: true, SyncActive: false, StatusText: "测试同步目录", cats)];
+            return [new ResolvedDevice("__test__", "测试手机", SyncActive: false, StatusText: "测试同步目录", cats)];
         }
 #endif
 
         var settings = _getSettings();
+        if (!settings.PhoneSyncEnabled)
+            return [];
+
         var paired = _getDevices();
         var pairedById = paired.ToDictionary(d => d.Id, StringComparer.Ordinal);
         var statusesById = _sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
@@ -2291,7 +2399,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 : !string.IsNullOrWhiteSpace(status?.DeviceName)
                     ? status.DeviceName
                     : cfg.DeviceId;
-            var syncEnabled = device?.SyncEnabled ?? true;
 
             var cats = BuildCategoriesForDevice(cfg.DeviceId, name, onlyExisting: false);
             if (cats.Count > 0)
@@ -2300,19 +2407,17 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 result.Add(new ResolvedDevice(
                     cfg.DeviceId,
                     name,
-                    syncEnabled,
                     status?.Active ?? false,
-                    FormatStatusText(syncEnabled, status),
+                    FormatStatusText(status),
                     cats));
             }
         }
 
         // 2. Paired phone devices using global/default sync directories (under PhotoRoot or custom global paths):
-        //    include only categories that exist on disk, and deduplicate phones sharing the same default directories.
+        //    include only categories that exist on disk, and deduplicate phones sharing the exact same directories.
         foreach (var device in paired
                      .Where(d => string.Equals(d.Role, "phone", StringComparison.OrdinalIgnoreCase))
                      .OrderByDescending(d => statusesById.ContainsKey(d.Id))
-                     .ThenByDescending(d => d.SyncEnabled)
                      .ThenByDescending(d => d.LastSeenAt ?? d.CreatedAt)
                      .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
                      .ThenBy(d => d.Id, StringComparer.Ordinal))
@@ -2330,9 +2435,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
             result.Add(new ResolvedDevice(
                 device.Id,
                 string.IsNullOrWhiteSpace(device.Name) ? device.Id : device.Name,
-                device.SyncEnabled,
                 status?.Active ?? false,
-                FormatStatusText(device.SyncEnabled, status),
+                FormatStatusText(status),
                 cats));
         }
 
@@ -2344,11 +2448,14 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
     private List<ResolvedCategory> BuildCategoriesForDevice(string deviceId, string deviceName, bool onlyExisting)
     {
+        var settings = _getSettings();
         var cats = new List<ResolvedCategory>(2);
         foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
         {
+            var isExplicit = settings.GetExplicitDevicePhoneSyncDirectory(deviceId, category).Length > 0;
             var dir = _sync.ResolveDirectory(deviceId, deviceName, category, createFallbackIfRootExists: false);
-            if (!string.IsNullOrWhiteSpace(dir) && (!onlyExisting || Directory.Exists(dir)))
+            var requireExisting = onlyExisting || !isExplicit;
+            if (!string.IsNullOrWhiteSpace(dir) && (!requireExisting || Directory.Exists(dir)))
             {
                 var full = Path.GetFullPath(dir);
                 cats.Add(new ResolvedCategory(category, full, PhotoSyncService.ComputeDirectoryKey(full)));
@@ -2385,10 +2492,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
         return null;
     }
 
-    private static string FormatStatusText(bool syncEnabled, DeviceSyncStatus? status)
+    private static string FormatStatusText(DeviceSyncStatus? status)
     {
-        if (!syncEnabled)
-            return "已暂停同步";
         if (status is { Active: true })
             return status.Total > 0 ? $"正在同步 {status.Done}/{status.Total}" : "正在同步…";
         if (status is { Error.Length: > 0 })
@@ -2463,24 +2568,10 @@ public sealed class SyncedPhoneLibrary : IDisposable
         foreach (var dev in ResolveConfiguredDevices())
         {
             foreach (var cat in dev.Categories)
-            {
-                if (!IsInsideLibraryRoot(cat.Directory))
-                    keys.Add(cat.DirKey);
-            }
+                keys.Add(cat.DirKey);
         }
 
         return keys;
-    }
-
-    private bool IsInsideLibraryRoot(string directory)
-    {
-        var library = _getLibrary();
-        if (library is null || string.IsNullOrWhiteSpace(library.Root) || string.IsNullOrWhiteSpace(directory))
-            return false;
-        var libraryRoot = Path.GetFullPath(library.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var full = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return string.Equals(full, libraryRoot, StringComparison.OrdinalIgnoreCase)
-               || full.StartsWith(libraryRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryGetRelativePathInsideLibrary(PhotoLibrary library, string fullPath, out string relPath)
@@ -2590,38 +2681,6 @@ public sealed class SyncedPhoneLibrary : IDisposable
                 try { _sync.Engine.GetManifest(dir, sinceRevision: null, forceRefresh: true); }
                 catch { /* Best effort */ }
             }
-        }
-    }
-
-    private async Task ReconcileInsideLibraryIfNeededAsync(IEnumerable<string> directories, CancellationToken cancellationToken)
-    {
-        var library = _getLibrary();
-        if (library is null || string.IsNullOrWhiteSpace(library.Root))
-            return;
-
-        var libraryRoot = Path.GetFullPath(library.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var rootPrefix = libraryRoot + Path.DirectorySeparatorChar;
-        var relDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var dir in directories)
-        {
-            var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (string.Equals(full, libraryRoot, StringComparison.OrdinalIgnoreCase))
-                relDirs.Add("");
-            else if (full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                relDirs.Add(full[rootPrefix.Length..]);
-        }
-
-        if (relDirs.Count == 0)
-            return;
-
-        try
-        {
-            await library.ReconcileAsync(relDirs, cancellationToken, honorPause: false);
-        }
-        catch (Exception ex)
-        {
-            Log.ZLogWarning(ex, $"Could not reconcile library after synced phone change");
         }
     }
 

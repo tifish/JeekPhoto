@@ -240,28 +240,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnMeshPeerSyncToggleChanged(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (sender is not ToggleSwitch { Tag: PairedDeviceItem item } sw
-                || !sw.IsLoaded
-                || !ReferenceEquals(sw.DataContext, item)
-                || Vm is not { } vm
-                || vm.IsRefreshingDevices)
-                return;
-
-            var next = sw.IsChecked == true;
-            if (next == item.SyncEnabled)
-                return;
-            await vm.SetMeshPeerSyncEnabledAsync(item.Id, next);
-        }
-        catch (Exception ex)
-        {
-            Log.ZLogWarning(ex, $"Toggle mesh peer sync failed");
-        }
-    }
-
     private async void OnSyncMeshPeerClicked(object? sender, RoutedEventArgs e)
     {
         try
@@ -275,31 +253,45 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnDeviceSyncToggleChanged(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleSwitch { Tag: PairedDeviceItem item } sw
-            || !sw.IsLoaded
-            || !ReferenceEquals(sw.DataContext, item)
-            || Vm is not { } vm
-            || vm.IsRefreshingDevices)
-            return;
-
-        var next = sw.IsChecked == true;
-        if (next == item.SyncEnabled)
-            return;
-        vm.SetDeviceSyncEnabled(item.Id, next);
-    }
-
-    private async void OnClearLegacyDeviceFoldersClicked(object? sender, RoutedEventArgs e)
+    private async void OnBrowseDevicePhonePhotosDirectory(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (sender is Button { Tag: string id } && Vm is { } vm)
-                await vm.ClearLegacyDeviceFolderOverrideAsync(id);
+            if (sender is Button { Tag: DevicePhoneSyncFolderEditor editor })
+            {
+                var start = !string.IsNullOrWhiteSpace(editor.PhotosDirectory)
+                    ? editor.PhotosDirectory
+                    : !string.IsNullOrWhiteSpace(editor.DefaultPhotosDirectory) && Directory.Exists(editor.DefaultPhotosDirectory)
+                        ? editor.DefaultPhotosDirectory
+                        : Vm?.PhotoRoot ?? "";
+                if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhonePhotosDir), start) is { } path)
+                    editor.PhotosDirectory = path;
+            }
         }
         catch (Exception ex)
         {
-            Log.ZLogWarning(ex, $"Clear legacy per-device sync folders failed");
+            Log.ZLogWarning(ex, $"Pick per-device phone photos directory failed");
+        }
+    }
+
+    private async void OnBrowseDevicePhoneScreenshotsDirectory(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (sender is Button { Tag: DevicePhoneSyncFolderEditor editor })
+            {
+                var start = !string.IsNullOrWhiteSpace(editor.ScreenshotsDirectory)
+                    ? editor.ScreenshotsDirectory
+                    : !string.IsNullOrWhiteSpace(editor.DefaultScreenshotsDirectory) && Directory.Exists(editor.DefaultScreenshotsDirectory)
+                        ? editor.DefaultScreenshotsDirectory
+                        : Vm?.PhotoRoot ?? "";
+                if (await PickFolderAsync(Localizer.Get(LocKeys.Settings_PickPhoneScreenshotsDir), start) is { } path)
+                    editor.ScreenshotsDirectory = path;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Pick per-device phone screenshots directory failed");
         }
     }
 

@@ -133,21 +133,12 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         }
                     }
 
-                    if (!app.settings.isActiveServerSyncEnabled()) {
-                        store.finishRun(
-                            0, 0, 0, 0,
-                            error = if (isManual) "已关闭与此电脑的照片同步，请先在同步设置中开启" else null,
-                            showBannerIfIdle = isManual,
-                        )
-                        return@withContext Result.success()
-                    }
-
                     // Prefer live category metadata already pushed over SSE; only call GET /sync/config if missing or manual.
                     val liveRemote = store.liveRemoteSnapshot()
-                    val liveSyncEnabled = store.isLiveRemoteSyncEnabled()
+                    val livePhoneSyncEnabled = store.isLiveRemotePhoneSyncEnabled()
                     val configByCategory: Map<SyncCategory, LiveRemoteCategory> =
-                        if (!isManual && liveSyncEnabled != null && enabledCategories.all { it in liveRemote }) {
-                            if (!liveSyncEnabled) {
+                        if (!isManual && livePhoneSyncEnabled != null && enabledCategories.all { it in liveRemote }) {
+                            if (!livePhoneSyncEnabled) {
                                 store.finishRun(0, 0, 0, 0, error = null, showBannerIfIdle = false)
                                 return@withContext Result.success()
                             }
@@ -168,11 +159,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                     markerValid = it.markerValid,
                                 )
                             }
-                            store.setLiveRemoteCategories(fetched, syncEnabled = body.syncEnabled)
-                            if (!body.syncEnabled) {
+                            store.setLiveRemoteCategories(fetched, phoneSyncEnabled = body.phoneSyncEnabled)
+                            if (!body.phoneSyncEnabled) {
                                 store.finishRun(
                                     0, 0, 0, 0,
-                                    error = if (isManual) "电脑端已暂停此手机的同步，请在电脑“设置”页开启“允许同步”" else null,
+                                    error = if (isManual) "电脑端已关闭手机目录同步，请在电脑“设置”页开启" else null,
                                     showBannerIfIdle = isManual,
                                 )
                                 return@withContext Result.success()

@@ -286,7 +286,7 @@
         "tags": [
           "Mesh"
         ],
-        "summary": "Bidirectionally merges Favorites and People LWW metadata across peer servers in the mesh.",
+        "summary": "Bidirectionally merges Favorites, People, Face detections, Content vectors, and Media metadata across peer servers in the mesh.",
         "operationId": "meshSync",
         "requestBody": {
           "content": {
@@ -3642,6 +3642,85 @@
           }
         }
       },
+      "MeshContentVectorRecord": {
+        "required": [
+          "mediaKey",
+          "size",
+          "mtime",
+          "vectorBase64",
+          "deleted",
+          "updatedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "mediaKey": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mtime": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "vectorBase64": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "updatedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MeshFaceBoxDto": {
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h",
+          "score",
+          "size",
+          "embeddingBase64",
+          "clusterKey"
+        ],
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "float"
+          },
+          "y": {
+            "type": "number",
+            "format": "float"
+          },
+          "w": {
+            "type": "number",
+            "format": "float"
+          },
+          "h": {
+            "type": "number",
+            "format": "float"
+          },
+          "score": {
+            "type": "number",
+            "format": "float"
+          },
+          "size": {
+            "type": "number",
+            "format": "float"
+          },
+          "embeddingBase64": {
+            "type": "string"
+          },
+          "clusterKey": {
+            "type": "string"
+          }
+        }
+      },
       "MeshFaceRefDto": {
         "required": [
           "path",
@@ -3763,6 +3842,95 @@
           }
         }
       },
+      "MeshMediaFaceRecord": {
+        "required": [
+          "mediaKey",
+          "size",
+          "mtime",
+          "faceCount",
+          "faces",
+          "deleted",
+          "updatedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "mediaKey": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mtime": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "faceCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "faces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshFaceBoxDto"
+            }
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "updatedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MeshMediaMetaRecord": {
+        "required": [
+          "mediaKey",
+          "takenAt",
+          "latitude",
+          "longitude",
+          "make",
+          "model",
+          "deleted",
+          "updatedAtMs"
+        ],
+        "type": "object",
+        "properties": {
+          "mediaKey": {
+            "type": "string"
+          },
+          "takenAt": {
+            "type": "string",
+            "nullable": true
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "make": {
+            "type": "string",
+            "nullable": true
+          },
+          "model": {
+            "type": "string",
+            "nullable": true
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "updatedAtMs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MeshMetadataState": {
         "required": [
           "favorites",
@@ -3781,6 +3949,27 @@
             "items": {
               "$ref": "#/components/schemas/MeshPersonRecord"
             }
+          },
+          "faceRecords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshMediaFaceRecord"
+            },
+            "nullable": true
+          },
+          "contentVectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshContentVectorRecord"
+            },
+            "nullable": true
+          },
+          "mediaMeta": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeshMediaMetaRecord"
+            },
+            "nullable": true
           }
         }
       },
@@ -4286,7 +4475,6 @@
         "required": [
           "deviceId",
           "deviceName",
-          "syncEnabled",
           "syncActive",
           "statusText",
           "totalCount",
@@ -4299,9 +4487,6 @@
           },
           "deviceName": {
             "type": "string"
-          },
-          "syncEnabled": {
-            "type": "boolean"
           },
           "syncActive": {
             "type": "boolean"
@@ -4500,7 +4685,8 @@
           "faceDevice",
           "offeredAppVersion",
           "serverEnabled",
-          "photoRootConfigured"
+          "photoRootConfigured",
+          "phoneSyncEnabled"
         ],
         "type": "object",
         "properties": {
@@ -4640,6 +4826,10 @@
           "photoRootConfigured": {
             "type": "boolean",
             "default": true
+          },
+          "phoneSyncEnabled": {
+            "type": "boolean",
+            "default": true
           }
         }
       },
@@ -4688,7 +4878,7 @@
           "deviceId",
           "deviceName",
           "categories",
-          "syncEnabled"
+          "phoneSyncEnabled"
         ],
         "type": "object",
         "properties": {
@@ -4704,7 +4894,7 @@
               "$ref": "#/components/schemas/SyncCategoryConfig"
             }
           },
-          "syncEnabled": {
+          "phoneSyncEnabled": {
             "type": "boolean",
             "default": true
           }

@@ -54,7 +54,7 @@ internal static class PairingApi
                         LanHosts: request.LanHosts ?? [],
                         PublicHost: request.PublicHost,
                         UpdatedAtMs: nowMs);
-                    server.Mesh.UpsertDirectPeer(peerDto, token: null, defaultSyncEnabled: true);
+                    server.Mesh.UpsertDirectPeer(peerDto, token: null);
                 }
                 else
                 {
@@ -169,8 +169,7 @@ internal static class PairingApi
             session.RequestedDeviceId,
             session.DeviceName,
             source: "direct",
-            role: session.Role,
-            defaultSyncEnabled: true);
+            role: session.Role);
 
         server.Mesh.ClearRevocation(device.Id);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

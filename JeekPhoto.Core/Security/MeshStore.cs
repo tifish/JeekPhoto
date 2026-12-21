@@ -22,7 +22,6 @@ public sealed class MeshPeerRecord
     public string LastHost { get; set; } = "";
     public string Source { get; set; } = "direct";
     public string IntroducedBy { get; set; } = "";
-    public bool SyncEnabled { get; set; }
     public string ProtectedToken { get; set; } = "";
     public long UpdatedAtMs { get; set; }
     public DateTimeOffset? LastSyncedAt { get; set; }
@@ -47,7 +46,7 @@ internal sealed class MeshStoreData
 
 /// <summary>
 /// Persisted decentralized mesh identity, DPAPI-protected shared mesh keys, peer directory,
-/// revocation tombstones, and per-peer sync toggles (Data/Mesh.json).
+/// and revocation tombstones (Data/Mesh.json).
 /// </summary>
 public sealed class MeshStore
 {
@@ -410,8 +409,7 @@ public sealed class MeshStore
     public void UpsertDirectPeer(
         MeshPeerDto peer,
         string? token = null,
-        string? lastHost = null,
-        bool defaultSyncEnabled = true)
+        string? lastHost = null)
     {
         if (!MeshTrust.IsValidDeviceId(peer.DeviceId))
             return;
@@ -437,7 +435,6 @@ public sealed class MeshStore
                     LastHost = lastHost?.Trim() ?? "",
                     Source = "direct",
                     IntroducedBy = "",
-                    SyncEnabled = defaultSyncEnabled,
                     ProtectedToken = string.IsNullOrEmpty(token) ? "" : ProtectSecret(token),
                     UpdatedAtMs = Math.Max(sanitized.UpdatedAt, nowMs),
                 };
@@ -457,8 +454,6 @@ public sealed class MeshStore
                 if (!string.IsNullOrWhiteSpace(lastHost))
                     existing.LastHost = lastHost.Trim();
                 existing.Source = "direct";
-                if (defaultSyncEnabled)
-                    existing.SyncEnabled = true;
                 if (!string.IsNullOrEmpty(token))
                     existing.ProtectedToken = ProtectSecret(token);
                 existing.UpdatedAtMs = Math.Max(existing.UpdatedAtMs, Math.Max(sanitized.UpdatedAt, nowMs));
@@ -537,7 +532,7 @@ public sealed class MeshStore
                 _data.Peers.RemoveAll(p => string.Equals(p.DeviceId, revokedId, StringComparison.Ordinal));
             _data.Peers.RemoveAll(p => merged.Revoked.TryGetValue(p.DeviceId, out var rTs) && p.UpdatedAtMs <= rTs);
 
-            // Materialize newly discovered connectable server peers as mesh-authorized peers with SyncEnabled=false.
+            // Materialize newly discovered connectable server peers as mesh-authorized peers.
             foreach (var node in merged.DiscoveredConnectablePeers)
             {
                 if (string.Equals(node.DeviceId, _data.DeviceId, StringComparison.Ordinal))
@@ -559,7 +554,6 @@ public sealed class MeshStore
                         PublicHost = node.PublicHost,
                         Source = "mesh",
                         IntroducedBy = node.IntroducedBy,
-                        SyncEnabled = false,
                         UpdatedAtMs = node.UpdatedAt,
                     });
                 }
@@ -628,23 +622,6 @@ public sealed class MeshStore
             return true;
         return MeshTrust.IsValidHex64(incomingPin)
             && string.Equals(existingPin, incomingPin, StringComparison.OrdinalIgnoreCase);
-    }
-
-    public bool SetPeerSyncEnabled(string deviceId, bool enabled)
-    {
-        lock (_gate)
-        {
-            var peer = _data.Peers.FirstOrDefault(p => string.Equals(p.DeviceId, deviceId, StringComparison.Ordinal));
-            if (peer is null)
-                return false;
-            if (peer.SyncEnabled == enabled)
-                return true;
-            peer.SyncEnabled = enabled;
-            SaveLocked();
-        }
-
-        Changed?.Invoke();
-        return true;
     }
 
     public void UpdatePeerToken(string deviceId, string token, string? lastHost = null)
@@ -732,7 +709,6 @@ public sealed class MeshStore
         LastHost = p.LastHost,
         Source = p.Source,
         IntroducedBy = p.IntroducedBy,
-        SyncEnabled = p.SyncEnabled,
         ProtectedToken = p.ProtectedToken,
         UpdatedAtMs = p.UpdatedAtMs,
         LastSyncedAt = p.LastSyncedAt,

@@ -40,6 +40,12 @@ public sealed class AppPaths(string appDirectory)
     /// <summary>Persisted per-folder sync revision and delta caches so PC restarts keep incremental sync state.</summary>
     public string SyncIndexDirectory => Path.Combine(DataDirectory, "SyncIndex");
 
+    /// <summary>Persisted revision and delta cache for peer-to-peer PhotoRoot directory sync.</summary>
+    public string RootSyncIndexDirectory => Path.Combine(DataDirectory, "RootSyncIndex");
+
+    /// <summary>Persisted per-peer sync baselines for peer-to-peer PhotoRoot file sync.</summary>
+    public string MeshRootBaselinesFile => Path.Combine(DataDirectory, "MeshRootBaselines.json");
+
     /// <summary>Face models downloaded by Scripts\Faces.py; not version-controlled (non-commercial license).</summary>
     public string FaceModelDirectory => Path.Combine(AppDirectory, "Models", "Faces");
 

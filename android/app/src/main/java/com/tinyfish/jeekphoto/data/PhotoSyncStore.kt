@@ -109,7 +109,7 @@ class PhotoSyncStore(
     private val lock = Any()
     private val liveRemote = LinkedHashMap<SyncCategory, LiveRemoteCategory>()
     private val stagedRemote = LinkedHashMap<SyncCategory, StagedRemoteSnapshot>()
-    private var liveRemoteSyncEnabled: Boolean? = null
+    private var liveRemotePhoneSyncEnabled: Boolean? = null
     private var completionBannerToken = 0L
     private var cancelCompletionBannerTimer: (() -> Unit)? = null
 
@@ -181,13 +181,13 @@ class PhotoSyncStore(
         snapshot.categories[baselineKey(deviceId, category)]?.lastRemoteRevision ?: 0L
     }
 
-    fun setLiveRemoteCategories(categories: List<LiveRemoteCategory>, syncEnabled: Boolean = true) = synchronized(lock) {
-        liveRemoteSyncEnabled = syncEnabled
+    fun setLiveRemoteCategories(categories: List<LiveRemoteCategory>, phoneSyncEnabled: Boolean = true) = synchronized(lock) {
+        liveRemotePhoneSyncEnabled = phoneSyncEnabled
         liveRemote.clear()
         for (cat in categories) liveRemote[cat.category] = cat
     }
 
-    fun isLiveRemoteSyncEnabled(): Boolean? = synchronized(lock) { liveRemoteSyncEnabled }
+    fun isLiveRemotePhoneSyncEnabled(): Boolean? = synchronized(lock) { liveRemotePhoneSyncEnabled }
 
     fun bumpLiveRemoteRevision(category: SyncCategory, revision: Long) = synchronized(lock) {
         val current = liveRemote[category] ?: return@synchronized
@@ -237,7 +237,7 @@ class PhotoSyncStore(
     }
 
     fun clearLiveRemoteCategories() = synchronized(lock) {
-        liveRemoteSyncEnabled = null
+        liveRemotePhoneSyncEnabled = null
         liveRemote.clear()
         stagedRemote.clear()
     }
@@ -542,7 +542,7 @@ class PhotoSyncStore(
         cancelWork()
         synchronized(lock) {
             cancelCompletionBannerTimerLocked()
-            liveRemoteSyncEnabled = null
+            liveRemotePhoneSyncEnabled = null
             liveRemote.clear()
             stagedRemote.clear()
             snapshot = SyncBaselineSnapshot()

@@ -30,9 +30,6 @@ public sealed class PairedDevice
     /// <summary>Name of the peer that introduced this device, if any.</summary>
     public string IntroducedBy { get; set; } = "";
 
-    /// <summary>Whether folder/metadata sync is enabled for this device on this PC.</summary>
-    public bool SyncEnabled { get; set; } = true;
-
     /// <summary>Last metadata update timestamp (UTC Unix ms) for conflict-free mesh propagation.</summary>
     public long UpdatedAtMs { get; set; }
 }
@@ -80,8 +77,7 @@ public sealed class DeviceStore
         string name,
         string source = "direct",
         string role = "phone",
-        string introducedBy = "",
-        bool defaultSyncEnabled = true)
+        string introducedBy = "")
     {
         var token = Base64Url(RandomNumberGenerator.GetBytes(32));
         var tokenHash = Hash(token);
@@ -112,7 +108,6 @@ public sealed class DeviceStore
                 if (cleanSource == "direct")
                 {
                     existing.Source = "direct";
-                    existing.SyncEnabled = true;
                 }
                 else if (string.IsNullOrEmpty(existing.IntroducedBy) && cleanIntroducer.Length > 0)
                 {
@@ -133,7 +128,6 @@ public sealed class DeviceStore
                     Source = cleanSource,
                     Role = cleanRole,
                     IntroducedBy = cleanIntroducer,
-                    SyncEnabled = defaultSyncEnabled,
                     UpdatedAtMs = nowMs,
                 };
                 _devices.Add(device);
@@ -149,8 +143,7 @@ public sealed class DeviceStore
 
     /// <summary>
     /// Idempotently merges a trusted phone or viewer device inherited from another desktop peer in the mesh.
-    /// Does not mint a token (the client obtains its own independent token via MeshTrust challenge-response)
-    /// and defaults <see cref="PairedDevice.SyncEnabled"/> to false for newly inherited devices.
+    /// Does not mint a token (the client obtains its own independent token via MeshTrust challenge-response).
     /// </summary>
     public bool UpsertMeshDevice(
         string deviceId,
@@ -186,7 +179,6 @@ public sealed class DeviceStore
                     Source = "mesh",
                     Role = cleanRole,
                     IntroducedBy = cleanIntroducer,
-                    SyncEnabled = false,
                     UpdatedAtMs = effectiveTs,
                 });
                 changed = true;
@@ -224,23 +216,6 @@ public sealed class DeviceStore
         if (changed)
             Changed?.Invoke();
         return changed;
-    }
-
-    public bool SetSyncEnabled(string id, bool enabled)
-    {
-        lock (_gate)
-        {
-            var device = _devices.FirstOrDefault(d => d.Id == id);
-            if (device is null)
-                return false;
-            if (device.SyncEnabled == enabled)
-                return true;
-            device.SyncEnabled = enabled;
-            Save();
-        }
-
-        Changed?.Invoke();
-        return true;
     }
 
     /// <summary>A token valid only for this process (Debug MCP); never written to disk.</summary>
@@ -325,7 +300,6 @@ public sealed class DeviceStore
         Source = string.IsNullOrEmpty(d.Source) ? "direct" : d.Source,
         Role = string.IsNullOrEmpty(d.Role) ? "phone" : d.Role,
         IntroducedBy = d.IntroducedBy ?? "",
-        SyncEnabled = d.SyncEnabled,
         UpdatedAtMs = d.UpdatedAtMs,
     };
 

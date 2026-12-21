@@ -18,7 +18,7 @@ class MeshDirectoryMergerTest {
     private val meshKey2 = "e".repeat(64)
 
     @Test
-    fun `auto merges all mesh desktop servers with default syncEnabled false for discovered peers`() {
+    fun `auto merges all mesh desktop servers without per-device sync toggle`() {
         val now = System.currentTimeMillis()
         val result = MeshDirectoryMerger.merge(
             localDeviceId = "phone-1",
@@ -71,9 +71,7 @@ class MeshDirectoryMergerTest {
         val serverA = result.servers.first { it.deviceId == "pc-a" }
         val serverB = result.servers.first { it.deviceId == "pc-b" }
         assertEquals("direct", serverA.source)
-        assertTrue(serverA.syncEnabled)
         assertEquals("mesh", serverB.source)
-        assertFalse(serverB.syncEnabled)
         assertEquals(pinB.uppercase(), serverB.fingerprint)
         assertEquals(listOf("192.168.1.20:52443"), serverB.lanHosts)
         assertFalse(result.localDeviceRevoked)
@@ -90,7 +88,6 @@ class MeshDirectoryMergerTest {
                 fingerprint = pinA.uppercase(),
                 lanHosts = listOf("192.168.1.10:52443"),
                 source = "direct",
-                syncEnabled = true,
                 updatedAtMs = now - 5_000L,
             ),
         )
@@ -130,8 +127,8 @@ class MeshDirectoryMergerTest {
     fun `honors revocation tombstones for remote server active server and local phone`() {
         val now = System.currentTimeMillis()
         val existing = listOf(
-            MeshServerEntry("pc-a", "PC-A", pinA.uppercase(), listOf("192.168.1.10:52443"), source = "direct", syncEnabled = true, updatedAtMs = now - 10_000L),
-            MeshServerEntry("pc-b", "PC-B", pinB.uppercase(), listOf("192.168.1.20:52443"), source = "mesh", syncEnabled = false, updatedAtMs = now - 10_000L),
+            MeshServerEntry("pc-a", "PC-A", pinA.uppercase(), listOf("192.168.1.10:52443"), source = "direct", updatedAtMs = now - 10_000L),
+            MeshServerEntry("pc-b", "PC-B", pinB.uppercase(), listOf("192.168.1.20:52443"), source = "mesh", updatedAtMs = now - 10_000L),
         )
 
         // 1) Revoke PC-B -> removed from list and stale directory entry cannot resurrect it.
@@ -190,10 +187,10 @@ class MeshDirectoryMergerTest {
     }
 
     @Test
-    fun `preserves user enabled sync toggle across idempotent refreshes and updates newer host info`() {
+    fun `updates newer host info across idempotent refreshes`() {
         val now = System.currentTimeMillis()
         val existing = listOf(
-            MeshServerEntry("pc-b", "PC-B", pinB.uppercase(), listOf("192.168.1.20:52443"), source = "mesh", syncEnabled = true, updatedAtMs = now - 5_000L),
+            MeshServerEntry("pc-b", "PC-B", pinB.uppercase(), listOf("192.168.1.20:52443"), source = "mesh", updatedAtMs = now - 5_000L),
         )
 
         val updated = MeshDirectoryMerger.merge(
@@ -215,6 +212,5 @@ class MeshDirectoryMergerTest {
         assertEquals("PC-B-Home", serverB.name)
         assertEquals(listOf("192.168.1.99:52443"), serverB.lanHosts)
         assertEquals("home.example.com:52443", serverB.publicHost)
-        assertTrue("User-enabled sync toggle must be preserved", serverB.syncEnabled)
     }
 }

@@ -9,7 +9,7 @@ namespace JeekPhoto.Core.Library;
 /// </summary>
 public sealed class LibraryDatabase : IDisposable
 {
-    private const int SchemaVersion = 12;
+    private const int SchemaVersion = 13;
 
     private readonly string _connectionString;
     internal DatabaseReadCache Reads { get; }
@@ -87,6 +87,40 @@ public sealed class LibraryDatabase : IDisposable
             face_count INTEGER NOT NULL
         );
         CREATE INDEX face_scans_stamp ON face_scans(media_id, thumb_stamp, image_rev);
+
+        """;
+
+    private const string MeshSyncTables = """
+        CREATE TABLE IF NOT EXISTS mesh_face_records(
+            media_key TEXT PRIMARY KEY COLLATE NOCASE,
+            size INTEGER NOT NULL,
+            mtime INTEGER NOT NULL,
+            face_count INTEGER NOT NULL,
+            faces_json TEXT NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS mesh_face_records_updated ON mesh_face_records(updated_at_ms);
+        CREATE TABLE IF NOT EXISTS mesh_content_records(
+            media_key TEXT PRIMARY KEY COLLATE NOCASE,
+            size INTEGER NOT NULL,
+            mtime INTEGER NOT NULL,
+            vector BLOB NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS mesh_content_records_updated ON mesh_content_records(updated_at_ms);
+        CREATE TABLE IF NOT EXISTS mesh_media_meta(
+            media_key TEXT PRIMARY KEY COLLATE NOCASE,
+            taken_at TEXT,
+            latitude REAL,
+            longitude REAL,
+            make TEXT,
+            model TEXT,
+            updated_at_ms INTEGER NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS mesh_media_meta_updated ON mesh_media_meta(updated_at_ms);
 
         """;
 
@@ -194,6 +228,14 @@ public sealed class LibraryDatabase : IDisposable
             using var upgrade = connection.BeginTransaction();
             connection.Execute("CREATE INDEX IF NOT EXISTS content_vectors_stamp ON content_vectors(media_id, thumb_stamp, image_rev); PRAGMA user_version = 12;", transaction: upgrade);
             upgrade.Commit();
+            version = 12;
+        }
+
+        if (version == 12)
+        {
+            using var upgrade = connection.BeginTransaction();
+            connection.Execute(MeshSyncTables + "PRAGMA user_version = 13;", transaction: upgrade);
+            upgrade.Commit();
             return;
         }
 
@@ -253,7 +295,7 @@ public sealed class LibraryDatabase : IDisposable
             );
             CREATE INDEX media_folder ON media(folder_id, taken_at, id);
             CREATE INDEX media_taken ON media(taken_at DESC, id DESC);
-            """ + ContentVectorsTable + FaceTables, transaction: transaction);
+            """ + ContentVectorsTable + FaceTables + MeshSyncTables, transaction: transaction);
         connection.Execute($"PRAGMA user_version={SchemaVersion}", transaction: transaction);
         transaction.Commit();
     }

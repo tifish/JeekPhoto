@@ -157,29 +157,26 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     }
 
     val isConnected = connState is ConnectionState.Connected
-    val currentPeer = meshServers.firstOrNull { it.fingerprint.equals(connection.config.fingerprint, ignoreCase = true) }
-    val activePeerSyncEnabled = currentPeer?.syncEnabled ?: true
-    val pcAllowsSync = pcSyncConfig?.syncEnabled ?: true
+    val pcAllowsPhoneSync = pcSyncConfig?.phoneSyncEnabled ?: true
     val photosCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.PHOTOS }
     val screenshotsCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
     val anyCategoryEnabled = syncPhotos || syncScreenshots
 
-    val photosIssue = if (syncPhotos && isConnected && pcSyncConfig != null) describePcCategoryIssue(photosCat) else null
-    val screenshotsIssue = if (syncScreenshots && isConnected && pcSyncConfig != null) describePcCategoryIssue(screenshotsCat) else null
+    val photosIssue = if (syncPhotos && isConnected && pcSyncConfig != null && pcAllowsPhoneSync) describePcCategoryIssue(photosCat) else null
+    val screenshotsIssue = if (syncScreenshots && isConnected && pcSyncConfig != null && pcAllowsPhoneSync) describePcCategoryIssue(screenshotsCat) else null
     val hasAnyReadyEnabledCategory = (syncPhotos && photosIssue == null) || (syncScreenshots && screenshotsIssue == null)
-    val allEnabledCategoriesBlockedOnPc = anyCategoryEnabled && isConnected && pcSyncConfig != null && !hasAnyReadyEnabledCategory
+    val allEnabledCategoriesBlockedOnPc = anyCategoryEnabled && isConnected && pcSyncConfig != null && pcAllowsPhoneSync && !hasAnyReadyEnabledCategory
     val anyEnabledCategoryBlockedOnPc = photosIssue != null || screenshotsIssue != null
 
-    LaunchedEffect(pcSyncConfig, activePeerSyncEnabled, allEnabledCategoriesBlockedOnPc, syncStatus.state, syncStatus.error) {
+    LaunchedEffect(pcSyncConfig, allEnabledCategoriesBlockedOnPc, syncStatus.state, syncStatus.error) {
         val err = syncStatus.error
         if (!syncStatus.isRunning &&
             syncStatus.state == SyncRunState.ERROR &&
             !err.isNullOrBlank() &&
             pcSyncConfig != null &&
-            pcAllowsSync &&
-            activePeerSyncEnabled &&
+            pcAllowsPhoneSync &&
             !allEnabledCategoriesBlockedOnPc &&
-            (err.contains("同步目录") || err.contains("允许同步") || err.contains("已关闭与此电脑"))
+            (err.contains("同步目录") || err.contains("手机目录同步") || err.contains("允许同步") || err.contains("已关闭与此电脑"))
         ) {
             app.photoSync.dismissBanner()
         }
@@ -287,8 +284,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
             // Card 1: Target PC & Live Sync Status
             val (badgeText, badgeTone) = when {
                 syncStatus.isRunning -> "同步中" to SyncPillTone.INFO
-                !activePeerSyncEnabled -> "未启用此电脑" to SyncPillTone.NEUTRAL
-                !pcAllowsSync -> "电脑已暂停" to SyncPillTone.WARNING
+                !pcAllowsPhoneSync -> "电脑已关闭" to SyncPillTone.WARNING
                 !anyCategoryEnabled -> "未开启" to SyncPillTone.NEUTRAL
                 allEnabledCategoriesBlockedOnPc -> "需电脑设目录" to SyncPillTone.WARNING
                 !isConnected -> "离线" to SyncPillTone.NEUTRAL
@@ -324,54 +320,25 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         SyncStatusPill(text = badgeText, tone = badgeTone)
                     }
 
-                    // Multi-PC toggle & switcher right on the current PC card (no duplicate card at bottom)
-                    if (currentPeer != null && (meshServers.size > 1 || !currentPeer.syncEnabled)) {
+                    // Multi-PC switcher right on the current PC card (no per-device sync toggle)
+                    if (meshServers.size > 1) {
                         HorizontalDivider()
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .toggleable(value = currentPeer.syncEnabled, onValueChange = { enabled ->
-                                    scope.launch {
-                                        app.settings.setMeshServerSyncEnabled(currentPeer.deviceId, enabled)
-                                        app.refreshSyncSchedule(triggerImmediate = enabled)
-                                    }
-                                })
-                                .padding(vertical = 2.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("允许与此电脑同步", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    if (currentPeer.syncEnabled) {
-                                        "仅同步当前连接的电脑，切到其他电脑时需单独开启"
-                                    } else {
-                                        "开启后，下方已选目录将与这台电脑自动同步"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(checked = currentPeer.syncEnabled, onCheckedChange = null)
-                        }
-                        if (meshServers.size > 1) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Text(
+                                "已互联 ${meshServers.size} 台电脑",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                enabled = switchingServerId == null,
+                                onClick = { showSwitchPcDialog = true },
                             ) {
-                                Text(
-                                    "已互联 ${meshServers.size} 台电脑",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedButton(
-                                    enabled = switchingServerId == null,
-                                    onClick = { showSwitchPcDialog = true },
-                                ) {
-                                    Text("切换电脑")
-                                }
+                                Text("切换电脑")
                             }
                         }
                         meshSwitchMessage?.let { msg ->
@@ -405,10 +372,9 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                                 modifier = Modifier.testTag("syncStatusText"),
                             )
                         }
-                        !activePeerSyncEnabled -> Unit
-                        !pcAllowsSync -> {
+                        !pcAllowsPhoneSync -> {
                             SyncAlertBox(
-                                text = "电脑端已暂停此手机同步，请在电脑管理窗口「设置」页打开允许开关。",
+                                text = "电脑端已关闭手机目录同步，请在电脑管理窗口「设置」页开启手机目录同步。",
                             )
                         }
                         allEnabledCategoriesBlockedOnPc -> {
@@ -456,7 +422,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val canSyncNow = syncStatus.isRunning ||
-                            (isConnected && anyCategoryEnabled && activePeerSyncEnabled && pcAllowsSync && !allEnabledCategoriesBlockedOnPc)
+                            (isConnected && anyCategoryEnabled && pcAllowsPhoneSync && !allEnabledCategoriesBlockedOnPc)
                         Button(
                             onClick = {
                                 if (syncStatus.isRunning) {
@@ -498,24 +464,17 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                 Column(
                     Modifier
                         .padding(16.dp)
-                        .alpha(if (activePeerSyncEnabled) 1f else 0.65f),
+                        .alpha(if (pcAllowsPhoneSync) 1f else 0.65f),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("同步内容", style = MaterialTheme.typography.titleMedium)
-                        if (!activePeerSyncEnabled) {
-                            Text(
-                                "开启上方“允许与此电脑同步”后，以下目录设置才会生效。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
 
                     SyncCategoryToggleSection(
                         title = "照片（相机相册）",
                         subtitle = "DCIM/Camera",
-                        pcStatusText = if (syncPhotos && activePeerSyncEnabled && isConnected && pcSyncConfig != null) {
+                        pcStatusText = if (syncPhotos && pcAllowsPhoneSync && isConnected && pcSyncConfig != null) {
                             photosIssue ?: "电脑端目录已就绪"
                         } else {
                             null
@@ -544,7 +503,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                     SyncCategoryToggleSection(
                         title = "截图与录屏",
                         subtitle = "Screenshots 及录屏目录",
-                        pcStatusText = if (syncScreenshots && activePeerSyncEnabled && isConnected && pcSyncConfig != null) {
+                        pcStatusText = if (syncScreenshots && pcAllowsPhoneSync && isConnected && pcSyncConfig != null) {
                             screenshotsIssue ?: "电脑端目录已就绪"
                         } else {
                             null
@@ -568,7 +527,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         },
                     )
 
-                    val needsLocalDelete = activePeerSyncEnabled && (
+                    val needsLocalDelete = pcAllowsPhoneSync && (
                         (syncPhotos && syncPhotosDirection != SyncDirection.SEND_ONLY) ||
                             (syncScreenshots && syncScreenshotsDirection != SyncDirection.SEND_ONLY)
                         )
@@ -686,19 +645,15 @@ private fun SwitchTargetPcDialog(
                                     SyncStatusPill(text = "当前", tone = SyncPillTone.INFO)
                                 }
                             }
-                            Text(
-                                buildString {
-                                    append(if (peer.syncEnabled) "允许同步" else "未开启同步")
-                                    if (peer.allHosts.isNotEmpty()) {
-                                        append(" · ")
-                                        append(peer.allHosts.first())
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (peer.allHosts.isNotEmpty()) {
+                                Text(
+                                    peer.allHosts.first(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         if (!isCurrent) {
                             Text(

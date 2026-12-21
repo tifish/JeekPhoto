@@ -34,7 +34,6 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         Id = id,
         Name = name,
         Role = "phone",
-        SyncEnabled = true,
         CreatedAt = DateTimeOffset.Now,
     };
 
@@ -184,7 +183,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         var renderer = new ImageRenderer(ffmpeg);
         var db = new LibraryDatabase(Path.Combine(cacheDir, "Index.db"));
         var peopleStore = new PeopleStore(Path.Combine(dataDir, "People.json"));
-        using var library = new PhotoLibrary(photoRoot, db, inspector);
+        using var library = new PhotoLibrary(photoRoot, db, inspector, getExcludedRelativeDirs: settings.GetExcludedPhoneRelativeDirectories);
         await library.ScanAsync();
 
         using var sync = new PhotoSyncService(() => settings, Path.Combine(dataDir, "SyncState.json"), () => library, Path.Combine(dataDir, "SyncIndex"));
@@ -196,26 +195,29 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         {
             await synced.RefreshAsync();
 
-            // Main library timeline/folders must only contain LIB_001.jpg + inLibCam (2 items), never extCam.
+            // Main library timeline/folders must only contain LIB_001.jpg (1 item): both extCam and nested inLibCam are excluded so there are zero duplicates!
             var mainDays = library.GetDays(favoritesOnly: false);
-            Assert.Equal(2, mainDays.Sum(d => d.Count));
+            Assert.Equal(1, mainDays.Sum(d => d.Count));
             Assert.DoesNotContain(mainDays, d => d.Day == "2026-12-10");
+            Assert.DoesNotContain(mainDays, d => d.Day == "2026-12-11");
 
             var extItem = Assert.Single(synced.GetAllMedia("ext1", SyncCategory.Photos)!);
+            var inLibItem = Assert.Single(synced.GetAllMedia("in1", SyncCategory.Photos)!);
             Assert.True(extItem.Id < 0);
+            Assert.True(inLibItem.Id < 0);
 
-            // Render external synced phone item -> becomes eligible & pending in both ContentSearch and PeopleService.
-            // The directory inside PhotoRoot is excluded from GetRenderedExternalMedia so it is never duplicated.
+            // Render synced phone items -> both external and nested phone directories are uniquely indexed via SyncedPhoneLibrary without duplicating in PhotoLibrary.
             var rendered = await synced.RenderExternalMediaAsync();
-            Assert.Equal(1, rendered);
+            Assert.Equal(2, rendered);
             var externalAi = synced.GetRenderedExternalMedia();
-            Assert.Single(externalAi);
-            Assert.Equal(extItem.Id, externalAi[0].PublicId);
+            Assert.Equal(2, externalAi.Count);
+            Assert.Contains(externalAi, x => x.PublicId == extItem.Id);
+            Assert.Contains(externalAi, x => x.PublicId == inLibItem.Id);
             Assert.True(content.IsPending(extItem.Id));
             Assert.True(people.IsPending(extItem.Id));
 
             // Seed CLIP vector and Face detection for the negative synced ID (simulating completed AI inference).
-            var aiItem = externalAi[0];
+            var aiItem = externalAi.Single(x => x.PublicId == extItem.Id);
             using (var conn = db.Open())
             {
                 conn.Execute(
@@ -628,7 +630,7 @@ public sealed class SyncedPhoneAiAndOrganizeTests : IDisposable
         initialSettings.Save(paths);
 
         await using var server = new PhotoServer(paths, initialSettings, defaultPort: 0);
-        var (phoneDev, _) = server.Devices.AddOrAuthorize(null, "Pixel 10", role: "phone", defaultSyncEnabled: true);
+        var (phoneDev, _) = server.Devices.AddOrAuthorize(null, "Pixel 10", role: "phone");
         initialSettings.DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = phoneDev.Id, PhotosDirectory = cam }];
         await server.ApplySettingsAsync(initialSettings);
         var initialSettingsJson = await File.ReadAllTextAsync(paths.SettingsFile);

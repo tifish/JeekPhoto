@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using JeekPhoto.Core.Api;
 using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
@@ -20,6 +21,8 @@ namespace JeekPhoto.Core;
 [JsonSerializable(typeof(List<PairedDevice>))]
 [JsonSerializable(typeof(MeshStoreData))]
 [JsonSerializable(typeof(MeshJournalData))]
+[JsonSerializable(typeof(MeshRootSyncBaselinesData))]
+[JsonSerializable(typeof(List<MeshFaceBoxDto>))]
 [JsonSerializable(typeof(Dictionary<string, DateTimeOffset>))]
 [JsonSerializable(typeof(List<DeviceSyncStatus>))]
 internal partial class CoreJsonContext : JsonSerializerContext;

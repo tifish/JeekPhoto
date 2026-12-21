@@ -229,7 +229,7 @@ public sealed record SyncConfigResponse(
     string DeviceId,
     string DeviceName,
     IReadOnlyList<SyncCategoryConfig> Categories,
-    bool SyncEnabled = true);
+    bool PhoneSyncEnabled = true);
 
 public sealed record SyncFileEntry(
     string FileName,
@@ -349,7 +349,6 @@ public sealed record PhonePhotoCategory(
 public sealed record PhonePhotoSource(
     string DeviceId,
     string DeviceName,
-    bool SyncEnabled,
     bool SyncActive,
     string StatusText,
     int TotalCount,

@@ -22,7 +22,6 @@ data class MeshMergeResult(
  * - Strict validation of server device IDs, 64-hex DER SHA-256 certificate pins, and host:port endpoints.
  * - Certificate pin immutability (rejects gossip attempts to silently swap an already-known server's pin).
  * - Revocation-wins semantics (including detecting revocation of the phone itself or its active server).
- * - Default syncEnabled = false for all mesh-discovered servers until explicitly enabled by the user.
  */
 object MeshDirectoryMerger {
     fun merge(
@@ -126,7 +125,6 @@ object MeshDirectoryMerger {
                     publicHost = node.publicHost,
                     source = if (isDirect || prev?.source == "direct") "direct" else "mesh",
                     introducedBy = node.introducedBy.ifEmpty { prev?.introducedBy.orEmpty() },
-                    syncEnabled = if (isDirect) true else (prev?.syncEnabled ?: false),
                     updatedAtMs = maxOf(prev?.updatedAtMs ?: 0L, node.updatedAt),
                 )
             }

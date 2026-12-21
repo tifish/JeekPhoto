@@ -84,10 +84,111 @@ public class PhotoSyncTests
             Assert.Single(loaded.DeviceSyncFolders);
             using var legacyService = new PhotoSyncService(() => loaded, Path.Combine(temp.FullName, "LegacyState.json"), () => null);
             Assert.Equal(legacyCam, legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Photos));
-            Assert.Null(legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Screenshots));
+            // Per-category independent fallback: unconfigured Screenshots falls back to default rule under PhotoRoot.
+            Assert.Equal(
+                Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName),
+                legacyService.ResolveDirectory("dev-legacy", "Old Phone", SyncCategory.Screenshots));
             Assert.Equal(
                 Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName),
                 legacyService.ResolveDirectory("dev-new", "New Phone", SyncCategory.Photos));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task Multiple_phones_support_independent_sync_directories_and_restore_default_without_conflict()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var photoRoot = Path.Combine(temp.FullName, "Root");
+            var phoneAPhotos = Path.Combine(temp.FullName, "PhoneA", "Photos");
+            var phoneAShots = Path.Combine(temp.FullName, "PhoneA", "Shots");
+            var phoneBPhotos = Path.Combine(temp.FullName, "PhoneB", "Photos");
+            Directory.CreateDirectory(photoRoot);
+            Directory.CreateDirectory(phoneAPhotos);
+            Directory.CreateDirectory(phoneAShots);
+            Directory.CreateDirectory(phoneBPhotos);
+
+            var settings = new ServerSettings { PhotoRoot = photoRoot, PhoneSyncEnabled = true };
+            settings.SetDevicePhoneSyncFolders("phone-a", phoneAPhotos, phoneAShots);
+            settings.SetDevicePhoneSyncFolders("phone-b", phoneBPhotos, "");
+
+            var devA = TestDevice("phone-a", "Pixel A");
+            var devB = TestDevice("phone-b", "Xiaomi B");
+            var devC = TestDevice("phone-c", "Default C");
+
+            using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null, Path.Combine(temp.FullName, "SyncIndex"));
+
+            Assert.Equal(Path.GetFullPath(phoneAPhotos), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Photos));
+            Assert.Equal(Path.GetFullPath(phoneAShots), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Screenshots));
+            Assert.Equal(Path.GetFullPath(phoneBPhotos), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Photos));
+            Assert.Equal(Path.Combine(photoRoot, ServerSettings.DefaultPhoneScreenshotsFolderName), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Screenshots));
+            Assert.Equal(Path.Combine(photoRoot, ServerSettings.DefaultPhonePhotosFolderName), service.ResolveDirectory(devC.Id, devC.Name, SyncCategory.Photos));
+
+            // Uploads to phone-a and phone-b stay completely isolated in their own directories.
+            using (var msA = new MemoryStream([0xFF, 0xD8, 0xFF, 0xD9]))
+                await service.SaveUploadAsync(devA, SyncCategory.Photos, "A_001.jpg", msA, null, false, CancellationToken.None);
+            using (var msB = new MemoryStream([0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xD9]))
+                await service.SaveUploadAsync(devB, SyncCategory.Photos, "B_001.jpg", msB, null, false, CancellationToken.None);
+
+            Assert.Contains(service.GetManifest(devA, SyncCategory.Photos).Files, f => f.FileName == "A_001.jpg");
+            Assert.DoesNotContain(service.GetManifest(devA, SyncCategory.Photos).Files, f => f.FileName == "B_001.jpg");
+            Assert.Contains(service.GetManifest(devB, SyncCategory.Photos).Files, f => f.FileName == "B_001.jpg");
+            Assert.DoesNotContain(service.GetManifest(devB, SyncCategory.Photos).Files, f => f.FileName == "A_001.jpg");
+
+            // Restoring phone-a to default removes its per-device override without affecting phone-b.
+            settings.SetDevicePhoneSyncFolders("phone-a", "", "");
+            Assert.Equal(Path.Combine(photoRoot, ServerSettings.DefaultPhonePhotosFolderName), service.ResolveDirectory(devA.Id, devA.Name, SyncCategory.Photos));
+            Assert.Equal(Path.GetFullPath(phoneBPhotos), service.ResolveDirectory(devB.Id, devB.Name, SyncCategory.Photos));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task Disabling_phone_sync_blocks_all_phone_sync_operations_and_releases_watchers()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var camDir = Path.Combine(temp.FullName, "PhoneCam");
+            Directory.CreateDirectory(camDir);
+            var settings = new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                PhonePhotosDirectory = camDir,
+            };
+            var dev = TestDevice("phone-1", "Pixel");
+            using var service = new PhotoSyncService(() => settings, Path.Combine(temp.FullName, "SyncState.json"), () => null, Path.Combine(temp.FullName, "SyncIndex"));
+            service.ReloadWatchers([dev]);
+            Assert.True(service.WatchedDirectoryCount > 0);
+
+            var cfgOn = service.GetConfig(dev);
+            Assert.True(cfgOn.PhoneSyncEnabled);
+            Assert.True(cfgOn.Categories.Single(c => c.Category == SyncCategory.Photos).Configured);
+
+            // Turn off phone directory sync independently of PhotoRoot.
+            settings.PhoneSyncEnabled = false;
+            service.ReloadWatchers([dev]);
+            Assert.Equal(0, service.WatchedDirectoryCount);
+
+            var cfgOff = service.GetConfig(dev);
+            Assert.False(cfgOff.PhoneSyncEnabled);
+            Assert.All(cfgOff.Categories, c => Assert.False(c.Configured));
+
+            Assert.Throws<PhoneSyncDisabledException>(() => service.GetManifest(dev, SyncCategory.Photos));
+            using var ms = new MemoryStream([0xFF, 0xD8, 0xFF, 0xD9]);
+            await Assert.ThrowsAsync<PhoneSyncDisabledException>(() =>
+                service.SaveUploadAsync(dev, SyncCategory.Photos, "blocked.jpg", ms, null, false, CancellationToken.None));
+            await Assert.ThrowsAsync<PhoneSyncDisabledException>(() =>
+                service.DeleteFileAsync(dev, SyncCategory.Photos, "blocked.jpg", 4, 0, CancellationToken.None));
         }
         finally
         {

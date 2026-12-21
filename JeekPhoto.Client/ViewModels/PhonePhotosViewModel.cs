@@ -15,7 +15,6 @@ public sealed partial class PhoneDeviceTab : ObservableObject
         DeviceId = source.DeviceId;
         DeviceName = source.DeviceName;
         TotalCount = source.TotalCount;
-        SyncEnabled = source.SyncEnabled;
         SyncActive = source.SyncActive;
         StatusText = source.StatusText;
         _isSelected = selected;
@@ -24,7 +23,6 @@ public sealed partial class PhoneDeviceTab : ObservableObject
     public string DeviceId { get; }
     public string DeviceName { get; }
     public int TotalCount { get; }
-    public bool SyncEnabled { get; }
     public bool SyncActive { get; }
     public string StatusText { get; }
     public string DisplayText => TotalCount > 0 ? $"{DeviceName} · {TotalCount:N0}" : DeviceName;

@@ -135,9 +135,71 @@ namespace JeekPhoto.Core.Api
         bool Deleted,
         long UpdatedAtMs);
 
+    public sealed record MeshFaceBoxDto(
+        float X,
+        float Y,
+        float W,
+        float H,
+        float Score,
+        float Size,
+        string EmbeddingBase64,
+        string ClusterKey);
+
+    public sealed record MeshMediaFaceRecord(
+        string MediaKey,
+        long Size,
+        long Mtime,
+        int FaceCount,
+        IReadOnlyList<MeshFaceBoxDto> Faces,
+        bool Deleted,
+        long UpdatedAtMs);
+
+    public sealed record MeshContentVectorRecord(
+        string MediaKey,
+        long Size,
+        long Mtime,
+        string VectorBase64,
+        bool Deleted,
+        long UpdatedAtMs);
+
+    public sealed record MeshMediaMetaRecord(
+        string MediaKey,
+        string? TakenAt,
+        double? Latitude,
+        double? Longitude,
+        string? Make,
+        string? Model,
+        bool Deleted,
+        long UpdatedAtMs);
+
     public sealed record MeshMetadataState(
         IReadOnlyList<MeshFavoriteRecord> Favorites,
-        IReadOnlyList<MeshPersonRecord> People);
+        IReadOnlyList<MeshPersonRecord> People,
+        IReadOnlyList<MeshMediaFaceRecord>? FaceRecords = null,
+        IReadOnlyList<MeshContentVectorRecord>? ContentVectors = null,
+        IReadOnlyList<MeshMediaMetaRecord>? MediaMeta = null);
+
+    public sealed record MeshRootSyncConfigResponse(
+        bool Configured,
+        string DirectoryKey,
+        bool DirectoryExists,
+        long Revision = 0,
+        bool MarkerValid = true);
+
+    public sealed record MeshRootSyncManifestResponse(
+        string DirectoryKey,
+        IReadOnlyList<SyncFileEntry> Files,
+        long Revision = 0,
+        bool Unchanged = false,
+        bool IsDelta = false,
+        IReadOnlyList<string>? DeletedFiles = null);
+
+    public sealed record MeshRootSyncDeleteRequest(
+        string Path,
+        long ExpectedSize,
+        long ExpectedLastModifiedMs);
+
+    public sealed record MeshRootSyncConflictRenameRequest(string Path);
 }
 
 namespace JeekPhoto.Core
@@ -181,5 +243,6 @@ namespace JeekPhoto.Core
         IReadOnlyList<string>? LanHosts = null,
         string? PublicHost = null,
         bool ServerEnabled = true,
-        bool PhotoRootConfigured = true);
+        bool PhotoRootConfigured = true,
+        bool PhoneSyncEnabled = true);
 }

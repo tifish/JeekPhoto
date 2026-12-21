@@ -31,10 +31,12 @@ public sealed class DeviceSyncStatus
     public string LastSummary { get; set; } = "";
 }
 
+public sealed class PhoneSyncDisabledException(string message) : InvalidOperationException(message);
+
 /// <summary>
 /// Photo-specific adapter over the reusable <see cref="FileSyncEngine"/> in JeekTools.NET:
-/// resolves per-device Photos/Screenshots directories, tracks per-device live progress,
-/// and triggers PhotoLibrary reconciliation when synced folders live inside the photo library.
+/// resolves per-device Photos/Screenshots directories, enforces the desktop phone-sync toggle,
+/// and tracks per-device live progress.
 /// </summary>
 public sealed class PhotoSyncService : IDisposable
 {
@@ -92,6 +94,8 @@ public sealed class PhotoSyncService : IDisposable
         LoadPersistedSummaries();
     }
 
+    public bool IsPhoneSyncEnabled => _getSettings().PhoneSyncEnabled;
+
     public FileSyncEngine Engine => _engine;
 
     public event Action? StatusChanged;
@@ -122,6 +126,11 @@ public sealed class PhotoSyncService : IDisposable
         }
 #endif
         var settings = _getSettings();
+        if (!settings.PhoneSyncEnabled)
+        {
+            _engine.PruneUnusedWatchers([]);
+            return;
+        }
         foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
         {
             var globalDir = settings.ResolveGlobalPhoneSyncDirectory(category);
@@ -178,8 +187,8 @@ public sealed class PhotoSyncService : IDisposable
 
     /// <summary>
     /// Resolves the PC local directory for a device and sync category, or null when unconfigured.
-    /// Priority:
-    /// 1. Explicit per-device override in DeviceSyncFolders (if the device has one configured).
+    /// Priority (per category independently):
+    /// 1. Explicit per-device override in DeviceSyncFolders for that category.
     /// 2. Global custom PhonePhotosDirectory / PhoneScreenshotsDirectory.
     /// 3. Default subfolder under PhotoRoot (&lt;PhotoRoot&gt;\手机照片 or &lt;PhotoRoot&gt;\手机截图).
     /// </summary>
@@ -195,24 +204,14 @@ public sealed class PhotoSyncService : IDisposable
         }
 #endif
         var settings = _getSettings();
-        var perDevice = settings.DeviceSyncFolders?.FirstOrDefault(d =>
-            string.Equals(d.DeviceId, deviceId, StringComparison.Ordinal)
-            && (!string.IsNullOrWhiteSpace(d.PhotosDirectory) || !string.IsNullOrWhiteSpace(d.ScreenshotsDirectory)));
-        if (perDevice is not null)
-        {
-            var explicitPath = category switch
-            {
-                SyncCategory.Photos => perDevice.PhotosDirectory,
-                SyncCategory.Screenshots => perDevice.ScreenshotsDirectory,
-                _ => null,
-            };
-            return !string.IsNullOrWhiteSpace(explicitPath) ? Path.GetFullPath(explicitPath.Trim()) : null;
-        }
+        var explicitPath = settings.GetExplicitDevicePhoneSyncDirectory(deviceId, category);
+        if (explicitPath.Length > 0)
+            return explicitPath;
 
         var fallback = settings.ResolveGlobalPhoneSyncDirectory(category);
         if (fallback.Length == 0)
             return null;
-        // Only the drive or UNC share must exist. Create the library and category in one operation.
+        // Only the drive or UNC share must exist. Create the default/global fallback directory when requested.
         if (createFallbackIfRootExists && Directory.Exists(Path.GetPathRoot(fallback)))
             Directory.CreateDirectory(fallback);
         return fallback;
@@ -220,10 +219,17 @@ public sealed class PhotoSyncService : IDisposable
 
     public SyncConfigResponse GetConfig(PairedDevice device)
     {
+        var phoneSyncEnabled = IsPhoneSyncEnabled;
         var categories = new List<SyncCategoryConfig>(2);
         foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
         {
-            var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: device.SyncEnabled);
+            if (!phoneSyncEnabled)
+            {
+                categories.Add(new SyncCategoryConfig(category, Configured: false, DirectoryKey: "", DirectoryExists: false, Revision: 0, MarkerValid: false));
+                continue;
+            }
+
+            var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
             if (dir is null)
             {
                 categories.Add(new SyncCategoryConfig(category, Configured: false, DirectoryKey: "", DirectoryExists: false, Revision: 0, MarkerValid: false));
@@ -241,7 +247,7 @@ public sealed class PhotoSyncService : IDisposable
             }
         }
 
-        return new SyncConfigResponse(device.Id, device.Name, categories, SyncEnabled: device.SyncEnabled);
+        return new SyncConfigResponse(device.Id, device.Name, categories, PhoneSyncEnabled: phoneSyncEnabled);
     }
 
     public SyncManifestResponse GetManifest(PairedDevice device, SyncCategory category, long? sinceRevision = null, bool forceRefresh = false)
@@ -377,7 +383,6 @@ public sealed class PhotoSyncService : IDisposable
     {
         var now = DateTimeOffset.Now;
         var shouldPersist = false;
-        var shouldReconcile = !report.Active && (report.Uploaded > 0 || report.DeletedRemote > 0);
 
         _statuses.AddOrUpdate(
             device.Id,
@@ -388,9 +393,6 @@ public sealed class PhotoSyncService : IDisposable
             SavePersistedSummaries();
 
         StatusChanged?.Invoke();
-
-        if (shouldReconcile)
-            _ = ReconcileSyncFoldersInLibraryAsync(device);
     }
 
     public IReadOnlyList<DeviceSyncStatus> GetStatuses()
@@ -472,49 +474,10 @@ public sealed class PhotoSyncService : IDisposable
         };
     }
 
-    private async Task ReconcileSyncFoldersInLibraryAsync(PairedDevice device)
-    {
-        if (IsSyncRootOverridden)
-            return;
-        var library = _getLibrary();
-        if (library is null || string.IsNullOrWhiteSpace(library.Root))
-            return;
-
-        var libraryRoot = Path.GetFullPath(library.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var rootPrefix = libraryRoot + Path.DirectorySeparatorChar;
-        var relDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
-        {
-            var dir = ResolveDirectory(device.Id, device.Name, category);
-            if (dir is null || !Directory.Exists(dir))
-                continue;
-            var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (string.Equals(full, libraryRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                relDirs.Add("");
-            }
-            else if (full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                relDirs.Add(full[rootPrefix.Length..]);
-            }
-        }
-
-        if (relDirs.Count == 0)
-            return;
-
-        try
-        {
-            await library.ReconcileAsync(relDirs, CancellationToken.None, honorPause: false);
-        }
-        catch (Exception ex)
-        {
-            Log.ZLogWarning(ex, $"Could not reconcile synced directory inside library");
-        }
-    }
-
     private string RequireExistingDirectory(PairedDevice device, SyncCategory category)
     {
+        if (!IsPhoneSyncEnabled)
+            throw new PhoneSyncDisabledException("电脑端已关闭手机目录同步，请在电脑管理窗口的“设置”页开启。");
         var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
         if (dir is null)
             throw new DirectoryNotFoundException("电脑端尚未配置此目录的同步路径，请在电脑管理窗口的“设置”页指定根目录或手机同步目录。");

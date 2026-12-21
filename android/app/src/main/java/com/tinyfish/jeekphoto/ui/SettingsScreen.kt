@@ -181,26 +181,23 @@ fun SettingsScreen(
         )
     }
 
-    val currentPeer = meshServers.firstOrNull { it.fingerprint.equals(connection.config.fingerprint, ignoreCase = true) }
-    val activePeerSyncEnabled = currentPeer?.syncEnabled ?: true
     val anySyncCategory = syncPhotos || syncScreenshots
     val photosCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.PHOTOS }
     val screenshotsCat = pcSyncConfig?.categories?.firstOrNull { it.category == SyncCategory.SCREENSHOTS }
-    val photosIssue = syncPhotos && pcSyncConfig != null &&
+    val pcAllowsPhoneSync = pcSyncConfig?.phoneSyncEnabled ?: true
+    val photosIssue = syncPhotos && pcSyncConfig != null && pcAllowsPhoneSync &&
         (photosCat == null || !photosCat.configured || !photosCat.directoryExists || !photosCat.markerValid)
-    val screenshotsIssue = syncScreenshots && pcSyncConfig != null &&
+    val screenshotsIssue = syncScreenshots && pcSyncConfig != null && pcAllowsPhoneSync &&
         (screenshotsCat == null || !screenshotsCat.configured || !screenshotsCat.directoryExists || !screenshotsCat.markerValid)
-    val pcAllowsSync = pcSyncConfig?.syncEnabled ?: true
-    val allEnabledBlocked = anySyncCategory && pcSyncConfig != null &&
+    val allEnabledBlocked = anySyncCategory && pcSyncConfig != null && pcAllowsPhoneSync &&
         !(syncPhotos && !photosIssue) && !(syncScreenshots && !screenshotsIssue)
     val anyEnabledBlocked = photosIssue || screenshotsIssue
 
     val (syncPillText, syncPillTone) = when {
         syncStatus.isRunning -> "同步中" to SyncPillTone.INFO
-        !activePeerSyncEnabled -> "未启用此电脑" to SyncPillTone.NEUTRAL
         !anySyncCategory -> "未开启" to SyncPillTone.NEUTRAL
         state is ConnectionState.Offline -> "离线" to SyncPillTone.NEUTRAL
-        !pcAllowsSync -> "电脑已暂停" to SyncPillTone.WARNING
+        !pcAllowsPhoneSync -> "电脑已关闭" to SyncPillTone.WARNING
         allEnabledBlocked -> "需电脑设目录" to SyncPillTone.WARNING
         syncStatus.state == SyncRunState.WAITING_WIFI -> "等待 Wi-Fi" to SyncPillTone.NEUTRAL
         syncStatus.state == SyncRunState.ERROR -> "上次出错" to SyncPillTone.WARNING
@@ -216,8 +213,7 @@ fun SettingsScreen(
         syncPhotosDirection,
         syncScreenshotsDirection,
         syncWifiOnly,
-        activePeerSyncEnabled,
-        pcAllowsSync,
+        pcAllowsPhoneSync,
         allEnabledBlocked,
         anyEnabledBlocked,
     ) {
@@ -227,8 +223,7 @@ fun SettingsScreen(
             } else {
                 syncStatus.phase.ifBlank { "正在扫描…" }
             }
-            !activePeerSyncEnabled -> "尚未开启与当前电脑同步 · 点击进入设置"
-            !pcAllowsSync -> "电脑端已暂停此手机同步 · 点击查看详情"
+            !pcAllowsPhoneSync -> "电脑端已关闭手机目录同步 · 点击查看详情"
             !anySyncCategory -> "同步手机「照片」和「截图」到电脑"
             allEnabledBlocked -> "电脑端尚未配置同步目录 · 点击查看详情"
             !syncStatus.error.isNullOrBlank() -> "上次出错：${syncStatus.error}"

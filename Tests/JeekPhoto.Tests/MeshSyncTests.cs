@@ -2,15 +2,20 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Dapper;
 using JeekPhoto.Client;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Content;
 using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekTools.Sync;
+using NetVips;
 
 namespace JeekPhoto.Tests;
 
@@ -55,7 +60,6 @@ public class MeshSyncTests
             var offerA = serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]);
             var peerAOnB = await serverB.MeshSync.PairWithServerAsync(offerA.Uri);
             Assert.Equal(serverA.Mesh.DeviceId, peerAOnB.DeviceId);
-            Assert.True(peerAOnB.SyncEnabled);
             Assert.Equal("direct", peerAOnB.Source);
             Assert.Equal(serverA.Mesh.MeshId, serverB.Mesh.MeshId);
 
@@ -65,11 +69,10 @@ public class MeshSyncTests
             Assert.Equal(serverB.Mesh.DeviceId, peerBOnC.DeviceId);
             Assert.Equal(serverA.Mesh.MeshId, serverC.Mesh.MeshId);
 
-            // PC-C should have auto-discovered PC-A via mesh gossip with SyncEnabled=false and HasToken=false!
+            // PC-C should have auto-discovered PC-A via mesh gossip (no per-device sync toggle required!).
             var discoveredAOnC = serverC.Mesh.GetPeer(serverA.Mesh.DeviceId);
             Assert.NotNull(discoveredAOnC);
             Assert.Equal("mesh", discoveredAOnC.Source);
-            Assert.False(discoveredAOnC.SyncEnabled);
             Assert.False(discoveredAOnC.HasToken);
 
             // 3) Shut down introducer PC-B completely (offline!).
@@ -90,8 +93,7 @@ public class MeshSyncTests
             });
             serverC.Favorites.Set(@"2026\0202.Home\IMG_C.jpg", true);
 
-            // 4) Enable sync with PC-A on PC-C and trigger sync (PC-B is offline!).
-            Assert.True(serverC.Mesh.SetPeerSyncEnabled(serverA.Mesh.DeviceId, true));
+            // 4) Trigger sync directly without any per-device sync toggle (PC-B is offline!).
             var synced = await serverC.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
             Assert.True(synced);
 
@@ -194,27 +196,23 @@ public class MeshSyncTests
             var offerA = serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]);
             await serverB.MeshSync.PairWithServerAsync(offerA.Uri);
 
-            // Both desktops automatically inherit each other's paired phone with SyncEnabled=false!
+            // Both desktops automatically inherit each other's paired phone (no per-device sync toggle).
             var phone1OnB = serverB.Devices.List().FirstOrDefault(d => d.Id == "phone-one-id");
             Assert.NotNull(phone1OnB);
             Assert.Equal("phone", phone1OnB.Role);
             Assert.Equal("mesh", phone1OnB.Source);
-            Assert.False(phone1OnB.SyncEnabled);
             Assert.Equal("Pixel-A", phone1OnB.Name);
 
             var phone2OnA = serverA.Devices.List().FirstOrDefault(d => d.Id == "phone-two-id");
             Assert.NotNull(phone2OnA);
             Assert.Equal("phone", phone2OnA.Role);
             Assert.Equal("mesh", phone2OnA.Source);
-            Assert.False(phone2OnA.SyncEnabled);
             Assert.Equal("Pixel-B", phone2OnA.Name);
 
-            // 3) Phone-1 authenticates directly to PC-B via MeshTrust without re-pairing, keeping SyncEnabled=false.
+            // 3) Phone-1 authenticates directly to PC-B via MeshTrust without re-pairing.
             var phone1AuthB = await MeshAuthPhoneAsync(serverB, "phone-one-id", "Pixel-A", phone1Pair.MeshKey!);
             Assert.NotEmpty(phone1AuthB.Token);
             Assert.NotNull(serverB.Devices.Authenticate(phone1AuthB.Token, "127.0.0.1"));
-            var phone1OnBAfterAuth = serverB.Devices.List().First(d => d.Id == "phone-one-id");
-            Assert.False(phone1OnBAfterAuth.SyncEnabled);
             // Server directory returned to phone contains only desktop servers (PC-A & PC-B), not other phones.
             Assert.All(phone1AuthB.MeshDirectory, entry => Assert.Equal("server", entry.Role));
             Assert.Contains(phone1AuthB.MeshDirectory, e => e.DeviceId == serverA.Mesh.DeviceId && e.Fingerprint == serverA.CertificateFingerprint);
@@ -247,7 +245,6 @@ public class MeshSyncTests
             var phone3OnB = serverB.Devices.List().FirstOrDefault(d => d.Id == "phone-three-id");
             Assert.NotNull(phone3OnB);
             Assert.Equal("Pixel-New", phone3OnB.Name);
-            Assert.False(phone3OnB.SyncEnabled);
 
             var renamedPhone1OnB = serverB.Devices.List().FirstOrDefault(d => d.Id == "phone-one-id");
             Assert.NotNull(renamedPhone1OnB);
@@ -476,6 +473,333 @@ public class MeshSyncTests
             if (serverB is not null) await serverB.DisposeAsync();
             try { root.Delete(true); } catch { }
         }
+    }
+
+    [Fact]
+    public async Task Desktop_root_sync_strictly_excludes_nested_phone_directories_without_false_prefix_matches_and_avoids_duplicate_index()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-root-exclude-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var appB = Path.Combine(root.FullName, "PC-B");
+            var rootA = Path.Combine(appA, "Photos");
+            var rootB = Path.Combine(appB, "Photos");
+            Directory.CreateDirectory(rootA);
+            Directory.CreateDirectory(rootB);
+
+            // Boundary safety unit assertions on ServerSettings.IsRelativePathExcluded.
+            var testExcluded = new[] { "手机照片", "Mobile/Pixel" };
+            Assert.True(ServerSettings.IsRelativePathExcluded("手机照片/IMG_001.jpg", testExcluded));
+            Assert.True(ServerSettings.IsRelativePathExcluded(@"手机照片\sub\IMG_002.jpg", testExcluded));
+            Assert.True(ServerSettings.IsRelativePathExcluded("mobile/pixel/IMG_003.jpg", testExcluded));
+            Assert.False(ServerSettings.IsRelativePathExcluded("手机照片备份/IMG_004.jpg", testExcluded));
+            Assert.False(ServerSettings.IsRelativePathExcluded("Mobile/Pixel2/IMG_005.jpg", testExcluded));
+            Assert.False(ServerSettings.IsRelativePathExcluded("2026/0101.Trip/IMG_006.jpg", testExcluded));
+
+            var customPhoneADir = Path.Combine(rootA, "PhoneCustom", "Pixel");
+            WriteTestJpeg(Path.Combine(rootA, "2026", "0101.Trip", "ROOT_001.jpg"), new DateTime(2026, 1, 1, 10, 0, 0), 40, 80, 200);
+            // Sibling prefix directory MUST NOT be excluded!
+            WriteTestJpeg(Path.Combine(rootA, "手机照片备份", "KEEP_PREFIX.jpg"), new DateTime(2026, 1, 2, 10, 0, 0), 80, 160, 120);
+            // Default nested phone folders + custom nested phone folder MUST be excluded from root sync & PhotoLibrary!
+            WriteTestJpeg(Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName, "PHONE_DEFAULT.jpg"), new DateTime(2026, 1, 3, 10, 0, 0), 220, 60, 60);
+            WriteTestJpeg(Path.Combine(rootA, ServerSettings.DefaultPhoneScreenshotsFolderName, "SHOT_DEFAULT.jpg"), new DateTime(2026, 1, 4, 10, 0, 0), 60, 220, 60);
+            WriteTestJpeg(Path.Combine(customPhoneADir, "PHONE_CUSTOM.jpg"), new DateTime(2026, 1, 5, 10, 0, 0), 200, 200, 60);
+
+            var portA = GetFreeTcpPort();
+            var settingsA = new ServerSettings
+            {
+                PhotoRoot = rootA,
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-pixel", PhotosDirectory = customPhoneADir }],
+            };
+            var portB = GetFreeTcpPort();
+            var settingsB = new ServerSettings
+            {
+                PhotoRoot = rootB,
+                PhoneSyncEnabled = true,
+                ServerName = "PC-B",
+                Port = portB,
+                LanHost = $"127.0.0.1:{portB}",
+                ServerEnabled = true,
+            };
+
+            serverA = new PhotoServer(new AppPaths(appA), settingsA, portA);
+            serverA.Devices.AddOrAuthorize("phone-pixel", "Pixel 10", role: "phone");
+            await serverA.StartAsync();
+            await serverA.RescanAsync();
+            await serverA.SyncedPhones.RefreshAsync();
+
+            serverB = new PhotoServer(new AppPaths(appB), settingsB, portB);
+            await serverB.StartAsync();
+            await serverB.RescanAsync();
+
+            // 1) Local index on PC-A: PhotoLibrary excludes nested phone folders -> exactly 2 main items, zero duplicates!
+            var mainDaysA = serverA.Library!.GetDays(favoritesOnly: false);
+            Assert.Equal(2, mainDaysA.Sum(d => d.Count));
+            var syncedPixelItems = serverA.SyncedPhones.GetAllMedia("phone-pixel", SyncCategory.Photos);
+            Assert.NotNull(syncedPixelItems);
+            Assert.Single(syncedPixelItems!);
+
+            // 2) RootSync manifest on PC-A strictly excludes all nested phone folders while preserving sibling prefix folder.
+            var manifestA = serverA.RootSync.GetManifest(forceRefresh: true);
+            Assert.Contains(manifestA.Files, f => f.FileName.Equals("2026/0101.Trip/ROOT_001.jpg", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(manifestA.Files, f => f.FileName.Equals("手机照片备份/KEEP_PREFIX.jpg", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(manifestA.Files, f => f.FileName.Contains("PHONE_DEFAULT.jpg", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(manifestA.Files, f => f.FileName.Contains("SHOT_DEFAULT.jpg", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(manifestA.Files, f => f.FileName.Contains("PHONE_CUSTOM.jpg", StringComparison.OrdinalIgnoreCase));
+
+            // 3) Pair PC-B with PC-A -> automatic bidirectional PhotoRoot sync transfers non-phone files ONLY.
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+
+            Assert.True(File.Exists(Path.Combine(rootB, "2026", "0101.Trip", "ROOT_001.jpg")));
+            Assert.True(File.Exists(Path.Combine(rootB, "手机照片备份", "KEEP_PREFIX.jpg")));
+            Assert.False(File.Exists(Path.Combine(rootB, ServerSettings.DefaultPhonePhotosFolderName, "PHONE_DEFAULT.jpg")));
+            Assert.False(File.Exists(Path.Combine(rootB, ServerSettings.DefaultPhoneScreenshotsFolderName, "SHOT_DEFAULT.jpg")));
+            Assert.False(File.Exists(Path.Combine(rootB, "PhoneCustom", "Pixel", "PHONE_CUSTOM.jpg")));
+
+            // 4) Delete propagation on PhotoRoot propagates root deletion without touching nested phone folders.
+            var rootBFile = Path.Combine(rootB, "2026", "0101.Trip", "ROOT_001.jpg");
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Delete(rootBFile);
+                    break;
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    await Task.Delay(50);
+                }
+            }
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+            Assert.False(File.Exists(Path.Combine(rootA, "2026", "0101.Trip", "ROOT_001.jpg")));
+            // Nested phone photos remain intact on PC-A!
+            Assert.True(File.Exists(Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName, "PHONE_DEFAULT.jpg")));
+            Assert.True(File.Exists(Path.Combine(customPhoneADir, "PHONE_CUSTOM.jpg")));
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Database_auto_sync_from_full_pc_to_rootless_phone_only_pc_enables_people_view_without_corrupting_full_pc()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-dbsync-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var appB = Path.Combine(root.FullName, "PC-B");
+            var rootA = Path.Combine(appA, "PhotoRootA");
+            var phoneDirA = Path.Combine(rootA, ServerSettings.DefaultPhonePhotosFolderName);
+            // PC-B has NO PhotoRoot and stores the same phone's synced photos in a completely different local path!
+            var phoneDirB = Path.Combine(appB, "StandalonePhoneOnly", "MyPixelCamera");
+
+            WriteTestJpeg(Path.Combine(rootA, "2026", "0101.Family", "LIB_MOM.jpg"), new DateTime(2026, 1, 1, 9, 0, 0), 200, 100, 100);
+            WriteTestJpeg(Path.Combine(rootA, "2026", "0101.Family", "LIB_DAD.jpg"), new DateTime(2026, 1, 1, 10, 0, 0), 100, 100, 200);
+            WriteTestJpeg(Path.Combine(phoneDirA, "IMG_PHONE_MOM.jpg"), new DateTime(2026, 12, 10, 9, 0, 0), 220, 120, 120);
+            WriteTestJpeg(Path.Combine(phoneDirA, "IMG_PHONE_DAD.jpg"), new DateTime(2026, 12, 10, 10, 0, 0), 120, 120, 220);
+
+            Directory.CreateDirectory(phoneDirB);
+            File.Copy(Path.Combine(phoneDirA, "IMG_PHONE_MOM.jpg"), Path.Combine(phoneDirB, "IMG_PHONE_MOM.jpg"));
+            File.Copy(Path.Combine(phoneDirA, "IMG_PHONE_DAD.jpg"), Path.Combine(phoneDirB, "IMG_PHONE_DAD.jpg"));
+            File.SetLastWriteTimeUtc(Path.Combine(phoneDirB, "IMG_PHONE_MOM.jpg"), File.GetLastWriteTimeUtc(Path.Combine(phoneDirA, "IMG_PHONE_MOM.jpg")));
+            File.SetLastWriteTimeUtc(Path.Combine(phoneDirB, "IMG_PHONE_DAD.jpg"), File.GetLastWriteTimeUtc(Path.Combine(phoneDirA, "IMG_PHONE_DAD.jpg")));
+
+            var portA = GetFreeTcpPort();
+            var settingsA = new ServerSettings
+            {
+                PhotoRoot = rootA,
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A-Full",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+            };
+
+            var portB = GetFreeTcpPort();
+            var settingsB = new ServerSettings
+            {
+                PhotoRoot = "", // Rootless! Phone sync only!
+                PhoneSyncEnabled = true,
+                PhonePhotosDirectory = phoneDirB,
+                ServerName = "PC-B-PhoneOnly",
+                Port = portB,
+                LanHost = $"127.0.0.1:{portB}",
+                ServerEnabled = true,
+            };
+
+            serverA = new PhotoServer(new AppPaths(appA), settingsA, portA);
+            var (phoneOnA, _) = serverA.Devices.AddOrAuthorize("phone-shared-1", "Pixel Family", role: "phone");
+            await serverA.StartAsync();
+            await serverA.RescanAsync();
+            await serverA.SyncedPhones.RefreshAsync();
+
+            // Seed PC-A database: Favorites, CLIP vectors, Faces & People (for both PhotoRoot and Phone photos).
+            serverA.Favorites.Set(@"2026\0101.Family\LIB_MOM.jpg", true);
+            serverA.Library!.ReloadFavorites();
+
+            var libMomId = serverA.Library.Database.Open().ExecuteScalar<long>(
+                "SELECT id FROM media WHERE rel_path = '2026\\0101.Family\\LIB_MOM.jpg' COLLATE NOCASE");
+            var libDadId = serverA.Library.Database.Open().ExecuteScalar<long>(
+                "SELECT id FROM media WHERE rel_path = '2026\\0101.Family\\LIB_DAD.jpg' COLLATE NOCASE");
+            var libMomRec = serverA.Library.GetMediaRecord(libMomId)!;
+            var libDadRec = serverA.Library.GetMediaRecord(libDadId)!;
+
+            var phoneItemsA = serverA.SyncedPhones.GetAllMedia(phoneOnA.Id, SyncCategory.Photos)!;
+            var phoneMomA = phoneItemsA.Single(i => serverA.SyncedPhones.GetMediaDetail(i.Id)!.FileName == "IMG_PHONE_MOM.jpg");
+            var phoneDadA = phoneItemsA.Single(i => serverA.SyncedPhones.GetMediaDetail(i.Id)!.FileName == "IMG_PHONE_DAD.jpg");
+            var phoneMomRecA = serverA.SyncedPhones.GetMediaRecord(phoneMomA.Id)!;
+            var phoneDadRecA = serverA.SyncedPhones.GetMediaRecord(phoneDadA.Id)!;
+
+            var momEmb = MakeNormalizedHalfBytes(FaceModel.Dimensions, 1);
+            var dadEmb = MakeNormalizedHalfBytes(FaceModel.Dimensions, 2);
+
+            using (var conn = serverA.Library.Database.Open())
+            {
+                var fLibMom = conn.ExecuteScalar<long>(
+                    "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@M, 0.2, 0.2, 0.3, 0.3, 0.96, 90, @E, 1) RETURNING id",
+                    new { M = libMomId, E = momEmb });
+                var fPhoneMom = conn.ExecuteScalar<long>(
+                    "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@M, 0.25, 0.25, 0.3, 0.3, 0.95, 85, @E, @C) RETURNING id",
+                    new { M = phoneMomA.Id, E = momEmb, C = fLibMom });
+                conn.Execute("UPDATE faces SET cluster = @C WHERE id = @C", new { C = fLibMom });
+
+                var fLibDad = conn.ExecuteScalar<long>(
+                    "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@M, 0.15, 0.15, 0.3, 0.3, 0.96, 92, @E, 1) RETURNING id",
+                    new { M = libDadId, E = dadEmb });
+                var fPhoneDad = conn.ExecuteScalar<long>(
+                    "INSERT INTO faces(media_id, x, y, w, h, score, size, embedding, cluster) VALUES (@M, 0.3, 0.3, 0.3, 0.3, 0.94, 88, @E, @C) RETURNING id",
+                    new { M = phoneDadA.Id, E = dadEmb, C = fLibDad });
+                conn.Execute("UPDATE faces SET cluster = @C WHERE id = @C", new { C = fLibDad });
+
+                conn.Execute("INSERT OR REPLACE INTO face_scans(media_id, thumb_stamp, image_rev, face_count) VALUES (@M, @S, 0, 1)",
+                    new[]
+                    {
+                        new { M = libMomId, S = libMomRec.Mtime },
+                        new { M = libDadId, S = libDadRec.Mtime },
+                        new { M = phoneMomA.Id, S = phoneMomRecA.Mtime },
+                        new { M = phoneDadA.Id, S = phoneDadRecA.Mtime },
+                    });
+                conn.Execute("INSERT OR REPLACE INTO content_vectors(media_id, thumb_stamp, image_rev, vector) VALUES (@M, @S, 0, @V)",
+                    new { M = phoneMomA.Id, S = phoneMomRecA.Mtime, V = MakeNormalizedHalfBytes(ClipModel.Dimensions, 5) });
+            }
+
+            // Name Mom (both root + phone FaceRef) and Dad (ONLY root FaceRef in People.json; phone photo belongs via cluster/embedding!).
+            var canonicalPhoneMomPath = SyncedPhoneLibrary.CanonicalFacePathOf(phoneOnA.Id, SyncCategory.Photos, "IMG_PHONE_MOM.jpg");
+            serverA.PeopleStore.Update(list =>
+            {
+                list.Add(new PersonRecord
+                {
+                    Id = "person-mom",
+                    Name = "妈妈",
+                    Faces =
+                    [
+                        new FaceRef(@"2026\0101.Family\LIB_MOM.jpg", 0.2f, 0.2f, 0.3f, 0.3f),
+                        new FaceRef(canonicalPhoneMomPath, 0.25f, 0.25f, 0.3f, 0.3f),
+                    ],
+                });
+                list.Add(new PersonRecord
+                {
+                    Id = "person-dad",
+                    Name = "爸爸",
+                    Faces =
+                    [
+                        new FaceRef(@"2026\0101.Family\LIB_DAD.jpg", 0.15f, 0.15f, 0.3f, 0.3f),
+                    ],
+                });
+                return true;
+            });
+            serverA.People!.Load();
+            Assert.Equal(2, serverA.Api.GetPersonMedia("person-mom")!.Count);
+            Assert.Equal(2, serverA.Api.GetPersonMedia("person-dad")!.Count);
+
+            // Start PC-B (no PhotoRoot, no ONNX models, phone photos only in different path).
+            serverB = new PhotoServer(new AppPaths(appB), settingsB, portB);
+            await serverB.StartAsync();
+            await serverB.RescanAsync();
+            Assert.False(serverB.IsPhotoRootConfigured);
+
+            // Pair PC-B with PC-A -> automatically propagates trusted phone + syncs database (no per-device toggle)!
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+            await serverB.SyncedPhones.RefreshAsync();
+            // Materialize synced faces now that phone photos on PC-B are indexed (and sync once more bidirectionally).
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+
+            // 1) PC-B has People available even with no PhotoRoot and no ONNX face model!
+            var peopleOnB = serverB.Api.GetPeople();
+            Assert.True(peopleOnB.Available);
+            var momOnB = Assert.Single(peopleOnB.People, p => p.Name == "妈妈");
+            var dadOnB = Assert.Single(peopleOnB.People, p => p.Name == "爸爸");
+            Assert.Equal(1, momOnB.Count);
+            Assert.Equal(1, dadOnB.Count);
+
+            var momMediaB = serverB.Api.GetPersonMedia(momOnB.Id)!;
+            var dadMediaB = serverB.Api.GetPersonMedia(dadOnB.Id)!;
+            Assert.Single(momMediaB);
+            Assert.True(momMediaB[0].Id < 0);
+            Assert.Equal("IMG_PHONE_MOM.jpg", serverB.Api.GetMediaDetail(momMediaB[0].Id)!.FileName);
+
+            Assert.Single(dadMediaB);
+            Assert.True(dadMediaB[0].Id < 0);
+            Assert.Equal("IMG_PHONE_DAD.jpg", serverB.Api.GetMediaDetail(dadMediaB[0].Id)!.FileName);
+
+            // Face avatar thumbnail renders cleanly on PC-B from the local synced phone photo!
+            var faceThumbB = await serverB.Api.RenderFaceThumbAsync(momOnB.CoverFaceId, CancellationToken.None);
+            Assert.NotNull(faceThumbB);
+            Assert.NotEmpty(faceThumbB!.Value.Bytes);
+
+            // Synced CLIP vector also materialized on PC-B.
+            Assert.True(serverB.Content!.HasVector(momMediaB[0].Id));
+
+            // 2) Reverse sync from rootless PC-B back to full PC-A MUST NOT destroy or wipe PC-A's PhotoRoot database records!
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+
+            Assert.Contains(@"2026\0101.Family\LIB_MOM.jpg", serverA.Favorites.Paths());
+            Assert.Contains(serverA.PeopleStore.Snapshot().Single(p => p.Id == "person-mom").Faces,
+                f => f.Path.Equals(@"2026\0101.Family\LIB_MOM.jpg", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(serverA.PeopleStore.Snapshot().Single(p => p.Id == "person-dad").Faces,
+                f => f.Path.Equals(@"2026\0101.Family\LIB_DAD.jpg", StringComparison.OrdinalIgnoreCase));
+            serverA.People.Load();
+            Assert.Equal(2, serverA.Api.GetPersonMedia("person-mom")!.Count);
+            Assert.Equal(2, serverA.Api.GetPersonMedia("person-dad")!.Count);
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    private static void WriteTestJpeg(string path, DateTime localTime, byte r, byte g, byte b)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var img = Image.Black(128, 96, bands: 3).Linear([1, 1, 1], [r, g, b]).Cast(Enums.BandFormat.Uchar);
+        img.Jpegsave(path, q: 90);
+        File.SetLastWriteTimeUtc(path, localTime.ToUniversalTime());
+    }
+
+    private static byte[] MakeNormalizedHalfBytes(int dim, int hotIndex)
+    {
+        var floats = new float[dim];
+        floats[hotIndex] = 1f;
+        var half = new Half[dim];
+        TensorPrimitives.ConvertToHalf(floats, half);
+        return MemoryMarshal.AsBytes(half.AsSpan()).ToArray();
     }
 
     private static async Task<(string Event, string Data)> ReadSseEventAsync(StreamReader reader, CancellationToken ct)

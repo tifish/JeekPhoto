@@ -28,10 +28,6 @@ Common_Edit	Edit	修改
 Common_Rename	Rename	重命名
 Common_Move	Move	移动
 Common_Download	Download	下载
-Common_On	On	开
-Common_Off	Off	关
-Common_Allow	Allow	允许
-Common_Pause	Pause	暂停
 Common_UnknownError	Unknown error	未知错误
 Common_NotSet	Not set	未设置
 Common_RenameEllipsis	Rename…	重命名…
@@ -595,28 +591,24 @@ Main_ModelsHint	Automatically downloads missing AI models (~2 GB for content sea
 Sync_PhotosDir	Photos Folder	照片目录
 Sync_ScreenshotsDir	Screenshots Folder	截图目录
 Sync_SyncAllPeers	Sync All PCs	同步全部电脑
-Sync_ConnectPcHint	On the other PC, open Settings → "Pair New Device…" and copy the pairing link, then paste it below to sync Favorites & People:	在另一台电脑打开“设置 → 配对新设备…”并复制配对链接，粘贴到下方即可互联并同步收藏与人物：
+Sync_ConnectPcHint	On the other PC, open Settings → "Pair New Device…" and copy the pairing link, then paste it below to automatically sync database data (Favorites, People, Faces) and enabled Photo Root folders:	在另一台电脑打开“设置 → 配对新设备…”并复制配对链接，粘贴到下方即可互联并自动同步数据库（收藏、人物、人脸等）及已开启的照片根目录：
 Sync_ConnectPcPlaceholder	Paste pairing link from the other PC (jeekphoto://pair?…)	粘贴对方电脑的配对链接（jeekphoto://pair?...）
 Sync_ConnectPcBtn	Connect PC	连接电脑
-Sync_SyncFavPeopleLabel	Sync Favorites & People	同步收藏与人物
 Sync_SyncNow	Sync Now	立即同步
 Sync_MeshAutoDiscovered	Auto-discovered	自动发现
 Sync_MeshIntroducedBy	Auto-discovered · introduced by {0}	自动发现 · 由 {0} 介绍
-Sync_MeshDisabled	Connected only; Favorites & People sync is off	仅互联，未开启收藏与人物同步
 Sync_MeshFailed	Sync failed: {0}	同步失败：{0}
 Sync_MeshLastSynced	Last synced ({0}): {1}	最近同步（{0}）：{1}
-Sync_MeshEnabledWaiting	Enabled, waiting to sync	已开启，等待同步
+Sync_MeshEnabledWaiting	Connected, waiting for automatic sync	已互联，等待自动同步
 Sync_MeshNoEndpoints	No addresses yet	暂无地址
 Sync_MeshPastePrompt	Please paste the pairing link from the other PC (jeekphoto://pair?…).	请先粘贴对方电脑的配对链接（jeekphoto://pair?...）。
 Sync_MeshPairing	Pairing with the other PC and merging mesh…	正在与对方电脑配对并合并同步网络…
 Sync_MeshPaired	Connected to "{0}" and joined the sync mesh.	已与“{0}”连接并加入同一同步网络。
 Sync_MeshPairFailed	Connection failed: {0}	连接失败：{0}
-Sync_MeshSyncingAll	Syncing enabled mesh peers…	正在同步网内已启用的节点…
+Sync_MeshSyncingAll	Syncing connected mesh peers…	正在同步网内已连接的电脑节点…
 Sync_MeshSyncAllDone	Sync complete ({0} peer(s), {1}).	同步完成（{0} 台节点，{1}）。
 Sync_MeshSyncAllPartial	Sync complete: {0} succeeded, {1} failed.	同步完成：成功 {0} 台，失败 {1} 台。
 Sync_MeshSyncError	Sync error: {0}	同步出错：{0}
-Sync_MeshEnabling	Sync enabled; authorizing and syncing…	已启用同步，正在自动授权并同步…
-Sync_MeshSyncedAt	Synced ({0}).	已同步（{0}）。
 Sync_MeshPeerSynced	Peer sync complete ({0}).	节点同步完成（{0}）。
 Sync_MeshPeerFailed	Peer sync failed: {0}	节点同步失败：{0}
 Sync_Idle	Photo Sync: Idle	照片同步：空闲
@@ -629,13 +621,13 @@ Sync_ErrorMain	Photo Sync: {0} last failed: {1}	照片同步：{0} 上次出错�
 Sync_ErrorSummary	{0} last failed: {1}	{0} 上次出错：{1}
 Sync_IdleCompleted	Photo Sync: Idle ({0} at {1}: {2})	照片同步：空闲（{0} 最近于 {1}：{2}）
 Sync_ReadyMain	Photo Sync: Folders ready; enable sync on your phone to start automatically	照片同步：目录已就绪，在手机端开启同步开关后会自动同步
-Sync_AllPausedMain	Photo Sync: All paired phones are paused	照片同步：已配对手机均已暂停同步
+Sync_PhoneDisabledMain	Photo Sync: Phone directory sync is turned off	照片同步：已关闭手机目录同步
 Sync_ReadySummary	{0} phone(s) ready · Enable sync on your phone to start	{0} 台手机已就绪 · 在手机端开启同步后自动同步
-Sync_AllPausedSummary	{0} phone(s) paired, all currently paused	{0} 台手机当前均已暂停同步
+Sync_PhoneDisabledSummary	Phone directory sync is off	已关闭手机目录同步
 Sync_NoPhonesMain	Photo Sync: No paired phones yet	照片同步：尚未配对手机
 Sync_RowDefaultSuffix	{0} (default)	{0}（默认）
 Sync_BadgeUnconfigured	Unconfigured	未配置
-Sync_BadgePaused	Paused	已暂停
+Sync_BadgeDisabled	Disabled	已关闭
 Sync_BadgeSyncing	Syncing	同步中
 Sync_BadgeError	Error	出错
 Sync_BadgeReady	Ready	已就绪
@@ -647,6 +639,7 @@ Sync_RowLastSync	Last sync {0}: {1}	最近同步 {0}：{1}
 Sync_SaveFailed	Save failed: {0}	保存失败：{0}
 Sync_PhotosDirInvalid	Invalid photos folder: {0}	照片目录无效：{0}
 Sync_ScreenshotsDirInvalid	Invalid screenshots folder: {0}	截图目录无效：{0}
+Sync_PhoneDeviceDirInvalid	Invalid {1} folder for "{0}": {2}	手机“{0}”的{1}目录无效：{2}
 Sync_NeedAbsPath	Please use a full absolute path.	请使用完整的绝对路径。
 Sync_DriveNotFound	Drive or root directory does not exist: {0}	磁盘或根目录不存在：{0}
 Settings_NavAppearance	Theme & Language	外观与语言
@@ -658,20 +651,27 @@ Settings_PairingSubtitle	Pair phones, viewers, or other PCs in the same network;
 Settings_ConnectPcToggle	Connect Another PC…	连接另一台电脑…
 Settings_ShowAllDevices	Show All ({0})	展开全部（{0}）
 Settings_NoDevices	No paired devices yet. Click "Pair New Device…" above to scan the QR code.	尚未配对设备。点击上方“配对新设备…”扫码完成配对。
-Settings_DeviceLegacyFolders	Custom folders: {0}	独立目录：{0}
-Settings_UseGlobalFolders	Use Shared Folders	改用统一目录
-Settings_LegacyFolderCleared	Switched "{0}" to shared phone sync folders.	已将“{0}”切换为统一手机同步目录。
+Settings_DeviceFolderSummary	Folders: {0}	独立目录：{0}
+Settings_DeviceDefaultSummary	Using default phone sync folders	使用默认手机同步目录
 Settings_CardRoot	Photo Root Folder	照片根目录
-Settings_RootHint	The photo library and phone sync share this root folder. If missing, it is created when you start the app, save settings or open the folder.	照片库与手机同步共用此根目录。目录不存在时，启动应用、保存设置或打开目录会自动创建。
-Settings_InvalidPhotoRoot	Enter a valid absolute path for the root folder, such as D:\Photo.	请输入有效的根目录绝对路径，例如 D:\Photo。
+Settings_RootHint	Optional: leave empty to run without a photo root (phone sync only). If missing, the folder is created automatically; desktop root sync excludes nested phone sync folders.	可选：留空表示不设置照片根目录（仅同步手机目录）。目录不存在时自动创建；桌面端同步根目录时会自动排除位于其内的手机目录。
+Settings_InvalidPhotoRoot	Enter a valid absolute path for the root folder, such as D:\Photo, or leave empty.	请输入有效的根目录绝对路径（例如 D:\Photo），或留空不使用根目录。
 Settings_RootCreationFailed	Could not create the root folder. Check that the drive is available, the path is not a file and you have write access.	无法创建根目录。请检查磁盘是否可用、是否存在同名文件，以及是否有写入权限。
 Settings_OpenRootFailed	Could not create or open the root folder: {0}	无法创建或打开根目录：{0}
 Settings_PhotoRoot	Root Folder	根目录
-Settings_PhotoRootPlaceholder	Select the photo library root folder on this PC	请选择电脑上的照片根目录
+Settings_PhotoRootPlaceholder	Leave empty for phone-sync-only mode, or choose a root folder	留空表示不设置根目录（仅同步手机目录），或选择根目录
+Settings_ClearRoot	Clear	清空
 Settings_CardPhoneSync	Phone Sync Folders	手机同步目录
-Settings_PhoneSyncHint	Configure Photos and Screenshots sync folders separately; leave empty to use default subfolders inside the root directory.	可分别设置「照片」和「截图」同步目录；留空时默认保存在根目录下的「手机照片」和「手机截图」中。
+Settings_PhoneSyncEnabled	Enable phone directory sync (can be turned off independently of the photo root)	启用手机目录同步（可与照片根目录独立开关）
+Settings_PhoneSyncDisabledHint	Phone directory sync is disabled on this PC. Connected phones will pause syncing until re-enabled.	本机已关闭手机目录同步，已连接手机将暂停目录同步，重新勾选即可恢复。
+Settings_PhoneSyncHint	Configure default Photos/Screenshots sync folders and optional per-phone directories below; leave default folders empty to use subfolders under the photo root.	可配置全局默认「照片/截图」目录，并为每台手机单独指定不同目录；默认目录留空时自动放在照片根目录下（无根目录时请直接指定路径）。
+Settings_PerDevicePhoneSyncTitle	Per-Phone Sync Folders	各手机独立同步目录
+Settings_PerDevicePhoneSyncHint	Each paired phone can have its own Photos and Screenshots directories; leave empty to follow the default folders above.	每台已配对手机可单独设置照片和截图目录，互不冲突；留空时自动沿用上方默认目录。
+Settings_DeviceBadgeCustom	Custom	独立目录
+Settings_DeviceBadgeDefault	Default	默认目录
+Settings_DeviceResetDefault	Restore Default	恢复默认
 Settings_DefaultPathPlaceholder	Default: {0}	默认：{0}
-Settings_NeedRootFirst	Set a root directory above, or pick a folder	请先设置上方根目录，或直接选择目录
+Settings_NeedRootFirst	Set a root folder above, or pick a folder directly	请设置上方根目录，或直接选择目录
 Settings_ResetDefaultShort	Default	默认
 Settings_EffectivePreviewLabel	Effective sync folders	当前生效目录
 Settings_SaveDirectories	Save Directory Settings	保存目录设置
@@ -830,7 +830,7 @@ FolderSetup_PhotosLabel	Photos Folder (Phone Camera)	照片文件夹（手机相
 FolderSetup_PhotosPlaceholder	Default: <Root>\手机照片	默认：<根目录>\手机照片
 FolderSetup_ScreenshotsLabel	Screenshots Folder (Screenshots & Screen Recordings)	截图文件夹（手机截图与录屏）
 FolderSetup_ScreenshotsPlaceholder	Default: <Root>\手机截图	默认：<根目录>\手机截图
-FolderSetup_Hint	Missing folders are created automatically when saved, and photo/screenshot sync will be enabled for this device. You can change them later in Management Window → "Settings".	保存时将自动创建不存在的目录，并为该设备启用照片和截图同步。后续也可在管理窗口“设置”页修改。
+FolderSetup_Hint	Missing folders are created automatically when saved and apply to this phone (matching the default keeps using the shared default rule). You can change or restore defaults later in Management Window → "Settings".	保存时将自动创建不存在的目录，并作为该手机的同步目录（与默认路径相同时自动沿用默认规则）。后续可在管理窗口“设置”页随时修改或恢复默认。
 FolderSetup_ResetDefault	Restore Root Defaults	恢复根目录默认
 FolderSetup_Skip	Set Up Later	稍后设置
 FolderSetup_Save	Save & Enable	保存并启用

@@ -24,7 +24,6 @@ data class MeshServerEntry(
     val publicHost: String = "",
     val source: String = "mesh",
     val introducedBy: String = "",
-    val syncEnabled: Boolean = false,
     val updatedAtMs: Long = 0L,
 ) {
     val allHosts: List<String>
@@ -206,28 +205,6 @@ class Settings(private val context: Context) : LanPairingStore {
             }
         }
         return outcome
-    }
-
-    suspend fun setMeshServerSyncEnabled(deviceId: String, enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            val updated = decodeMeshServers(prefs[Keys.meshServers]).map { entry ->
-                if (entry.deviceId == deviceId) entry.copy(syncEnabled = enabled) else entry
-            }
-            prefs[Keys.meshServers] = encodeMeshServers(updated)
-        }
-    }
-
-    suspend fun isActiveServerSyncEnabled(): Boolean {
-        val prefs = data.first()
-        val servers = decodeMeshServers(prefs[Keys.meshServers])
-        if (servers.isEmpty()) return true
-        val activeServerId = prefs[Keys.serverDeviceId].orEmpty()
-        val activeFp = prefs[Keys.fingerprint].orEmpty()
-        val match = servers.firstOrNull {
-            (activeServerId.isNotEmpty() && it.deviceId == activeServerId) ||
-                (activeFp.isNotEmpty() && it.fingerprint.equals(activeFp, ignoreCase = true))
-        }
-        return match?.syncEnabled ?: true
     }
 
     /** Updates the server's currently advertised LAN and public addresses learned from /api/v1/status. */
@@ -540,7 +517,6 @@ class Settings(private val context: Context) : LanPairingStore {
                     publicHost = obj.optString("publicHost"),
                     source = obj.optString("source", "mesh"),
                     introducedBy = obj.optString("introducedBy"),
-                    syncEnabled = obj.optBoolean("syncEnabled", false),
                     updatedAtMs = obj.optLong("updatedAtMs", 0L),
                 )
             }.filter { it.deviceId.isNotBlank() && it.fingerprint.isNotBlank() }
@@ -559,7 +535,6 @@ class Settings(private val context: Context) : LanPairingStore {
                         .put("publicHost", s.publicHost)
                         .put("source", s.source)
                         .put("introducedBy", s.introducedBy)
-                        .put("syncEnabled", s.syncEnabled)
                         .put("updatedAtMs", s.updatedAtMs)
                 )
             }

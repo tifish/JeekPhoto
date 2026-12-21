@@ -104,14 +104,8 @@ public partial class DeviceSyncFolderSetupWindow : Window
         try
         {
             var settings = _host.Server.Settings.Clone();
-            settings.PhonePhotosDirectory = ServerSettings.NormalizePhoneSyncDirectory(
-                settings.PhotoRoot, Core.Api.SyncCategory.Photos, photosDir);
-            settings.PhoneScreenshotsDirectory = ServerSettings.NormalizePhoneSyncDirectory(
-                settings.PhotoRoot, Core.Api.SyncCategory.Screenshots, screenshotsDir);
-            settings.DeviceSyncFolders ??= [];
-            settings.DeviceSyncFolders.RemoveAll(c => string.Equals(c.DeviceId, DeviceId, StringComparison.Ordinal));
-
-            _host.Server.Devices.SetSyncEnabled(DeviceId, true);
+            settings.PhoneSyncEnabled = true;
+            settings.SetDevicePhoneSyncFolders(DeviceId, photosDir, screenshotsDir);
             await Task.Run(() => _host.ApplySettingsAsync(settings));
             Saved = true;
             Close();
