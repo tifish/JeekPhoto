@@ -96,6 +96,9 @@ public sealed class RemoteConfig
     /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
     public string Language { get; set; } = "";
 
+    /// <summary>UI theme preference: "" (follow system), "light", or "dark".</summary>
+    public string Theme { get; set; } = "";
+
     /// <summary>The device token, DPAPI-protected, base64.</summary>
     public string ProtectedToken { get; set; } = "";
 
@@ -249,6 +252,13 @@ public sealed class RemoteConfig
     {
         return JsonSettingsFile.TryLoad(path, ClientJsonContext.Default.RemoteConfig, out RemoteConfig config)
             ? config.Language
+            : "";
+    }
+
+    public static string ReadTheme(string path)
+    {
+        return JsonSettingsFile.TryLoad(path, ClientJsonContext.Default.RemoteConfig, out RemoteConfig config)
+            ? config.Theme
             : "";
     }
 

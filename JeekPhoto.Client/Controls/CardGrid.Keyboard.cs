@@ -13,6 +13,7 @@ namespace JeekPhoto.Client.Controls;
 public sealed partial class CardGrid
 {
     private static readonly IPen CursorPen = new Pen(Brushes.White, 2);
+    private static readonly IPen LightCursorPen = new Pen(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)), 2.5);
 
     private int _cursor = -1;
 

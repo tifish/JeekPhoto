@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace JeekPhoto.Client.Controls;
 
@@ -45,18 +46,46 @@ public sealed partial class CardGrid : Control
     public static readonly StyledProperty<BrowserSession?> SessionProperty =
         AvaloniaProperty.Register<CardGrid, BrowserSession?>(nameof(Session));
 
-    private static readonly IBrush CardSurfaceBrush = new SolidColorBrush(Color.FromRgb(0x19, 0x1D, 0x27));
-    private static readonly IBrush CardSurfaceHoverBrush = new SolidColorBrush(Color.FromRgb(0x21, 0x26, 0x34));
-    private static readonly IPen CardBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x28, 0x2E, 0x3D)), 1);
-    private static readonly IPen CardHoverBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x4B, 0x6B, 0xA8)), 1.25);
-    private static readonly IBrush AvatarHoverBackdrop = new SolidColorBrush(Color.FromArgb(0x88, 0x1E, 0x24, 0x32));
-    private static readonly IPen AvatarRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x2F, 0x36, 0x48)), 1.5);
-    private static readonly IPen AvatarHoverRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x52, 0x94, 0xFF)), 2);
-    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x20, 0x25, 0x33));
-    private static readonly IBrush PlaceholderIconBrush = new SolidColorBrush(Color.FromRgb(0x4E, 0x57, 0x6B));
-    private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
-    private static readonly IBrush TitleBrush = new SolidColorBrush(Color.FromRgb(0xF2, 0xF4, 0xF8));
-    private static readonly IBrush SubtitleBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
+    private static readonly IBrush DarkCardSurfaceBrush = new SolidColorBrush(Color.FromRgb(0x19, 0x1D, 0x27));
+    private static readonly IBrush DarkCardSurfaceHoverBrush = new SolidColorBrush(Color.FromRgb(0x21, 0x26, 0x34));
+    private static readonly IPen DarkCardBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x28, 0x2E, 0x3D)), 1);
+    private static readonly IPen DarkCardHoverBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x4B, 0x6B, 0xA8)), 1.25);
+    private static readonly IBrush DarkAvatarHoverBackdrop = new SolidColorBrush(Color.FromArgb(0x88, 0x1E, 0x24, 0x32));
+    private static readonly IPen DarkAvatarRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x2F, 0x36, 0x48)), 1.5);
+    private static readonly IPen DarkAvatarHoverRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x52, 0x94, 0xFF)), 2);
+    private static readonly IBrush DarkPlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x20, 0x25, 0x33));
+    private static readonly IBrush DarkPlaceholderIconBrush = new SolidColorBrush(Color.FromRgb(0x4E, 0x57, 0x6B));
+    private static readonly IBrush DarkHoverBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+    private static readonly IBrush DarkTitleBrush = new SolidColorBrush(Color.FromRgb(0xF2, 0xF4, 0xF8));
+    private static readonly IBrush DarkSubtitleBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
+
+    private static readonly IBrush LightCardSurfaceBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+    private static readonly IBrush LightCardSurfaceHoverBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xF4, 0xFA));
+    private static readonly IPen LightCardBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0xE2, 0xE6, 0xF0)), 1);
+    private static readonly IPen LightCardHoverBorderPen = new Pen(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)), 1.25);
+    private static readonly IBrush LightAvatarHoverBackdrop = new SolidColorBrush(Color.FromArgb(0xA0, 0xE8, 0xF0, 0xFE));
+    private static readonly IPen LightAvatarRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0xCF, 0xD6, 0xE4)), 1.5);
+    private static readonly IPen LightAvatarHoverRingPen = new Pen(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)), 2);
+    private static readonly IBrush LightPlaceholderBrush = new SolidColorBrush(Color.FromRgb(0xEA, 0xEE, 0xF5));
+    private static readonly IBrush LightPlaceholderIconBrush = new SolidColorBrush(Color.FromRgb(0x94, 0xA0, 0xB8));
+    private static readonly IBrush LightHoverBrush = new SolidColorBrush(Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+    private static readonly IBrush LightTitleBrush = new SolidColorBrush(Color.FromRgb(0x15, 0x19, 0x23));
+    private static readonly IBrush LightSubtitleBrush = new SolidColorBrush(Color.FromRgb(0x56, 0x60, 0x74));
+
+    private bool IsLightTheme => ActualThemeVariant == ThemeVariant.Light;
+    private IBrush CardSurfaceBrush => IsLightTheme ? LightCardSurfaceBrush : DarkCardSurfaceBrush;
+    private IBrush CardSurfaceHoverBrush => IsLightTheme ? LightCardSurfaceHoverBrush : DarkCardSurfaceHoverBrush;
+    private IPen CardBorderPen => IsLightTheme ? LightCardBorderPen : DarkCardBorderPen;
+    private IPen CardHoverBorderPen => IsLightTheme ? LightCardHoverBorderPen : DarkCardHoverBorderPen;
+    private IBrush AvatarHoverBackdrop => IsLightTheme ? LightAvatarHoverBackdrop : DarkAvatarHoverBackdrop;
+    private IPen AvatarRingPen => IsLightTheme ? LightAvatarRingPen : DarkAvatarRingPen;
+    private IPen AvatarHoverRingPen => IsLightTheme ? LightAvatarHoverRingPen : DarkAvatarHoverRingPen;
+    private IBrush PlaceholderBrush => IsLightTheme ? LightPlaceholderBrush : DarkPlaceholderBrush;
+    private IBrush PlaceholderIconBrush => IsLightTheme ? LightPlaceholderIconBrush : DarkPlaceholderIconBrush;
+    private IBrush HoverBrush => IsLightTheme ? LightHoverBrush : DarkHoverBrush;
+    private IBrush TitleBrush => IsLightTheme ? LightTitleBrush : DarkTitleBrush;
+    private IBrush SubtitleBrush => IsLightTheme ? LightSubtitleBrush : DarkSubtitleBrush;
+
     private static readonly Typeface TitleFace = new(FontFamily.Default, weight: FontWeight.SemiBold);
     private static readonly Typeface SubtitleFace = new(FontFamily.Default);
 
@@ -84,6 +113,12 @@ public sealed partial class CardGrid : Control
         EffectiveViewportChanged += (_, e) =>
         {
             _viewport = e.EffectiveViewport;
+            InvalidateVisual();
+        };
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            Array.Clear(_titles);
+            Array.Clear(_subtitles);
             InvalidateVisual();
         };
     }
@@ -358,7 +393,7 @@ public sealed partial class CardGrid : Control
         }
 
         if (index == _cursor && IsFocused)
-            context.DrawRectangle(null, CursorPen, rect.Inflate(3), 12, 12);
+            context.DrawRectangle(null, IsLightTheme ? LightCursorPen : CursorPen, rect.Inflate(3), 12, 12);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

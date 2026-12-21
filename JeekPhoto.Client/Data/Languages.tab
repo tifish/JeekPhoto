@@ -4,6 +4,11 @@ zh	Chinese	中文
 Lang_Auto	Follow System	跟随系统
 Lang_Label	Language	界面语言
 Lang_Hint	Switches immediately across all open windows.	立即生效，无需重启。
+Theme_Label	Theme	外观主题
+Theme_Auto	Follow System	跟随系统
+Theme_Light	Light	浅色
+Theme_Dark	Dark	深色
+Theme_Hint	Applies immediately to management and photo browser windows.	立即应用于管理窗口与浏览照片窗口。
 Common_Ok	OK	确定
 Common_Cancel	Cancel	取消
 Common_Close	Close	关闭
@@ -680,7 +685,42 @@ Settings_PublicHostPlaceholder	Dynamic DNS hostname, e.g. photo.example.com	动�
 Settings_PublicPort	Public Port	对外端口
 Settings_PublicPortPlaceholder	Router-mapped port; leave empty to match listen port	路由器映射的端口，留空表示与监听端口相同
 Settings_SaveAll	Save Settings	保存设置
-Settings_CardSystem	System, Language & Firewall	系统、语言与防火墙
+Settings_CardSystem	System, Updates & Firewall	系统、更新与防火墙
+Settings_CardAppearance	Appearance & Language	外观与语言
+Settings_CardStorage	Settings Storage Location	设置存储位置
+Settings_StorageSubtitle	Roaming preferences (theme, language, update options) follow this storage mode; machine-local state stays in LocalAppData.	可漫游偏好（主题、语言、更新选项）按此模式保存，支持外部编辑 10 秒防抖自动重载；本机状态固定保存在本地应用目录。
+Settings_StorageMode	Storage Mode	存储模式
+Settings_StorageUserDir	Default (User Roaming Directory)	默认（用户漫游目录）
+Settings_StoragePortable	Portable (Program Directory)	便携（程序目录）
+Settings_StorageCustom	Custom Directory	自定义目录
+Settings_StoragePortableBadge	Portable Forced	已强制便携
+Settings_StoragePortableForcedHint	Detected a Config folder next to the executable; portable mode takes precedence on startup until moved or removed.	检测到程序目录下存在 Config 文件夹，启动时强制使用便携模式；切出时需移动或清理该目录。
+Settings_StorageCustomDir	Custom Base Folder	自定义目录
+Settings_StorageCustomPlaceholder	Select a base folder (Config subfolder will be created inside)	选择基础目录（程序会在其下自动使用 Config 子目录）
+Settings_StorageApplyCustom	Switch Location	切换位置
+Settings_StorageActiveDir	Roaming Config	可漫游配置目录
+Settings_StorageLocalDir	Machine Config	本机配置目录
+Settings_StorageOpenDir	Open Folder	打开目录
+Settings_StoragePickCustomDir	Select Custom Settings Base Folder	选择自定义设置基础目录
+Settings_StorageMoveTitle	Change Settings Storage Location	切换设置存储位置
+Settings_StorageMovePrompt	Switch roaming settings to "{0}". Move existing config files from the current directory to the new location? Choosing "Don't Move" uses the target location directly and loads existing preferences if present.	即将把可漫游配置切换到“{0}”。是否将现有配置文件一起移动到新目录？选择“不移动”将直接使用新目录（若已有配置会自动加载）。
+Settings_StorageLeavePortableTitle	Leave Portable Mode	切出便携模式
+Settings_StorageLeavePortablePrompt	Switch roaming settings from portable mode to "{0}". To avoid re-entering portable mode on next startup, the Config folder next to the executable must be moved or removed.	即将从便携模式切换到“{0}”。为避免下次启动重新进入便携模式，必须移动或清理程序目录下的 Config 文件夹。请选择处理方式：
+Settings_StorageBtnMove	Move Existing Files	移动现有文件
+Settings_StorageBtnUseNew	Don't Move (Use New Location)	不移动，直接使用
+Settings_StorageBtnDeletePortable	Remove Portable Folder & Switch	清理便携目录并切换
+Settings_StorageConflictTitle	Config File Already Exists	目标配置文件已存在
+Settings_StorageConflictPrompt	The destination already contains "{0}". How would you like to handle it?	目标位置已存在文件“{0}”，请选择处理方式：
+Settings_StorageConflictUseSource	Replace With Current	用当前文件覆盖
+Settings_StorageConflictKeepDest	Keep Destination	保留目标文件
+Settings_StorageSwitched	Settings storage switched to: {0}	设置存储位置已切换至：{0}
+Settings_StorageSwitchedReloaded	Switched to {0} and loaded existing preferences.	已切换至 {0} 并加载了该位置的既有配置。
+Settings_StorageReloadedExternal	External config change detected and applied.	检测到配置文件外部变更，已自动重载应用。
+Settings_StorageErrEmpty	Please select or enter a custom base folder first.	请先选择或填写自定义基础目录。
+Settings_StorageErrNotAbs	Please enter a full absolute path.	请输入完整的绝对路径。
+Settings_StorageErrDriveMissing	Drive or root directory does not exist.	磁盘或根目录不存在。
+Settings_StorageErrEndsWithConfig	Select the parent folder rather than a folder named "Config" (the app manages the Config subfolder automatically).	请选择上层目录，不要直接选择名为“Config”的目录（程序会自动使用其下的 Config 子目录）。
+Settings_StorageErrFailed	Failed to switch settings storage: {0}	切换设置存储位置失败：{0}
 Settings_UpdateInterval	Auto-Check Updates	自动检查更新
 Settings_UpdateEvery6Hours	Every 6 hours	每 6 小时
 Settings_UpdateDaily	Daily	每天

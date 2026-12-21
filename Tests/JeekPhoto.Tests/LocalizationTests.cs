@@ -69,22 +69,42 @@ public sealed class LocalizationTests
     }
 
     [Fact]
-    public void ConfigPersistence_PreservesLanguage()
+    public void ThemeSettings_NormalizeAndMapIndices()
+    {
+        Assert.Equal("", AppTheme.NormalizeSavedTheme(null));
+        Assert.Equal("", AppTheme.NormalizeSavedTheme(""));
+        Assert.Equal("", AppTheme.NormalizeSavedTheme("system"));
+        Assert.Equal("light", AppTheme.NormalizeSavedTheme("Light"));
+        Assert.Equal("dark", AppTheme.NormalizeSavedTheme("DARK"));
+
+        Assert.Equal(0, AppTheme.ThemeCodeToIndex(""));
+        Assert.Equal(1, AppTheme.ThemeCodeToIndex("light"));
+        Assert.Equal(2, AppTheme.ThemeCodeToIndex("dark"));
+
+        Assert.Equal("", AppTheme.ThemeIndexToCode(0));
+        Assert.Equal("light", AppTheme.ThemeIndexToCode(1));
+        Assert.Equal("dark", AppTheme.ThemeIndexToCode(2));
+    }
+
+    [Fact]
+    public void ConfigPersistence_PreservesLanguageAndTheme()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"JeekPhotoLocTest_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         try
         {
             var paths = new AppPaths(tempDir);
-            var serverSettings = new ServerSettings { Language = "en" };
+            var serverSettings = new ServerSettings { Language = "en", Theme = "light" };
             serverSettings.Save(paths);
             var loadedServer = ServerSettings.Load(paths);
             Assert.Equal("en", loadedServer.Language);
+            Assert.Equal("light", loadedServer.Theme);
 
             var remotePath = Path.Combine(tempDir, "Remote.json");
-            var remote = new RemoteConfig { Language = "zh" };
+            var remote = new RemoteConfig { Language = "zh", Theme = "dark" };
             remote.Save(remotePath);
             Assert.Equal("zh", RemoteConfig.ReadLanguage(remotePath));
+            Assert.Equal("dark", RemoteConfig.ReadTheme(remotePath));
         }
         finally
         {

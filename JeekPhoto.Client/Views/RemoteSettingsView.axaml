@@ -32,16 +32,23 @@
                 </StackPanel>
             </Border>
 
-            <!-- Language Card -->
+            <!-- Appearance & Language Card -->
             <Border Classes="card">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="{loc:Localize Lang_Label}" Classes="sectionTitle" />
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <ComboBox x:Name="LanguageComboBox" Width="180"
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{loc:Localize Settings_CardAppearance}" Classes="sectionTitle" />
+                    <Grid ColumnDefinitions="108,Auto,*" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="12">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Theme_Label}" VerticalAlignment="Center" Classes="muted" />
+                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="ThemeComboBox" Width="180"
+                                  ItemsSource="{Binding ThemeOptions}"
+                                  SelectedIndex="{Binding SelectedThemeIndex}" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="{loc:Localize Theme_Hint}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Lang_Label}" VerticalAlignment="Center" Classes="muted" />
+                        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="LanguageComboBox" Width="180"
                                   ItemsSource="{Binding LanguageOptions}"
                                   SelectedIndex="{Binding SelectedLanguageIndex}" />
-                        <TextBlock Text="{loc:Localize Lang_Hint}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    </StackPanel>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{loc:Localize Lang_Hint}" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </Grid>
                 </StackPanel>
             </Border>
 

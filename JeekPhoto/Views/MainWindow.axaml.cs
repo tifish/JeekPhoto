@@ -19,9 +19,77 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
     }
 
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        if (Vm is { } vm)
+        {
+            vm.ConfirmStorageSwitchAsync = ConfirmStorageSwitchAsync;
+            vm.ResolveStorageConflictAsync = ResolveStorageConflictAsync;
+        }
+    }
+
+    private async Task<StorageSwitchConfirmation> ConfirmStorageSwitchAsync(bool leavingPortable, string destConfigDir)
+    {
+        if (leavingPortable)
+        {
+            var choice = await Dialogs.ChooseAsync(
+                this,
+                Localizer.Get(LocKeys.Settings_StorageLeavePortableTitle),
+                Localizer.Get(LocKeys.Settings_StorageLeavePortablePrompt, destConfigDir),
+                [
+                    ("cancel", Localizer.Get(LocKeys.Common_Cancel), false, false),
+                    ("delete", Localizer.Get(LocKeys.Settings_StorageBtnDeletePortable), false, true),
+                    ("move", Localizer.Get(LocKeys.Settings_StorageBtnMove), true, false),
+                ]);
+            return choice switch
+            {
+                "move" => StorageSwitchConfirmation.MoveFiles,
+                "delete" => StorageSwitchConfirmation.DeletePortableAndSwitch,
+                _ => StorageSwitchConfirmation.Cancel,
+            };
+        }
+
+        var normalChoice = await Dialogs.ChooseAsync(
+            this,
+            Localizer.Get(LocKeys.Settings_StorageMoveTitle),
+            Localizer.Get(LocKeys.Settings_StorageMovePrompt, destConfigDir),
+            [
+                ("cancel", Localizer.Get(LocKeys.Common_Cancel), false, false),
+                ("use_new", Localizer.Get(LocKeys.Settings_StorageBtnUseNew), false, false),
+                ("move", Localizer.Get(LocKeys.Settings_StorageBtnMove), true, false),
+            ]);
+        return normalChoice switch
+        {
+            "move" => StorageSwitchConfirmation.MoveFiles,
+            "use_new" => StorageSwitchConfirmation.UseNewWithoutMoving,
+            _ => StorageSwitchConfirmation.Cancel,
+        };
+    }
+
+    private async Task<ConfigFileConflictChoice> ResolveStorageConflictAsync(string sourceFile, string destFile)
+    {
+        var name = Path.GetFileName(destFile);
+        var choice = await Dialogs.ChooseAsync(
+            this,
+            Localizer.Get(LocKeys.Settings_StorageConflictTitle),
+            Localizer.Get(LocKeys.Settings_StorageConflictPrompt, name),
+            [
+                ("cancel", Localizer.Get(LocKeys.Common_Cancel), false, false),
+                ("keep_dest", Localizer.Get(LocKeys.Settings_StorageConflictKeepDest), false, false),
+                ("use_source", Localizer.Get(LocKeys.Settings_StorageConflictUseSource), true, false),
+            ]);
+        return choice switch
+        {
+            "use_source" => ConfigFileConflictChoice.UseSource,
+            "keep_dest" => ConfigFileConflictChoice.KeepDestination,
+            _ => ConfigFileConflictChoice.Cancel,
+        };
+    }
 
     public void ShowStatus() => Tabs.SelectedItem = StatusTab;
 
@@ -29,7 +97,12 @@ public partial class MainWindow : Window
     {
         Tabs.SelectedItem = SettingsTab;
         if (expandConnectPc && Vm is { } vm)
+        {
             vm.IsConnectPcExpanded = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(
+                () => PairingCard.BringIntoView(),
+                Avalonia.Threading.DispatcherPriority.Loaded);
+        }
     }
 
     private void OnPairClicked(object? sender, RoutedEventArgs e) => ShowPairing();
@@ -243,6 +316,16 @@ public partial class MainWindow : Window
                 vm.CacheDirectory = path;
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick cache directory failed"); }
+    }
+
+    private async void OnBrowseCustomConfigDirectory(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Vm is { } vm && await PickFolderAsync(Localizer.Get(LocKeys.Settings_StoragePickCustomDir), vm.CustomConfigDirectory) is { } path)
+                vm.CustomConfigDirectory = path;
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Pick custom settings directory failed"); }
     }
 
     private async Task<string?> PickFolderAsync(string title, string current)

@@ -13,6 +13,8 @@ namespace JeekPhoto.Core;
     PropertyNameCaseInsensitive = true,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ServerSettings))]
+[JsonSerializable(typeof(MachineSettings))]
+[JsonSerializable(typeof(RoamingSettings))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(List<PersonRecord>))]
 [JsonSerializable(typeof(List<PairedDevice>))]

@@ -88,6 +88,7 @@
         </Style>
     </UserControl.Styles>
 
+    <ThemeVariantScope RequestedThemeVariant="Dark">
     <Grid ColumnDefinitions="*,Auto">
         <Grid x:Name="Stage" Background="#090A0D">
             <c:ZoomImage x:Name="Image" Source="{Binding Image}" ContentSize="{Binding ContentSize}" Orientation="{Binding Orientation}"
@@ -251,4 +252,5 @@
             </DockPanel>
         </Border>
     </Grid>
+    </ThemeVariantScope>
 </UserControl>

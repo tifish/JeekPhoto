@@ -34,11 +34,16 @@ public partial class App : Application
     public string TrayText { get; private set; } = AppVersion.TrayBrandText;
     public AppHost Host { get; private set; } = null!;
 
+    private AppPreferencesStore? _startupPreferences;
+
     public override void Initialize()
     {
-        var savedLanguage = ServerSettings.Load(new JeekPhoto.Core.AppPaths(AppContext.BaseDirectory)).Language;
-        AppLocalization.Initialize(savedLanguage);
+        var paths = new JeekPhoto.Core.AppPaths(AppContext.BaseDirectory);
+        _startupPreferences = new AppPreferencesStore(DebugInstanceContext.SettingsStorageAppName, legacyAppPaths: paths);
+        var roaming = _startupPreferences.Roaming;
+        AppLocalization.Initialize(roaming.Language);
         AvaloniaXamlLoader.Load(this);
+        AppTheme.ApplyTheme(roaming.Theme);
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -47,7 +52,8 @@ public partial class App : Application
         {
             // Closing the window only hides it; the server keeps running until Exit in the tray.
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            Host = new AppHost();
+            Host = new AppHost(_startupPreferences);
+            _startupPreferences = null;
             Host.Firewall.BeforeElevation = async () =>
             {
                 await Dispatcher.UIThread.InvokeAsync(() =>
@@ -333,8 +339,11 @@ public partial class App : Application
 
     private void OnServerSettingsChanged() => Dispatcher.UIThread.Post(() =>
     {
-        if (!_exiting)
-            ConfigureUpdateCheckTimer();
+        if (_exiting)
+            return;
+        AppLocalization.ApplyLanguage(Host.Server.Settings.Language);
+        AppTheme.ApplyTheme(Host.Server.Settings.Theme);
+        ConfigureUpdateCheckTimer();
     });
 
     private void ConfigureUpdateCheckTimer()

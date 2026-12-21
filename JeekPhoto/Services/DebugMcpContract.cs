@@ -124,7 +124,27 @@ public static class DebugMcpContract
             {
                 ["language"] = Prop("string", "Language code: '' / 'auto', 'en', or 'zh'. Omit to read current state."),
                 ["showSettings"] = Prop("boolean", "Open the Management window on the Settings tab."),
-                ["persist"] = Prop("boolean", "Also save the language to Settings.json (default false)."),
+                ["persist"] = Prop("boolean", "Also save the language to roaming settings (default false)."),
+            }),
+        Tool("set_theme",
+            "Get or live-switch the desktop UI theme ('', 'system', 'light', or 'dark'). Optionally opens the Settings tab and/or browser window.",
+            new()
+            {
+                ["theme"] = Prop("string", "Theme code: '' / 'system', 'light', or 'dark'. Omit to read current state."),
+                ["showSettings"] = Prop("boolean", "Open the Management window on the Settings tab."),
+                ["showBrowser"] = Prop("boolean", "Also open/activate the photo browser window."),
+                ["persist"] = Prop("boolean", "Also save the theme to roaming settings (default false)."),
+            }),
+        Tool("settings_storage_probe",
+            "Inspect or test roaming/machine settings storage location (UserDirectory / ProgramDirectory / CustomDirectory), migration, and reload.",
+            new()
+            {
+                ["action"] = Prop("string", "'status' (default), 'switch', or 'reload'."),
+                ["location"] = Prop("string", "For action='switch': 'user' | 'portable' | 'custom'."),
+                ["customDir"] = Prop("string", "For location='custom': base folder without trailing Config."),
+                ["moveFiles"] = Prop("boolean", "For action='switch': move existing Config files (default true)."),
+                ["deletePortable"] = Prop("boolean", "For action='switch' leaving portable without moving: delete <ProgramDir>\\Config (default false)."),
+                ["showSettings"] = Prop("boolean", "Open the Management window on the Settings tab after the action."),
             }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +

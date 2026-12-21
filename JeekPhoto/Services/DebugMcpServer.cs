@@ -87,7 +87,8 @@ internal static class DebugMcpServer
                 CurrentApp.ShowSettings(expandConnectPc);
                 if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
                 {
-                    return $"Settings tab shown (pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', photos='{vm.EffectivePhonePhotosText}', screenshots='{vm.EffectivePhoneScreenshotsText}', expandConnectPc={vm.IsConnectPcExpanded}).";
+                    var storage = CurrentApp.Host.Preferences.GetSnapshot();
+                    return $"Settings tab shown (theme='{JeekPhoto.Client.AppTheme.SavedTheme}', language='{JeekPhoto.Client.AppLocalization.SavedLanguage}', storage={storage.EffectiveLocation}, roamingDir='{storage.ActiveRoamingConfigDir}', pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', photos='{vm.EffectivePhonePhotosText}', screenshots='{vm.EffectivePhoneScreenshotsText}', expandConnectPc={vm.IsConnectPcExpanded}).";
                 }
                 return "Settings tab shown.";
             });
@@ -214,6 +215,102 @@ internal static class DebugMcpServer
                 updated.Language = JeekPhoto.Client.AppLocalization.SavedLanguage;
                 await Task.Run(() => CurrentApp.Host.ApplySettingsAsync(updated));
             }
+            return ToolText(payload.ToJsonString(PrettyOptions));
+        });
+        host.AddTool("set_theme", async args =>
+        {
+            var themeArg = args["theme"]?.GetValue<string>();
+            var showSettings = args["showSettings"]?.GetValue<bool>() == true;
+            var showBrowser = args["showBrowser"]?.GetValue<bool>() == true;
+            var persist = args["persist"]?.GetValue<bool>() == true;
+            var payload = await OnUiAsync(() =>
+            {
+                if (themeArg is not null)
+                    JeekPhoto.Client.AppTheme.ApplyTheme(themeArg);
+                if (showSettings)
+                    CurrentApp.ShowSettings();
+                if (showBrowser)
+                    CurrentApp.ShowBrowser();
+                return new JsonObject
+                {
+                    ["savedTheme"] = JeekPhoto.Client.AppTheme.SavedTheme,
+                    ["appRequestedTheme"] = CurrentApp.RequestedThemeVariant?.Key?.ToString() ?? "Default",
+                    ["appActualTheme"] = CurrentApp.ActualThemeVariant?.Key?.ToString() ?? "",
+                    ["mainWindowTheme"] = (Desktop?.MainWindow as Window)?.ActualThemeVariant?.Key?.ToString() ?? "",
+                    ["browserWindowTheme"] = CurrentApp.Browser?.ActualThemeVariant?.Key?.ToString() ?? "",
+                };
+            });
+            if (themeArg is not null && persist)
+            {
+                var updated = Server.Settings.Clone();
+                updated.Theme = JeekPhoto.Client.AppTheme.SavedTheme;
+                await Task.Run(() => CurrentApp.Host.ApplySettingsAsync(updated));
+            }
+            return ToolText(payload.ToJsonString(PrettyOptions));
+        });
+        host.AddTool("settings_storage_probe", async args =>
+        {
+            var action = (args["action"]?.GetValue<string>() ?? "status").Trim().ToLowerInvariant();
+            var showSettings = args["showSettings"]?.GetValue<bool>() == true;
+            StorageSwitchResult? switchResult = null;
+            bool? reloaded = null;
+
+            if (action == "switch")
+            {
+                var locStr = (args["location"]?.GetValue<string>() ?? "user").Trim().ToLowerInvariant();
+                var target = locStr switch
+                {
+                    "portable" or "program" or "programdirectory" => StorageLocation.ProgramDirectory,
+                    "custom" or "customdirectory" => StorageLocation.CustomDirectory,
+                    _ => StorageLocation.UserDirectory,
+                };
+                var customDir = args["customDir"]?.GetValue<string>();
+                var moveFiles = args["moveFiles"]?.GetValue<bool>() ?? true;
+                var deletePortable = args["deletePortable"]?.GetValue<bool>() ?? false;
+                switchResult = await CurrentApp.Host.Preferences.SwitchStorageLocationAsync(
+                    target,
+                    customDir,
+                    moveExistingFiles: moveFiles,
+                    deletePortableWhenNotMoving: deletePortable);
+            }
+            else if (action == "reload")
+            {
+                reloaded = CurrentApp.Host.Preferences.ReloadRoamingIfChanged();
+            }
+
+            var payload = await OnUiAsync(() =>
+            {
+                if (showSettings)
+                    CurrentApp.ShowSettings();
+                var snap = CurrentApp.Host.Preferences.GetSnapshot();
+                var roaming = CurrentApp.Host.Preferences.Roaming;
+                var obj = new JsonObject
+                {
+                    ["action"] = action,
+                    ["savedLocation"] = snap.SavedLocation.ToString(),
+                    ["effectiveLocation"] = snap.EffectiveLocation.ToString(),
+                    ["isPortableForced"] = snap.IsPortableForced,
+                    ["customConfigDirectory"] = snap.CustomConfigDirectory,
+                    ["activeRoamingConfigDir"] = snap.ActiveRoamingConfigDir,
+                    ["localConfigDir"] = snap.LocalConfigDir,
+                    ["programConfigDir"] = snap.ProgramConfigDir,
+                    ["userRoamingConfigDir"] = snap.UserRoamingConfigDir,
+                    ["roamingLanguage"] = roaming.Language,
+                    ["roamingTheme"] = roaming.Theme,
+                    ["roamingUpdateIntervalHours"] = roaming.UpdateCheckIntervalHours,
+                    ["roamingDisableUpdateMirror"] = roaming.DisableUpdateMirror,
+                };
+                if (switchResult is not null)
+                {
+                    obj["switchSuccess"] = switchResult.Success;
+                    obj["switchCancelled"] = switchResult.Cancelled;
+                    obj["switchReloadedFromTarget"] = switchResult.ReloadedFromTarget;
+                    obj["switchError"] = switchResult.Error;
+                }
+                if (reloaded is not null)
+                    obj["reloaded"] = reloaded.Value;
+                return obj;
+            });
             return ToolText(payload.ToJsonString(PrettyOptions));
         });
         host.AddTool("show_about_window", async _ =>

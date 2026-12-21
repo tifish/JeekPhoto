@@ -4,7 +4,7 @@ using JeekPhoto.Client.ViewModels;
 
 namespace JeekPhoto.Client.Views;
 
-/// <summary>The photo browser in a window of its own, dark like the phone's viewer.</summary>
+/// <summary>The photo browser in a window of its own, following the app theme.</summary>
 public sealed class BrowserWindow : Window
 {
     public BrowserWindow(BrowserViewModel browser, string title)
@@ -15,7 +15,6 @@ public sealed class BrowserWindow : Window
         MinWidth = 640;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        RequestedThemeVariant = ThemeVariant.Dark;
         DataContext = browser;
         Content = new BrowserView { Name = "Browser" };
         Closed += (_, _) => browser.Dispose();

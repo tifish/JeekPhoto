@@ -87,17 +87,18 @@ public static class ShortcutsWindow
             for (var i = 0; i < items.Length; i++)
             {
                 grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                var keycapText = new TextBlock
+                {
+                    Text = items[i].Keys,
+                    FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+                    FontSize = 12,
+                };
+                keycapText.Bind(TextBlock.ForegroundProperty, keycapText.GetResourceObservable("AccentTextBrush"));
                 var keycap = new Border
                 {
                     HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = items[i].Keys,
-                        FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
-                        FontSize = 12,
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x82, 0xB4, 0xFF)),
-                    },
+                    Child = keycapText,
                 };
                 keycap.Classes.Add("keycap");
                 var what = new TextBlock
@@ -150,7 +151,6 @@ public static class ShortcutsWindow
             Height = 760,
             ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            RequestedThemeVariant = ThemeVariant.Dark,
             Content = scroller,
         };
         window.KeyDown += (_, e) =>

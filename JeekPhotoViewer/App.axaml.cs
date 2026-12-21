@@ -29,6 +29,7 @@ public partial class App : Application
     {
         AppLocalization.Initialize(RemoteConfig.ReadLanguage(ConfigPath));
         AvaloniaXamlLoader.Load(this);
+        AppTheme.ApplyTheme(RemoteConfig.ReadTheme(ConfigPath));
     }
 
     private IClassicDesktopStyleApplicationLifetime Desktop =>
@@ -180,7 +181,6 @@ public partial class App : Application
             Width = 680,
             Height = 460,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            RequestedThemeVariant = ThemeVariant.Dark,
             Icon = Icon,
             Content = new PairView { DataContext = Pair },
         };
@@ -217,6 +217,7 @@ public partial class App : Application
                 DeleteCache();
             config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
             config.Language = old?.Language ?? config.Language;
+            config.Theme = old?.Theme ?? config.Theme;
             config.Save(ConfigPath);
             ShowBrowser(config);
             PairWindow?.Close();

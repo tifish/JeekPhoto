@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using JeekPhoto.Client.Imaging;
@@ -72,10 +73,13 @@ public sealed partial class MediaGrid : Control
     public static readonly StyledProperty<long> HighlightIdProperty =
         AvaloniaProperty.Register<MediaGrid, long>(nameof(HighlightId));
 
-    private static readonly IBrush PlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x21, 0x2C));
-    private static readonly IBrush FailedBrush = new SolidColorBrush(Color.FromRgb(0x36, 0x20, 0x24));
+    private static readonly IBrush DarkPlaceholderBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x21, 0x2C));
+    private static readonly IBrush LightPlaceholderBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xEB, 0xF3));
+    private static readonly IBrush DarkFailedBrush = new SolidColorBrush(Color.FromRgb(0x36, 0x20, 0x24));
+    private static readonly IBrush LightFailedBrush = new SolidColorBrush(Color.FromRgb(0xFD, 0xE8, 0xE8));
     private static readonly IBrush HoverBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
     private static readonly IPen HoverBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)), 1.5);
+    private static readonly IPen LightHoverBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x88, 0x25, 0x63, 0xEB)), 1.5);
     private static readonly IBrush SelectedFrameBrush = new SolidColorBrush(Color.FromArgb(0x28, 0x3B, 0x82, 0xF6));
     private static readonly IBrush ShadowBrush = new SolidColorBrush(Color.FromArgb(0xB4, 0x0A, 0x0C, 0x10));
     private static readonly IBrush StarBackBrush = new SolidColorBrush(Color.FromArgb(0x88, 0x0A, 0x0C, 0x10));
@@ -83,13 +87,24 @@ public sealed partial class MediaGrid : Control
     private static readonly IBrush CheckHoverBrush = new SolidColorBrush(Color.FromArgb(0x88, 0x0A, 0x0C, 0x10));
     private static readonly IBrush CheckHoverFillBrush = new SolidColorBrush(Color.FromArgb(0x55, 0x3B, 0x82, 0xF6));
     private static readonly IPen CheckRingPen = new Pen(new SolidColorBrush(Color.FromArgb(0xDD, 0xFF, 0xFF, 0xFF)), 1.6);
-    private static readonly IBrush HeaderBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xF3, 0xF8));
-    private static readonly IBrush HeaderCountBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
+    private static readonly IBrush DarkHeaderBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xF3, 0xF8));
+    private static readonly IBrush LightHeaderBrush = new SolidColorBrush(Color.FromRgb(0x15, 0x19, 0x23));
+    private static readonly IBrush DarkHeaderCountBrush = new SolidColorBrush(Color.FromRgb(0x8E, 0x97, 0xAA));
+    private static readonly IBrush LightHeaderCountBrush = new SolidColorBrush(Color.FromRgb(0x56, 0x60, 0x74));
     private static readonly IBrush HeaderHoverBrush = new SolidColorBrush(Color.FromArgb(0x18, 0x82, 0xB4, 0xFF));
     private static readonly IBrush HeaderActionBgBrush = new SolidColorBrush(Color.FromArgb(0x1C, 0x3B, 0x82, 0xF6));
     private static readonly IBrush HeaderActionHoverBgBrush = new SolidColorBrush(Color.FromArgb(0x34, 0x3B, 0x82, 0xF6));
     private static readonly IPen HeaderActionBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x55, 0x3B, 0x82, 0xF6)), 1);
-    private static readonly IBrush HeaderActionTextBrush = new SolidColorBrush(Color.FromRgb(0x93, 0xC5, 0xFD));
+    private static readonly IBrush DarkHeaderActionTextBrush = new SolidColorBrush(Color.FromRgb(0x93, 0xC5, 0xFD));
+    private static readonly IBrush LightHeaderActionTextBrush = new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8));
+
+    private bool IsLightTheme => ActualThemeVariant == ThemeVariant.Light;
+    private IBrush PlaceholderBrush => IsLightTheme ? LightPlaceholderBrush : DarkPlaceholderBrush;
+    private IBrush FailedBrush => IsLightTheme ? LightFailedBrush : DarkFailedBrush;
+    private IPen EffectiveHoverBorderPen => IsLightTheme ? LightHoverBorderPen : HoverBorderPen;
+    private IBrush HeaderBrush => IsLightTheme ? LightHeaderBrush : DarkHeaderBrush;
+    private IBrush HeaderCountBrush => IsLightTheme ? LightHeaderCountBrush : DarkHeaderCountBrush;
+    private IBrush HeaderActionTextBrush => IsLightTheme ? LightHeaderActionTextBrush : DarkHeaderActionTextBrush;
     private static readonly IBrush LabelBrush = new SolidColorBrush(Color.FromArgb(0xEE, 0x1A, 0x1E, 0x28));
     private static readonly IPen LabelBorderPen = new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), 1);
     internal static readonly IBrush FavoriteBrush = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
@@ -144,6 +159,11 @@ public sealed partial class MediaGrid : Control
         // The keyboard cursor is drawn on its cell; a rectangle around the whole grid would say nothing.
         FocusAdorner = null;
         EffectiveViewportChanged += OnEffectiveViewportChanged;
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            _texts.Clear();
+            InvalidateVisual();
+        };
         _labelTimer.Tick += (_, _) =>
         {
             _labelTimer.Stop();
@@ -555,7 +575,7 @@ public sealed partial class MediaGrid : Control
         }
 
         if (hovered && !selected)
-            context.DrawRectangle(null, HoverBorderPen, imageRect.Deflate(0.75), imageRadius, imageRadius);
+            context.DrawRectangle(null, EffectiveHoverBorderPen, imageRect.Deflate(0.75), imageRadius, imageRadius);
 
         if (item.Hdr && _cell >= 105)
         {

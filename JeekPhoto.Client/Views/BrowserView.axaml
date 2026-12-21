@@ -28,7 +28,7 @@
     <UserControl.Resources>
         <ControlTheme x:Key="NavTabTheme" TargetType="RadioButton">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#9BA3B5" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="Padding" Value="0,10" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Cursor" Value="Hand" />
@@ -39,18 +39,18 @@
                             <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" />
                         </Border>
                         <Border x:Name="PART_Indicator" Width="3" Height="22" CornerRadius="2"
-                                Background="#3B82F6" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"
                                 Margin="2,0,0,0" IsVisible="False" />
                     </Grid>
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="#1E2330" />
-                <Setter Property="Foreground" Value="#E5EAF3" />
+                <Setter Property="Background" Value="{DynamicResource NavItemHoverBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             </Style>
             <Style Selector="^:checked">
-                <Setter Property="Background" Value="#243B82F6" />
-                <Setter Property="Foreground" Value="#FFFFFF" />
+                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource NavItemActiveTextBrush}" />
             </Style>
             <Style Selector="^:checked /template/ Border#PART_Indicator">
                 <Setter Property="IsVisible" Value="True" />
@@ -59,7 +59,7 @@
 
         <ControlTheme x:Key="NavActionTheme" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#9BA3B5" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="Padding" Value="0,10" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Cursor" Value="Hand" />
@@ -71,12 +71,12 @@
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="#1E2330" />
-                <Setter Property="Foreground" Value="#F2F4F8" />
+                <Setter Property="Background" Value="{DynamicResource NavItemHoverBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             </Style>
             <Style Selector="^:pressed">
-                <Setter Property="Background" Value="#243B82F6" />
-                <Setter Property="Foreground" Value="#FFFFFF" />
+                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource NavItemActiveTextBrush}" />
             </Style>
         </ControlTheme>
     </UserControl.Resources>
@@ -103,25 +103,25 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Foreground" Value="#CFD6E4" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.Icon:pointerover /template/ ContentPresenter#PART_ContentPresenter, ToggleButton.Icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#1EFFFFFF" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{DynamicResource IconButtonHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         </Style>
         <Style Selector="Button.Icon:pressed /template/ ContentPresenter#PART_ContentPresenter, ToggleButton.Icon:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#2EFFFFFF" />
+            <Setter Property="Background" Value="{DynamicResource IconButtonPressedBrush}" />
         </Style>
         <Style Selector="Button.Icon PathIcon, ToggleButton.Icon PathIcon">
             <Setter Property="Width" Value="18" />
             <Setter Property="Height" Value="18" />
         </Style>
         <Style Selector="ToggleButton.Icon:checked /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#2AFBBF24" />
-            <Setter Property="BorderBrush" Value="#55FBBF24" />
+            <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WarningBorderBrush}" />
         </Style>
     </UserControl.Styles>
 
@@ -228,8 +228,8 @@
                         <Border Classes="badge badgeWarning" Margin="0,0,6,0"
                                 IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Ellipse Width="7" Height="7" Fill="#FBBF24" VerticalAlignment="Center" />
-                                <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="#FDE68A" FontSize="12" VerticalAlignment="Center" />
+                                <Ellipse Width="7" Height="7" Fill="{DynamicResource WarningTextBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="StatusText" Text="{Binding StatusText}" Foreground="{DynamicResource WarningTextBrush}" FontSize="12" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
                         <Button x:Name="ReconnectButton" Content="{loc:Localize TopBar_Reconnect}" Classes="primary" Padding="10,5" FontSize="12.5" Margin="0,0,6,0"
@@ -304,8 +304,8 @@
                PlacementTarget="{Binding #RootGrid}" Placement="AnchorAndGravity" PlacementAnchor="Bottom" PlacementGravity="Top"
                VerticalOffset="-86" IsLightDismissEnabled="False">
             <Border x:Name="ToastBorder" Padding="18,10" CornerRadius="10"
-                    Background="#F01E2330" BorderBrush="#4482B4FF" BorderThickness="1">
-                <TextBlock Text="{Binding Toast}" Foreground="#F2F4F8" FontSize="13" TextWrapping="Wrap" MaxWidth="580" />
+                    Background="{DynamicResource ToastBackgroundBrush}" BorderBrush="{DynamicResource ToastBorderBrush}" BorderThickness="1">
+                <TextBlock Text="{Binding Toast}" Foreground="{DynamicResource ToastForegroundBrush}" FontSize="13" TextWrapping="Wrap" MaxWidth="580" />
             </Border>
         </Popup>
     </Grid>

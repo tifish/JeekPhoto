@@ -38,6 +38,13 @@
                     <SolidColorBrush x:Key="DangerTextBrush" Color="#F87171" />
                     <SolidColorBrush x:Key="SelectionBarBrush" Color="#1D2B44" />
                     <SolidColorBrush x:Key="SelectionBarBorderBrush" Color="#314B78" />
+                    <SolidColorBrush x:Key="NavItemHoverBrush" Color="#1E2330" />
+                    <SolidColorBrush x:Key="NavItemActiveTextBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#1EFFFFFF" />
+                    <SolidColorBrush x:Key="IconButtonPressedBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="ToastBackgroundBrush" Color="#F01E2330" />
+                    <SolidColorBrush x:Key="ToastBorderBrush" Color="#4482B4FF" />
+                    <SolidColorBrush x:Key="ToastForegroundBrush" Color="#F2F4F8" />
                 </ResourceDictionary>
 
                 <ResourceDictionary x:Key="Light">
@@ -54,6 +61,9 @@
                     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#151923" />
                     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#566074" />
                     <SolidColorBrush x:Key="TextMutedBrush" Color="#7C869B" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#7C869B" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#566074" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#566074" />
                     <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
                     <SolidColorBrush x:Key="AccentHoverBrush" Color="#1D4ED8" />
                     <SolidColorBrush x:Key="AccentPressedBrush" Color="#1E40AF" />
@@ -71,6 +81,13 @@
                     <SolidColorBrush x:Key="DangerTextBrush" Color="#DC2626" />
                     <SolidColorBrush x:Key="SelectionBarBrush" Color="#E8F0FE" />
                     <SolidColorBrush x:Key="SelectionBarBorderBrush" Color="#BFDBFE" />
+                    <SolidColorBrush x:Key="NavItemHoverBrush" Color="#E3E8F2" />
+                    <SolidColorBrush x:Key="NavItemActiveTextBrush" Color="#1D4ED8" />
+                    <SolidColorBrush x:Key="IconButtonHoverBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="IconButtonPressedBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="ToastBackgroundBrush" Color="#F21E2432" />
+                    <SolidColorBrush x:Key="ToastBorderBrush" Color="#442563EB" />
+                    <SolidColorBrush x:Key="ToastForegroundBrush" Color="#F8FAFC" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

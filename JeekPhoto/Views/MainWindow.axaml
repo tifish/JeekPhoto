@@ -260,7 +260,7 @@
             </ScrollViewer>
         </TabItem>
 
-        <!-- Tab 2: Unified Settings (Device Pairing, Root Folder, Phone Sync Folders, Network & System) -->
+        <!-- Tab 2: Unified Settings (Appearance & Language, Settings Storage, Root & Phone Sync, Pairing, Network & System) -->
         <TabItem x:Name="SettingsTab">
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -268,11 +268,190 @@
                     <TextBlock Text="{loc:Localize Main_TabSettings}" VerticalAlignment="Center" />
                 </StackPanel>
             </TabItem.Header>
-            <ScrollViewer Padding="24,20">
+            <ScrollViewer x:Name="SettingsScrollViewer" Padding="24,20">
                 <StackPanel Spacing="14" MaxWidth="720" HorizontalAlignment="Stretch">
                     <TextBlock Text="{loc:Localize Settings_Title}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
 
-                    <!-- 1. Device Pairing Card -->
+                    <!-- 1. Appearance & Language Card -->
+                    <Border Classes="card" x:Name="AppearanceCard">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="{loc:Localize Settings_CardAppearance}" Classes="sectionTitle" />
+                            <Grid ColumnDefinitions="132,Auto,*" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="10">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Theme_Label}" VerticalAlignment="Center" Classes="muted" />
+                                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="ThemeComboBox" Width="210"
+                                          ItemsSource="{Binding ThemeOptions}"
+                                          SelectedIndex="{Binding SelectedThemeIndex}" />
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="{loc:Localize Theme_Hint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Lang_Label}" VerticalAlignment="Center" Classes="muted" />
+                                <ComboBox Grid.Row="1" Grid.Column="1" x:Name="LanguageComboBox" Width="210"
+                                          ItemsSource="{Binding LanguageOptions}"
+                                          SelectedIndex="{Binding SelectedLanguageIndex}" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{loc:Localize Lang_Hint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2. Settings Storage Location Card -->
+                    <Border Classes="card" x:Name="StorageCard">
+                        <StackPanel Spacing="10">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" x:Name="PortableForcedBadge" Classes="badge badgeInfo"
+                                        IsVisible="{Binding IsPortableForced}" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Localize Settings_StoragePortableBadge}" FontSize="11.5" />
+                                </Border>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{loc:Localize Settings_CardStorage}" Classes="sectionTitle" />
+                                    <TextBlock Text="{loc:Localize Settings_StorageSubtitle}" Classes="caption" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <Grid ColumnDefinitions="132,*" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0" Text="{loc:Localize Settings_StorageMode}" VerticalAlignment="Center" Classes="muted" />
+                                <ComboBox Grid.Column="1" x:Name="StorageLocationComboBox" MinWidth="290" HorizontalAlignment="Left"
+                                          ItemsSource="{Binding StorageLocationOptions}"
+                                          SelectedIndex="{Binding SelectedStorageLocationIndex}"
+                                          IsEnabled="{Binding !StorageBusy}" />
+                            </Grid>
+
+                            <TextBlock x:Name="PortableForcedHintText"
+                                       Text="{loc:Localize Settings_StoragePortableForcedHint}"
+                                       Classes="caption" TextWrapping="Wrap"
+                                       IsVisible="{Binding IsPortableForced}" />
+
+                            <Grid ColumnDefinitions="132,*,Auto,Auto" ColumnSpacing="8"
+                                  IsVisible="{Binding IsCustomStorageSelected}">
+                                <TextBlock Grid.Column="0" Text="{loc:Localize Settings_StorageCustomDir}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Column="1" x:Name="CustomConfigDirectoryBox" Text="{Binding CustomConfigDirectory}"
+                                         PlaceholderText="{loc:Localize Settings_StorageCustomPlaceholder}"
+                                         IsEnabled="{Binding !StorageBusy}" />
+                                <Button Grid.Column="2" x:Name="BrowseCustomConfigButton" Content="{loc:Localize Common_Browse}"
+                                        Click="OnBrowseCustomConfigDirectory" IsEnabled="{Binding !StorageBusy}" />
+                                <Button Grid.Column="3" x:Name="ApplyCustomConfigButton" Content="{loc:Localize Settings_StorageApplyCustom}"
+                                        Classes="primary" Command="{Binding ApplyCustomStorageLocationCommand}"
+                                        IsEnabled="{Binding !StorageBusy}" />
+                            </Grid>
+
+                            <Border Background="{DynamicResource SurfaceElevatedBrush}"
+                                    BorderBrush="{DynamicResource BorderHairlineBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="12,9">
+                                <Grid ColumnDefinitions="120,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Settings_StorageActiveDir}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+                                    <SelectableTextBlock Grid.Row="0" Grid.Column="1" x:Name="ActiveRoamingConfigDirText"
+                                                         Text="{Binding ActiveRoamingConfigDir}" ToolTip.Tip="{Binding ActiveRoamingConfigDir}"
+                                                         FontFamily="Consolas" FontSize="12"
+                                                         TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Button Grid.Row="0" Grid.Column="2" x:Name="OpenRoamingConfigDirButton"
+                                            Content="{loc:Localize Settings_StorageOpenDir}" FontSize="12" Padding="10,4"
+                                            Command="{Binding OpenRoamingConfigDirectoryCommand}" VerticalAlignment="Center" />
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Settings_StorageLocalDir}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+                                    <SelectableTextBlock Grid.Row="1" Grid.Column="1" x:Name="LocalConfigDirText"
+                                                         Text="{Binding LocalConfigDir}" ToolTip.Tip="{Binding LocalConfigDir}"
+                                                         FontFamily="Consolas" FontSize="12"
+                                                         Foreground="{DynamicResource TextSecondaryBrush}"
+                                                         TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Button Grid.Row="1" Grid.Column="2" x:Name="OpenLocalConfigDirButton"
+                                            Content="{loc:Localize Settings_StorageOpenDir}" FontSize="12" Padding="10,4"
+                                            Command="{Binding OpenLocalConfigDirectoryCommand}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+
+                            <TextBlock x:Name="StorageMessageText"
+                                       Text="{Binding StorageMessage}"
+                                       Classes="muted"
+                                       Classes.errorText="{Binding StorageMessageIsError}"
+                                       TextWrapping="Wrap"
+                                       IsVisible="{Binding HasStorageMessage}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3. Root Directory Card -->
+                    <Border Classes="card" x:Name="RootDirectoryCard">
+                        <StackPanel Spacing="10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{loc:Localize Settings_CardRoot}" Classes="sectionTitle" />
+                                <TextBlock Text="{loc:Localize Settings_RootHint}" Classes="caption" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Grid ColumnDefinitions="96,*,Auto" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0" Text="{loc:Localize Settings_PhotoRoot}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}"
+                                         PlaceholderText="{loc:Localize Settings_PhotoRootPlaceholder}" />
+                                <Button Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhotoRoot" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 4. Phone Sync Directories Card -->
+                    <Border Classes="card" x:Name="PhoneSyncCard">
+                        <StackPanel Spacing="11">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" x:Name="SyncTabStatusText"
+                                           Text="{Binding PhoneSyncSummaryText}"
+                                           Classes.errorText="{Binding PhoneSyncSummaryIsError}"
+                                           Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
+                                <TextBlock Text="{loc:Localize Settings_CardPhoneSync}" Classes="sectionTitle" VerticalAlignment="Center" />
+                            </DockPanel>
+
+                            <ProgressBar x:Name="SyncTabProgressBar"
+                                         IsVisible="{Binding SyncActive}"
+                                         IsIndeterminate="{Binding SyncIndeterminate}"
+                                         Minimum="0"
+                                         Maximum="{Binding SyncProgressMax}"
+                                         Value="{Binding SyncProgressValue}"
+                                         Height="6" />
+
+                            <TextBlock Text="{loc:Localize Settings_PhoneSyncHint}" Classes="caption" TextWrapping="Wrap" />
+
+                            <Grid ColumnDefinitions="96,*,Auto,Auto" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhonePhotosDirectoryBox" Text="{Binding PhonePhotosDirectory}"
+                                         PlaceholderText="{Binding PhonePhotosPlaceholder}" />
+                                <Button Grid.Row="0" Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhonePhotosDirectory" />
+                                <Button Grid.Row="0" Grid.Column="3" x:Name="ResetPhonePhotosButton"
+                                        Content="{loc:Localize Settings_ResetDefaultShort}"
+                                        Command="{Binding ResetPhonePhotosDirectoryCommand}"
+                                        IsVisible="{Binding HasCustomPhonePhotos}" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" VerticalAlignment="Center" Classes="muted" />
+                                <TextBox Grid.Row="1" Grid.Column="1" x:Name="PhoneScreenshotsDirectoryBox" Text="{Binding PhoneScreenshotsDirectory}"
+                                         PlaceholderText="{Binding PhoneScreenshotsPlaceholder}" />
+                                <Button Grid.Row="1" Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhoneScreenshotsDirectory" />
+                                <Button Grid.Row="1" Grid.Column="3" x:Name="ResetPhoneScreenshotsButton"
+                                        Content="{loc:Localize Settings_ResetDefaultShort}"
+                                        Command="{Binding ResetPhoneScreenshotsDirectoryCommand}"
+                                        IsVisible="{Binding HasCustomPhoneScreenshots}" />
+                            </Grid>
+
+                            <!-- Effective resolved paths preview -->
+                            <Border Background="{DynamicResource SurfaceElevatedBrush}"
+                                    BorderBrush="{DynamicResource BorderHairlineBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="12,9">
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="{loc:Localize Settings_EffectivePreviewLabel}" Classes="caption" />
+                                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="3">
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" Classes="muted" FontSize="12" />
+                                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="EffectivePhonePhotosText"
+                                                   Text="{Binding EffectivePhonePhotosText}" FontSize="12" TextWrapping="Wrap" />
+
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" Classes="muted" FontSize="12" />
+                                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="EffectivePhoneScreenshotsText"
+                                                   Text="{Binding EffectivePhoneScreenshotsText}" FontSize="12" TextWrapping="Wrap" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <DockPanel Margin="0,2,0,0">
+                                <Button DockPanel.Dock="Left" x:Name="SaveDirectorySettingsButton"
+                                        Content="{loc:Localize Settings_SaveDirectories}" Classes="primary" Padding="16,7"
+                                        Command="{Binding SaveSettingsCommand}" />
+                                <TextBlock x:Name="DirectorySettingsMessageText" Text="{Binding SettingsMessage}" Classes="muted"
+                                           VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 5. Device Pairing Card -->
                     <Border Classes="card" x:Name="PairingCard">
                         <StackPanel Spacing="10">
                             <DockPanel>
@@ -412,92 +591,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 2. Root Directory Card -->
-                    <Border Classes="card" x:Name="RootDirectoryCard">
-                        <StackPanel Spacing="10">
-                            <StackPanel Spacing="2">
-                                <TextBlock Text="{loc:Localize Settings_CardRoot}" Classes="sectionTitle" />
-                                <TextBlock Text="{loc:Localize Settings_RootHint}" Classes="caption" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Grid ColumnDefinitions="96,*,Auto" ColumnSpacing="10">
-                                <TextBlock Grid.Column="0" Text="{loc:Localize Settings_PhotoRoot}" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Column="1" x:Name="PhotoRootBox" Text="{Binding PhotoRoot}"
-                                         PlaceholderText="{loc:Localize Settings_PhotoRootPlaceholder}" />
-                                <Button Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhotoRoot" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 3. Phone Sync Directories Card -->
-                    <Border Classes="card" x:Name="PhoneSyncCard">
-                        <StackPanel Spacing="11">
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Right" x:Name="SyncTabStatusText"
-                                           Text="{Binding PhoneSyncSummaryText}"
-                                           Classes.errorText="{Binding PhoneSyncSummaryIsError}"
-                                           Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
-                                <TextBlock Text="{loc:Localize Settings_CardPhoneSync}" Classes="sectionTitle" VerticalAlignment="Center" />
-                            </DockPanel>
-
-                            <ProgressBar x:Name="SyncTabProgressBar"
-                                         IsVisible="{Binding SyncActive}"
-                                         IsIndeterminate="{Binding SyncIndeterminate}"
-                                         Minimum="0"
-                                         Maximum="{Binding SyncProgressMax}"
-                                         Value="{Binding SyncProgressValue}"
-                                         Height="6" />
-
-                            <TextBlock Text="{loc:Localize Settings_PhoneSyncHint}" Classes="caption" TextWrapping="Wrap" />
-
-                            <Grid ColumnDefinitions="96,*,Auto,Auto" RowDefinitions="Auto,Auto" RowSpacing="10" ColumnSpacing="8">
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Row="0" Grid.Column="1" x:Name="PhonePhotosDirectoryBox" Text="{Binding PhonePhotosDirectory}"
-                                         PlaceholderText="{Binding PhonePhotosPlaceholder}" />
-                                <Button Grid.Row="0" Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhonePhotosDirectory" />
-                                <Button Grid.Row="0" Grid.Column="3" x:Name="ResetPhonePhotosButton"
-                                        Content="{loc:Localize Settings_ResetDefaultShort}"
-                                        Command="{Binding ResetPhonePhotosDirectoryCommand}"
-                                        IsVisible="{Binding HasCustomPhonePhotos}" />
-
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" VerticalAlignment="Center" Classes="muted" />
-                                <TextBox Grid.Row="1" Grid.Column="1" x:Name="PhoneScreenshotsDirectoryBox" Text="{Binding PhoneScreenshotsDirectory}"
-                                         PlaceholderText="{Binding PhoneScreenshotsPlaceholder}" />
-                                <Button Grid.Row="1" Grid.Column="2" Content="{loc:Localize Common_Browse}" Click="OnBrowsePhoneScreenshotsDirectory" />
-                                <Button Grid.Row="1" Grid.Column="3" x:Name="ResetPhoneScreenshotsButton"
-                                        Content="{loc:Localize Settings_ResetDefaultShort}"
-                                        Command="{Binding ResetPhoneScreenshotsDirectoryCommand}"
-                                        IsVisible="{Binding HasCustomPhoneScreenshots}" />
-                            </Grid>
-
-                            <!-- Effective resolved paths preview -->
-                            <Border Background="{DynamicResource SurfaceElevatedBrush}"
-                                    BorderBrush="{DynamicResource BorderHairlineBrush}"
-                                    BorderThickness="1" CornerRadius="8" Padding="12,9">
-                                <StackPanel Spacing="5">
-                                    <TextBlock Text="{loc:Localize Settings_EffectivePreviewLabel}" Classes="caption" />
-                                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="3">
-                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Localize Sync_PhotosDir}" Classes="muted" FontSize="12" />
-                                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="EffectivePhonePhotosText"
-                                                   Text="{Binding EffectivePhonePhotosText}" FontSize="12" TextWrapping="Wrap" />
-
-                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Localize Sync_ScreenshotsDir}" Classes="muted" FontSize="12" />
-                                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="EffectivePhoneScreenshotsText"
-                                                   Text="{Binding EffectivePhoneScreenshotsText}" FontSize="12" TextWrapping="Wrap" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                            <DockPanel Margin="0,2,0,0">
-                                <Button DockPanel.Dock="Left" x:Name="SaveDirectorySettingsButton"
-                                        Content="{loc:Localize Settings_SaveDirectories}" Classes="primary" Padding="16,7"
-                                        Command="{Binding SaveSettingsCommand}" />
-                                <TextBlock x:Name="DirectorySettingsMessageText" Text="{Binding SettingsMessage}" Classes="muted"
-                                           VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 4. Cache, Identity & Network Card -->
+                    <!-- 6. Cache, Identity & Network Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="12">
                             <TextBlock Text="{loc:Localize Settings_CardCacheNetwork}" Classes="sectionTitle" />
@@ -531,23 +625,10 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 5. System, Language & Firewall Card -->
+                    <!-- 7. System, Updates & Firewall Card -->
                     <Border Classes="card">
                         <StackPanel Spacing="10">
                             <TextBlock Text="{loc:Localize Settings_CardSystem}" Classes="sectionTitle" />
-                            <Grid ColumnDefinitions="132,Auto,*" ColumnSpacing="10">
-                                <TextBlock Grid.Column="0" Text="{loc:Localize Lang_Label}" VerticalAlignment="Center" Classes="muted" />
-                                <ComboBox Grid.Column="1" x:Name="LanguageComboBox" Width="180"
-                                          ItemsSource="{Binding LanguageOptions}"
-                                          SelectedIndex="{Binding SelectedLanguageIndex}" />
-                                <TextBlock Grid.Column="2" Text="{loc:Localize Lang_Hint}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
-                            </Grid>
-                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
-                            <CheckBox x:Name="ServerEnabledCheckBox" IsChecked="{Binding ServerEnabled}" IsEnabled="{Binding !ServerToggleBusy}"
-                                      Content="{loc:Localize Settings_ServerEnabled}" />
-                            <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
-                                      Content="{loc:Localize Settings_AutoStart}" />
-                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
                             <Grid ColumnDefinitions="132,Auto,*" ColumnSpacing="10">
                                 <TextBlock Grid.Column="0" Text="{loc:Localize Settings_UpdateInterval}" VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
                                 <ComboBox Grid.Column="1" x:Name="UpdateIntervalComboBox" Width="180"
@@ -558,6 +639,11 @@
                             </Grid>
                             <CheckBox x:Name="DisableUpdateMirrorCheckBox" IsChecked="{Binding DisableUpdateMirror}"
                                       Content="{loc:Localize Settings_DisableUpdateMirror}" />
+                            <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
+                            <CheckBox x:Name="ServerEnabledCheckBox" IsChecked="{Binding ServerEnabled}" IsEnabled="{Binding !ServerToggleBusy}"
+                                      Content="{loc:Localize Settings_ServerEnabled}" />
+                            <CheckBox x:Name="AutoStartCheckBox" IsChecked="{Binding AutoStartEnabled}" IsEnabled="{Binding !AutoStartBusy}"
+                                      Content="{loc:Localize Settings_AutoStart}" />
                             <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <Button x:Name="FirewallButton" Content="{loc:Localize Settings_FirewallRetry}" Command="{Binding AllowFirewallCommand}" IsEnabled="{Binding !FirewallBusy}" />

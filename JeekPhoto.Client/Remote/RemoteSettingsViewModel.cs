@@ -18,6 +18,7 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     private readonly RemotePhotoSource _source;
     private readonly BrowserViewModel _browser;
     private bool _updatingLanguage;
+    private bool _updatingTheme;
 
     public RemoteSettingsViewModel(RemotePhotoSource source, BrowserViewModel browser)
     {
@@ -27,6 +28,8 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         _cacheLimitGb = source.Config.CacheLimitGb.ToString("0.#");
         _languageOptions = AppLocalization.BuildLanguageOptions();
         _selectedLanguageIndex = AppLocalization.LanguageCodeToIndex(source.Config.Language);
+        _themeOptions = AppTheme.BuildThemeOptions();
+        _selectedThemeIndex = AppTheme.ThemeCodeToIndex(source.Config.Theme);
         _source.StatusChanged += () => Dispatcher.UIThread.Post(Refresh);
         Refresh();
     }
@@ -43,9 +46,37 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         {
             _updatingLanguage = false;
         }
+        _updatingTheme = true;
+        try
+        {
+            ThemeOptions = AppTheme.BuildThemeOptions();
+            SelectedThemeIndex = AppTheme.ThemeCodeToIndex(_source.Config.Theme);
+        }
+        finally
+        {
+            _updatingTheme = false;
+        }
         OnPropertyChanged(nameof(PairedHosts));
         OnPropertyChanged(nameof(VersionText));
         Refresh();
+    }
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _themeOptions;
+
+    [ObservableProperty]
+    private int _selectedThemeIndex;
+
+    partial void OnSelectedThemeIndexChanged(int value)
+    {
+        if (_updatingTheme || value < 0)
+            return;
+        var code = AppTheme.ThemeIndexToCode(value);
+        if (string.Equals(_source.Config.Theme, code, StringComparison.OrdinalIgnoreCase))
+            return;
+        _source.Config.Theme = code;
+        _source.SaveConfig();
+        AppTheme.ApplyTheme(code);
     }
 
     [ObservableProperty]

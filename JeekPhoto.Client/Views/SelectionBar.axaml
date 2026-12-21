@@ -22,7 +22,7 @@
             <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="6" VerticalAlignment="Center">
                 <Border Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}"
                         BorderThickness="1" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
-                    <TextBlock x:Name="SelectionText" Text="{Binding SelectionText}" Foreground="#BDD6FF"
+                    <TextBlock x:Name="SelectionText" Text="{Binding SelectionText}" Foreground="{DynamicResource AccentTextBrush}"
                                FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </Border>
                 <Button x:Name="SelectAllButton" Content="{loc:Localize Selection_SelectAll}" FontSize="12.5" Padding="10,5"
@@ -39,7 +39,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
                 <TextBlock Text="{loc:Localize Selection_Hint}" VerticalAlignment="Center"
-                           Foreground="#B8CBEB" FontSize="12" Margin="6,0,0,0" />
+                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" Margin="6,0,0,0" />
             </WrapPanel>
         </DockPanel>
     </Border>

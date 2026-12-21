@@ -20,6 +20,79 @@ public static class Dialogs
     public static async Task<bool> ConfirmAsync(Visual owner, string title, string message, string? okText = null) =>
         await ShowAsync(owner, title, message, okText ?? Localizer.Get(LocKeys.Common_Ok), null) is not null;
 
+    /// <summary>Shows a modal dialog with multiple action buttons and returns the chosen button's ID (or null if closed).</summary>
+    public static Task<string?> ChooseAsync(
+        Visual owner,
+        string title,
+        string message,
+        IReadOnlyList<(string Id, string Label, bool IsPrimary, bool IsDanger)> choices)
+    {
+        string? result = null;
+        var parentWindow = TopLevel.GetTopLevel(owner) as Window;
+        var dialog = new Window
+        {
+            Title = title,
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = parentWindow is { IsVisible: true } ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
+        };
+        dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
+
+        var buttonRow = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            ItemSpacing = 8,
+            LineSpacing = 8,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+
+        foreach (var (id, label, isPrimary, isDanger) in choices)
+        {
+            var btn = new Button
+            {
+                Content = label,
+                Name = $"DialogChoice_{id}",
+                IsDefault = isPrimary,
+                IsCancel = string.Equals(id, "cancel", StringComparison.OrdinalIgnoreCase),
+            };
+            if (isDanger)
+                btn.Classes.Add("danger");
+            else if (isPrimary)
+                btn.Classes.Add("primary");
+            var captured = id;
+            btn.Click += (_, _) =>
+            {
+                result = captured;
+                dialog.Close();
+            };
+            buttonRow.Children.Add(btn);
+        }
+
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(22),
+            Spacing = 14,
+            Children =
+            {
+                new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, LineHeight = 20 },
+                buttonRow,
+            },
+        };
+
+        var completion = new TaskCompletionSource<string?>();
+        dialog.Closed += (_, _) => completion.TrySetResult(result);
+        if (parentWindow is { IsVisible: true })
+            _ = dialog.ShowDialog(parentWindow);
+        else
+            dialog.Show();
+        return completion.Task;
+    }
+
     /// <summary>Shows a single-button notice dialog (used for remote guidance when an action must happen on the server PC).</summary>
     public static async Task NotifyAsync(Visual owner, string title, string message, string? okText = null) =>
         await ShowAsync(owner, title, message, okText ?? Localizer.Get(LocKeys.Common_GotIt), null, showCancel: false);

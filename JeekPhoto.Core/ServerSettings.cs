@@ -50,6 +50,9 @@ public sealed class ServerSettings
     /// <summary>UI language preference: "" (auto/system), "en", or "zh".</summary>
     public string Language { get; set; } = "";
 
+    /// <summary>UI theme preference: "" (follow system), "light", or "dark".</summary>
+    public string Theme { get; set; } = "";
+
     /// <summary>Automatic update check interval in hours (6 = every 6h, 24 = daily, 168 = weekly, 0 = never).</summary>
     public int UpdateCheckIntervalHours { get; set; } = DefaultUpdateCheckIntervalHours;
 
@@ -59,6 +62,32 @@ public sealed class ServerSettings
     public const int DefaultUpdateCheckIntervalHours = 6;
 
     public static readonly int[] SupportedUpdateCheckIntervalsHours = [6, 24, 168, 0];
+
+    public static string NormalizeLanguage(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+        var trimmed = value.Trim();
+        if (trimmed.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            return "";
+        if (trimmed.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+            return "zh";
+        if (trimmed.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            return "en";
+        return "";
+    }
+
+    public static string NormalizeTheme(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+        var trimmed = value.Trim();
+        if (trimmed.Equals("light", StringComparison.OrdinalIgnoreCase))
+            return "light";
+        if (trimmed.Equals("dark", StringComparison.OrdinalIgnoreCase))
+            return "dark";
+        return "";
+    }
 
     public static int NormalizeUpdateCheckIntervalHours(int hours) => hours switch
     {
@@ -170,6 +199,8 @@ public sealed class ServerSettings
         settings.PhonePhotosDirectory ??= "";
         settings.PhoneScreenshotsDirectory ??= "";
         settings.DeviceSyncFolders ??= [];
+        settings.Language = NormalizeLanguage(settings.Language);
+        settings.Theme = NormalizeTheme(settings.Theme);
         settings.UpdateCheckIntervalHours = NormalizeUpdateCheckIntervalHours(settings.UpdateCheckIntervalHours);
         return settings;
     }

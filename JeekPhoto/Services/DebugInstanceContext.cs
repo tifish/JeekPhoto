@@ -26,6 +26,11 @@ public static class DebugInstanceContext
         ? $"JeekPhoto.App.Activate.{InstanceId}"
         : "JeekPhoto.App.Activate";
 
+    /// <summary>App name for JeekTools.SettingsStorage; Debug instances isolate their Local/Roaming folders per worktree.</summary>
+    public static string SettingsStorageAppName => IsDebugBuild
+        ? $"JeekPhoto.Debug.{InstanceId}"
+        : "JeekPhoto";
+
     /// <summary>
     /// Release listens on a fixed port; each Debug worktree derives its own port from the
     /// instance id so parallel instances never collide.

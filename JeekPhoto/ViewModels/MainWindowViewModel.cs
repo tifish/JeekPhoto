@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,9 +10,18 @@ using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekPhoto.Services;
+using JeekTools;
 using JeekTools.Update;
 
 namespace JeekPhoto.ViewModels;
+
+public enum StorageSwitchConfirmation
+{
+    Cancel,
+    MoveFiles,
+    UseNewWithoutMoving,
+    DeletePortableAndSwitch,
+}
 
 public partial class MainWindowViewModel : ObservableObject, IDisposable
 {
@@ -24,8 +34,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _host = host;
         _title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Main_WindowTitle));
         _languageOptions = AppLocalization.BuildLanguageOptions();
+        _themeOptions = AppTheme.BuildThemeOptions();
+        _storageLocationOptions = BuildStorageLocationOptions();
         _updateIntervalOptions = BuildUpdateIntervalOptions();
         LoadSettings(host.Server.Settings);
+        LoadStorageState(host.Preferences.GetSnapshot());
         _ = LoadAutoStartAsync(reportInitializationError: true);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => _ = RefreshStatusSafeAsync();
@@ -39,8 +52,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         host.Server.MeshSync.Changed += OnDevicesOrMeshChanged;
         host.Server.Sync.StatusChanged += OnSyncStatusChanged;
         host.Server.SettingsChanged += OnServerSettingsChanged;
+        host.Preferences.StorageChanged += OnPreferencesStorageChanged;
+        host.Preferences.RoamingSettingsReloaded += OnPreferencesRoamingReloaded;
         host.Updater.StateChanged += OnUpdateStateChanged;
         Localizer.LanguageChanged += OnLanguageChanged;
+        AppTheme.ThemeChanged += OnThemeChanged;
     }
 
     public ObservableCollection<PairedDeviceItem> PairedDevices { get; } = [];
@@ -480,6 +496,273 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _ = Task.Run(() => _host.ApplySettingsAsync(updated));
     }
 
+    [ObservableProperty]
+    private IReadOnlyList<string> _themeOptions;
+
+    [ObservableProperty]
+    private int _selectedThemeIndex;
+
+    private bool _loadingTheme;
+
+    partial void OnSelectedThemeIndexChanged(int value)
+    {
+        if (_loadingTheme || value < 0)
+            return;
+        var code = AppTheme.ThemeIndexToCode(value);
+        if (string.Equals(Server.Settings.Theme, code, StringComparison.OrdinalIgnoreCase))
+            return;
+        AppTheme.ApplyTheme(code);
+        var updated = Server.Settings.Clone();
+        updated.Theme = code;
+        _ = Task.Run(() => _host.ApplySettingsAsync(updated));
+    }
+
+    /// <summary>Provided by the view to show the storage-switch confirmation modal dialog.</summary>
+    public Func<bool, string, Task<StorageSwitchConfirmation>>? ConfirmStorageSwitchAsync { get; set; }
+
+    /// <summary>Provided by the view to resolve file collisions when moving Config directories.</summary>
+    public Func<string, string, Task<ConfigFileConflictChoice>>? ResolveStorageConflictAsync { get; set; }
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _storageLocationOptions;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCustomStorageSelected))]
+    private int _selectedStorageLocationIndex;
+
+    public bool IsCustomStorageSelected => SelectedStorageLocationIndex == 2;
+
+    [ObservableProperty]
+    private string _customConfigDirectory = "";
+
+    [ObservableProperty]
+    private bool _isPortableForced;
+
+    [ObservableProperty]
+    private string _activeRoamingConfigDir = "";
+
+    [ObservableProperty]
+    private string _localConfigDir = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStorageMessage))]
+    private string _storageMessage = "";
+
+    public bool HasStorageMessage => !string.IsNullOrWhiteSpace(StorageMessage);
+
+    [ObservableProperty]
+    private bool _storageMessageIsError;
+
+    [ObservableProperty]
+    private bool _storageBusy;
+
+    private bool _loadingStorage;
+
+    private static IReadOnlyList<string> BuildStorageLocationOptions() =>
+    [
+        Localizer.Get(LocKeys.Settings_StorageUserDir),
+        Localizer.Get(LocKeys.Settings_StoragePortable),
+        Localizer.Get(LocKeys.Settings_StorageCustom),
+    ];
+
+    private static int StorageLocationToIndex(StorageLocation location) => location switch
+    {
+        StorageLocation.ProgramDirectory => 1,
+        StorageLocation.CustomDirectory => 2,
+        _ => 0,
+    };
+
+    private static StorageLocation StorageIndexToLocation(int index) => index switch
+    {
+        1 => StorageLocation.ProgramDirectory,
+        2 => StorageLocation.CustomDirectory,
+        _ => StorageLocation.UserDirectory,
+    };
+
+    private void LoadStorageState(StorageSnapshot snapshot)
+    {
+        _loadingStorage = true;
+        try
+        {
+            SelectedStorageLocationIndex = StorageLocationToIndex(snapshot.EffectiveLocation);
+            CustomConfigDirectory = snapshot.CustomConfigDirectory;
+            IsPortableForced = snapshot.IsPortableForced;
+            ActiveRoamingConfigDir = snapshot.ActiveRoamingConfigDir;
+            LocalConfigDir = snapshot.LocalConfigDir;
+        }
+        finally
+        {
+            _loadingStorage = false;
+        }
+    }
+
+    partial void OnSelectedStorageLocationIndexChanged(int value)
+    {
+        if (_loadingStorage || value < 0)
+            return;
+
+        var target = StorageIndexToLocation(value);
+        var current = _host.Preferences.GetSnapshot();
+        if (target == current.EffectiveLocation)
+            return;
+
+        if (target == StorageLocation.CustomDirectory)
+        {
+            // Show custom directory row first; user enters or picks a folder and clicks Switch Location.
+            StorageMessage = "";
+            StorageMessageIsError = false;
+            return;
+        }
+
+        _ = SwitchStorageLocationInteractiveAsync(target, customBaseDirectory: null);
+    }
+
+    [RelayCommand]
+    private async Task ApplyCustomStorageLocationAsync()
+    {
+        await SwitchStorageLocationInteractiveAsync(StorageLocation.CustomDirectory, CustomConfigDirectory);
+    }
+
+    public async Task SwitchStorageLocationInteractiveAsync(StorageLocation target, string? customBaseDirectory)
+    {
+        if (StorageBusy)
+            return;
+
+        string normalizedCustom = "";
+        if (target == StorageLocation.CustomDirectory)
+        {
+            if (!AppPreferencesStore.TryValidateCustomBaseDirectory(customBaseDirectory, out normalizedCustom, out var errCode))
+            {
+                StorageMessageIsError = true;
+                StorageMessage = FormatCustomDirError(errCode);
+                return;
+            }
+        }
+
+        var snapshot = _host.Preferences.GetSnapshot();
+        var destConfigDir = _host.Preferences.ResolveConfigRoot(target, normalizedCustom);
+        var leavingPortable = snapshot.IsPortableForced && target != StorageLocation.ProgramDirectory;
+
+        StorageSwitchConfirmation choice;
+        if (ConfirmStorageSwitchAsync is { } confirm)
+        {
+            choice = await confirm(leavingPortable, destConfigDir);
+        }
+        else
+        {
+            choice = StorageSwitchConfirmation.MoveFiles;
+        }
+
+        if (choice == StorageSwitchConfirmation.Cancel)
+        {
+            LoadStorageState(_host.Preferences.GetSnapshot());
+            return;
+        }
+
+        StorageBusy = true;
+        StorageMessage = "";
+        StorageMessageIsError = false;
+        try
+        {
+            var moveFiles = choice == StorageSwitchConfirmation.MoveFiles;
+            var deletePortable = choice == StorageSwitchConfirmation.DeletePortableAndSwitch;
+            var result = await _host.Preferences.SwitchStorageLocationAsync(
+                target,
+                normalizedCustom,
+                moveExistingFiles: moveFiles,
+                deletePortableWhenNotMoving: deletePortable,
+                resolveConflict: ResolveStorageConflictAsync);
+
+            var updatedSnapshot = _host.Preferences.GetSnapshot();
+            LoadStorageState(updatedSnapshot);
+
+            if (result.Cancelled)
+                return;
+
+            if (!result.Success)
+            {
+                StorageMessageIsError = true;
+                StorageMessage = FormatSwitchError(result.Error);
+                return;
+            }
+
+            StorageMessageIsError = false;
+            StorageMessage = result.ReloadedFromTarget
+                ? Localizer.Get(LocKeys.Settings_StorageSwitchedReloaded, updatedSnapshot.ActiveRoamingConfigDir)
+                : Localizer.Get(LocKeys.Settings_StorageSwitched, updatedSnapshot.ActiveRoamingConfigDir);
+        }
+        finally
+        {
+            StorageBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenRoamingConfigDirectory() => OpenFolderInExplorer(ActiveRoamingConfigDir);
+
+    [RelayCommand]
+    private void OpenLocalConfigDirectory() => OpenFolderInExplorer(LocalConfigDir);
+
+    private static void OpenFolderInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        try
+        {
+            Directory.CreateDirectory(path);
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore shell launch errors.
+        }
+    }
+
+    private static string FormatCustomDirError(string? code) => code switch
+    {
+        "empty" => Localizer.Get(LocKeys.Settings_StorageErrEmpty),
+        "not_absolute" => Localizer.Get(LocKeys.Settings_StorageErrNotAbs),
+        "drive_missing" => Localizer.Get(LocKeys.Settings_StorageErrDriveMissing),
+        "ends_with_config" => Localizer.Get(LocKeys.Settings_StorageErrEndsWithConfig),
+        _ => Localizer.Get(LocKeys.Settings_StorageErrFailed, code ?? ""),
+    };
+
+    private static string FormatSwitchError(string? error)
+    {
+        if (error is not null && error.StartsWith("invalid_custom_dir:", StringComparison.Ordinal))
+            return FormatCustomDirError(error["invalid_custom_dir:".Length..]);
+        return Localizer.Get(LocKeys.Settings_StorageErrFailed, error ?? "");
+    }
+
+    private void OnPreferencesStorageChanged(StorageSnapshot snapshot) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_disposed)
+            LoadStorageState(snapshot);
+    });
+
+    private void OnPreferencesRoamingReloaded(RoamingSettings roaming) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_disposed)
+            return;
+        StorageMessageIsError = false;
+        StorageMessage = Localizer.Get(LocKeys.Settings_StorageReloadedExternal);
+    });
+
+    private void OnThemeChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (_disposed)
+            return;
+        _loadingTheme = true;
+        try
+        {
+            SelectedThemeIndex = AppTheme.ThemeCodeToIndex(AppTheme.SavedTheme);
+        }
+        finally
+        {
+            _loadingTheme = false;
+        }
+    });
+
     private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
     {
         if (_disposed)
@@ -490,11 +773,31 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             LanguageOptions = AppLocalization.BuildLanguageOptions();
-            SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(Server.Settings.Language);
+            SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(AppLocalization.SavedLanguage);
         }
         finally
         {
             _loadingLanguage = false;
+        }
+        _loadingTheme = true;
+        try
+        {
+            ThemeOptions = AppTheme.BuildThemeOptions();
+            SelectedThemeIndex = AppTheme.ThemeCodeToIndex(AppTheme.SavedTheme);
+        }
+        finally
+        {
+            _loadingTheme = false;
+        }
+        _loadingStorage = true;
+        try
+        {
+            StorageLocationOptions = BuildStorageLocationOptions();
+            SelectedStorageLocationIndex = StorageLocationToIndex(_host.Preferences.GetSnapshot().EffectiveLocation);
+        }
+        finally
+        {
+            _loadingStorage = false;
         }
         _loadingUpdateSettings = true;
         try
@@ -998,6 +1301,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadingLanguage = true;
         SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(settings.Language);
         _loadingLanguage = false;
+        _loadingTheme = true;
+        SelectedThemeIndex = AppTheme.ThemeCodeToIndex(settings.Theme);
+        _loadingTheme = false;
         _loadingUpdateSettings = true;
         SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(settings.UpdateCheckIntervalHours);
         DisableUpdateMirror = settings.DisableUpdateMirror;
@@ -1352,6 +1658,12 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             PhotoRoot = Server.Settings.PhotoRoot;
             PhonePhotosDirectory = Server.Settings.PhonePhotosDirectory;
             PhoneScreenshotsDirectory = Server.Settings.PhoneScreenshotsDirectory;
+            _loadingLanguage = true;
+            SelectedLanguageIndex = AppLocalization.LanguageCodeToIndex(Server.Settings.Language);
+            _loadingLanguage = false;
+            _loadingTheme = true;
+            SelectedThemeIndex = AppTheme.ThemeCodeToIndex(Server.Settings.Theme);
+            _loadingTheme = false;
             _loadingUpdateSettings = true;
             SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(Server.Settings.UpdateCheckIntervalHours);
             DisableUpdateMirror = Server.Settings.DisableUpdateMirror;
@@ -1372,8 +1684,11 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         Server.MeshSync.Changed -= OnDevicesOrMeshChanged;
         Server.Sync.StatusChanged -= OnSyncStatusChanged;
         Server.SettingsChanged -= OnServerSettingsChanged;
+        _host.Preferences.StorageChanged -= OnPreferencesStorageChanged;
+        _host.Preferences.RoamingSettingsReloaded -= OnPreferencesRoamingReloaded;
         _host.Updater.StateChanged -= OnUpdateStateChanged;
         Localizer.LanguageChanged -= OnLanguageChanged;
+        AppTheme.ThemeChanged -= OnThemeChanged;
     }
 }
 

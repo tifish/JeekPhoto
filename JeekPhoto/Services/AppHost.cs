@@ -12,14 +12,17 @@ public sealed class AppHost
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(AppHost));
 
-    public AppHost()
+    public AppHost(AppPreferencesStore? preferences = null)
     {
         Paths = new AppPaths(AppContext.BaseDirectory);
+        Preferences = preferences ?? new AppPreferencesStore(DebugInstanceContext.SettingsStorageAppName, legacyAppPaths: Paths);
         IsFirstRun = !File.Exists(Paths.SettingsFile);
         var settings = ServerSettings.Load(Paths);
+        Preferences.ApplyToServerSettings(settings);
         if (IsFirstRun)
             settings.Save(Paths);
         Server = new PhotoServer(Paths, settings, DebugInstanceContext.DefaultPort) { Governor = Governor };
+        Preferences.RoamingSettingsReloaded += OnRoamingSettingsReloaded;
         VideoPlayer.ActivePlaybackChanged += Governor.SetLocalPlaybackActive;
         Models = new ModelInstaller(Paths, Server);
         Updater = new AppUpdateService(Paths, settings.DisableUpdateMirror);
@@ -62,6 +65,8 @@ public sealed class AppHost
 
     public AppPaths Paths { get; }
 
+    public AppPreferencesStore Preferences { get; }
+
     public PhotoServer Server { get; }
 
     public ModelInstaller Models { get; }
@@ -74,10 +79,32 @@ public sealed class AppHost
     {
         var previousPort = Server.Port;
         var wasRunning = Server.IsRunning;
+        Preferences.SyncFromServerSettings(settings);
         await Server.ApplySettingsAsync(settings);
         Updater.Configure(Server.Settings.DisableUpdateMirror);
         if (Server.Settings.ServerEnabled && Server.IsRunning && (!wasRunning || previousPort != Server.Port))
             EnsureFirewall();
+    }
+
+    private void OnRoamingSettingsReloaded(RoamingSettings roaming)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var updated = Server.Settings.Clone();
+                updated.Language = roaming.Language;
+                updated.Theme = roaming.Theme;
+                updated.UpdateCheckIntervalHours = roaming.UpdateCheckIntervalHours;
+                updated.DisableUpdateMirror = roaming.DisableUpdateMirror;
+                await Server.ApplySettingsAsync(updated);
+                Updater.Configure(Server.Settings.DisableUpdateMirror);
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning(ex, $"Failed to apply reloaded roaming settings");
+            }
+        });
     }
 
     public async Task SetServerEnabledAsync(bool enabled)
@@ -132,6 +159,8 @@ public sealed class AppHost
         }
         finally
         {
+            Preferences.RoamingSettingsReloaded -= OnRoamingSettingsReloaded;
+            Preferences.Dispose();
             VideoPlayer.ActivePlaybackChanged -= Governor.SetLocalPlaybackActive;
             Governor.Dispose();
         }
