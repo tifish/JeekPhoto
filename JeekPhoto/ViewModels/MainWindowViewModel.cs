@@ -84,11 +84,50 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         IsUnconfiguredExpanded = !IsUnconfiguredExpanded;
     }
 
-    private void OnDevicesChanged() => Dispatcher.UIThread.Post(RefreshDevices);
+    private int _devicesRefreshPosted;
+    private int _meshRefreshPosted;
+    private int _syncStatusRefreshPosted;
+    private bool _refreshingDevices;
+    private bool _devicesRefreshQueued;
+    private bool _refreshingMeshPeers;
+    private bool _meshPeersRefreshQueued;
 
-    private void OnMeshChanged() => Dispatcher.UIThread.Post(RefreshMeshPeers);
+    internal bool IsRefreshingDevices => _refreshingDevices;
 
-    private void OnSyncStatusChanged() => Dispatcher.UIThread.Post(RefreshSyncStatus);
+    internal bool IsRefreshingMeshPeers => _refreshingMeshPeers;
+
+    private void OnDevicesChanged()
+    {
+        if (_disposed || Interlocked.Exchange(ref _devicesRefreshPosted, 1) != 0)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _devicesRefreshPosted, 0);
+            RefreshDevices();
+        });
+    }
+
+    private void OnMeshChanged()
+    {
+        if (_disposed || Interlocked.Exchange(ref _meshRefreshPosted, 1) != 0)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _meshRefreshPosted, 0);
+            RefreshMeshPeers();
+        });
+    }
+
+    private void OnSyncStatusChanged()
+    {
+        if (_disposed || Interlocked.Exchange(ref _syncStatusRefreshPosted, 1) != 0)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _syncStatusRefreshPosted, 0);
+            RefreshSyncStatus();
+        });
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPcSyncSelected))]
@@ -126,36 +165,60 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void RefreshMeshPeers()
     {
-        MeshPeers.Clear();
-        foreach (var peer in Server.Mesh.ListPeers())
+        if (_disposed)
+            return;
+        if (_refreshingMeshPeers)
         {
-            var endpoints = peer.LanHosts.ToList();
-            if (!string.IsNullOrWhiteSpace(peer.PublicHost))
-                endpoints.Add(peer.PublicHost);
-            var sourceLabel = peer.Source == "direct"
-                ? Localizer.Get(LocKeys.RemoteSettings_DirectPair)
-                : string.IsNullOrEmpty(peer.IntroducedBy)
-                    ? Localizer.Get(LocKeys.Sync_MeshAutoDiscovered)
-                    : Localizer.Get(LocKeys.Sync_MeshIntroducedBy, peer.IntroducedBy);
-            var hasError = peer.SyncEnabled && !string.IsNullOrWhiteSpace(peer.LastError);
-            var statusLabel = !peer.SyncEnabled
-                ? Localizer.Get(LocKeys.Sync_MeshDisabled)
-                : hasError
-                    ? Localizer.Get(LocKeys.Sync_MeshFailed, peer.LastError!)
-                    : peer.LastSyncedAt is { } ts
-                        ? Localizer.Get(LocKeys.Sync_MeshLastSynced, $"{ts:HH:mm:ss}", peer.LastSyncSummary)
-                        : Localizer.Get(LocKeys.Sync_MeshEnabledWaiting);
-            MeshPeers.Add(new MeshPeerRow(
-                peer.DeviceId,
-                peer.Name,
-                endpoints.Count > 0 ? string.Join(AppLocalization.ListSeparator, endpoints) : Localizer.Get(LocKeys.Sync_MeshNoEndpoints),
-                sourceLabel,
-                statusLabel,
-                peer.SyncEnabled,
-                hasError));
+            if (!_meshPeersRefreshQueued)
+            {
+                _meshPeersRefreshQueued = true;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _meshPeersRefreshQueued = false;
+                    RefreshMeshPeers();
+                });
+            }
+            return;
         }
-        OnPropertyChanged(nameof(PcSyncTabLabel));
-        OnPropertyChanged(nameof(HasMeshPeers));
+
+        _refreshingMeshPeers = true;
+        try
+        {
+            MeshPeers.Clear();
+            foreach (var peer in Server.Mesh.ListPeers())
+            {
+                var endpoints = peer.LanHosts.ToList();
+                if (!string.IsNullOrWhiteSpace(peer.PublicHost))
+                    endpoints.Add(peer.PublicHost);
+                var sourceLabel = peer.Source == "direct"
+                    ? Localizer.Get(LocKeys.RemoteSettings_DirectPair)
+                    : string.IsNullOrEmpty(peer.IntroducedBy)
+                        ? Localizer.Get(LocKeys.Sync_MeshAutoDiscovered)
+                        : Localizer.Get(LocKeys.Sync_MeshIntroducedBy, peer.IntroducedBy);
+                var hasError = peer.SyncEnabled && !string.IsNullOrWhiteSpace(peer.LastError);
+                var statusLabel = !peer.SyncEnabled
+                    ? Localizer.Get(LocKeys.Sync_MeshDisabled)
+                    : hasError
+                        ? Localizer.Get(LocKeys.Sync_MeshFailed, peer.LastError!)
+                        : peer.LastSyncedAt is { } ts
+                            ? Localizer.Get(LocKeys.Sync_MeshLastSynced, $"{ts:HH:mm:ss}", peer.LastSyncSummary)
+                            : Localizer.Get(LocKeys.Sync_MeshEnabledWaiting);
+                MeshPeers.Add(new MeshPeerRow(
+                    peer.DeviceId,
+                    peer.Name,
+                    endpoints.Count > 0 ? string.Join(AppLocalization.ListSeparator, endpoints) : Localizer.Get(LocKeys.Sync_MeshNoEndpoints),
+                    sourceLabel,
+                    statusLabel,
+                    peer.SyncEnabled,
+                    hasError));
+            }
+            OnPropertyChanged(nameof(PcSyncTabLabel));
+            OnPropertyChanged(nameof(HasMeshPeers));
+        }
+        finally
+        {
+            _refreshingMeshPeers = false;
+        }
     }
 
     [RelayCommand]
@@ -261,95 +324,119 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void RefreshDevices()
     {
-        Devices.Clear();
-        var paired = Server.Devices.List().OrderByDescending(d => d.LastSeenAt ?? d.CreatedAt).ToList();
-        foreach (var device in paired)
+        if (_disposed)
+            return;
+        if (_refreshingDevices)
         {
-            var roleLabel = device.Role switch
+            if (!_devicesRefreshQueued)
             {
-                "server" => Localizer.Get(LocKeys.Main_RoleServer),
-                "viewer" => Localizer.Get(LocKeys.Main_RoleViewer),
-                _ => Localizer.Get(LocKeys.Main_RolePhone),
-            };
-            var sourceLabel = device.Source == "mesh"
-                ? Localizer.Get(LocKeys.RemoteSettings_MeshAuto)
-                : Localizer.Get(LocKeys.RemoteSettings_DirectPair);
-            Devices.Add(new DeviceRow(
-                device.Id,
-                Localizer.Get(LocKeys.Main_DeviceRowName, device.Name, roleLabel, sourceLabel),
-                Localizer.Get(LocKeys.Main_DeviceAuthorizedAt, $"{device.CreatedAt:yyyy-MM-dd HH:mm}"),
-                device.LastSeenAt is { } seen
-                    ? Localizer.Get(LocKeys.Main_DeviceLastSeen, $"{seen:yyyy-MM-dd HH:mm}", device.LastAddress)
-                    : Localizer.Get(LocKeys.Main_DeviceNeverSeen)));
-        }
-
-        var existingById = DeviceSyncRows.ToDictionary(r => r.DeviceId, StringComparer.Ordinal);
-        var configs = Server.Settings.DeviceSyncFolders ?? [];
-        var statuses = Server.Sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
-        var phoneDevices = paired.Where(d => d.Role != "server" && d.Role != "viewer").ToList();
-        var duplicateNames = phoneDevices
-            .GroupBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1)
-            .Select(g => g.Key)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var builtRows = new List<(DeviceSyncRow Row, DateTimeOffset SortTime)>();
-        foreach (var device in phoneDevices)
-        {
-            var cfg = configs.FirstOrDefault(c => string.Equals(c.DeviceId, device.Id, StringComparison.Ordinal));
-            var savedPhotos = cfg?.PhotosDirectory ?? "";
-            var savedScreenshots = cfg?.ScreenshotsDirectory ?? "";
-            var row = existingById.TryGetValue(device.Id, out var prev)
-                ? prev
-                : new DeviceSyncRow(device.Id, device.Name)
+                _devicesRefreshQueued = true;
+                Dispatcher.UIThread.Post(() =>
                 {
-                    PhotosDirectory = savedPhotos,
-                    ScreenshotsDirectory = savedScreenshots,
-                };
-            row.DeviceName = device.Name;
-            row.SyncEnabled = device.SyncEnabled;
-            row.SavedPhotosDirectory = savedPhotos;
-            row.SavedScreenshotsDirectory = savedScreenshots;
-            var seenText = device.LastSeenAt is { } seen
-                ? Localizer.Get(LocKeys.Sync_RowSeen, $"{seen:MM-dd HH:mm}")
-                : Localizer.Get(LocKeys.Sync_RowPaired, $"{device.CreatedAt:MM-dd HH:mm}");
-            row.SubtitleText = duplicateNames.Contains(device.Name) ? $"{seenText} · ID {device.Id}" : seenText;
-            if (!row.IsEditing)
-            {
-                row.PhotosDirectory = savedPhotos;
-                row.ScreenshotsDirectory = savedScreenshots;
+                    _devicesRefreshQueued = false;
+                    RefreshDevices();
+                });
             }
-            UpdateDeviceSyncRowPresentation(row, statuses.GetValueOrDefault(device.Id));
-            builtRows.Add((row, device.LastSeenAt ?? device.CreatedAt));
+            return;
         }
 
-        DeviceSyncRows.Clear();
-        ConfiguredSyncRows.Clear();
-        UnconfiguredSyncRows.Clear();
-        foreach (var item in builtRows
-                     .OrderByDescending(x => x.Row.IsConfigured)
-                     .ThenByDescending(x => x.Row.HasAttemptedSync)
-                     .ThenByDescending(x => x.SortTime))
+        _refreshingDevices = true;
+        try
         {
-            DeviceSyncRows.Add(item.Row);
-            if (item.Row.IsConfigured)
-                ConfiguredSyncRows.Add(item.Row);
-            else
-                UnconfiguredSyncRows.Add(item.Row);
+            Devices.Clear();
+            var paired = Server.Devices.List().OrderByDescending(d => d.LastSeenAt ?? d.CreatedAt).ToList();
+            foreach (var device in paired)
+            {
+                var roleLabel = device.Role switch
+                {
+                    "server" => Localizer.Get(LocKeys.Main_RoleServer),
+                    "viewer" => Localizer.Get(LocKeys.Main_RoleViewer),
+                    _ => Localizer.Get(LocKeys.Main_RolePhone),
+                };
+                var sourceLabel = device.Source == "mesh"
+                    ? Localizer.Get(LocKeys.RemoteSettings_MeshAuto)
+                    : Localizer.Get(LocKeys.RemoteSettings_DirectPair);
+                Devices.Add(new DeviceRow(
+                    device.Id,
+                    Localizer.Get(LocKeys.Main_DeviceRowName, device.Name, roleLabel, sourceLabel),
+                    Localizer.Get(LocKeys.Main_DeviceAuthorizedAt, $"{device.CreatedAt:yyyy-MM-dd HH:mm}"),
+                    device.LastSeenAt is { } seen
+                        ? Localizer.Get(LocKeys.Main_DeviceLastSeen, $"{seen:yyyy-MM-dd HH:mm}", device.LastAddress)
+                        : Localizer.Get(LocKeys.Main_DeviceNeverSeen)));
+            }
+
+            var existingById = DeviceSyncRows.ToDictionary(r => r.DeviceId, StringComparer.Ordinal);
+            var configs = Server.Settings.DeviceSyncFolders ?? [];
+            var statuses = Server.Sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
+            var phoneDevices = paired.Where(d => d.Role != "server" && d.Role != "viewer").ToList();
+            var duplicateNames = phoneDevices
+                .GroupBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var builtRows = new List<(DeviceSyncRow Row, DateTimeOffset SortTime)>();
+            foreach (var device in phoneDevices)
+            {
+                var cfg = configs.FirstOrDefault(c => string.Equals(c.DeviceId, device.Id, StringComparison.Ordinal));
+                var savedPhotos = cfg?.PhotosDirectory ?? "";
+                var savedScreenshots = cfg?.ScreenshotsDirectory ?? "";
+                var row = existingById.TryGetValue(device.Id, out var prev)
+                    ? prev
+                    : new DeviceSyncRow(device.Id, device.Name)
+                    {
+                        PhotosDirectory = savedPhotos,
+                        ScreenshotsDirectory = savedScreenshots,
+                    };
+                row.DeviceName = device.Name;
+                row.SyncEnabled = device.SyncEnabled;
+                row.SavedPhotosDirectory = savedPhotos;
+                row.SavedScreenshotsDirectory = savedScreenshots;
+                var seenText = device.LastSeenAt is { } seen
+                    ? Localizer.Get(LocKeys.Sync_RowSeen, $"{seen:MM-dd HH:mm}")
+                    : Localizer.Get(LocKeys.Sync_RowPaired, $"{device.CreatedAt:MM-dd HH:mm}");
+                row.SubtitleText = duplicateNames.Contains(device.Name) ? $"{seenText} · ID {device.Id}" : seenText;
+                if (!row.IsEditing)
+                {
+                    row.PhotosDirectory = savedPhotos;
+                    row.ScreenshotsDirectory = savedScreenshots;
+                }
+                UpdateDeviceSyncRowPresentation(row, statuses.GetValueOrDefault(device.Id));
+                builtRows.Add((row, device.LastSeenAt ?? device.CreatedAt));
+            }
+
+            DeviceSyncRows.Clear();
+            ConfiguredSyncRows.Clear();
+            UnconfiguredSyncRows.Clear();
+            foreach (var item in builtRows
+                         .OrderByDescending(x => x.Row.IsConfigured)
+                         .ThenByDescending(x => x.Row.HasAttemptedSync)
+                         .ThenByDescending(x => x.SortTime))
+            {
+                DeviceSyncRows.Add(item.Row);
+                if (item.Row.IsConfigured)
+                    ConfiguredSyncRows.Add(item.Row);
+                else
+                    UnconfiguredSyncRows.Add(item.Row);
+            }
+
+            if (!_userToggledUnconfigured)
+                IsUnconfiguredExpanded = ConfiguredSyncRows.Count == 0 && UnconfiguredSyncRows.Count > 0;
+
+            OnPropertyChanged(nameof(PhoneSyncTabLabel));
+            OnPropertyChanged(nameof(HasConfiguredSyncRows));
+            OnPropertyChanged(nameof(HasUnconfiguredSyncRows));
+            OnPropertyChanged(nameof(HasAnySyncPhones));
+            OnPropertyChanged(nameof(UnconfiguredSectionTitle));
+            OnPropertyChanged(nameof(HasDefaultSyncDir));
+            OnPropertyChanged(nameof(DefaultSyncDirSummaryText));
+            OnPropertyChanged(nameof(DefaultSyncDirToggleText));
+            RefreshSyncStatus();
         }
-
-        if (!_userToggledUnconfigured)
-            IsUnconfiguredExpanded = ConfiguredSyncRows.Count == 0 && UnconfiguredSyncRows.Count > 0;
-
-        OnPropertyChanged(nameof(PhoneSyncTabLabel));
-        OnPropertyChanged(nameof(HasConfiguredSyncRows));
-        OnPropertyChanged(nameof(HasUnconfiguredSyncRows));
-        OnPropertyChanged(nameof(HasAnySyncPhones));
-        OnPropertyChanged(nameof(UnconfiguredSectionTitle));
-        OnPropertyChanged(nameof(HasDefaultSyncDir));
-        OnPropertyChanged(nameof(DefaultSyncDirSummaryText));
-        OnPropertyChanged(nameof(DefaultSyncDirToggleText));
-        RefreshSyncStatus();
+        finally
+        {
+            _refreshingDevices = false;
+        }
     }
 
     [ObservableProperty]
@@ -672,6 +759,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public void RefreshSyncStatus()
     {
+        if (_disposed)
+            return;
         var statuses = Server.Sync.GetStatuses();
         var byDevice = statuses.ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
         foreach (var row in DeviceSyncRows)

@@ -114,13 +114,17 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (sender is ToggleSwitch { Tag: MeshPeerRow peer } sw && Vm is { } vm)
-            {
-                var next = sw.IsChecked == true;
-                if (next == peer.SyncEnabled)
-                    return;
-                await vm.SetMeshPeerSyncEnabledAsync(peer.DeviceId, next);
-            }
+            if (sender is not ToggleSwitch { Tag: MeshPeerRow peer } sw
+                || !sw.IsLoaded
+                || !ReferenceEquals(sw.DataContext, peer)
+                || Vm is not { } vm
+                || vm.IsRefreshingMeshPeers)
+                return;
+
+            var next = sw.IsChecked == true;
+            if (next == peer.SyncEnabled)
+                return;
+            await vm.SetMeshPeerSyncEnabledAsync(peer.DeviceId, next);
         }
         catch (Exception ex)
         {
@@ -158,13 +162,17 @@ public partial class MainWindow : Window
 
     private void OnDeviceSyncToggleChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is ToggleSwitch { Tag: DeviceSyncRow row } sw && Vm is { } vm)
-        {
-            var next = sw.IsChecked == true;
-            if (next == row.SyncEnabled)
-                return;
-            vm.SetDeviceSyncEnabled(row.DeviceId, next);
-        }
+        if (sender is not ToggleSwitch { Tag: DeviceSyncRow row } sw
+            || !sw.IsLoaded
+            || !ReferenceEquals(sw.DataContext, row)
+            || Vm is not { } vm
+            || vm.IsRefreshingDevices)
+            return;
+
+        var next = sw.IsChecked == true;
+        if (next == row.SyncEnabled)
+            return;
+        vm.SetDeviceSyncEnabled(row.DeviceId, next);
     }
 
     private void OnToggleEditDeviceSyncClicked(object? sender, RoutedEventArgs e)
