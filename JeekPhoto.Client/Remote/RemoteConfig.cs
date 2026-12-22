@@ -279,4 +279,57 @@ public sealed class RemoteConfig
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         SharedDataFile.WriteAllTextAtomic(path, JsonSerializer.Serialize(this, ClientJsonContext.Default.RemoteConfig));
     }
+
+    /// <summary>
+    /// Persistent installation-scoped device ID stored alongside Pairing.json so re-pairing
+    /// the same PC viewer reuses its server record instead of creating duplicates.
+    /// </summary>
+    public static string GetOrCreateClientDeviceId(string dataDirectory)
+    {
+        var idPath = Path.Combine(dataDirectory, "ClientId.txt");
+        if (TryReadValidClientId(idPath) is { } saved)
+            return saved;
+
+        var existing = Load(RemotePhotoSource.ConfigPath(dataDirectory))?.DeviceId?.Trim();
+        var chosen = IsPersistableClientId(existing) ? existing! : MeshTrust.GenerateIdHex();
+        SaveClientDeviceId(dataDirectory, chosen);
+        return chosen;
+    }
+
+    public static void SaveClientDeviceId(string dataDirectory, string? deviceId)
+    {
+        if (!IsPersistableClientId(deviceId))
+            return;
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            SharedDataFile.WriteAllTextAtomic(Path.Combine(dataDirectory, "ClientId.txt"), deviceId!.Trim());
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static bool IsPersistableClientId(string? deviceId)
+    {
+        var trimmed = deviceId?.Trim();
+        return MeshTrust.IsValidDeviceId(trimmed)
+               && !string.Equals(trimmed, "ephemeral", StringComparison.OrdinalIgnoreCase)
+               && !trimmed!.StartsWith("ephemeral-", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? TryReadValidClientId(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return null;
+            var raw = File.ReadAllText(path).Trim();
+            return IsPersistableClientId(raw) ? raw : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
 }

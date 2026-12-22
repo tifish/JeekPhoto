@@ -147,7 +147,7 @@ internal static class MeshApi
                 if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
                     return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
 
-                if (server.Mesh.IsRevoked(device.Id))
+                if (!device.IsEphemeral && server.Mesh.IsRevoked(device.Id))
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
                 var requestedMeshId = request.MeshId?.Trim();

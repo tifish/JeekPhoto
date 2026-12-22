@@ -46,6 +46,7 @@ public sealed class PhotoSyncService : IDisposable
     private readonly Func<ServerSettings> _getSettings;
     private readonly string _stateFile;
     private readonly Func<PhotoLibrary?> _getLibrary;
+    private readonly Func<string, bool>? _isEphemeralDevice;
     private readonly object _stateGate = new();
     private readonly ConcurrentDictionary<string, DeviceSyncStatus> _statuses = new(StringComparer.Ordinal);
     private readonly FileSyncEngine _engine;
@@ -71,11 +72,13 @@ public sealed class PhotoSyncService : IDisposable
         string stateFile,
         Func<PhotoLibrary?> getLibrary,
         string? indexStateDirectory = null,
-        SyncDirectoryOptions? engineOptions = null)
+        SyncDirectoryOptions? engineOptions = null,
+        Func<string, bool>? isEphemeralDevice = null)
     {
         _getSettings = getSettings;
         _stateFile = stateFile;
         _getLibrary = getLibrary;
+        _isEphemeralDevice = isEphemeralDevice;
 
         var resolvedIndexDir = indexStateDirectory ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(stateFile))!, "SyncIndex");
         _engine = new FileSyncEngine(engineOptions ?? new SyncDirectoryOptions
@@ -383,6 +386,15 @@ public sealed class PhotoSyncService : IDisposable
         return result.OrderByDescending(s => s.Active).ThenByDescending(s => s.UpdatedAt).ToList();
     }
 
+    public bool RemoveDeviceStatus(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId) || !_statuses.TryRemove(deviceId, out _))
+            return false;
+        SavePersistedSummaries();
+        StatusChanged?.Invoke();
+        return true;
+    }
+
     public static string FormatSummary(SyncProgressReport report)
     {
         if (!string.IsNullOrWhiteSpace(report.Error))
@@ -475,7 +487,9 @@ public sealed class PhotoSyncService : IDisposable
             try
             {
                 var snapshot = _statuses.Values
-                    .Where(s => s.DeviceId != "ephemeral")
+                    .Where(s => s.DeviceId != "ephemeral"
+                                && !s.DeviceId.StartsWith("ephemeral-", StringComparison.Ordinal)
+                                && _isEphemeralDevice?.Invoke(s.DeviceId) != true)
                     .Select(s => new DeviceSyncStatus
                     {
                         DeviceId = s.DeviceId,

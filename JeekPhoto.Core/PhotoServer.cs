@@ -62,7 +62,7 @@ public sealed class PhotoServer : IAsyncDisposable
         DownloadLinks = new DownloadLinks(paths.DownloadLinksFile);
         Favorites = new FavoriteStore(paths.FavoritesFile);
         PeopleStore = new PeopleStore(paths.PeopleFile);
-        Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory);
+        Sync = new PhotoSyncService(() => Settings, paths.SyncStateFile, () => Library, paths.SyncIndexDirectory, isEphemeralDevice: Devices.IsEphemeralDevice);
         RootSync = new PhotoRootSyncService(() => Settings, paths.RootSyncIndexDirectory);
         SyncedPhones = CreateSyncedPhoneLibrary(CacheDirectory);
         Devices.Changed += OnDevicesChanged;
@@ -185,12 +185,18 @@ public sealed class PhotoServer : IAsyncDisposable
     /// <summary>Peer-to-peer mesh pairing, auto-authorization, gossip, and metadata sync.</summary>
     public MeshSyncService MeshSync { get; }
 
-    /// <summary>Revokes a paired device locally and records a mesh-wide revocation tombstone.</summary>
+    /// <summary>Revokes a paired device locally and records a mesh-wide revocation tombstone for persisted devices.</summary>
     public bool RevokeDevice(string deviceId)
     {
+        var wasEphemeral = Devices.IsEphemeralDevice(deviceId);
         var revokedLocal = Devices.Revoke(deviceId);
-        Mesh.RecordRevocation(deviceId);
-        MeshSync.ScheduleBackgroundGossip();
+        Sync.RemoveDeviceStatus(deviceId);
+        if (!wasEphemeral)
+        {
+            Mesh.RecordRevocation(deviceId);
+            MeshSync.ScheduleBackgroundGossip();
+        }
+
         return revokedLocal;
     }
 
@@ -309,12 +315,12 @@ public sealed class PhotoServer : IAsyncDisposable
     /// A pairing QR code payload. <paramref name="hosts"/> overrides the advertised addresses
     /// (the Android emulator reaches the host as 10.0.2.2).
     /// </summary>
-    public PairingOffer CreatePairingOffer(IReadOnlyList<string>? hosts = null)
+    public PairingOffer CreatePairingOffer(IReadOnlyList<string>? hosts = null, bool ephemeral = false)
     {
         if (hosts is not null)
-            return Pairing.CreateOffer(Settings.ServerName, hosts, CertificateFingerprint);
+            return Pairing.CreateOffer(Settings.ServerName, hosts, CertificateFingerprint, ephemeral: ephemeral);
         var addresses = GetAddresses();
-        return Pairing.CreateOffer(Settings.ServerName, addresses.AllHosts, CertificateFingerprint, addresses.LanHosts);
+        return Pairing.CreateOffer(Settings.ServerName, addresses.AllHosts, CertificateFingerprint, addresses.LanHosts, ephemeral: ephemeral);
     }
 
     public FfmpegTools Ffmpeg { get; }

@@ -95,6 +95,7 @@ class LanDiscoveryCooldownGate(
 /** Persistence abstraction used by [LanPairingCoordinator], implemented by [Settings]. */
 interface LanPairingStore {
     suspend fun currentPairing(): PairingConfig?
+    suspend fun getOrCreateClientDeviceId(): String
     suspend fun currentMeshServers(): List<MeshServerEntry>
     suspend fun currentIgnoredLanServers(): List<IgnoredLanServer>
     suspend fun ignoreLanServer(server: DiscoveredLanServer)
@@ -296,7 +297,7 @@ class LanPairingCoordinator(
             var startedSession: ActiveLanPairingSession? = null
             try {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android 设备" }
-                val existingDeviceId = store.currentPairing()?.deviceId
+                val existingDeviceId = store.getOrCreateClientDeviceId()
                 val session = LanPairingClient.startPairing(server, deviceName, existingDeviceId)
                 startedSession = session
                 activeSession = session

@@ -1314,6 +1314,7 @@ public sealed class MeshSyncService : IDisposable
             {
                 if (_server.Devices.Revoke(id))
                     anyDeviceChanged = true;
+                _server.Sync.RemoveDeviceStatus(id);
             }
 
             foreach (var client in trustedClientDevices)

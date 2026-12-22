@@ -1,12 +1,16 @@
 package com.tinyfish.jeekphoto.data
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.provider.Settings as AndroidSettings
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.jeektools.sync.MeshTrust
+import java.security.MessageDigest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -14,6 +18,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
+
+internal fun isPersistableClientDeviceId(deviceId: String?): Boolean {
+    val trimmed = deviceId?.trim() ?: return false
+    return MeshTrust.isValidDeviceId(trimmed) &&
+        !trimmed.equals("ephemeral", ignoreCase = true) &&
+        !trimmed.startsWith("ephemeral-", ignoreCase = true)
+}
+
+internal fun deriveStableClientDeviceId(androidId: String?): String {
+    val trimmed = androidId?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.equals("9774d56d682e549c", ignoreCase = true)) {
+        return MeshTrust.generateIdHex()
+    }
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("jeekphoto-android-device-id:$trimmed".toByteArray(Charsets.UTF_8))
+    return buildString(32) {
+        for (i in 0 until 16) {
+            append("%02x".format(digest[i]))
+        }
+    }
+}
 
 /** A connectable JeekPhoto PC server discovered via direct pairing or decentralized mesh gossip. */
 data class MeshServerEntry(
@@ -89,6 +114,7 @@ class Settings(private val context: Context) : LanPairingStore {
         val fingerprint = stringPreferencesKey("fingerprint")
         val token = stringPreferencesKey("token")
         val deviceId = stringPreferencesKey("device_id")
+        val clientDeviceId = stringPreferencesKey("client_device_id")
         val lanHosts = stringPreferencesKey("lan_hosts")
         val publicHost = stringPreferencesKey("public_host")
         val manualHost = stringPreferencesKey("manual_host")
@@ -135,6 +161,26 @@ class Settings(private val context: Context) : LanPairingStore {
 
     override suspend fun currentPairing(): PairingConfig? = data.first().toPairing()
 
+    @SuppressLint("HardwareIds")
+    override suspend fun getOrCreateClientDeviceId(): String {
+        val prefs = data.first()
+        val existingClientId = prefs[Keys.clientDeviceId]?.trim()
+        if (isPersistableClientDeviceId(existingClientId)) {
+            return existingClientId!!
+        }
+        val legacyDeviceId = prefs[Keys.deviceId]?.trim()
+        val resolved = if (isPersistableClientDeviceId(legacyDeviceId)) {
+            legacyDeviceId!!
+        } else {
+            val androidId = runCatching {
+                AndroidSettings.Secure.getString(context.contentResolver, AndroidSettings.Secure.ANDROID_ID)
+            }.getOrNull()
+            deriveStableClientDeviceId(androidId)
+        }
+        context.dataStore.edit { it[Keys.clientDeviceId] = resolved }
+        return resolved
+    }
+
     val meshServers: Flow<List<MeshServerEntry>> = data.map { prefs ->
         decodeMeshServers(prefs[Keys.meshServers])
     }
@@ -150,6 +196,9 @@ class Settings(private val context: Context) : LanPairingStore {
             it[Keys.fingerprint] = config.fingerprint
             it[Keys.token] = config.token
             it[Keys.deviceId] = config.deviceId
+            if (isPersistableClientDeviceId(config.deviceId)) {
+                it[Keys.clientDeviceId] = config.deviceId.trim()
+            }
             if (config.lanHosts.isEmpty()) it.remove(Keys.lanHosts) else it[Keys.lanHosts] = config.lanHosts.joinToString(",")
             if (config.publicHost.isBlank()) it.remove(Keys.publicHost) else it[Keys.publicHost] = config.publicHost
             if (config.serverDeviceId.isBlank()) it.remove(Keys.serverDeviceId) else it[Keys.serverDeviceId] = config.serverDeviceId

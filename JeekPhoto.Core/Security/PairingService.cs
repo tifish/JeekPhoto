@@ -34,6 +34,7 @@ public sealed class PairingService(DeviceStore devices)
     private readonly object _gate = new();
     private string? _code;
     private DateTimeOffset _expiresAt;
+    private bool _ephemeral;
 
     public bool HasActiveCode
     {
@@ -48,7 +49,8 @@ public sealed class PairingService(DeviceStore devices)
         string serverName,
         IReadOnlyList<string> hosts,
         string fingerprint,
-        IReadOnlyList<string>? explicitLanHosts = null)
+        IReadOnlyList<string>? explicitLanHosts = null,
+        bool ephemeral = false)
     {
         var explicitLanSet = new HashSet<string>(explicitLanHosts ?? [], StringComparer.OrdinalIgnoreCase);
         bool IsLan(string h) => explicitLanSet.Contains(h) || IsLanHost(h);
@@ -61,6 +63,7 @@ public sealed class PairingService(DeviceStore devices)
         {
             _code = code;
             _expiresAt = expiresAt;
+            _ephemeral = ephemeral;
         }
 
         var uri = new StringBuilder("jeekphoto://pair?v=1")
@@ -75,7 +78,10 @@ public sealed class PairingService(DeviceStore devices)
     public void Cancel()
     {
         lock (_gate)
+        {
             _code = null;
+            _ephemeral = false;
+        }
     }
 
     /// <summary>Consumes the active code and creates a device; null when the code is wrong or expired.</summary>
@@ -85,6 +91,7 @@ public sealed class PairingService(DeviceStore devices)
         string? requestedDeviceId = null,
         string role = "phone")
     {
+        bool ephemeral;
         lock (_gate)
         {
             if (_code is null || DateTimeOffset.Now >= _expiresAt
@@ -94,9 +101,11 @@ public sealed class PairingService(DeviceStore devices)
             }
 
             _code = null;
+            ephemeral = _ephemeral;
+            _ephemeral = false;
         }
 
-        return devices.AddOrAuthorize(requestedDeviceId, deviceName, source: "direct", role: role);
+        return devices.AddOrAuthorize(requestedDeviceId, deviceName, source: "direct", role: role, ephemeral: ephemeral);
     }
 
     /// <summary>

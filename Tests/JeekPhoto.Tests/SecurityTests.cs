@@ -67,6 +67,197 @@ public class SecurityTests
         }
     }
 
+    [Fact]
+    public void Re_pairing_with_same_device_id_rotates_token_without_duplicates()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"jeekphoto-devices-{Guid.NewGuid():N}.json");
+        try
+        {
+            var devices = new DeviceStore(path);
+            var pairing = new PairingService(devices);
+
+            var offer1 = pairing.CreateOffer("Server", ["127.0.0.1:52443"], "ABCD");
+            var code1 = System.Web.HttpUtility.ParseQueryString(new Uri(offer1.Uri).Query)["c"]!;
+            var first = pairing.Redeem(code1, "vivo V2454DA", requestedDeviceId: "stable-phone-01", role: "phone");
+            Assert.NotNull(first);
+
+            var offer2 = pairing.CreateOffer("Server", ["127.0.0.1:52443"], "ABCD");
+            var code2 = System.Web.HttpUtility.ParseQueryString(new Uri(offer2.Uri).Query)["c"]!;
+            var second = pairing.Redeem(code2, "vivo V2454DA", requestedDeviceId: "stable-phone-01", role: "phone");
+            Assert.NotNull(second);
+
+            Assert.Equal("stable-phone-01", first.Value.Device.Id);
+            Assert.Equal("stable-phone-01", second.Value.Device.Id);
+            Assert.Single(devices.List());
+            Assert.Null(devices.Authenticate(first.Value.Token, null));
+            Assert.NotNull(devices.Authenticate(second.Value.Token, "192.168.1.9"));
+
+            var reloaded = new DeviceStore(path);
+            Assert.Single(reloaded.List());
+            Assert.NotNull(reloaded.Authenticate(second.Value.Token, null));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Ephemeral_pairing_authenticates_and_revokes_without_persisting_or_polluting_mesh()
+    {
+        var dir = Directory.CreateTempSubdirectory("jeekphoto-ephemeral-");
+        try
+        {
+            var devicesPath = Path.Combine(dir.FullName, "Devices.json");
+            var meshPath = Path.Combine(dir.FullName, "Mesh.json");
+            var devices = new DeviceStore(devicesPath);
+            var mesh = new MeshStore(meshPath);
+            var pairing = new PairingService(devices);
+
+            // Seed one persistent viewer with ID "viewer-01" to verify ephemeral pairing never collides with it.
+            var (persisted, persistedToken) = devices.AddOrAuthorize("viewer-01", "电脑 FMYPC", role: "viewer");
+            Assert.Equal("viewer-01", persisted.Id);
+
+            // Ephemeral pairing with the same requested ID gets an ephemeral-prefixed ID and never touches disk or mesh.
+            var offer1 = pairing.CreateOffer("Server", ["127.0.0.1:52443"], "ABCD", ephemeral: true);
+            var code1 = System.Web.HttpUtility.ParseQueryString(new Uri(offer1.Uri).Query)["c"]!;
+            var ephViewer = pairing.Redeem(code1, "电脑 FMYPC", requestedDeviceId: "viewer-01", role: "viewer");
+            Assert.NotNull(ephViewer);
+            Assert.True(ephViewer.Value.Device.IsEphemeral);
+            Assert.StartsWith("ephemeral-", ephViewer.Value.Device.Id);
+            Assert.NotNull(devices.Authenticate(ephViewer.Value.Token, "127.0.0.1"));
+            Assert.NotNull(devices.Authenticate(persistedToken, "127.0.0.1"));
+
+            // Ephemeral emulator pairing with its own ID reuses that in-memory slot across re-pairs.
+            var offer2 = pairing.CreateOffer("Server", ["10.0.2.2:52443"], "ABCD", ephemeral: true);
+            var code2 = System.Web.HttpUtility.ParseQueryString(new Uri(offer2.Uri).Query)["c"]!;
+            var ephPhone1 = pairing.Redeem(code2, "Google sdk_gphone64_x86_64", requestedDeviceId: "emu-id-01", role: "phone");
+            Assert.NotNull(ephPhone1);
+            Assert.True(ephPhone1.Value.Device.IsEphemeral);
+            Assert.Equal("emu-id-01", ephPhone1.Value.Device.Id);
+
+            var offer3 = pairing.CreateOffer("Server", ["10.0.2.2:52443"], "ABCD", ephemeral: true);
+            var code3 = System.Web.HttpUtility.ParseQueryString(new Uri(offer3.Uri).Query)["c"]!;
+            var ephPhone2 = pairing.Redeem(code3, "Google sdk_gphone64_x86_64", requestedDeviceId: "emu-id-01", role: "phone");
+            Assert.NotNull(ephPhone2);
+            Assert.Equal("emu-id-01", ephPhone2.Value.Device.Id);
+            Assert.Null(devices.Authenticate(ephPhone1.Value.Token, null));
+            Assert.NotNull(devices.Authenticate(ephPhone2.Value.Token, "127.0.0.1"));
+
+            // Ephemeral devices are visible in-memory, excluded from Mesh directory, and absent after reload.
+            Assert.Equal(3, devices.List().Count);
+            mesh.SyncLocalClientDevices(devices.List(), "FMYPC");
+            var selfEntry = new JeekPhoto.Core.Api.MeshPeerDto(
+                DeviceId: mesh.DeviceId,
+                Name: "FMYPC",
+                Platform: "windows",
+                Role: "server",
+                Fingerprint: new string('A', 64),
+                LanHosts: ["127.0.0.1:52443"],
+                PublicHost: null,
+                UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var dirIds = mesh.GetDirectorySnapshot(selfEntry).Select(d => d.DeviceId).ToList();
+            Assert.Contains("viewer-01", dirIds);
+            Assert.DoesNotContain(ephViewer.Value.Device.Id, dirIds);
+            Assert.DoesNotContain("emu-id-01", dirIds);
+
+            Assert.True(devices.Revoke("emu-id-01"));
+            Assert.Null(devices.Authenticate(ephPhone2.Value.Token, null));
+
+            var reloaded = new DeviceStore(devicesPath);
+            Assert.Single(reloaded.List());
+            Assert.Equal("viewer-01", reloaded.List()[0].Id);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Re_paired_device_survives_older_revocation_tombstone_in_mesh_gossip()
+    {
+        var dir = Directory.CreateTempSubdirectory("jeekphoto-repair-mesh-");
+        try
+        {
+            var mesh = new MeshStore(Path.Combine(dir.FullName, "Mesh.json"));
+            var revokedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 5_000;
+            mesh.RecordRevocation("phone-stable-1", revokedAt);
+            Assert.True(mesh.IsRevoked("phone-stable-1"));
+
+            // User explicitly re-pairs the same phone after revocation.
+            var priorRevokedAt = mesh.ClearRevocation("phone-stable-1");
+            Assert.Equal(revokedAt, priorRevokedAt);
+            var repairedAt = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), priorRevokedAt + 1);
+            mesh.UpsertDirectoryEntry(new JeekPhoto.Core.Api.MeshPeerDto(
+                DeviceId: "phone-stable-1",
+                Name: "vivo V2454DA",
+                Platform: "android",
+                Role: "phone",
+                Fingerprint: "",
+                LanHosts: [],
+                PublicHost: null,
+                UpdatedAtMs: repairedAt,
+                IntroducedBy: "FMYPC"));
+            Assert.False(mesh.IsRevoked("phone-stable-1"));
+
+            // Another PC gossips the older revocation tombstone: the newer re-pairing must win.
+            var (_, trustedClients, newlyRevoked, _) = mesh.MergeGossip(
+                remoteDirectory: [],
+                remoteRevoked: [new JeekPhoto.Core.Api.MeshRevocationDto("phone-stable-1", revokedAt)],
+                introducerName: "FENGMINGYUPC");
+
+            Assert.DoesNotContain("phone-stable-1", newlyRevoked);
+            Assert.Contains(trustedClients, c => c.DeviceId == "phone-stable-1");
+            Assert.False(mesh.IsRevoked("phone-stable-1"));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RemoteConfig_client_device_id_persists_migrates_and_ignores_ephemeral_ids()
+    {
+        var dir = Directory.CreateTempSubdirectory("jeekphoto-client-id-");
+        try
+        {
+            // Fresh install generates a stable 32-hex ID and reuses it across calls.
+            var firstId = JeekPhoto.Client.Remote.RemoteConfig.GetOrCreateClientDeviceId(dir.FullName);
+            Assert.True(JeekTools.Sync.MeshTrust.IsValidDeviceId(firstId));
+            Assert.Equal(firstId, JeekPhoto.Client.Remote.RemoteConfig.GetOrCreateClientDeviceId(dir.FullName));
+
+            // Ephemeral IDs must never overwrite the persisted client ID.
+            JeekPhoto.Client.Remote.RemoteConfig.SaveClientDeviceId(dir.FullName, "ephemeral-" + firstId);
+            Assert.Equal(firstId, JeekPhoto.Client.Remote.RemoteConfig.GetOrCreateClientDeviceId(dir.FullName));
+
+            // Existing Pairing.json without ClientId.txt migrates its DeviceId.
+            var migratedDir = Directory.CreateTempSubdirectory("jeekphoto-client-migrate-");
+            try
+            {
+                var legacy = new JeekPhoto.Client.Remote.RemoteConfig
+                {
+                    ServerName = "FMYPC",
+                    Hosts = ["127.0.0.1:52187"],
+                    Fingerprint = new string('A', 64),
+                    DeviceId = "e4dU0iuz",
+                    Token = "test-token",
+                };
+                legacy.Save(JeekPhoto.Client.Remote.RemotePhotoSource.ConfigPath(migratedDir.FullName));
+                Assert.Equal("e4dU0iuz", JeekPhoto.Client.Remote.RemoteConfig.GetOrCreateClientDeviceId(migratedDir.FullName));
+            }
+            finally
+            {
+                migratedDir.Delete(recursive: true);
+            }
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("192.168.1.10:52443", true)]
     [InlineData("10.0.2.2:52443", true)]

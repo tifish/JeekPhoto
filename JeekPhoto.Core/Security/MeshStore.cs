@@ -140,7 +140,17 @@ public sealed class MeshStore
     {
         if (!MeshTrust.IsValidDeviceId(deviceId)) return false;
         lock (_gate)
-            return _data.Revoked.Any(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal) && r.RevokedAtMs > 0);
+        {
+            var revokedAt = _data.Revoked
+                .Where(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal) && r.RevokedAtMs > 0)
+                .Select(r => r.RevokedAtMs)
+                .DefaultIfEmpty(0L)
+                .Max();
+            if (revokedAt <= 0)
+                return false;
+            var dirEntry = _data.Directory.FirstOrDefault(d => string.Equals(d.DeviceId, deviceId, StringComparison.Ordinal));
+            return dirEntry is null || dirEntry.UpdatedAtMs <= revokedAt;
+        }
     }
 
     public void RecordRevocation(string deviceId, long? timestampMs = null)
@@ -169,16 +179,23 @@ public sealed class MeshStore
             Changed?.Invoke();
     }
 
-    public void ClearRevocation(string deviceId)
+    public long ClearRevocation(string deviceId)
     {
-        if (!MeshTrust.IsValidDeviceId(deviceId)) return;
+        if (!MeshTrust.IsValidDeviceId(deviceId)) return 0L;
         var changed = false;
+        var priorRevokedAt = 0L;
         lock (_gate)
         {
+            priorRevokedAt = _data.Revoked
+                .Where(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal) && r.RevokedAtMs > 0)
+                .Select(r => r.RevokedAtMs)
+                .DefaultIfEmpty(0L)
+                .Max();
             changed = _data.Revoked.RemoveAll(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal)) > 0;
             if (changed) SaveLocked();
         }
         if (changed) Changed?.Invoke();
+        return priorRevokedAt;
     }
 
     /// <summary>
@@ -349,7 +366,8 @@ public sealed class MeshStore
                 .ToDictionary(r => r.DeviceId, r => r.RevokedAtMs, StringComparer.Ordinal);
             foreach (var d in devices)
             {
-                if (!MeshTrust.IsValidDeviceId(d.Id)
+                if (d.IsEphemeral
+                    || !MeshTrust.IsValidDeviceId(d.Id)
                     || string.Equals(d.Id, _data.DeviceId, StringComparison.Ordinal)
                     || string.Equals(d.Id, "ephemeral", StringComparison.Ordinal)
                     || d.Role is not ("phone" or "viewer"))
@@ -528,7 +546,13 @@ public sealed class MeshStore
                 .Select(kv => new MeshRevocationDto(kv.Key, kv.Value))
                 .ToList();
 
-            foreach (var revokedId in merged.NewlyRevokedDeviceIds)
+            // A device re-paired after an older revocation tombstone stays in merged.Directory (UpdatedAt > revokedAt);
+            // do not treat the older tombstone from a peer as a live revocation.
+            var effectiveNewlyRevoked = merged.NewlyRevokedDeviceIds
+                .Where(id => !merged.Directory.ContainsKey(id))
+                .ToList();
+
+            foreach (var revokedId in effectiveNewlyRevoked)
                 _data.Peers.RemoveAll(p => string.Equals(p.DeviceId, revokedId, StringComparison.Ordinal));
             _data.Peers.RemoveAll(p => merged.Revoked.TryGetValue(p.DeviceId, out var rTs) && p.UpdatedAtMs <= rTs);
 
@@ -594,7 +618,7 @@ public sealed class MeshStore
         return (
             merged.DiscoveredConnectablePeers.Select(ToDto).ToList(),
             trustedClients,
-            merged.NewlyRevokedDeviceIds,
+            merged.NewlyRevokedDeviceIds.Where(id => !merged.Directory.ContainsKey(id)).ToList(),
             storeChanged);
     }
 

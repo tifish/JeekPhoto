@@ -31,10 +31,12 @@ class LanPairingCoordinatorTest {
         var pairing: PairingConfig? = null,
         var meshServers: List<MeshServerEntry> = emptyList(),
         ignoredServers: List<IgnoredLanServer> = emptyList(),
+        var clientDeviceId: String = "0123456789abcdef0123456789abcdef",
     ) : LanPairingStore {
         val ignored = ignoredServers.toMutableList()
 
         override suspend fun currentPairing(): PairingConfig? = pairing
+        override suspend fun getOrCreateClientDeviceId(): String = clientDeviceId
         override suspend fun currentMeshServers(): List<MeshServerEntry> = meshServers
         override suspend fun currentIgnoredLanServers(): List<IgnoredLanServer> = ignored.toList()
         override suspend fun ignoreLanServer(server: DiscoveredLanServer) {
@@ -294,5 +296,21 @@ class LanPairingCoordinatorTest {
             LanPairingUiState.PromptConnect(server = serverB, alreadyPairedOther = true),
             coordinator.uiState.value,
         )
+    }
+
+    @Test
+    fun stableClientDeviceIdDerivationIsDeterministicAndRejectsEphemeralIds() {
+        val id1 = deriveStableClientDeviceId("abcdef0123456789")
+        val id2 = deriveStableClientDeviceId("abcdef0123456789")
+        val other = deriveStableClientDeviceId("fedcba9876543210")
+
+        assertEquals(32, id1.length)
+        assertEquals(id1, id2)
+        assertTrue(id1 != other)
+        assertTrue(isPersistableClientDeviceId(id1))
+        assertTrue(isPersistableClientDeviceId("GVlP1Ygx"))
+        assertFalse(isPersistableClientDeviceId("ephemeral"))
+        assertFalse(isPersistableClientDeviceId("ephemeral-GVlP1Ygx"))
+        assertFalse(isPersistableClientDeviceId(""))
     }
 }

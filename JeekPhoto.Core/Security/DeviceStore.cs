@@ -32,6 +32,10 @@ public sealed class PairedDevice
 
     /// <summary>Last metadata update timestamp (UTC Unix ms) for conflict-free mesh propagation.</summary>
     public long UpdatedAtMs { get; set; }
+
+    /// <summary>In-memory test/debug device; never persisted to Devices.json or propagated via mesh.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsEphemeral { get; set; }
 }
 
 /// <summary>
@@ -45,6 +49,7 @@ public sealed class DeviceStore
     private readonly string _path;
     private readonly object _gate = new();
     private readonly List<PairedDevice> _devices;
+    private readonly List<PairedDevice> _ephemeralDevices = [];
     private readonly ConcurrentDictionary<string, PairedDevice> _byHash = new(StringComparer.Ordinal);
     private DateTimeOffset _lastPersist = DateTimeOffset.MinValue;
 
@@ -66,18 +71,28 @@ public sealed class DeviceStore
     public IReadOnlyList<PairedDevice> List()
     {
         lock (_gate)
-            return _devices.Select(Copy).ToList();
+            return _devices.Concat(_ephemeralDevices).Select(Copy).ToList();
+    }
+
+    public bool IsEphemeralDevice(string id)
+    {
+        if (string.Equals(id, "ephemeral", StringComparison.Ordinal))
+            return true;
+        lock (_gate)
+            return _ephemeralDevices.Any(d => string.Equals(d.Id, id, StringComparison.Ordinal));
     }
 
     /// <summary>
-    /// Creates or re-authorizes a device (preserving a valid requested ID for mesh peers) and returns a fresh 256-bit token.
+    /// Creates or re-authorizes a device (preserving a valid requested ID) and returns a fresh 256-bit token.
+    /// When <paramref name="ephemeral"/> is true, the device lives in memory only and is never written to disk.
     /// </summary>
     public (PairedDevice Device, string Token) AddOrAuthorize(
         string? requestedDeviceId,
         string name,
         string source = "direct",
         string role = "phone",
-        string introducedBy = "")
+        string introducedBy = "",
+        bool ephemeral = false)
     {
         var token = Base64Url(RandomNumberGenerator.GetBytes(32));
         var tokenHash = Hash(token);
@@ -93,52 +108,115 @@ public sealed class DeviceStore
         PairedDevice result;
         lock (_gate)
         {
-            var existing = normalizedId is not null
-                ? _devices.FirstOrDefault(d => string.Equals(d.Id, normalizedId, StringComparison.Ordinal))
-                : null;
-            if (existing is not null)
+            if (ephemeral)
             {
-                if (!string.IsNullOrEmpty(existing.TokenHash))
-                    _byHash.TryRemove(existing.TokenHash, out _);
-                existing.Name = cleanName;
-                existing.Role = cleanRole;
-                existing.TokenHash = tokenHash;
-                existing.LastSeenAt = now;
-                existing.UpdatedAtMs = Math.Max(existing.UpdatedAtMs, nowMs);
-                if (cleanSource == "direct")
+                var ephemeralId = ResolveEphemeralIdLocked(normalizedId);
+                var existingEphemeral = _ephemeralDevices.FirstOrDefault(d => string.Equals(d.Id, ephemeralId, StringComparison.Ordinal));
+                if (existingEphemeral is not null)
                 {
-                    existing.Source = "direct";
+                    if (!string.IsNullOrEmpty(existingEphemeral.TokenHash))
+                        _byHash.TryRemove(existingEphemeral.TokenHash, out _);
+                    existingEphemeral.Name = cleanName;
+                    existingEphemeral.Role = cleanRole;
+                    existingEphemeral.TokenHash = tokenHash;
+                    existingEphemeral.LastSeenAt = now;
+                    existingEphemeral.UpdatedAtMs = Math.Max(existingEphemeral.UpdatedAtMs, nowMs);
+                    _byHash[tokenHash] = existingEphemeral;
+                    result = Copy(existingEphemeral);
                 }
-                else if (string.IsNullOrEmpty(existing.IntroducedBy) && cleanIntroducer.Length > 0)
+                else
                 {
-                    existing.IntroducedBy = cleanIntroducer;
+                    var device = new PairedDevice
+                    {
+                        Id = ephemeralId,
+                        Name = cleanName,
+                        TokenHash = tokenHash,
+                        CreatedAt = now,
+                        Source = cleanSource,
+                        Role = cleanRole,
+                        IntroducedBy = cleanIntroducer,
+                        UpdatedAtMs = nowMs,
+                        IsEphemeral = true,
+                    };
+                    _ephemeralDevices.Add(device);
+                    _byHash[device.TokenHash] = device;
+                    result = Copy(device);
                 }
-                _byHash[tokenHash] = existing;
-                Save();
-                result = Copy(existing);
             }
             else
             {
-                var device = new PairedDevice
+                if (normalizedId is not null)
                 {
-                    Id = normalizedId ?? Base64Url(RandomNumberGenerator.GetBytes(6)),
-                    Name = cleanName,
-                    TokenHash = tokenHash,
-                    CreatedAt = now,
-                    Source = cleanSource,
-                    Role = cleanRole,
-                    IntroducedBy = cleanIntroducer,
-                    UpdatedAtMs = nowMs,
-                };
-                _devices.Add(device);
-                _byHash[device.TokenHash] = device;
-                Save();
-                result = Copy(device);
+                    var staleEphemeral = _ephemeralDevices.FirstOrDefault(d => string.Equals(d.Id, normalizedId, StringComparison.Ordinal));
+                    if (staleEphemeral is not null)
+                    {
+                        _ephemeralDevices.Remove(staleEphemeral);
+                        if (!string.IsNullOrEmpty(staleEphemeral.TokenHash))
+                            _byHash.TryRemove(staleEphemeral.TokenHash, out _);
+                    }
+                }
+
+                var existing = normalizedId is not null
+                    ? _devices.FirstOrDefault(d => string.Equals(d.Id, normalizedId, StringComparison.Ordinal))
+                    : null;
+                if (existing is not null)
+                {
+                    if (!string.IsNullOrEmpty(existing.TokenHash))
+                        _byHash.TryRemove(existing.TokenHash, out _);
+                    existing.Name = cleanName;
+                    existing.Role = cleanRole;
+                    existing.TokenHash = tokenHash;
+                    existing.LastSeenAt = now;
+                    existing.UpdatedAtMs = Math.Max(existing.UpdatedAtMs, nowMs);
+                    if (cleanSource == "direct")
+                    {
+                        existing.Source = "direct";
+                    }
+                    else if (string.IsNullOrEmpty(existing.IntroducedBy) && cleanIntroducer.Length > 0)
+                    {
+                        existing.IntroducedBy = cleanIntroducer;
+                    }
+                    _byHash[tokenHash] = existing;
+                    Save();
+                    result = Copy(existing);
+                }
+                else
+                {
+                    var device = new PairedDevice
+                    {
+                        Id = normalizedId ?? Base64Url(RandomNumberGenerator.GetBytes(6)),
+                        Name = cleanName,
+                        TokenHash = tokenHash,
+                        CreatedAt = now,
+                        Source = cleanSource,
+                        Role = cleanRole,
+                        IntroducedBy = cleanIntroducer,
+                        UpdatedAtMs = nowMs,
+                    };
+                    _devices.Add(device);
+                    _byHash[device.TokenHash] = device;
+                    Save();
+                    result = Copy(device);
+                }
             }
         }
 
         Changed?.Invoke();
         return (result, token);
+    }
+
+    private string ResolveEphemeralIdLocked(string? normalizedId)
+    {
+        if (normalizedId is null)
+            return "ephemeral-" + Base64Url(RandomNumberGenerator.GetBytes(6));
+
+        var collidesWithPersistent = _devices.Any(d => string.Equals(d.Id, normalizedId, StringComparison.Ordinal));
+        if (!collidesWithPersistent)
+            return normalizedId;
+
+        const string prefix = "ephemeral-";
+        var suffixLen = Math.Min(normalizedId.Length, 64 - prefix.Length);
+        return prefix + normalizedId[..suffixLen];
     }
 
     /// <summary>
@@ -222,7 +300,7 @@ public sealed class DeviceStore
     public string AddEphemeral(string name)
     {
         var token = Base64Url(RandomNumberGenerator.GetBytes(32));
-        _byHash[Hash(token)] = new PairedDevice { Id = "ephemeral", Name = name, CreatedAt = DateTimeOffset.Now };
+        _byHash[Hash(token)] = new PairedDevice { Id = "ephemeral", Name = name, CreatedAt = DateTimeOffset.Now, IsEphemeral = true };
         return token;
     }
 
@@ -230,13 +308,23 @@ public sealed class DeviceStore
     {
         lock (_gate)
         {
-            var device = _devices.FirstOrDefault(d => d.Id == id);
-            if (device is null)
-                return false;
-            _devices.Remove(device);
-            if (!string.IsNullOrEmpty(device.TokenHash))
-                _byHash.TryRemove(device.TokenHash, out _);
-            Save();
+            var ephemeral = _ephemeralDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.Ordinal));
+            if (ephemeral is not null)
+            {
+                _ephemeralDevices.Remove(ephemeral);
+                if (!string.IsNullOrEmpty(ephemeral.TokenHash))
+                    _byHash.TryRemove(ephemeral.TokenHash, out _);
+            }
+            else
+            {
+                var device = _devices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.Ordinal));
+                if (device is null)
+                    return false;
+                _devices.Remove(device);
+                if (!string.IsNullOrEmpty(device.TokenHash))
+                    _byHash.TryRemove(device.TokenHash, out _);
+                Save();
+            }
         }
 
         Changed?.Invoke();
@@ -251,12 +339,21 @@ public sealed class DeviceStore
         var cleanName = trimmed[..Math.Min(trimmed.Length, 60)];
         lock (_gate)
         {
-            var device = _devices.FirstOrDefault(d => d.Id == id);
-            if (device is null)
-                return false;
-            device.Name = cleanName;
-            device.UpdatedAtMs = Math.Max(device.UpdatedAtMs + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            Save();
+            var ephemeral = _ephemeralDevices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.Ordinal));
+            if (ephemeral is not null)
+            {
+                ephemeral.Name = cleanName;
+                ephemeral.UpdatedAtMs = Math.Max(ephemeral.UpdatedAtMs + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            }
+            else
+            {
+                var device = _devices.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.Ordinal));
+                if (device is null)
+                    return false;
+                device.Name = cleanName;
+                device.UpdatedAtMs = Math.Max(device.UpdatedAtMs + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                Save();
+            }
         }
 
         Changed?.Invoke();
@@ -274,7 +371,7 @@ public sealed class DeviceStore
         {
             device.LastSeenAt = now;
             device.LastAddress = address;
-            if (device.Id != "ephemeral" && now - _lastPersist > SeenPersistInterval)
+            if (!device.IsEphemeral && device.Id != "ephemeral" && now - _lastPersist > SeenPersistInterval)
             {
                 _lastPersist = now;
                 Save();
@@ -301,6 +398,7 @@ public sealed class DeviceStore
         Role = string.IsNullOrEmpty(d.Role) ? "phone" : d.Role,
         IntroducedBy = d.IntroducedBy ?? "",
         UpdatedAtMs = d.UpdatedAtMs,
+        IsEphemeral = d.IsEphemeral,
     };
 
     private void Save()

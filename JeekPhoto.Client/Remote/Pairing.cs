@@ -9,8 +9,13 @@ namespace JeekPhoto.Client.Remote;
 /// <summary>Exchanges the one-time code of a pairing link for this computer's own token.</summary>
 public static class Pairing
 {
-    public static async Task<RemoteConfig> PairAsync(PairingLink link, string deviceName, CancellationToken cancellationToken = default)
+    public static async Task<RemoteConfig> PairAsync(
+        PairingLink link,
+        string deviceName,
+        string? deviceId = null,
+        CancellationToken cancellationToken = default)
     {
+        var normalizedDeviceId = MeshTrust.IsValidDeviceId(deviceId) ? deviceId!.Trim() : null;
         using var client = new HttpClient(ServerConnection.CreateHandler(link.Fingerprint, TimeSpan.FromSeconds(5)))
         {
             Timeout = TimeSpan.FromSeconds(15),
@@ -27,7 +32,7 @@ public static class Pairing
             {
                 using var response = await client.PostAsJsonAsync(
                     $"https://{host}/api/v1/pair",
-                    new PairRequest(link.Code, deviceName, Platform: "windows", Role: "viewer"),
+                    new PairRequest(link.Code, deviceName, DeviceId: normalizedDeviceId, Platform: "windows", Role: "viewer"),
                     ApiJsonContext.Default.PairRequest,
                     cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Forbidden)

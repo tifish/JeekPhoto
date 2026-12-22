@@ -174,7 +174,7 @@ public partial class App : Application
             return;
         }
 
-        Pair = new PairViewModel(OnPairedAsync);
+        Pair = new PairViewModel(OnPairedAsync, () => RemoteConfig.GetOrCreateClientDeviceId(Program.DataDirectory));
         var window = new Window
         {
             Title = Localizer.Get(LocKeys.Pair_WindowTitle) + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : ""),
@@ -219,6 +219,7 @@ public partial class App : Application
             config.Language = old?.Language ?? config.Language;
             config.Theme = old?.Theme ?? config.Theme;
             config.Save(ConfigPath);
+            RemoteConfig.SaveClientDeviceId(Program.DataDirectory, config.DeviceId);
             ShowBrowser(config);
             PairWindow?.Close();
         }

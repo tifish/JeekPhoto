@@ -429,7 +429,9 @@ internal static class DebugMcpServer
             var result = await OnUiAsync(ClickTrayIconOnUi);
             return ToolText(result.ToJsonString(PrettyOptions));
         });
-        host.AddTool("pair_viewer", args => Task.FromResult(PairViewer(args["picture"]?.GetValue<bool>() == true)));
+        host.AddTool("pair_viewer", args => Task.FromResult(PairViewer(
+            picture: args["picture"]?.GetValue<bool>() == true,
+            persist: args["persist"]?.GetValue<bool>() == true)));
         host.AddTool("send_keys", async args =>
         {
             var keys = McpHost.RequiredString(args, "keys");
@@ -1915,13 +1917,14 @@ internal static class DebugMcpServer
     /// <summary>
     /// Pairs this worktree's standalone viewer (bin\Viewer) with this server over loopback: starts it
     /// with a fresh pairing link, which it uses at once. The link is never returned.
+    /// Defaults to an ephemeral in-memory pairing so debug tests do not pollute Devices.json or Mesh.
     /// </summary>
-    private static JsonObject PairViewer(bool picture)
+    private static JsonObject PairViewer(bool picture, bool persist = false)
     {
         var exe = Path.Combine(DebugInstanceContext.WorkspaceRoot, "bin", "Viewer", "JeekPhotoViewer.exe");
         if (!File.Exists(exe))
             return ToolText($"Build the viewer first: {exe} is missing.", isError: true);
-        var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
+        var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"], ephemeral: !persist);
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
         if (picture)
         {
@@ -2045,42 +2048,53 @@ internal static class DebugMcpServer
         }
 
         using var client = CreatePinnedClient();
-        var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
+        var offer = Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"], ephemeral: true);
         var code = System.Web.HttpUtility.ParseQueryString(new Uri(offer.Uri).Query)["c"] ?? "";
         Check(offer.Uri.Contains("fp=" + Server.CertificateFingerprint), "QR payload carries the certificate fingerprint");
 
         var unauthenticated = await client.GetAsync("/api/v1/status");
         Check(unauthenticated.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"no token -> 401 (got {(int)unauthenticated.StatusCode})");
 
-        var pair = await client.PostAsync("/api/v1/pair", PairJsonContent(code, "pairing_check"));
-        Check(pair.IsSuccessStatusCode, $"valid code pairs (got {(int)pair.StatusCode})");
-        var body = JsonNode.Parse(await pair.Content.ReadAsStringAsync());
-        var token = body?["token"]?.GetValue<string>() ?? "";
-        var deviceId = body?["deviceId"]?.GetValue<string>() ?? "";
-        Check(token.Length >= 40, "token is at least 256 bits");
-
-        var reuse = await client.PostAsync("/api/v1/pair", PairJsonContent(code, "pairing_check reuse"));
-        Check(reuse.StatusCode == System.Net.HttpStatusCode.Forbidden, $"a used code is refused (got {(int)reuse.StatusCode})");
-
-        using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
+        var deviceId = "";
+        try
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            var response = await client.SendAsync(request);
-            Check(response.IsSuccessStatusCode, $"paired token works (got {(int)response.StatusCode})");
-        }
+            var pair = await client.PostAsync("/api/v1/pair", PairJsonContent(code, "pairing_check", "ephemeral-pairing-check"));
+            Check(pair.IsSuccessStatusCode, $"valid code pairs (got {(int)pair.StatusCode})");
+            var body = JsonNode.Parse(await pair.Content.ReadAsStringAsync());
+            var token = body?["token"]?.GetValue<string>() ?? "";
+            deviceId = body?["deviceId"]?.GetValue<string>() ?? "";
+            Check(token.Length >= 40, "token is at least 256 bits");
 
-        Check(Server.Devices.Revoke(deviceId), "device can be revoked");
-        using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
+            var reuse = await client.PostAsync("/api/v1/pair", PairJsonContent(code, "pairing_check reuse", "ephemeral-pairing-check"));
+            Check(reuse.StatusCode == System.Net.HttpStatusCode.Forbidden, $"a used code is refused (got {(int)reuse.StatusCode})");
+
+            using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var response = await client.SendAsync(request);
+                Check(response.IsSuccessStatusCode, $"paired token works (got {(int)response.StatusCode})");
+            }
+
+            Check(Server.RevokeDevice(deviceId), "device can be revoked");
+            deviceId = "";
+            using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status"))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                var response = await client.SendAsync(request);
+                Check(response.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"revoked token -> 401 (got {(int)response.StatusCode})");
+            }
+
+            Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"], ephemeral: true);
+            var wrong = await client.PostAsync("/api/v1/pair", PairJsonContent("wrong-code", "x"));
+            Check(wrong.StatusCode == System.Net.HttpStatusCode.Forbidden, $"wrong code -> 403 (got {(int)wrong.StatusCode})");
+            Server.Pairing.Cancel();
+        }
+        finally
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            var response = await client.SendAsync(request);
-            Check(response.StatusCode == System.Net.HttpStatusCode.Unauthorized, $"revoked token -> 401 (got {(int)response.StatusCode})");
+            if (!string.IsNullOrEmpty(deviceId))
+                Server.RevokeDevice(deviceId);
+            Server.Pairing.Cancel();
         }
-
-        Server.CreatePairingOffer([$"127.0.0.1:{Server.Port}"]);
-        var wrong = await client.PostAsync("/api/v1/pair", PairJsonContent("wrong-code", "x"));
-        Check(wrong.StatusCode == System.Net.HttpStatusCode.Forbidden, $"wrong code -> 403 (got {(int)wrong.StatusCode})");
-        Server.Pairing.Cancel();
 
         return ToolText((passed ? "ALL PASS\n" : "FAILED\n") + report, isError: !passed);
     }
@@ -2091,7 +2105,8 @@ internal static class DebugMcpServer
         if (!host.Contains(':'))
             host += $":{Server.Port}";
         var serial = args["serial"]?.GetValue<string>();
-        var offer = Server.CreatePairingOffer([host]);
+        var persist = args["persist"]?.GetValue<bool>() == true;
+        var offer = Server.CreatePairingOffer([host], ephemeral: !persist);
 
         var file = Path.Combine(Path.GetTempPath(), $"jeekphoto-pair-{Guid.NewGuid():N}.jpg");
         await File.WriteAllBytesAsync(file, PairingScreenshot(offer.Uri));
@@ -2170,8 +2185,13 @@ internal static class DebugMcpServer
         return $"adb {arguments[0]} exited with {exitCode}: {output}";
     }
 
-    private static StringContent PairJsonContent(string code, string deviceName) =>
-        new(new JsonObject { ["code"] = code, ["deviceName"] = deviceName }.ToJsonString(), Encoding.UTF8, "application/json");
+    private static StringContent PairJsonContent(string code, string deviceName, string? deviceId = null)
+    {
+        var payload = new JsonObject { ["code"] = code, ["deviceName"] = deviceName };
+        if (!string.IsNullOrWhiteSpace(deviceId))
+            payload["deviceId"] = deviceId;
+        return new(payload.ToJsonString(), Encoding.UTF8, "application/json");
+    }
 
     private static async Task<JsonObject> PairAndroidDeviceAsync(JsonObject args)
     {
@@ -2180,7 +2200,8 @@ internal static class DebugMcpServer
             host += $":{Server.Port}";
         var package = args["package"]?.GetValue<string>() ?? "com.tinyfish.jeekphoto.debug";
         var serial = args["serial"]?.GetValue<string>();
-        var offer = Server.CreatePairingOffer([host]);
+        var persist = args["persist"]?.GetValue<bool>() == true;
+        var offer = Server.CreatePairingOffer([host], ephemeral: !persist);
 
         // adb joins the arguments into one remote shell command line, so quote the URI for that shell.
         var (exitCode, output) = await ExecAdbAsync(

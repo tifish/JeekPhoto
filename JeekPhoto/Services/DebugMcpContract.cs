@@ -150,21 +150,28 @@ public static class DebugMcpContract
             }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
-            "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. With picture=true it gets a " +
+            "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. Defaults to an ephemeral in-memory " +
+            "pairing so tests do not pollute Devices.json or Mesh; pass persist=true to persist it. With picture=true it gets a " +
             "screenshot-like JPEG of the QR code instead and pairs by recognizing it (Debug builds); stop a running viewer first.",
-            new() { ["picture"] = Prop("boolean", "Pair from a picture of the QR code instead of the link.") }),
+            new()
+            {
+                ["picture"] = Prop("boolean", "Pair from a picture of the QR code instead of the link."),
+                ["persist"] = Prop("boolean", "Persist the paired device to Devices.json/Mesh (default false: ephemeral in-memory only)."),
+            }),
         Tool("pairing_check",
-            "End-to-end pairing self test over HTTPS: create a code, pair a throwaway device, verify its token works, revoke it, " +
-            "verify it is rejected, and verify a wrong code is refused. Reports PASS/FAIL only; no secret leaves the app.",
+            "End-to-end pairing self test over HTTPS: create a code, pair a throwaway ephemeral device, verify its token works, revoke it, " +
+            "verify it is rejected, and verify a wrong code is refused. Reports PASS/FAIL only; no secret leaves the app and no disk/mesh state is dirtied.",
             new()),
         Tool("pair_android_device",
             "Pair the debug Android app over adb: creates a one-time code and opens the jeekphoto://pair deep link on the device. " +
-            "The code goes straight to adb and is never returned. The emulator reaches this computer as 10.0.2.2.",
+            "The code goes straight to adb and is never returned. The emulator reaches this computer as 10.0.2.2. Defaults to an ephemeral " +
+            "in-memory pairing so emulator tests do not pollute Devices.json or Mesh; pass persist=true only when testing restart persistence.",
             new()
             {
                 ["host"] = Prop("string", "Host the phone should use (default 10.0.2.2, the emulator's alias of this computer)."),
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
                 ["package"] = Prop("string", "Android package (default com.tinyfish.jeekphoto.debug)."),
+                ["persist"] = Prop("boolean", "Persist the paired device to Devices.json/Mesh (default false: ephemeral in-memory only)."),
             }),
         Tool("android_update_source",
             "Temporarily serve an Android debug APK from a test directory containing output-metadata.json, without touching bin/Android. " +
@@ -270,11 +277,13 @@ public static class DebugMcpContract
             new() { ["lines"] = Prop("integer", "Lines, 1-2000 (default 200)."), ["filter"] = Prop("string", "Case-insensitive filter.") }),
         Tool("push_pairing_qr_image",
             "Render a fresh pairing QR code like a forwarded chat screenshot (QR on a large canvas, JPEG-compressed) and push it " +
-            "into the Android device's Pictures over adb, for testing pairing from a picture. The code goes straight to the device.",
+            "into the Android device's Pictures over adb, for testing pairing from a picture. The code goes straight to the device. " +
+            "Defaults to an ephemeral in-memory pairing so tests do not pollute Devices.json or Mesh.",
             new()
             {
                 ["host"] = Prop("string", "Host the phone should use (default 10.0.2.2, the emulator's alias of this computer)."),
                 ["serial"] = Prop("string", "adb device serial (default: the only device)."),
+                ["persist"] = Prop("boolean", "Persist the paired device to Devices.json/Mesh (default false: ephemeral in-memory only)."),
             }),
         Tool("server_status", "Server snapshot: HTTPS endpoint, certificate fingerprint, index and generation progress.", new()),
         Tool("auto_start_status", "Wait for startup registration, then read this instance's actual scheduled-task state, saved preference and initialization error.", new()),

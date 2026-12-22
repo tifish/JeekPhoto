@@ -35,49 +35,52 @@ internal static class PairingApi
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
                 }
 
-                // Clear any prior revocation tombstone since the user just explicitly re-paired this device.
-                server.Mesh.ClearRevocation(paired.Device.Id);
+                if (!paired.Device.IsEphemeral)
+                {
+                    // Clear any prior revocation tombstone since the user just explicitly re-paired this device.
+                    var priorRevokedAt = server.Mesh.ClearRevocation(paired.Device.Id);
 
-                // If another server pairs inbound carrying its own mesh key, accept it so its existing peers stay authorized.
-                if (role == "server" && !string.IsNullOrEmpty(request.MeshKey))
-                    server.Mesh.MergeMeshKey(request.MeshId, request.MeshKey, adoptAsPrimary: false);
+                    // If another server pairs inbound carrying its own mesh key, accept it so its existing peers stay authorized.
+                    if (role == "server" && !string.IsNullOrEmpty(request.MeshKey))
+                        server.Mesh.MergeMeshKey(request.MeshId, request.MeshKey, adoptAsPrimary: false);
 
-                var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                if (role == "server" && MeshTrust.IsValidHex64(request.Fingerprint))
-                {
-                    var peerDto = new MeshPeerDto(
-                        DeviceId: paired.Device.Id,
-                        Name: paired.Device.Name,
-                        Platform: request.Platform ?? "windows",
-                        Role: "server",
-                        Fingerprint: request.Fingerprint!.ToUpperInvariant(),
-                        LanHosts: request.LanHosts ?? [],
-                        PublicHost: request.PublicHost,
-                        UpdatedAtMs: nowMs);
-                    server.Mesh.UpsertDirectPeer(peerDto, token: null);
-                }
-                else
-                {
-                    server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
-                        DeviceId: paired.Device.Id,
-                        Name: paired.Device.Name,
-                        Platform: request.Platform ?? (role == "phone" ? "android" : "windows"),
-                        Role: role,
-                        Fingerprint: "",
-                        LanHosts: [],
-                        PublicHost: null,
-                        UpdatedAtMs: nowMs,
-                        IntroducedBy: server.Settings.ServerName));
-                }
+                    var nowMs = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), priorRevokedAt + 1);
+                    if (role == "server" && MeshTrust.IsValidHex64(request.Fingerprint))
+                    {
+                        var peerDto = new MeshPeerDto(
+                            DeviceId: paired.Device.Id,
+                            Name: paired.Device.Name,
+                            Platform: request.Platform ?? "windows",
+                            Role: "server",
+                            Fingerprint: request.Fingerprint!.ToUpperInvariant(),
+                            LanHosts: request.LanHosts ?? [],
+                            PublicHost: request.PublicHost,
+                            UpdatedAtMs: nowMs);
+                        server.Mesh.UpsertDirectPeer(peerDto, token: null);
+                    }
+                    else
+                    {
+                        server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
+                            DeviceId: paired.Device.Id,
+                            Name: paired.Device.Name,
+                            Platform: request.Platform ?? (role == "phone" ? "android" : "windows"),
+                            Role: role,
+                            Fingerprint: "",
+                            LanHosts: [],
+                            PublicHost: null,
+                            UpdatedAtMs: nowMs,
+                            IntroducedBy: server.Settings.ServerName));
+                    }
 
-                if (role == "server" && (request.MeshDirectory is not null || request.MeshRevoked is not null))
-                {
-                    var (_, trustedClients, newlyRevoked, _) = server.Mesh.MergeGossip(request.MeshDirectory, request.MeshRevoked, paired.Device.Name);
-                    server.MeshSync.ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: true);
-                }
-                else
-                {
-                    server.MeshSync.ScheduleBackgroundGossip();
+                    if (role == "server" && (request.MeshDirectory is not null || request.MeshRevoked is not null))
+                    {
+                        var (_, trustedClients, newlyRevoked, _) = server.Mesh.MergeGossip(request.MeshDirectory, request.MeshRevoked, paired.Device.Name);
+                        server.MeshSync.ApplyMergedDirectoryResult(trustedClients, newlyRevoked, propagateIfChanged: true);
+                    }
+                    else
+                    {
+                        server.MeshSync.ScheduleBackgroundGossip();
+                    }
                 }
 
                 return TypedResults.Ok(BuildPairResponse(server, paired.Device, paired.Token));
@@ -171,8 +174,8 @@ internal static class PairingApi
             source: "direct",
             role: session.Role);
 
-        server.Mesh.ClearRevocation(device.Id);
-        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var priorRevokedAt = server.Mesh.ClearRevocation(device.Id);
+        var nowMs = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), priorRevokedAt + 1);
         server.Mesh.UpsertDirectoryEntry(new MeshPeerDto(
             DeviceId: device.Id,
             Name: device.Name,

@@ -463,17 +463,23 @@ data class PairingOutcome(
 
 /** Exchanges the one-time code of a pairing QR code for this phone's token, or switches peers via mesh auth. */
 object PairingClient {
-    suspend fun pair(uri: com.tinyfish.jeekphoto.data.PairingUri, deviceName: String): PairingOutcome = withContext(Dispatchers.IO) {
+    suspend fun pair(
+        uri: com.tinyfish.jeekphoto.data.PairingUri,
+        deviceName: String,
+        deviceId: String? = null,
+    ): PairingOutcome = withContext(Dispatchers.IO) {
         val client = pinnedClientBuilder(uri.fingerprint)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()
         try {
+            val normalizedDeviceId = deviceId?.trim()?.takeIf { MeshTrust.isValidDeviceId(it) }
             val body = Serializer.kotlinxSerializationJson.encodeToString(
                 com.tinyfish.jeekphoto.api.models.PairRequest.serializer(),
                 com.tinyfish.jeekphoto.api.models.PairRequest(
                     code = uri.code,
                     deviceName = deviceName,
+                    deviceId = normalizedDeviceId,
                     platform = "android",
                     role = "phone",
                 ),

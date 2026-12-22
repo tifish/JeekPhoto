@@ -10,7 +10,7 @@ namespace JeekPhoto.Client.Remote;
 /// copies, or a picture of its QR code (a screenshot someone forwarded), from a file or the
 /// clipboard. The one-time code is used once and never shown.
 /// </summary>
-public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired) : ObservableObject
+public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired, Func<string?>? getClientDeviceId = null) : ObservableObject
 {
     [ObservableProperty]
     private string _link = "";
@@ -47,7 +47,7 @@ public sealed partial class PairViewModel(Func<RemoteConfig, Task> onPaired) : O
         Status = Localizer.Get(LocKeys.Pair_Connecting, link.ServerName.Length > 0 ? link.ServerName : link.Hosts[0]);
         try
         {
-            var config = await Pairing.PairAsync(link, DeviceName);
+            var config = await Pairing.PairAsync(link, DeviceName, getClientDeviceId?.Invoke());
             Status = Localizer.Get(LocKeys.Pair_Success);
             await onPaired(config);
         }

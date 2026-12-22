@@ -100,7 +100,8 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
         scope.launch {
             try {
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-                app.pairWith(PairingClient.pair(uri, deviceName))
+                val clientDeviceId = app.settings.getOrCreateClientDeviceId()
+                app.pairWith(PairingClient.pair(uri, deviceName, clientDeviceId))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
