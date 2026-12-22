@@ -244,26 +244,31 @@ public sealed partial class ContentSearch : IDisposable
             }
         }
 
-        var rows = connection.Query<(long Id, byte[] Vector)>("SELECT media_id, vector FROM content_vectors WHERE length(vector) > 0").AsList();
+        var rows = connection.Query<MediaVectorRow>("SELECT media_id AS Id, vector AS Vector FROM content_vectors WHERE length(vector) > 0").AsList();
         lock (_vectorsLock)
         {
             _count = 0;
             _indexById.Clear();
             EnsureCapacityLocked(rows.Count);
-            foreach (var (id, vector) in rows)
+            foreach (var row in rows)
             {
-                var halfSpan = MemoryMarshal.Cast<byte, Half>(vector);
+                var halfSpan = MemoryMarshal.Cast<byte, Half>(row.Vector);
                 if (halfSpan.Length == ClipModel.Dimensions)
-                    UpsertVectorLocked(id, halfSpan);
+                    UpsertVectorLocked(row.Id, halfSpan);
             }
         }
 
         Log.ZLogInformation($"Loaded {IndexedCount} content vectors in {watch.ElapsedMilliseconds} ms");
     }
 
-    private sealed record StampRow(long ThumbStamp, long ImageRev);
-    private sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
-    private sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev);
+    internal sealed record StampRow(long ThumbStamp, long ImageRev);
+    internal sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
+    internal sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev);
+    internal sealed record MediaVectorRow(long Id, byte[] Vector);
+    internal sealed record LocalMediaKeyRow(long Id, string RelPath, long Size, long Mtime);
+    internal sealed record MeshKeyTimestampRow(string MediaKey, long UpdatedAtMs);
+    internal sealed record LocalMediaRevRow(long Id, string RelPath, long Mtime, int ImageRev);
+    internal sealed record VectorStampRow(long MediaId, long ThumbStamp, int ImageRev);
     private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, string ThumbPath);
 
     private List<PendingItem> FetchPendingBatch()
@@ -424,10 +429,16 @@ public sealed partial class ContentSearch : IDisposable
         {
             using var connection = _library.Database.Open();
             var where = string.Join(" AND ", dates.Select((_, i) => $"taken_at LIKE @d{i}"));
-            var parameters = new DynamicParameters();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = $"SELECT id FROM media WHERE {where}";
             for (var i = 0; i < dates.Count; i++)
-                parameters.Add($"d{i}", dates[i] + "%");
-            allowed = connection.Query<long>($"SELECT id FROM media WHERE {where}", parameters).ToHashSet();
+                cmd.Parameters.AddWithValue($"@d{i}", dates[i] + "%");
+            allowed = [];
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                    allowed.Add(reader.GetInt64(0));
+            }
             if (_syncedPhones is not null)
                 allowed.UnionWith(_syncedPhones.FindExternalPublicIdsByDates(dates));
         }
@@ -662,8 +673,8 @@ public sealed partial class ContentSearch : IDisposable
             .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
 
         var localMedia = new Dictionary<long, (string MediaKey, long Size, long Mtime)>();
-        foreach (var (id, relPath, size, mtime) in connection.Query<(long, string, long, long)>("SELECT id, rel_path, size, mtime FROM media WHERE width > 0"))
-            localMedia[id] = (relPath, size, mtime);
+        foreach (var row in connection.Query<LocalMediaKeyRow>("SELECT id AS Id, rel_path AS RelPath, size AS Size, mtime AS Mtime FROM media WHERE width > 0"))
+            localMedia[row.Id] = (row.RelPath, row.Size, row.Mtime);
         if (_syncedPhones is not null)
         {
             foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
@@ -671,8 +682,10 @@ public sealed partial class ContentSearch : IDisposable
         }
 
         var toUpsert = new List<MeshContentDbRow>();
-        foreach (var (mediaId, vector) in connection.Query<(long, byte[])>("SELECT media_id, vector FROM content_vectors WHERE length(vector) > 0"))
+        foreach (var vecRow in connection.Query<MediaVectorRow>("SELECT media_id AS Id, vector AS Vector FROM content_vectors WHERE length(vector) > 0"))
         {
+            var mediaId = vecRow.Id;
+            var vector = vecRow.Vector;
             if (!localMedia.TryGetValue(mediaId, out var meta))
                 continue;
             if (byKey.TryGetValue(meta.MediaKey, out var existing)
@@ -713,7 +726,7 @@ public sealed partial class ContentSearch : IDisposable
         var changed = 0;
         using (var connection = _library.Database.Open())
         {
-            var existing = connection.Query<(string MediaKey, long UpdatedAtMs)>("SELECT media_key, updated_at_ms FROM mesh_content_records")
+            var existing = connection.Query<MeshKeyTimestampRow>("SELECT media_key AS MediaKey, updated_at_ms AS UpdatedAtMs FROM mesh_content_records")
                 .ToDictionary(r => r.MediaKey, r => r.UpdatedAtMs, StringComparer.OrdinalIgnoreCase);
 
             var toWrite = new List<MeshContentDbRow>();
@@ -762,15 +775,15 @@ public sealed partial class ContentSearch : IDisposable
             return 0;
 
         var localCandidates = new List<(long MediaId, string MediaKey, string? LegacyKey, long Mtime, int ImageRev)>();
-        foreach (var (id, relPath, mtime, imageRev) in connection.Query<(long, string, long, int)>("SELECT id, rel_path, mtime, image_rev FROM media WHERE width > 0"))
-            localCandidates.Add((id, relPath, null, mtime, imageRev));
+        foreach (var row in connection.Query<LocalMediaRevRow>("SELECT id AS Id, rel_path AS RelPath, mtime AS Mtime, image_rev AS ImageRev FROM media WHERE width > 0"))
+            localCandidates.Add((row.Id, row.RelPath, null, row.Mtime, row.ImageRev));
         if (_syncedPhones is not null)
         {
             foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
                 localCandidates.Add((info.PublicId, info.MediaKey, info.LegacyFacePath, info.Mtime, info.ImageRev));
         }
 
-        var existing = connection.Query<(long MediaId, long ThumbStamp, int ImageRev)>("SELECT media_id, thumb_stamp, image_rev FROM content_vectors")
+        var existing = connection.Query<VectorStampRow>("SELECT media_id AS MediaId, thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM content_vectors")
             .ToDictionary(r => r.MediaId);
 
         var applied = 0;

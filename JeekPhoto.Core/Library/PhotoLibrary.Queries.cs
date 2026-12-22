@@ -102,7 +102,7 @@ public sealed partial class PhotoLibrary
         return new FolderDetail(folder, children, path);
     }
 
-    private sealed record CrumbRow(long Id, string Title, long? ParentId);
+    internal sealed record CrumbRow(long Id, string Title, long? ParentId);
 
     /// <summary>Media in a folder (with <paramref name="recursive"/>, also in all subfolders), in shooting order.</summary>
     public IReadOnlyList<MediaItem>? GetFolderMedia(long id, bool recursive = false, bool favoritesOnly = false)
@@ -217,19 +217,19 @@ public sealed partial class PhotoLibrary
 
         var folderWhere = new StringBuilder("total_count > 0");
         var mediaWhere = new StringBuilder("width > 0");
-        var parameters = new DynamicParameters();
+        var parameters = new SearchTermsParam();
         for (var i = 0; i < terms.Count; i++)
         {
             var like = "%" + EscapeLike(terms[i]) + "%";
-            parameters.Add($"t{i}", like);
             if (NormalizeDateTerm(terms[i]) is { } date)
             {
-                parameters.Add($"d{i}", date + "%");
+                parameters.SetTerm(i, like, date + "%");
                 folderWhere.Append($" AND (title LIKE @t{i} ESCAPE '\\' OR rel_path LIKE @t{i} ESCAPE '\\' OR date LIKE @d{i})");
                 mediaWhere.Append($" AND (file_name LIKE @t{i} ESCAPE '\\' OR taken_at LIKE @d{i})");
             }
             else
             {
+                parameters.SetTerm(i, like, null);
                 folderWhere.Append($" AND (title LIKE @t{i} ESCAPE '\\' OR rel_path LIKE @t{i} ESCAPE '\\')");
                 mediaWhere.Append($" AND (file_name LIKE @t{i} ESCAPE '\\' OR make LIKE @t{i} ESCAPE '\\' OR model LIKE @t{i} ESCAPE '\\' OR lens LIKE @t{i} ESCAPE '\\')");
             }
@@ -245,8 +245,43 @@ public sealed partial class PhotoLibrary
         return new SearchResult(folders, media, total);
     }
 
+    internal sealed class SearchTermsParam
+    {
+        public string? t0 { get; set; }
+        public string? d0 { get; set; }
+        public string? t1 { get; set; }
+        public string? d1 { get; set; }
+        public string? t2 { get; set; }
+        public string? d2 { get; set; }
+        public string? t3 { get; set; }
+        public string? d3 { get; set; }
+        public string? t4 { get; set; }
+        public string? d4 { get; set; }
+        public string? t5 { get; set; }
+        public string? d5 { get; set; }
+        public string? t6 { get; set; }
+        public string? d6 { get; set; }
+        public string? t7 { get; set; }
+        public string? d7 { get; set; }
+
+        public void SetTerm(int i, string like, string? date)
+        {
+            switch (i)
+            {
+                case 0: t0 = like; d0 = date; break;
+                case 1: t1 = like; d1 = date; break;
+                case 2: t2 = like; d2 = date; break;
+                case 3: t3 = like; d3 = date; break;
+                case 4: t4 = like; d4 = date; break;
+                case 5: t5 = like; d5 = date; break;
+                case 6: t6 = like; d6 = date; break;
+                case 7: t7 = like; d7 = date; break;
+            }
+        }
+    }
+
     /// <summary>SQLite-friendly row for Dapper.AOT (reads integer <c>kind</c> before casting to <see cref="MediaKind"/>).</summary>
-    private sealed class MediaItemRow
+    internal sealed class MediaItemRow
     {
         public long Id { get; init; }
         public int Kind { get; init; }

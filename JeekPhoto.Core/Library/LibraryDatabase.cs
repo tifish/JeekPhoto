@@ -27,6 +27,11 @@ public sealed class LibraryDatabase : IDisposable
         }.ToString();
         Reads = new DatabaseReadCache(Open);
         Migrate();
+        EnsureAuxiliaryTables();
+    }
+
+    private void EnsureAuxiliaryTables()
+    {
         // Not part of the schema version: favorites are copied in from the data directory on
         // every start (see FavoriteStore), so the table survives a rebuild of the others.
         using var connection = Open();

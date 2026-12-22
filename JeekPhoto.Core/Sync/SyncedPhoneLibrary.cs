@@ -674,6 +674,11 @@ public sealed class SyncedPhoneLibrary : IDisposable
     }
 
     /// <summary>All negative public IDs currently indexed in active phone sync directories.</summary>
+    internal sealed record SyncedDirIdRow(long Id, string DirKey);
+    internal sealed record SyncedMediaKeyRow(long Id, string DirKey, string FileName, long Size, long Mtime, long ThumbStamp, int ImageRev);
+    internal sealed record SyncedMediaPathRow(long Id, string DirKey, string FileName);
+    internal sealed record SyncedMediaFileRow(long Id, string FileName);
+
     public HashSet<long> GetAllExternalPublicIds()
     {
         var activeKeys = GetActiveExternalDirKeys();
@@ -681,12 +686,12 @@ public sealed class SyncedPhoneLibrary : IDisposable
             return [];
 
         using var connection = OpenConnection();
-        var rows = connection.Query<(long Id, string DirKey)>("SELECT id, dir_key FROM synced_media WHERE width > 0");
+        var rows = connection.Query<SyncedDirIdRow>("SELECT id AS Id, dir_key AS DirKey FROM synced_media WHERE width > 0");
         var result = new HashSet<long>();
-        foreach (var (id, dirKey) in rows)
+        foreach (var row in rows)
         {
-            if (activeKeys.Contains(dirKey))
-                result.Add(ToPublicId(id));
+            if (activeKeys.Contains(row.DirKey))
+                result.Add(ToPublicId(row.Id));
         }
 
         return result;
@@ -700,8 +705,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
             return [];
 
         using var connection = OpenConnection();
-        var rows = connection.Query<(long Id, string DirKey, string FileName, long Size, long Mtime, long ThumbStamp, int ImageRev)>(
-            "SELECT id, dir_key, file_name, size, mtime, thumb_stamp, image_rev FROM synced_media WHERE width > 0");
+        var rows = connection.Query<SyncedMediaKeyRow>(
+            "SELECT id AS Id, dir_key AS DirKey, file_name AS FileName, size AS Size, mtime AS Mtime, thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM synced_media WHERE width > 0");
         var result = new List<SyncedMediaKeyInfo>();
         foreach (var row in rows)
         {
@@ -747,9 +752,12 @@ public sealed class SyncedPhoneLibrary : IDisposable
         using var connection = OpenConnection();
         foreach (var chunk in rowIds.Distinct().Chunk(500))
         {
-            foreach (var (id, dirKey, fileName) in connection.Query<(long, string, string)>(
-                         $"SELECT id, dir_key, file_name FROM synced_media WHERE id IN ({string.Join(',', chunk)})"))
+            foreach (var row in connection.Query<SyncedMediaPathRow>(
+                         $"SELECT id AS Id, dir_key AS DirKey, file_name AS FileName FROM synced_media WHERE id IN ({string.Join(',', chunk)})"))
             {
+                var id = row.Id;
+                var dirKey = row.DirKey;
+                var fileName = row.FileName;
                 var legacy = FacePathOf(dirKey, fileName);
                 var canonical = dirOwners.TryGetValue(dirKey, out var owner)
                     ? CanonicalFacePathOf(owner.DeviceId, owner.Category, fileName)
@@ -795,14 +803,16 @@ public sealed class SyncedPhoneLibrary : IDisposable
             return result;
 
         var where = string.Join(" AND ", dates.Select((_, i) => $"taken_at LIKE @d{i}"));
-        var parameters = new DynamicParameters();
-        for (var i = 0; i < dates.Count; i++)
-            parameters.Add($"d{i}", dates[i] + "%");
-
         using var connection = OpenConnection();
-        foreach (var (id, dirKey) in connection.Query<(long, string)>(
-                     $"SELECT id, dir_key FROM synced_media WHERE width > 0 AND {where}", parameters))
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT id, dir_key FROM synced_media WHERE width > 0 AND {where}";
+        for (var i = 0; i < dates.Count; i++)
+            cmd.Parameters.AddWithValue($"@d{i}", dates[i] + "%");
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
         {
+            var id = reader.GetInt64(0);
+            var dirKey = reader.GetString(1);
             if (dirKeys.Contains(dirKey))
                 result.Add(ToPublicId(id));
         }
@@ -1411,7 +1421,7 @@ public sealed class SyncedPhoneLibrary : IDisposable
         string DestFull,
         bool IsDuplicate);
 
-    private sealed record MovedLibraryRow(long Id, long Mtime, long ImageRev, long Hdr);
+    internal sealed record MovedLibraryRow(long Id, long Mtime, long ImageRev, long Hdr);
 
     private async Task<MoveCoreResult?> MoveRowsToLibraryCoreAsync(
         IReadOnlyList<long> rowIds,
@@ -2239,12 +2249,12 @@ public sealed class SyncedPhoneLibrary : IDisposable
 
     private async Task<bool> RemoveDirectoryRowsAsync(string dirKey, CancellationToken cancellationToken)
     {
-        List<(long Id, string FileName)> removed;
+        List<SyncedMediaFileRow> removed;
         await _writeLock.WaitAsync(cancellationToken);
         try
         {
             using var connection = OpenConnection();
-            removed = connection.Query<(long, string)>("SELECT id, file_name FROM synced_media WHERE dir_key = @dirKey", new { dirKey }).AsList();
+            removed = connection.Query<SyncedMediaFileRow>("SELECT id AS Id, file_name AS FileName FROM synced_media WHERE dir_key = @dirKey", new { dirKey }).AsList();
             if (removed.Count == 0)
                 return false;
             connection.Execute("DELETE FROM synced_media WHERE dir_key = @dirKey", new { dirKey });
@@ -2254,8 +2264,8 @@ public sealed class SyncedPhoneLibrary : IDisposable
             ReleaseGate(_writeLock);
         }
 
-        foreach (var (id, _) in removed)
-            DeleteCachedFiles(id);
+        foreach (var row in removed)
+            DeleteCachedFiles(row.Id);
         MediaRemoved?.Invoke(removed.Select(r => ToPublicId(r.Id)).ToList());
         return true;
     }

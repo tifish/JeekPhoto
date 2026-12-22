@@ -308,8 +308,15 @@ public sealed class PeopleService : IDisposable
             .ToDictionary(r => r.Id, r => new StampRow(r.ThumbStamp, r.ImageRev));
     }
 
-    private sealed record StampRow(long ThumbStamp, long ImageRev);
-    private sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
+    internal sealed record StampRow(long ThumbStamp, long ImageRev);
+    internal sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
+    internal sealed record MediaPathRow(long Id, string RelPath);
+    internal sealed record LocalMediaKeyRow(long Id, string RelPath, long Size, long Mtime);
+    internal sealed record FaceScanCountRow(long MediaId, int FaceCount);
+    internal sealed record MeshFaceStampRow(string MediaKey, long UpdatedAtMs, int Deleted);
+    internal sealed record LocalMediaRevRow(long Id, string RelPath, long Mtime, int ImageRev);
+    internal sealed record FaceScanStampRow(long MediaId, long ThumbStamp, int ImageRev);
+    internal sealed record LocalFaceBoxRow(long Id, double X, double Y, double W, double H);
 
     private sealed class FaceEntry
     {
@@ -322,7 +329,7 @@ public sealed class PeopleService : IDisposable
         public float Quality => Score * Size;
     }
 
-    private sealed record FaceRow(long Id, long MediaId, double X, double Y, double W, double H, double Score, double Size, byte[] Embedding, long Cluster);
+    internal sealed record FaceRow(long Id, long MediaId, double X, double Y, double W, double H, double Score, double Size, byte[] Embedding, long Cluster);
 
     internal void Load()
     {
@@ -416,10 +423,10 @@ public sealed class PeopleService : IDisposable
 
         foreach (var chunk in positive.Chunk(500))
         {
-            foreach (var (id, path) in connection.Query<(long, string)>($"SELECT id, rel_path FROM media WHERE id IN ({string.Join(',', chunk)})"))
+            foreach (var row in connection.Query<MediaPathRow>($"SELECT id AS Id, rel_path AS RelPath FROM media WHERE id IN ({string.Join(',', chunk)})"))
             {
-                _paths[id] = path;
-                _mediaByPath[path] = id;
+                _paths[row.Id] = row.RelPath;
+                _mediaByPath[row.RelPath] = row.Id;
             }
         }
 
@@ -438,7 +445,7 @@ public sealed class PeopleService : IDisposable
         }
     }
 
-    private sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev, long Hdr);
+    internal sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev, long Hdr);
     private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, string PreviewPath);
 
     private List<PendingItem> FetchPendingBatch()
@@ -635,7 +642,10 @@ public sealed class PeopleService : IDisposable
         var negative = mediaIds.Where(id => id < 0).ToList();
 
         foreach (var chunk in positive.Chunk(500))
-            result.AddRange(connection.Query<(long, string)>($"SELECT id, rel_path FROM media WHERE id IN ({string.Join(',', chunk)})"));
+        {
+            foreach (var row in connection.Query<MediaPathRow>($"SELECT id AS Id, rel_path AS RelPath FROM media WHERE id IN ({string.Join(',', chunk)})"))
+                result.Add((row.Id, row.RelPath));
+        }
 
         if (negative.Count > 0 && _syncedPhones is not null)
         {
@@ -983,11 +993,20 @@ public sealed class PeopleService : IDisposable
             using var connection = _library.Database.Open();
             foreach (var chunk in neededPaths.Chunk(200))
             {
-                var rows = connection.Query<(string MediaKey, string FacesJson)>(
-                    "SELECT media_key AS MediaKey, faces_json AS FacesJson FROM mesh_face_records WHERE deleted = 0 AND media_key IN @keys",
-                    new { keys = chunk });
-                foreach (var (mediaKey, facesJson) in rows)
+                using var cmd = connection.CreateCommand();
+                var placeholders = new string[chunk.Length];
+                for (var i = 0; i < chunk.Length; i++)
                 {
+                    var name = $"@k{i}";
+                    placeholders[i] = name;
+                    cmd.Parameters.AddWithValue(name, chunk[i]);
+                }
+                cmd.CommandText = $"SELECT media_key, faces_json FROM mesh_face_records WHERE deleted = 0 AND media_key IN ({string.Join(',', placeholders)})";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var mediaKey = reader.GetString(0);
+                    var facesJson = reader.GetString(1);
                     var boxes = DeserializeFaceBoxes(facesJson);
                     if (boxes.Count > 0)
                         result[mediaKey] = boxes;
@@ -1049,10 +1068,10 @@ public sealed class PeopleService : IDisposable
 
         // 2. Gather local scanned media (main library + active synced phone directories).
         var localMedia = new Dictionary<long, (string MediaKey, long Size, long Mtime)>();
-        foreach (var (id, relPath, size, mtime) in connection.Query<(long, string, long, long)>(
-                     "SELECT id, rel_path, size, mtime FROM media WHERE width > 0"))
+        foreach (var row in connection.Query<LocalMediaKeyRow>(
+                     "SELECT id AS Id, rel_path AS RelPath, size AS Size, mtime AS Mtime FROM media WHERE width > 0"))
         {
-            localMedia[id] = (relPath, size, mtime);
+            localMedia[row.Id] = (row.RelPath, row.Size, row.Mtime);
         }
         if (_syncedPhones is not null)
         {
@@ -1060,7 +1079,7 @@ public sealed class PeopleService : IDisposable
                 localMedia[info.PublicId] = (info.MediaKey, info.Size, info.Mtime);
         }
 
-        var scans = connection.Query<(long MediaId, int FaceCount)>("SELECT media_id, face_count FROM face_scans").AsList();
+        var scans = connection.Query<FaceScanCountRow>("SELECT media_id AS MediaId, face_count AS FaceCount FROM face_scans").AsList();
         var facesByMedia = connection.Query<FaceRow>(
                 "SELECT id AS Id, media_id AS MediaId, x AS X, y AS Y, w AS W, h AS H, score AS Score, size AS Size, embedding AS Embedding, cluster AS Cluster FROM faces ORDER BY id")
             .GroupBy(f => f.MediaId)
@@ -1170,8 +1189,8 @@ public sealed class PeopleService : IDisposable
         var changed = 0;
         using (var connection = _library.Database.Open())
         {
-            var existing = connection.Query<(string MediaKey, long UpdatedAtMs, int Deleted)>(
-                    "SELECT media_key, updated_at_ms, deleted FROM mesh_face_records")
+            var existing = connection.Query<MeshFaceStampRow>(
+                    "SELECT media_key AS MediaKey, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_face_records")
                 .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
 
             var toWrite = new List<MeshFaceDbRow>();
@@ -1229,10 +1248,10 @@ public sealed class PeopleService : IDisposable
             var byKey = records.ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
             var localCandidates = new List<(long MediaId, string MediaKey, string? LegacyKey, long Mtime, int ImageRev)>();
 
-            foreach (var (id, relPath, mtime, imageRev) in connection.Query<(long, string, long, int)>(
-                         "SELECT id, rel_path, mtime, image_rev FROM media WHERE width > 0"))
+            foreach (var row in connection.Query<LocalMediaRevRow>(
+                         "SELECT id AS Id, rel_path AS RelPath, mtime AS Mtime, image_rev AS ImageRev FROM media WHERE width > 0"))
             {
-                localCandidates.Add((id, relPath, null, mtime, imageRev));
+                localCandidates.Add((row.Id, row.RelPath, null, row.Mtime, row.ImageRev));
             }
             if (_syncedPhones is not null)
             {
@@ -1243,8 +1262,8 @@ public sealed class PeopleService : IDisposable
             if (localCandidates.Count == 0)
                 return 0;
 
-            var existingScans = connection.Query<(long MediaId, long ThumbStamp, int ImageRev)>(
-                    "SELECT media_id, thumb_stamp, image_rev FROM face_scans")
+            var existingScans = connection.Query<FaceScanStampRow>(
+                    "SELECT media_id AS MediaId, thumb_stamp AS ThumbStamp, image_rev AS ImageRev FROM face_scans")
                 .ToDictionary(r => r.MediaId);
 
             var clusterIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -1270,8 +1289,8 @@ public sealed class PeopleService : IDisposable
                         var boxesExisting = DeserializeFaceBoxes(rec.FacesJson);
                         if (boxesExisting.Count > 0)
                         {
-                            var localRows = connection.Query<(long Id, double X, double Y, double W, double H)>(
-                                "SELECT id, x, y, w, h FROM faces WHERE media_id = @MediaId",
+                            var localRows = connection.Query<LocalFaceBoxRow>(
+                                "SELECT id AS Id, x AS X, y AS Y, w AS W, h AS H FROM faces WHERE media_id = @MediaId",
                                 new { item.MediaId }, tx).AsList();
                             foreach (var b in boxesExisting)
                             {
@@ -1541,7 +1560,7 @@ public sealed class PeopleService : IDisposable
             : null;
     }
 
-    private sealed record FaceBox(long MediaId, double X, double Y, double W, double H);
+    internal sealed record FaceBox(long MediaId, double X, double Y, double W, double H);
 
     /// <summary>
     /// Moves existing face detections, embeddings, cluster assignments, scan stamps and People.json face refs

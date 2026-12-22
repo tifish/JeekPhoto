@@ -31,7 +31,8 @@ public sealed class LibraryManager(
 
     private readonly Action<string> _recycleBin = sendToRecycleBin ?? RecycleBin.Send;
 
-    private sealed record FolderMeta(long Id, long? ParentId, string RelPath, string Name);
+    internal sealed record FolderMeta(long Id, long? ParentId, string RelPath, string Name);
+    internal sealed record MediaPathRow(long Id, string RelPath);
 
     public async Task<RenameMediaResponse?> RenameMediaAsync(long id, string newName, CancellationToken cancellationToken = default)
     {
@@ -443,9 +444,9 @@ public sealed class LibraryManager(
                 "SELECT id FROM folders WHERE id = @id OR rel_path LIKE @prefix ESCAPE '\\'",
                 new { id, prefix }).AsList();
             var mediaRows = folderIds.Count == 0
-                ? new List<(long Id, string RelPath)>()
-                : connection.Query<(long Id, string RelPath)>(
-                    $"SELECT id, rel_path FROM media WHERE folder_id IN ({string.Join(',', folderIds)})").AsList();
+                ? new List<MediaPathRow>()
+                : connection.Query<MediaPathRow>(
+                    $"SELECT id AS Id, rel_path AS RelPath FROM media WHERE folder_id IN ({string.Join(',', folderIds)})").AsList();
 
             var full = EnsureInsideRoot(library.ToFullPath(folder.RelPath));
             if (Directory.Exists(full))
@@ -496,8 +497,8 @@ public sealed class LibraryManager(
         var descendants = connection.Query<FolderMeta>(
             "SELECT id AS Id, parent_id AS ParentId, rel_path AS RelPath, name AS Name FROM folders WHERE rel_path LIKE @likePrefix ESCAPE '\\'",
             new { likePrefix }).AsList();
-        var affectedMedia = connection.Query<(long Id, string RelPath)>(
-            "SELECT id, rel_path FROM media WHERE folder_id = @id OR rel_path LIKE @likePrefix ESCAPE '\\'",
+        var affectedMedia = connection.Query<MediaPathRow>(
+            "SELECT id AS Id, rel_path AS RelPath FROM media WHERE folder_id = @id OR rel_path LIKE @likePrefix ESCAPE '\\'",
             new { id = folder.Id, likePrefix }).AsList();
 
         var parentYear = newParentRel.Length == 0 ? null : FolderNameParser.YearOf(Path.GetFileName(newParentRel));

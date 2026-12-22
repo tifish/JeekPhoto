@@ -191,6 +191,17 @@ public sealed class MeshSyncService : IDisposable
             _syncGate.Dispose();
     }
 
+    private void ReleaseSyncGate()
+    {
+        try
+        {
+            _syncGate.Release();
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+        }
+    }
+
     public void SyncLocalDevicesIntoDirectory()
     {
         _server.Mesh.SyncLocalClientDevices(_server.Devices.List(), _server.Settings.ServerName);
@@ -267,7 +278,7 @@ public sealed class MeshSyncService : IDisposable
         }
         finally
         {
-            _syncGate.Release();
+            ReleaseSyncGate();
         }
     }
 
@@ -453,6 +464,8 @@ public sealed class MeshSyncService : IDisposable
 
     public async Task<(int SyncedPeers, int FailedPeers)> SyncAllPeersAsync(bool waitIfBusy = true, CancellationToken cancellationToken = default)
     {
+        if (_disposed)
+            return (0, 0);
         if (waitIfBusy)
             await _syncGate.WaitAsync(cancellationToken);
         else if (!await _syncGate.WaitAsync(0, cancellationToken))
@@ -484,12 +497,14 @@ public sealed class MeshSyncService : IDisposable
         }
         finally
         {
-            _syncGate.Release();
+            ReleaseSyncGate();
         }
     }
 
     public async Task<bool> SyncPeerAsync(string peerDeviceId, bool waitIfBusy = true, CancellationToken cancellationToken = default)
     {
+        if (_disposed)
+            return false;
         if (waitIfBusy)
             await _syncGate.WaitAsync(cancellationToken);
         else if (!await _syncGate.WaitAsync(0, cancellationToken))
@@ -503,7 +518,7 @@ public sealed class MeshSyncService : IDisposable
         }
         finally
         {
-            _syncGate.Release();
+            ReleaseSyncGate();
         }
     }
 
@@ -1168,6 +1183,16 @@ public sealed class MeshSyncService : IDisposable
         long UpdatedAtMs,
         int Deleted);
 
+    internal sealed record LocalMediaMetaRow(
+        string RelPath,
+        string? TakenAt,
+        double? Latitude,
+        double? Longitude,
+        string? Make,
+        string? Model);
+
+    internal sealed record MeshKeyTimestampRow(string MediaKey, long UpdatedAtMs);
+
     private List<MeshMediaMetaRecord> ExportLocalMediaMeta()
     {
         if (_server.Library is not { } library)
@@ -1180,8 +1205,8 @@ public sealed class MeshSyncService : IDisposable
 
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var toUpsert = new List<MeshMediaMetaDbRow>();
-        foreach (var row in conn.Query<(string RelPath, string? TakenAt, double? Latitude, double? Longitude, string? Make, string? Model)>(
-                     "SELECT rel_path, taken_at, latitude, longitude, make, model FROM media WHERE width > 0"))
+        foreach (var row in conn.Query<LocalMediaMetaRow>(
+                     "SELECT rel_path AS RelPath, taken_at AS TakenAt, latitude AS Latitude, longitude AS Longitude, make AS Make, model AS Model FROM media WHERE width > 0"))
         {
             if (byKey.TryGetValue(row.RelPath, out var existing)
                 && existing.Deleted == 0
@@ -1223,7 +1248,7 @@ public sealed class MeshSyncService : IDisposable
 
         var changed = 0;
         using var conn = library.Database.Open();
-        var existing = conn.Query<(string MediaKey, long UpdatedAtMs)>("SELECT media_key, updated_at_ms FROM mesh_media_meta")
+        var existing = conn.Query<MeshKeyTimestampRow>("SELECT media_key AS MediaKey, updated_at_ms AS UpdatedAtMs FROM mesh_media_meta")
             .ToDictionary(r => r.MediaKey, r => r.UpdatedAtMs, StringComparer.OrdinalIgnoreCase);
 
         var toWrite = new List<MeshMediaMetaDbRow>();

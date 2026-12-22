@@ -160,9 +160,15 @@ public sealed partial class PhotoLibrary : IDisposable
 
     #region Planning
 
-    private sealed record FolderRow(long Id, long? ParentId, string RelPath);
+    internal sealed record FolderRow(long Id, long? ParentId, string RelPath);
 
-    private sealed record ExistingMedia(long Id, string RelPath, long Size, long Mtime, string? Companion);
+    internal sealed record ExistingMedia(long Id, string RelPath, long Size, long Mtime, string? Companion);
+
+    internal sealed record FolderParentRow(long Id, long? ParentId);
+
+    internal sealed record FolderDirectStatsRow(long FolderId, long Count, string? First, string? Last);
+
+    internal sealed record FolderCoverRow(long FolderId, long MediaId, string Taken);
 
     internal sealed record PendingFile(
         string RelPath,
@@ -493,17 +499,17 @@ public sealed partial class PhotoLibrary : IDisposable
 
     private static void UpdateFolderStatistics(SqliteConnection connection)
     {
-        var folders = connection.Query<(long Id, long? ParentId)>("SELECT id, parent_id FROM folders")
+        var folders = connection.Query<FolderParentRow>("SELECT id AS Id, parent_id AS ParentId FROM folders")
             .ToDictionary(f => f.Id);
-        var direct = connection.Query<(long FolderId, long Count, string? First, string? Last)>(
-                "SELECT folder_id, COUNT(*), MIN(taken_at), MAX(taken_at) FROM media WHERE width > 0 GROUP BY folder_id")
+        var direct = connection.Query<FolderDirectStatsRow>(
+                "SELECT folder_id AS FolderId, COUNT(*) AS Count, MIN(taken_at) AS First, MAX(taken_at) AS Last FROM media WHERE width > 0 GROUP BY folder_id")
             .ToDictionary(r => r.FolderId);
         // SQLite returns the bare column from the row holding the MAX() (newest photo, matching favorites mode).
-        var covers = connection.Query<(long FolderId, long MediaId, string Taken)>(
-                "SELECT folder_id, id, MAX(taken_at) FROM media WHERE kind = 0 AND width > 0 GROUP BY folder_id")
+        var covers = connection.Query<FolderCoverRow>(
+                "SELECT folder_id AS FolderId, id AS MediaId, MAX(taken_at) AS Taken FROM media WHERE kind = 0 AND width > 0 GROUP BY folder_id")
             .ToDictionary(r => r.FolderId);
-        var videoCovers = connection.Query<(long FolderId, long MediaId, string Taken)>(
-                "SELECT folder_id, id, MAX(taken_at) FROM media WHERE kind = 1 AND width > 0 GROUP BY folder_id")
+        var videoCovers = connection.Query<FolderCoverRow>(
+                "SELECT folder_id AS FolderId, id AS MediaId, MAX(taken_at) AS Taken FROM media WHERE kind = 1 AND width > 0 GROUP BY folder_id")
             .ToDictionary(r => r.FolderId);
 
         var children = folders.Values.Where(f => f.ParentId is not null).ToLookup(f => f.ParentId!.Value, f => f.Id);
@@ -514,9 +520,10 @@ public sealed partial class PhotoLibrary : IDisposable
             if (stats.TryGetValue(id, out var cached))
                 return cached;
             direct.TryGetValue(id, out var own);
-            var result = new FolderStats((int)own.Count, (int)own.Count, own.First, own.Last, null, null);
+            var ownCount = (int)(own?.Count ?? 0);
+            var result = new FolderStats(ownCount, ownCount, own?.First, own?.Last, null, null);
             if (covers.TryGetValue(id, out var cover) || videoCovers.TryGetValue(id, out cover))
-                result = result with { CoverId = cover.MediaId, CoverTaken = own.Last };
+                result = result with { CoverId = cover.MediaId, CoverTaken = own?.Last };
 
             foreach (var childId in children[id])
             {
@@ -528,7 +535,7 @@ public sealed partial class PhotoLibrary : IDisposable
                     Last = Max(result.Last, child.Last),
                 };
                 // A folder without its own photos shows the cover of its most recent child.
-                if (own.Count == 0 && child.CoverId is not null
+                if (ownCount == 0 && child.CoverId is not null
                     && (result.CoverTaken is null || string.CompareOrdinal(child.Last, result.CoverTaken) > 0))
                 {
                     result = result with { CoverId = child.CoverId, CoverTaken = child.Last };

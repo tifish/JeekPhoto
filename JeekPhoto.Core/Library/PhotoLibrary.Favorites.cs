@@ -131,9 +131,9 @@ public sealed partial class PhotoLibrary
         return result;
     }
 
-    private sealed record FolderRelPathRow(long Id, string RelPath);
+    internal sealed record FolderRelPathRow(long Id, string RelPath);
 
-    private sealed class FavoriteRow
+    internal sealed class FavoriteRow
     {
         public long Id { get; init; }
         public long FolderId { get; init; }

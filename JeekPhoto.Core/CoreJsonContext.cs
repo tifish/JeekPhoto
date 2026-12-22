@@ -5,7 +5,6 @@ using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 
 [module: Dapper.DapperAot]
-[module: Dapper.BindTupleByName(false)]
 
 namespace JeekPhoto.Core;
 
