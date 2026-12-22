@@ -19,6 +19,13 @@ public enum DesktopUpdateState
     Error,
 }
 
+public enum DesktopUpdateErrorKind
+{
+    None,
+    Check,
+    Download,
+}
+
 public sealed record DesktopUpdateSnapshot(
     DesktopUpdateState State,
     UpdateCheckResult? Available,
@@ -26,7 +33,8 @@ public sealed record DesktopUpdateSnapshot(
     string? LastError,
     UpdateDownloadProgress? DownloadProgress,
     DateTimeOffset? LastCheckedAt,
-    bool DisableMirror)
+    bool DisableMirror,
+    DesktopUpdateErrorKind LastErrorKind = DesktopUpdateErrorKind.None)
 {
     public bool IsChecking => State == DesktopUpdateState.Checking;
     public bool IsDownloading => State == DesktopUpdateState.Downloading;
@@ -168,6 +176,7 @@ public sealed class AppUpdateService
                 {
                     State = DesktopUpdateState.Checking,
                     LastError = null,
+                    LastErrorKind = DesktopUpdateErrorKind.None,
                     DownloadProgress = null,
                 };
             }
@@ -229,6 +238,7 @@ public sealed class AppUpdateService
                         State = DesktopUpdateState.Error,
                         LastCompanionSync = latestCompanion,
                         LastError = desktopError.Message,
+                        LastErrorKind = DesktopUpdateErrorKind.Check,
                         LastCheckedAt = now,
                     };
                 }
@@ -251,6 +261,7 @@ public sealed class AppUpdateService
                     Available = desktopResult,
                     LastCompanionSync = latestCompanion,
                     LastError = null,
+                    LastErrorKind = DesktopUpdateErrorKind.None,
                     LastCheckedAt = now,
                 };
                 nextAvailable = desktopResult;
@@ -263,6 +274,7 @@ public sealed class AppUpdateService
                     Available = null,
                     LastCompanionSync = latestCompanion,
                     LastError = null,
+                    LastErrorKind = DesktopUpdateErrorKind.None,
                     LastCheckedAt = now,
                 };
                 nextAvailable = null;
@@ -317,7 +329,7 @@ public sealed class AppUpdateService
         if (!SelfUpdateApplier.IsDirectoryWritable(targetDir))
         {
             var err = Localizer.Get(LocKeys.Update_DirNotWritable, targetDir);
-            UpdateErrorState(err, check);
+            UpdateErrorState(err, check, DesktopUpdateErrorKind.Download);
             throw new InvalidOperationException(err);
         }
 
@@ -336,6 +348,7 @@ public sealed class AppUpdateService
                 State = DesktopUpdateState.Downloading,
                 Available = check,
                 LastError = null,
+                LastErrorKind = DesktopUpdateErrorKind.None,
                 DownloadProgress = null,
             };
         }
@@ -354,10 +367,25 @@ public sealed class AppUpdateService
             progress?.Report(p);
         });
 
+        var effectiveCheck = check;
         try
         {
-            var (stagedExe, winner) = await client.DownloadAndStageAsync(check, combinedProgress, linkedCts.Token).ConfigureAwait(false);
-            Log.ZLogInformation($"Downloaded JeekPhoto v{check.Manifest.Version} from {winner.Name}; preparing self-update");
+            var (stagedExe, winner) = await client.DownloadAndStageAsync(
+                check,
+                combinedProgress,
+                refreshed =>
+                {
+                    effectiveCheck = refreshed;
+                    DesktopUpdateSnapshot refreshedSnapshot;
+                    lock (_gate)
+                    {
+                        refreshedSnapshot = _snapshot = _snapshot with { Available = refreshed };
+                    }
+                    StateChanged?.Invoke(refreshedSnapshot);
+                    AvailableChanged?.Invoke(refreshed);
+                },
+                linkedCts.Token).ConfigureAwait(false);
+            Log.ZLogInformation($"Downloaded JeekPhoto v{effectiveCheck.Manifest.Version} from {winner.Name}; preparing self-update");
             await prepareShutdown().ConfigureAwait(false);
             client.LaunchApplyUpdate(stagedExe, targetDir);
             Environment.Exit(0);
@@ -380,7 +408,7 @@ public sealed class AppUpdateService
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Desktop update download/apply failed: {ex.Message}");
-            UpdateErrorState(ex.Message, check);
+            UpdateErrorState(ex.Message, effectiveCheck, DesktopUpdateErrorKind.Download);
             throw;
         }
         finally
@@ -394,7 +422,7 @@ public sealed class AppUpdateService
         }
     }
 
-    private void UpdateErrorState(string message, UpdateCheckResult? keepAvailable)
+    private void UpdateErrorState(string message, UpdateCheckResult? keepAvailable, DesktopUpdateErrorKind errorKind)
     {
         DesktopUpdateSnapshot errorSnapshot;
         lock (_gate)
@@ -404,6 +432,7 @@ public sealed class AppUpdateService
                 State = DesktopUpdateState.Error,
                 Available = keepAvailable ?? _snapshot.Available,
                 LastError = message,
+                LastErrorKind = errorKind,
                 DownloadProgress = null,
             };
         }

@@ -395,6 +395,7 @@ internal static class DebugMcpServer
                     ["hasAvailableUpdate"] = snap.HasAvailableUpdate,
                     ["availableVersion"] = snap.Available?.Manifest.DisplayVersion,
                     ["lastError"] = snap.LastError,
+                    ["lastErrorKind"] = snap.LastErrorKind.ToString(),
                     ["lastCheckedAt"] = snap.LastCheckedAt?.ToString("O"),
                     ["disableMirror"] = snap.DisableMirror,
                     ["intervalHours"] = Server.Settings.UpdateCheckIntervalHours,

@@ -4,6 +4,9 @@ using JeekPhoto.Client;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Core;
+using JeekPhoto.Services;
+using JeekPhoto.ViewModels;
+using JeekTools.Update;
 
 namespace JeekPhoto.Tests;
 
@@ -125,5 +128,34 @@ public sealed class LocalizationTests
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void UpdateErrorStatus_DistinguishesDownloadErrorFromCheckError()
+    {
+        AppLocalization.Initialize("zh");
+        var companion = new CompanionSyncResult(
+            new CompanionPackageRelease("com.tinyfish.jeekphoto", 154, "v154", 1024, "abc", "", "app.apk"),
+            Downloaded: false,
+            SourceName: null);
+
+        var downloadSnapshot = new DesktopUpdateSnapshot(
+            DesktopUpdateState.Error,
+            Available: null,
+            LastCompanionSync: companion,
+            LastError: "network timeout",
+            DownloadProgress: null,
+            LastCheckedAt: DateTimeOffset.UtcNow,
+            DisableMirror: false,
+            LastErrorKind: DesktopUpdateErrorKind.Download);
+
+        var downloadText = MainWindowViewModel.FormatErrorStatus(downloadSnapshot);
+        Assert.Equal(Localizer.Get(LocKeys.About_UpdateFailed, "network timeout"), downloadText);
+        Assert.DoesNotContain("检查更新失败", downloadText);
+
+        var checkSnapshot = downloadSnapshot with { LastErrorKind = DesktopUpdateErrorKind.Check };
+        var checkText = MainWindowViewModel.FormatErrorStatus(checkSnapshot);
+        Assert.Contains("检查更新失败", checkText);
+        Assert.Contains("v154", checkText);
     }
 }

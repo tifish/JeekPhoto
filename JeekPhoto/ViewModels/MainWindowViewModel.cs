@@ -1146,10 +1146,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (snapshot.State == DesktopUpdateState.Error)
         {
-            var apkNote = FormatCompanionNote(snapshot.LastCompanionSync);
-            UpdateStatusText = !string.IsNullOrEmpty(apkNote)
-                ? Localizer.Get(LocKeys.Update_DesktopCheckFailedWithApk, snapshot.LastError ?? "", apkNote)
-                : Localizer.Get(LocKeys.About_CheckFailed, snapshot.LastError ?? "");
+            UpdateStatusText = FormatErrorStatus(snapshot);
             return;
         }
 
@@ -1178,6 +1175,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         UpdateStatusText = AppVersion.IsDev
             ? Localizer.Get(LocKeys.Main_UpdateIdleDev)
             : Localizer.Get(LocKeys.Main_UpdateIdleRelease, FormatUpdateIntervalLabel(Server.Settings.UpdateCheckIntervalHours));
+    }
+
+    public static string FormatErrorStatus(DesktopUpdateSnapshot snapshot)
+    {
+        if (snapshot.LastErrorKind == DesktopUpdateErrorKind.Download)
+            return Localizer.Get(LocKeys.About_UpdateFailed, snapshot.LastError ?? "");
+
+        var apkNote = FormatCompanionNote(snapshot.LastCompanionSync);
+        return !string.IsNullOrEmpty(apkNote)
+            ? Localizer.Get(LocKeys.Update_DesktopCheckFailedWithApk, snapshot.LastError ?? "", apkNote)
+            : Localizer.Get(LocKeys.About_CheckFailed, snapshot.LastError ?? "");
     }
 
     private static string FormatCompanionNote(CompanionSyncResult? companion) => companion switch

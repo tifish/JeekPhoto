@@ -167,11 +167,25 @@ internal sealed class ViewerUpdater
             throw new InvalidOperationException(msg);
         }
 
+        var effectiveCheck = check;
         try
         {
-            _browser?.ShowToast(Localizer.Get(LocKeys.Update_DownloadingToast, check.Manifest.DisplayVersion));
-            var (stagedExe, winner) = await _onlineClient.DownloadAndStageAsync(check, progress, cancellationToken);
-            Log.ZLogInformation($"Updating JeekPhotoViewer to v{check.Manifest.Version} from {winner.Name}; exiting");
+            _browser?.ShowToast(Localizer.Get(LocKeys.Update_DownloadingToast, effectiveCheck.Manifest.DisplayVersion));
+            var (stagedExe, winner) = await _onlineClient.DownloadAndStageAsync(
+                check,
+                progress,
+                refreshed =>
+                {
+                    effectiveCheck = refreshed;
+                    AvailableOnline = refreshed;
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        RefreshActionLabel();
+                        _browser?.ShowToast(Localizer.Get(LocKeys.Update_DownloadingToast, refreshed.Manifest.DisplayVersion));
+                    });
+                },
+                cancellationToken);
+            Log.ZLogInformation($"Updating JeekPhotoViewer to v{effectiveCheck.Manifest.Version} from {winner.Name}; exiting");
             await PrepareForExitAsync();
             _onlineClient.LaunchApplyUpdate(stagedExe, target);
             Environment.Exit(0);
