@@ -15,6 +15,9 @@ using JeekPhoto.Core.People;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Core.Sync;
 using JeekTools.Sync;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using NetVips;
 
 namespace JeekPhoto.Tests;
@@ -914,6 +917,459 @@ public class MeshSyncTests
             if (serverB is not null) await serverB.DisposeAsync();
             try { root.Delete(true); } catch { }
         }
+    }
+
+    [Fact]
+    public async Task Desktop_shared_phone_folder_sync_bidirectionally_syncs_matching_phone_category_across_different_local_paths_and_isolates_others()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-phone-sync-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var appB = Path.Combine(root.FullName, "PC-B");
+            var rootA = Path.Combine(appA, "PhotoRootA");
+            // PC-A places phone-1 Photos inside PhotoRootA (excluded from PhotoRoot sync), while PC-B is rootless and uses a completely different local path!
+            var phone1PhotosA = Path.Combine(rootA, "Phone1Cam");
+            var phone1ShotsA = Path.Combine(appA, "Phone1Shots");
+            var phone2PhotosA = Path.Combine(appA, "Phone2Cam");
+            var phone1PhotosB = Path.Combine(appB, "OfficeBackup", "MyPixelPhotos");
+            var phone3PhotosB = Path.Combine(appB, "Phone3Cam");
+
+            var sharedTime = new DateTime(2026, 3, 10, 12, 0, 0, DateTimeKind.Utc).ToLocalTime();
+            WriteTestJpeg(Path.Combine(phone1PhotosA, "IMG_SHARED_SAME.jpg"), sharedTime, 120, 120, 120);
+            Directory.CreateDirectory(phone1PhotosB);
+            File.Copy(Path.Combine(phone1PhotosA, "IMG_SHARED_SAME.jpg"), Path.Combine(phone1PhotosB, "IMG_SHARED_SAME.jpg"));
+            File.SetLastWriteTimeUtc(Path.Combine(phone1PhotosB, "IMG_SHARED_SAME.jpg"), File.GetLastWriteTimeUtc(Path.Combine(phone1PhotosA, "IMG_SHARED_SAME.jpg")));
+
+            WriteTestJpeg(Path.Combine(phone1PhotosA, "IMG_FROM_A.jpg"), new DateTime(2026, 3, 11, 10, 0, 0), 220, 50, 50);
+            WriteTestJpeg(Path.Combine(phone1PhotosB, "IMG_FROM_B.jpg"), new DateTime(2026, 3, 12, 10, 0, 0), 50, 50, 220);
+            WriteTestJpeg(Path.Combine(phone1ShotsA, "SHOT_ONLY_A.jpg"), new DateTime(2026, 3, 13, 10, 0, 0), 50, 220, 50);
+            WriteTestJpeg(Path.Combine(phone2PhotosA, "PHONE2_ONLY_A.jpg"), new DateTime(2026, 3, 14, 10, 0, 0), 220, 220, 50);
+            WriteTestJpeg(Path.Combine(phone3PhotosB, "PHONE3_ONLY_B.jpg"), new DateTime(2026, 3, 15, 10, 0, 0), 220, 50, 220);
+
+            var portA = GetFreeTcpPort();
+            var settingsA = new ServerSettings
+            {
+                PhotoRoot = rootA,
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+                DeviceSyncFolders =
+                [
+                    new DeviceSyncConfig { DeviceId = "phone-1", PhotosDirectory = phone1PhotosA, ScreenshotsDirectory = phone1ShotsA },
+                    new DeviceSyncConfig { DeviceId = "phone-2", PhotosDirectory = phone2PhotosA },
+                ],
+            };
+
+            var portB = GetFreeTcpPort();
+            var settingsB = new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-B",
+                Port = portB,
+                LanHost = $"127.0.0.1:{portB}",
+                ServerEnabled = true,
+                DeviceSyncFolders =
+                [
+                    new DeviceSyncConfig { DeviceId = "phone-1", PhotosDirectory = phone1PhotosB },
+                    new DeviceSyncConfig { DeviceId = "phone-3", PhotosDirectory = phone3PhotosB },
+                ],
+            };
+
+            serverA = new PhotoServer(new AppPaths(appA), settingsA, portA);
+            serverA.Devices.AddOrAuthorize("phone-1", "Pixel One", role: "phone");
+            serverA.Devices.AddOrAuthorize("phone-2", "Pixel Two", role: "phone");
+            await serverA.StartAsync();
+            await serverA.RescanAsync();
+            await serverA.SyncedPhones.RefreshAsync();
+
+            serverB = new PhotoServer(new AppPaths(appB), settingsB, portB);
+            serverB.Devices.AddOrAuthorize("phone-3", "Pixel Three", role: "phone");
+            await serverB.StartAsync();
+            await serverB.SyncedPhones.RefreshAsync();
+
+            // Pair PC-B with PC-A: gossip propagates phone-1 trust to PC-B, then shared (phone-1, Photos) syncs bidirectionally!
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+
+            // Both desktops now hold all 3 shared (phone-1, Photos) files across their distinct local folders.
+            Assert.True(File.Exists(Path.Combine(phone1PhotosA, "IMG_SHARED_SAME.jpg")));
+            Assert.True(File.Exists(Path.Combine(phone1PhotosA, "IMG_FROM_A.jpg")));
+            Assert.True(File.Exists(Path.Combine(phone1PhotosA, "IMG_FROM_B.jpg")));
+
+            Assert.True(File.Exists(Path.Combine(phone1PhotosB, "IMG_SHARED_SAME.jpg")));
+            Assert.True(File.Exists(Path.Combine(phone1PhotosB, "IMG_FROM_A.jpg")));
+            Assert.True(File.Exists(Path.Combine(phone1PhotosB, "IMG_FROM_B.jpg")));
+
+            // Idempotent deduplication: identical existing file produced zero conflict copies!
+            Assert.Empty(Directory.GetFiles(phone1PhotosA, "*_conflict_*"));
+            Assert.Empty(Directory.GetFiles(phone1PhotosB, "*_conflict_*"));
+
+            // Strict isolation: unshared category (Screenshots) and different phones (phone-2, phone-3) never leak.
+            Assert.False(File.Exists(Path.Combine(phone1PhotosB, "SHOT_ONLY_A.jpg")));
+            Assert.False(File.Exists(Path.Combine(phone1PhotosB, "PHONE2_ONLY_A.jpg")));
+            Assert.False(File.Exists(Path.Combine(phone3PhotosB, "PHONE2_ONLY_A.jpg")));
+            Assert.False(File.Exists(Path.Combine(phone1PhotosA, "PHONE3_ONLY_B.jpg")));
+            Assert.False(File.Exists(Path.Combine(phone2PhotosA, "PHONE3_ONLY_B.jpg")));
+
+            // SyncedPhoneLibrary on PC-B immediately reconciled the synced files.
+            var itemsB = serverB.SyncedPhones.GetAllMedia("phone-1", SyncCategory.Photos);
+            Assert.NotNull(itemsB);
+            Assert.Equal(3, itemsB!.Count);
+
+            // Second sync from both sides is a pure no-op (anti-loop idempotency).
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+            Assert.Equal("已是最新", serverB.Mesh.GetPeer(serverA.Mesh.DeviceId)?.LastSyncSummary);
+
+            // Echo suppression check: own writes and sole-peer writes do not re-trigger background sync; phone/external writes do.
+            Assert.False(serverB.MeshSync.ShouldScheduleSyncForDirectoryChange(
+                new SyncDirectoryChange(phone1PhotosB, 1, 2, serverB.Mesh.DeviceId, false, [], [])));
+            Assert.False(serverB.MeshSync.ShouldScheduleSyncForDirectoryChange(
+                new SyncDirectoryChange(phone1PhotosB, 1, 2, serverA.Mesh.DeviceId, false, [], [])));
+            Assert.True(serverB.MeshSync.ShouldScheduleSyncForDirectoryChange(
+                new SyncDirectoryChange(phone1PhotosB, 1, 2, "phone-1", false, [], [])));
+            Assert.True(serverB.MeshSync.ShouldScheduleSyncForDirectoryChange(
+                new SyncDirectoryChange(phone1PhotosB, 1, 2, null, false, [], [])));
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Desktop_shared_phone_folder_sync_propagates_deletions_preserves_conflicts_and_resets_baseline_on_local_remap()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-phone-edge-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var appB = Path.Combine(root.FullName, "PC-B");
+            var phoneDirA = Path.Combine(appA, "PhoneA");
+            var phoneDirB = Path.Combine(appB, "PhoneB");
+            var phoneDirBRemapped = Path.Combine(appB, "PhoneB_Remapped");
+            Directory.CreateDirectory(phoneDirA);
+            Directory.CreateDirectory(phoneDirB);
+            Directory.CreateDirectory(phoneDirBRemapped);
+
+            WriteTestJpeg(Path.Combine(phoneDirA, "DEL_ON_A.jpg"), new DateTime(2026, 4, 1, 9, 0, 0), 100, 100, 100);
+            WriteTestJpeg(Path.Combine(phoneDirA, "DEL_ON_B.jpg"), new DateTime(2026, 4, 1, 10, 0, 0), 150, 100, 100);
+            WriteTestJpeg(Path.Combine(phoneDirA, "CONFLICT.jpg"), new DateTime(2026, 4, 1, 11, 0, 0), 80, 120, 160);
+
+            var portA = GetFreeTcpPort();
+            var portB = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-edge", PhotosDirectory = phoneDirA }],
+            }, portA);
+            serverA.Devices.AddOrAuthorize("phone-edge", "Pixel Edge", role: "phone");
+            await serverA.StartAsync();
+
+            serverB = new PhotoServer(new AppPaths(appB), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-B",
+                Port = portB,
+                LanHost = $"127.0.0.1:{portB}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-edge", PhotosDirectory = phoneDirB }],
+            }, portB);
+            await serverB.StartAsync();
+
+            // Initial sync establishes baselines on both peers.
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "DEL_ON_A.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "DEL_ON_B.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "CONFLICT.jpg")));
+
+            // Mutate both sides: single-sided deletions on opposite sides + concurrent conflicting edits on CONFLICT.jpg.
+            DeleteWithRetry(Path.Combine(phoneDirA, "DEL_ON_A.jpg"));
+            DeleteWithRetry(Path.Combine(phoneDirB, "DEL_ON_B.jpg"));
+            WriteTestJpegWithSize(Path.Combine(phoneDirA, "CONFLICT.jpg"), 160, 120, new DateTime(2026, 4, 2, 12, 0, 0), 250, 40, 40);
+            WriteTestJpegWithSize(Path.Combine(phoneDirB, "CONFLICT.jpg"), 192, 144, new DateTime(2026, 4, 2, 13, 0, 0), 40, 40, 250);
+
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+
+            // Both single-sided deletions propagated cleanly.
+            Assert.False(File.Exists(Path.Combine(phoneDirA, "DEL_ON_A.jpg")));
+            Assert.False(File.Exists(Path.Combine(phoneDirB, "DEL_ON_A.jpg")));
+            Assert.False(File.Exists(Path.Combine(phoneDirA, "DEL_ON_B.jpg")));
+            Assert.False(File.Exists(Path.Combine(phoneDirB, "DEL_ON_B.jpg")));
+
+            // Conflict preserved without data loss on both desktops!
+            Assert.True(File.Exists(Path.Combine(phoneDirA, "CONFLICT.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "CONFLICT.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirA, "CONFLICT_conflict_1.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "CONFLICT_conflict_1.jpg")));
+
+            // Remap PC-B's local directory to a brand new empty directory -> baseline must reset and re-download (NEVER wipe PC-A!).
+            var remappedSettings = serverB.Settings.Clone();
+            remappedSettings.SetDevicePhoneSyncFolders("phone-edge", phoneDirBRemapped, "");
+            await serverB.ApplySettingsAsync(remappedSettings);
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+
+            Assert.True(File.Exists(Path.Combine(phoneDirA, "CONFLICT.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirA, "CONFLICT_conflict_1.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirBRemapped, "CONFLICT.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirBRemapped, "CONFLICT_conflict_1.jpg")));
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Desktop_shared_phone_folder_sync_cleans_up_on_disable_clear_revocation_and_rejects_non_servers()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-phone-cleanup-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var appB = Path.Combine(root.FullName, "PC-B");
+            var phoneDirA = Path.Combine(appA, "PhoneA");
+            var phoneDirB = Path.Combine(appB, "PhoneB");
+            Directory.CreateDirectory(phoneDirA);
+            Directory.CreateDirectory(phoneDirB);
+
+            WriteTestJpeg(Path.Combine(phoneDirA, "KEEP.jpg"), new DateTime(2026, 5, 1, 10, 0, 0), 90, 180, 90);
+
+            var portA = GetFreeTcpPort();
+            var portB = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-clean", PhotosDirectory = phoneDirA }],
+            }, portA);
+            var (_, phoneTokenA) = serverA.Devices.AddOrAuthorize("phone-clean", "Pixel Clean", role: "phone");
+            await serverA.StartAsync();
+
+            serverB = new PhotoServer(new AppPaths(appB), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-B",
+                Port = portB,
+                LanHost = $"127.0.0.1:{portB}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-clean", PhotosDirectory = phoneDirB }],
+            }, portB);
+            await serverB.StartAsync();
+
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "KEEP.jpg")));
+            Assert.Equal(1, serverA.MeshSync.GetPersistedPhoneBaselineFolderCount());
+            Assert.Equal(1, serverB.MeshSync.GetPersistedPhoneBaselineFolderCount());
+
+            // 1) Non-server client (phone) is strictly forbidden from /api/v1/mesh/phone/* endpoints.
+            using (var phoneClient = CreatePinnedTestClient(serverA.CertificateFingerprint))
+            {
+                phoneClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", phoneTokenA);
+                using var cfgResp = await phoneClient.GetAsync($"https://127.0.0.1:{serverA.Port}/api/v1/mesh/phone/config");
+                Assert.Equal(HttpStatusCode.Forbidden, cfgResp.StatusCode);
+                using var manResp = await phoneClient.GetAsync($"https://127.0.0.1:{serverA.Port}/api/v1/mesh/phone/manifest?phoneDeviceId=phone-clean&category=Photos");
+                Assert.Equal(HttpStatusCode.Forbidden, manResp.StatusCode);
+            }
+
+            // 2) Clearing the phone directory on PC-B stops syncing & prunes baselines on both desktops;
+            //    deleting locally while unconfigured and later re-enabling does NOT delete PC-A's copy!
+            var clearedB = serverB.Settings.Clone();
+            clearedB.SetDevicePhoneSyncFolders("phone-clean", "", "");
+            await serverB.ApplySettingsAsync(clearedB);
+            Assert.Equal(0, serverB.MeshSync.GetPersistedPhoneBaselineFolderCount());
+
+            WriteTestJpeg(Path.Combine(phoneDirA, "WHILE_CLEARED.jpg"), new DateTime(2026, 5, 2, 10, 0, 0), 180, 90, 90);
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+            Assert.False(File.Exists(Path.Combine(phoneDirB, "WHILE_CLEARED.jpg")));
+            Assert.Equal(0, serverA.MeshSync.GetPersistedPhoneBaselineFolderCount());
+
+            DeleteWithRetry(Path.Combine(phoneDirB, "KEEP.jpg"));
+            var restoredB = serverB.Settings.Clone();
+            restoredB.SetDevicePhoneSyncFolders("phone-clean", phoneDirB, "");
+            await serverB.ApplySettingsAsync(restoredB);
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+            Assert.True(File.Exists(Path.Combine(phoneDirA, "KEEP.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "KEEP.jpg")));
+            Assert.True(File.Exists(Path.Combine(phoneDirB, "WHILE_CLEARED.jpg")));
+
+            // 3) Disabling PhoneSyncEnabled on PC-B stops syncing, rejects manifest with 409, and prunes baselines.
+            var disabledB = serverB.Settings.Clone();
+            disabledB.PhoneSyncEnabled = false;
+            await serverB.ApplySettingsAsync(disabledB);
+            Assert.Equal(0, serverB.MeshSync.GetPersistedPhoneBaselineFolderCount());
+            Assert.False(serverB.MeshSync.GetLocalPhoneSyncConfig().PhoneSyncEnabled);
+
+            var reenabledB = serverB.Settings.Clone();
+            reenabledB.PhoneSyncEnabled = true;
+            await serverB.ApplySettingsAsync(reenabledB);
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+            Assert.Equal(1, serverB.MeshSync.GetPersistedPhoneBaselineFolderCount());
+
+            // 4) Revoking phone-clean propagates across desktops, prunes baselines on both, rejects peer phone requests with 403,
+            //    and stops further syncing even while folder paths remain in Settings.
+            Assert.True(serverA.RevokeDevice("phone-clean"));
+            Assert.Equal(0, serverA.MeshSync.GetPersistedPhoneBaselineFolderCount());
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+            Assert.Equal(0, serverB.MeshSync.GetPersistedPhoneBaselineFolderCount());
+
+            WriteTestJpeg(Path.Combine(phoneDirA, "AFTER_REVOKE.jpg"), new DateTime(2026, 5, 3, 10, 0, 0), 40, 40, 40);
+            await serverA.MeshSync.SyncPeerAsync(serverB.Mesh.DeviceId, waitIfBusy: true);
+            Assert.False(File.Exists(Path.Combine(phoneDirB, "AFTER_REVOKE.jpg")));
+
+            var peerTokenToB = serverA.Mesh.GetPeerToken(serverB.Mesh.DeviceId);
+            using (var serverClient = CreatePinnedTestClient(serverB.CertificateFingerprint))
+            {
+                serverClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", peerTokenToB);
+                using var revokedResp = await serverClient.GetAsync($"https://127.0.0.1:{serverB.Port}/api/v1/mesh/phone/manifest?phoneDeviceId=phone-clean&category=Photos");
+                Assert.Equal(HttpStatusCode.Forbidden, revokedResp.StatusCode);
+            }
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Desktop_shared_phone_folder_sync_degrades_gracefully_with_older_desktop_peer_returning_404()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-phone-compat-");
+        PhotoServer? serverA = null;
+        WebApplication? legacyPeer = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var phoneDirA = Path.Combine(appA, "PhoneA");
+            WriteTestJpeg(Path.Combine(phoneDirA, "COMPAT.jpg"), new DateTime(2026, 6, 1, 10, 0, 0), 100, 150, 200);
+
+            var portA = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A-New",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-compat", PhotosDirectory = phoneDirA }],
+            }, portA);
+            serverA.Devices.AddOrAuthorize("phone-compat", "Pixel Compat", role: "phone");
+            await serverA.StartAsync();
+
+            // Spin up a minimal HTTPS peer simulating an older JeekPhoto server that has gossip/sync/root endpoints
+            // but does NOT implement /api/v1/mesh/phone/config (returns 404).
+            var legacyCert = ServerCertificate.LoadOrCreate(Path.Combine(root.FullName, "legacy.pfx"));
+            var legacyFp = ServerCertificate.Fingerprint(legacyCert);
+            var legacyPort = GetFreeTcpPort();
+            var legacyDeviceId = "legacy-desktop-0001";
+            var (_, meshId, _, _) = serverA.Mesh.GetIdentity();
+            var phoneConfigHit = false;
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(k =>
+                k.Listen(IPAddress.Loopback, legacyPort, o => o.UseHttps(legacyCert)));
+            legacyPeer = builder.Build();
+
+            legacyPeer.MapPost("/api/v1/mesh/gossip", () =>
+                Results.Json(new MeshGossipResponse(
+                    MeshId: meshId,
+                    ServerDeviceId: legacyDeviceId,
+                    ServerName: "PC-Legacy",
+                    Directory: [],
+                    Revoked: []), ApiJsonContext.Default.MeshGossipResponse));
+            legacyPeer.MapPost("/api/v1/mesh/sync/journal", () =>
+                Results.Json(new MeshJournalSyncResponse([], [], 0, 0, PhotoRootConfigured: false), ApiJsonContext.Default.MeshJournalSyncResponse));
+            legacyPeer.MapPost("/api/v1/mesh/sync/db/pull", () =>
+                Results.Json(new MeshDbSyncPullResponse(HasMore: false), ApiJsonContext.Default.MeshDbSyncPullResponse));
+            legacyPeer.MapPost("/api/v1/mesh/sync/db/push", () =>
+                Results.Json(new MeshDbSyncBatchResponse(0), ApiJsonContext.Default.MeshDbSyncBatchResponse));
+            legacyPeer.MapGet("/api/v1/mesh/root/config", () =>
+                Results.Json(new MeshRootSyncConfigResponse(false, "", false, 0, false), ApiJsonContext.Default.MeshRootSyncConfigResponse));
+            legacyPeer.MapGet("/api/v1/mesh/phone/config", () =>
+            {
+                phoneConfigHit = true;
+                return Results.StatusCode(StatusCodes.Status404NotFound);
+            });
+
+            await legacyPeer.StartAsync();
+
+            serverA.Mesh.UpsertDirectPeer(
+                new MeshPeerDto(
+                    DeviceId: legacyDeviceId,
+                    Name: "PC-Legacy",
+                    Platform: "windows",
+                    Role: "server",
+                    Fingerprint: legacyFp,
+                    LanHosts: [$"127.0.0.1:{legacyPort}"],
+                    UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                token: "legacy-token-ok",
+                lastHost: $"127.0.0.1:{legacyPort}");
+
+            var ok = await serverA.MeshSync.SyncPeerAsync(legacyDeviceId, waitIfBusy: true);
+            Assert.True(ok);
+            Assert.True(phoneConfigHit);
+            Assert.Null(serverA.Mesh.GetPeer(legacyDeviceId)?.LastError);
+            Assert.True(File.Exists(Path.Combine(phoneDirA, "COMPAT.jpg")));
+        }
+        finally
+        {
+            if (legacyPeer is not null) await legacyPeer.DisposeAsync();
+            if (serverA is not null) await serverA.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    private static void DeleteWithRetry(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Delete(path);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    private static void WriteTestJpegWithSize(string path, int width, int height, DateTime localTime, byte r, byte g, byte b)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var img = Image.Black(width, height, bands: 3).Linear([1, 1, 1], [r, g, b]).Cast(Enums.BandFormat.Uchar);
+        img.Jpegsave(path, q: 90);
+        File.SetLastWriteTimeUtc(path, localTime.ToUniversalTime());
     }
 
     private static void WriteTestJpeg(string path, DateTime localTime, byte r, byte g, byte b)

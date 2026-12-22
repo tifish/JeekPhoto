@@ -22,6 +22,7 @@ namespace JeekPhoto.Core;
 [JsonSerializable(typeof(MeshJournalData))]
 [JsonSerializable(typeof(MeshSyncCursorsData))]
 [JsonSerializable(typeof(MeshRootSyncBaselinesData))]
+[JsonSerializable(typeof(MeshPhoneSyncBaselinesData))]
 [JsonSerializable(typeof(List<MeshFaceBoxDto>))]
 [JsonSerializable(typeof(Dictionary<string, DateTimeOffset>))]
 [JsonSerializable(typeof(List<DeviceSyncStatus>))]

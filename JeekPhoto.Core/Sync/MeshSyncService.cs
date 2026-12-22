@@ -75,6 +75,25 @@ internal sealed class MeshRootSyncBaselinesData
     public Dictionary<string, MeshPeerRootBaseline> Peers { get; set; } = new(StringComparer.Ordinal);
 }
 
+internal sealed class MeshPhoneFolderBaseline
+{
+    public string PhoneDeviceId { get; set; } = "";
+    public SyncCategory Category { get; set; }
+    public string LocalDirectoryKey { get; set; } = "";
+    public string RemoteDirectoryKey { get; set; } = "";
+    public List<MeshRootBaselineEntry> Entries { get; set; } = [];
+}
+
+internal sealed class MeshPeerPhoneBaselines
+{
+    public Dictionary<string, MeshPhoneFolderBaseline> Folders { get; set; } = new(StringComparer.Ordinal);
+}
+
+internal sealed class MeshPhoneSyncBaselinesData
+{
+    public Dictionary<string, MeshPeerPhoneBaselines> Peers { get; set; } = new(StringComparer.Ordinal);
+}
+
 /// <summary>
 /// Peer-to-peer mesh coordinator for JeekPhoto PC servers:
 /// - Handles outbound pairing with other JeekPhoto PCs (merging meshes without sync groups).
@@ -97,9 +116,11 @@ public sealed class MeshSyncService : IDisposable
     private readonly string _journalPath;
     private readonly string _cursorsPath;
     private readonly string _rootBaselinesPath;
+    private readonly string _phoneBaselinesPath;
     private readonly Lock _journalGate = new();
     private readonly Lock _cursorsGate = new();
     private readonly Lock _baselinesGate = new();
+    private readonly Lock _phoneBaselinesGate = new();
     private readonly Lock _loopGate = new();
     private readonly Lock _selfEntryGate = new();
     private readonly Lock _dbRefreshGate = new();
@@ -108,6 +129,7 @@ public sealed class MeshSyncService : IDisposable
     private readonly MeshJournalData _journal;
     private readonly MeshSyncCursorsData _cursors;
     private readonly MeshRootSyncBaselinesData _rootBaselines;
+    private readonly MeshPhoneSyncBaselinesData _phoneBaselines;
     private string _selfEntrySignature = "";
     private long _selfUpdatedAtMs;
     private DateTimeOffset _lastDbRefreshUtc = DateTimeOffset.MinValue;
@@ -119,17 +141,19 @@ public sealed class MeshSyncService : IDisposable
     private readonly AsyncLocal<bool> _suppressStoreEvents = new();
     private readonly AsyncLocal<bool> _suppressDeviceEvents = new();
 
-    public MeshSyncService(PhotoServer server, string journalPath, string? rootBaselinesPath = null)
+    public MeshSyncService(PhotoServer server, string journalPath, string? rootBaselinesPath = null, string? phoneBaselinesPath = null)
     {
         _server = server;
         _journalPath = journalPath;
         var journalDir = Path.GetDirectoryName(Path.GetFullPath(journalPath))!;
         _cursorsPath = Path.Combine(journalDir, "MeshSyncCursors.json");
         _rootBaselinesPath = rootBaselinesPath ?? Path.Combine(journalDir, "MeshRootBaselines.json");
+        _phoneBaselinesPath = phoneBaselinesPath ?? Path.Combine(journalDir, "MeshPhoneBaselines.json");
         Challenges = new MeshChallengeStore();
         _journal = LoadJournal(journalPath);
         _cursors = LoadCursors(_cursorsPath);
         _rootBaselines = LoadRootBaselines(_rootBaselinesPath);
+        _phoneBaselines = LoadPhoneBaselines(_phoneBaselinesPath);
         SeedJournalFromStoresLocked();
         SaveJournalLocked();
         SyncLocalDevicesIntoDirectory();
@@ -139,6 +163,7 @@ public sealed class MeshSyncService : IDisposable
         _server.Devices.Changed += OnLocalDevicesChanged;
         _server.SettingsChanged += OnLocalSettingsChanged;
         _server.RootSync.DirectoryChanged += OnLocalRootDirectoryChanged;
+        _server.Sync.DirectoryChanged += OnLocalPhoneDirectoryChanged;
     }
 
     public MeshChallengeStore Challenges { get; }
@@ -234,6 +259,7 @@ public sealed class MeshSyncService : IDisposable
         _server.Devices.Changed -= OnLocalDevicesChanged;
         _server.SettingsChanged -= OnLocalSettingsChanged;
         _server.RootSync.DirectoryChanged -= OnLocalRootDirectoryChanged;
+        _server.Sync.DirectoryChanged -= OnLocalPhoneDirectoryChanged;
         if (stopped)
             _syncGate.Dispose();
     }
@@ -411,11 +437,42 @@ public sealed class MeshSyncService : IDisposable
         ScheduleBackgroundSync();
     }
 
-    private void OnLocalRootDirectoryChanged(SyncDirectoryChange _)
+    private void OnLocalRootDirectoryChanged(SyncDirectoryChange change)
     {
-        if (_disposed)
+        if (!ShouldScheduleSyncForDirectoryChange(change))
             return;
         ScheduleBackgroundSync();
+    }
+
+    private void OnLocalPhoneDirectoryChanged(SyncDirectoryChange change)
+    {
+        if (!_server.Settings.PhoneSyncEnabled)
+            return;
+        if (!ShouldScheduleSyncForDirectoryChange(change))
+            return;
+        ScheduleBackgroundSync();
+    }
+
+    internal bool ShouldScheduleSyncForDirectoryChange(SyncDirectoryChange change)
+    {
+        if (_disposed)
+            return false;
+
+        var origin = change.OriginDeviceId;
+        if (string.IsNullOrWhiteSpace(origin))
+            return true;
+
+        // Ignore changes written locally by this desktop's own MeshSyncService sync cycle.
+        if (string.Equals(origin, _server.Mesh.DeviceId, StringComparison.Ordinal))
+            return false;
+
+        // If the change arrived from a remote desktop peer, only re-sync when there is at least one
+        // other desktop peer to forward it to (prevents 2-PC ping-pong while preserving 3-PC relay).
+        var peers = _server.Mesh.ListPeers();
+        if (peers.Any(p => string.Equals(p.DeviceId, origin, StringComparison.Ordinal)))
+            return peers.Count > 1;
+
+        return true;
     }
 
     /// <summary>
@@ -651,11 +708,16 @@ public sealed class MeshSyncService : IDisposable
         using var fileClient = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromMinutes(10));
         var rootFileChanges = await SyncRootDirectoryWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
 
-        var parts = new List<string>(4);
+        // 3. Automatic shared phone directory bidirectional file sync (when both desktops sync the same
+        //    phone's same directory, mapping to each desktop's own configured local folder).
+        var phoneFileChanges = await SyncSharedPhoneDirectoriesWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
+
+        var parts = new List<string>(5);
         if (favChanges > 0) parts.Add($"收藏 {favChanges}");
         if (peopleChanges > 0) parts.Add($"人物 {peopleChanges}");
         if (dbChanges > 0) parts.Add($"数据库 {dbChanges}");
         if (rootFileChanges > 0) parts.Add($"根目录文件 {rootFileChanges}");
+        if (phoneFileChanges > 0) parts.Add($"手机目录文件 {phoneFileChanges}");
         var summary = parts.Count > 0 ? $"同步 {string.Join("、", parts)} 项" : "已是最新";
         _server.Mesh.UpdatePeerSyncResult(peerDeviceId, DateTimeOffset.Now, summary, error: null);
         return true;
@@ -1751,6 +1813,599 @@ public sealed class MeshSyncService : IDisposable
         }
     }
 
+    public static string BuildPhoneFolderBaselineKey(string phoneDeviceId, SyncCategory category) =>
+        $"{phoneDeviceId.Trim()}|{(category == SyncCategory.Photos ? "photos" : "screenshots")}";
+
+    public bool IsTrustedSyncPhone(string phoneDeviceId)
+    {
+        if (string.IsNullOrWhiteSpace(phoneDeviceId))
+            return false;
+        var id = phoneDeviceId.Trim();
+        if (_server.Devices.IsEphemeralDevice(id) || _server.Mesh.IsRevoked(id))
+            return false;
+        return _server.Devices.List().Any(d =>
+            !d.IsEphemeral
+            && string.Equals(d.Id, id, StringComparison.Ordinal)
+            && string.Equals(d.Role, "phone", StringComparison.OrdinalIgnoreCase));
+    }
+
+    public MeshPhoneSyncConfigResponse GetLocalPhoneSyncConfig()
+    {
+        var settings = _server.Settings;
+        if (!settings.PhoneSyncEnabled)
+            return new MeshPhoneSyncConfigResponse(PhoneSyncEnabled: false, Folders: []);
+
+        var trustedPhoneIds = new HashSet<string>(
+            _server.Devices.List()
+                .Where(d => !d.IsEphemeral
+                            && string.Equals(d.Role, "phone", StringComparison.OrdinalIgnoreCase)
+                            && !_server.Mesh.IsRevoked(d.Id))
+                .Select(d => d.Id),
+            StringComparer.Ordinal);
+
+        var folders = new List<MeshPhoneSyncFolderConfig>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var cfg in settings.DeviceSyncFolders ?? [])
+        {
+            var phoneId = (cfg.DeviceId ?? "").Trim();
+            if (phoneId.Length == 0 || !trustedPhoneIds.Contains(phoneId))
+                continue;
+
+            foreach (var category in new[] { SyncCategory.Photos, SyncCategory.Screenshots })
+            {
+                var key = BuildPhoneFolderBaselineKey(phoneId, category);
+                if (!seen.Add(key))
+                    continue;
+
+                var (configured, status, _) = _server.Sync.GetDirectoryStatusForDevice(phoneId, category);
+                if (!configured || status is null)
+                    continue;
+
+                folders.Add(new MeshPhoneSyncFolderConfig(
+                    PhoneDeviceId: phoneId,
+                    Category: category,
+                    DirectoryKey: status.DirectoryKey,
+                    DirectoryExists: status.DirectoryExists,
+                    Revision: status.Revision,
+                    MarkerValid: status.MarkerValid));
+            }
+        }
+
+        return new MeshPhoneSyncConfigResponse(PhoneSyncEnabled: true, Folders: folders);
+    }
+
+    internal int GetPersistedPhoneBaselineFolderCount()
+    {
+        lock (_phoneBaselinesGate)
+            return _phoneBaselines.Peers.Values.Sum(p => p.Folders.Count);
+    }
+
+    public void OnDeviceRevoked(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            return;
+        var id = deviceId.Trim();
+
+        lock (_baselinesGate)
+        {
+            if (_rootBaselines.Peers.Remove(id))
+                SaveRootBaselinesLocked();
+        }
+
+        lock (_cursorsGate)
+        {
+            if (_cursors.Peers.Remove(id))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_cursorsPath)!);
+                SharedDataFile.WriteAllTextAtomic(
+                    _cursorsPath,
+                    JsonSerializer.Serialize(_cursors, CoreJsonContext.Default.MeshSyncCursorsData));
+            }
+        }
+
+        lock (_phoneBaselinesGate)
+        {
+            var changed = _phoneBaselines.Peers.Remove(id);
+            foreach (var peerEntry in _phoneBaselines.Peers.Values)
+            {
+                var toRemove = peerEntry.Folders
+                    .Where(kv => string.Equals(kv.Value.PhoneDeviceId, id, StringComparison.Ordinal))
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var key in toRemove)
+                {
+                    if (peerEntry.Folders.Remove(key))
+                        changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                RemoveEmptyPhoneBaselinePeersLocked();
+                SavePhoneBaselinesLocked();
+            }
+        }
+    }
+
+    private async Task<int> SyncSharedPhoneDirectoriesWithPeerAsync(
+        HttpClient client,
+        MeshPeerRecord peer,
+        List<string> hosts,
+        string preferredHost,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        var localConfig = GetLocalPhoneSyncConfig();
+        var localEligible = localConfig.Folders
+            .Where(f => f.DirectoryExists && f.MarkerValid)
+            .ToDictionary(f => BuildPhoneFolderBaselineKey(f.PhoneDeviceId, f.Category), StringComparer.Ordinal);
+
+        PrunePhoneBaselinesNotInLocalSet(localEligible.Keys);
+        if (!localConfig.PhoneSyncEnabled || localEligible.Count == 0)
+            return 0;
+
+        var (configStatus, remoteConfig, host, currentToken) = await SendWithMeshAuthRetryAllowNotFoundAsync(
+            client, peer, hosts, preferredHost, token,
+            (h, tok, ct) => GetJsonAsync(client, $"https://{h}/api/v1/mesh/phone/config",
+                ApiJsonContext.Default.MeshPhoneSyncConfigResponse, tok, ct),
+            cancellationToken);
+
+        // Older desktop peers without /api/v1/mesh/phone/config return 404; degrade gracefully.
+        if (configStatus == HttpStatusCode.NotFound || remoteConfig is null)
+            return 0;
+
+        if (!remoteConfig.PhoneSyncEnabled || remoteConfig.Folders.Count == 0)
+        {
+            PrunePeerPhoneBaselinesNotInSet(peer.DeviceId, []);
+            return 0;
+        }
+
+        var shared = new List<(MeshPhoneSyncFolderConfig Local, MeshPhoneSyncFolderConfig Remote, string FolderKey)>();
+        var sharedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var remoteFolder in remoteConfig.Folders)
+        {
+            if (!remoteFolder.DirectoryExists || !remoteFolder.MarkerValid)
+                continue;
+            var key = BuildPhoneFolderBaselineKey(remoteFolder.PhoneDeviceId, remoteFolder.Category);
+            if (!localEligible.TryGetValue(key, out var localFolder))
+                continue;
+            if (sharedKeys.Add(key))
+                shared.Add((localFolder, remoteFolder, key));
+        }
+
+        PrunePeerPhoneBaselinesNotInSet(peer.DeviceId, sharedKeys);
+        if (shared.Count == 0)
+            return 0;
+
+        var totalFileOps = 0;
+        var activeHost = host;
+        var activeToken = currentToken;
+        var selfId = _server.Mesh.DeviceId;
+
+        foreach (var (localFolder, remoteFolder, folderKey) in shared)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var phoneId = localFolder.PhoneDeviceId;
+            var category = localFolder.Category;
+            var localDir = _server.Sync.ResolveDirectory(phoneId, phoneId, category);
+            if (localDir is null || !Directory.Exists(localDir))
+                continue;
+
+            try
+            {
+                var localManifest = _server.Sync.GetManifestForDevice(phoneId, category, sinceRevision: null, forceRefresh: true);
+                var catQuery = category.ToString();
+                var phoneQuery = Uri.EscapeDataString(phoneId);
+
+                var (manifestStatus, remoteManifest, nextHost, nextToken) = await SendWithMeshAuthRetryAllowNotFoundAsync(
+                    client, peer, hosts, activeHost, activeToken,
+                    (h, tok, ct) => GetJsonAsync(client,
+                        $"https://{h}/api/v1/mesh/phone/manifest?phoneDeviceId={phoneQuery}&category={catQuery}&refresh=true",
+                        ApiJsonContext.Default.MeshPhoneSyncManifestResponse, tok, ct),
+                    cancellationToken);
+                activeHost = nextHost;
+                activeToken = nextToken;
+
+                if (manifestStatus == HttpStatusCode.NotFound || remoteManifest is null)
+                    continue;
+
+                var localFiles = localManifest.Files
+                    .Select(f => new SyncedFileInfo(f.FileName, f.Size, f.LastModifiedMs))
+                    .ToList();
+                var remoteFiles = remoteManifest.Files
+                    .Select(f => new SyncedFileInfo(f.FileName, f.Size, f.LastModifiedMs))
+                    .ToList();
+
+                var baseline = GetOrResetPeerPhoneBaseline(
+                    peer.DeviceId, folderKey, phoneId, category, localFolder.DirectoryKey, remoteFolder.DirectoryKey);
+                var baselineMap = baseline.Entries.ToDictionary(
+                    e => e.RelativePath,
+                    e => new SyncBaselineRecord(e.RelativePath, e.Size, e.LocalLastModifiedMs, e.RemoteLastModifiedMs),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var actions = SyncPlanner.Plan(
+                    localFiles,
+                    remoteFiles,
+                    baselineMap,
+                    SyncDirection.SendReceive,
+                    PhotoImporter.SyncTimestampToleranceMs);
+
+                if (actions.Count == 0)
+                    continue;
+
+                var baselineChanged = false;
+                var localMutated = false;
+
+                foreach (var action in actions)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    switch (action)
+                    {
+                        case SyncPlanAction.RecordBaselineOnly rec:
+                            baselineMap[rec.RelativePath] = new SyncBaselineRecord(
+                                rec.RelativePath, rec.Size, rec.LocalLastModifiedMs, rec.RemoteLastModifiedMs);
+                            baselineChanged = true;
+                            break;
+
+                        case SyncPlanAction.PruneBaseline prune:
+                            if (baselineMap.Remove(prune.RelativePath))
+                                baselineChanged = true;
+                            break;
+
+                        case SyncPlanAction.Upload upload:
+                            if (_server.Sync.TryResolveDownloadForDevice(phoneId, category, upload.Local.RelativePath, out var localPath, out _, out var localMtime))
+                            {
+                                var uploaded = await UploadPhoneFileToPeerAsync(
+                                    client, activeHost, activeToken, phoneId, category,
+                                    upload.Local.RelativePath, localPath, localMtime, upload.Overwrite, cancellationToken);
+                                if (uploaded is not null)
+                                {
+                                    baselineMap[uploaded.FileName] = new SyncBaselineRecord(
+                                        uploaded.FileName, uploaded.Size, localMtime, uploaded.LastModifiedMs);
+                                    baselineChanged = true;
+                                    totalFileOps++;
+                                }
+                            }
+                            break;
+
+                        case SyncPlanAction.Download download:
+                        {
+                            var committed = await DownloadPhoneFileFromPeerAsync(
+                                client, activeHost, activeToken, phoneId, category,
+                                download.Remote.RelativePath, download.Remote.LastModifiedMs,
+                                overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
+                            if (committed is not null)
+                            {
+                                baselineMap[committed.FileName] = new SyncBaselineRecord(
+                                    committed.FileName, committed.Size, committed.LastModifiedMs, download.Remote.LastModifiedMs);
+                                baselineChanged = true;
+                                totalFileOps++;
+                                localMutated = true;
+                            }
+                            break;
+                        }
+
+                        case SyncPlanAction.DeleteRemote delRemote:
+                        {
+                            var (status, body) = await PostJsonAsync(
+                                client,
+                                $"https://{activeHost}/api/v1/mesh/phone/delete",
+                                new MeshPhoneSyncDeleteRequest(phoneId, category, delRemote.Remote.RelativePath, delRemote.Remote.Size, delRemote.Remote.LastModifiedMs),
+                                ApiJsonContext.Default.MeshPhoneSyncDeleteRequest,
+                                ApiJsonContext.Default.SyncDeleteResponse,
+                                activeToken,
+                                cancellationToken);
+                            if (status == HttpStatusCode.OK && body is { Deleted: true })
+                            {
+                                baselineMap.Remove(delRemote.Remote.RelativePath);
+                                baselineChanged = true;
+                                totalFileOps++;
+                            }
+                            break;
+                        }
+
+                        case SyncPlanAction.DeleteLocal delLocal:
+                        {
+                            var delRes = await _server.Sync.DeleteFileForDeviceAsync(
+                                phoneId, category, delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
+                            if (delRes.Deleted)
+                            {
+                                baselineMap.Remove(delLocal.Local.RelativePath);
+                                baselineChanged = true;
+                                totalFileOps++;
+                                localMutated = true;
+                            }
+                            break;
+                        }
+
+                        case SyncPlanAction.ResolveConflict conflict:
+                        {
+                            var (cStatus, conflictRenamed) = await PostJsonAsync(
+                                client,
+                                $"https://{activeHost}/api/v1/mesh/phone/conflict-rename",
+                                new MeshPhoneSyncConflictRenameRequest(phoneId, category, conflict.Remote.RelativePath),
+                                ApiJsonContext.Default.MeshPhoneSyncConflictRenameRequest,
+                                ApiJsonContext.Default.SyncConflictRenameResponse,
+                                activeToken,
+                                cancellationToken);
+                            if (cStatus == HttpStatusCode.OK && conflictRenamed is not null
+                                && _server.Sync.TryResolveDownloadForDevice(phoneId, category, conflict.Local.RelativePath, out var conflictLocalPath, out _, out var conflictLocalMtime))
+                            {
+                                var uploaded = await UploadPhoneFileToPeerAsync(
+                                    client, activeHost, activeToken, phoneId, category,
+                                    conflict.Local.RelativePath, conflictLocalPath, conflictLocalMtime, overwrite: true, cancellationToken);
+                                if (uploaded is not null)
+                                {
+                                    baselineMap[uploaded.FileName] = new SyncBaselineRecord(
+                                        uploaded.FileName, uploaded.Size, conflictLocalMtime, uploaded.LastModifiedMs);
+                                    baselineChanged = true;
+                                    totalFileOps++;
+                                }
+
+                                var downloadedConflict = await DownloadPhoneFileFromPeerAsync(
+                                    client, activeHost, activeToken, phoneId, category,
+                                    conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
+                                    overwrite: false, selfId, cancellationToken);
+                                if (downloadedConflict is not null)
+                                {
+                                    baselineMap[downloadedConflict.FileName] = new SyncBaselineRecord(
+                                        downloadedConflict.FileName, downloadedConflict.Size, downloadedConflict.LastModifiedMs, conflictRenamed.LastModifiedMs);
+                                    baselineChanged = true;
+                                    totalFileOps++;
+                                    localMutated = true;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                if (baselineChanged)
+                    SavePeerPhoneBaseline(peer.DeviceId, folderKey, phoneId, category, localFolder.DirectoryKey, remoteFolder.DirectoryKey, baselineMap.Values);
+
+                if (localMutated)
+                {
+                    try
+                    {
+                        await _server.SyncedPhones.ReconcileDirectoryAsync(localDir, cancellationToken);
+                        _server.People?.ApplySyncedFaceRecords();
+                        _server.Content?.ApplySyncedContentVectors();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.ZLogWarning(ex, $"Could not reconcile SyncedPhoneLibrary after mesh phone sync ({phoneId}/{category})");
+                    }
+                }
+            }
+            catch (MeshRevokedException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Log.ZLogWarning(ex, $"Shared phone folder sync failed for peer {peer.Name} ({phoneId}/{category})");
+            }
+        }
+
+        return totalFileOps;
+    }
+
+    private static async Task<SyncUploadResponse?> UploadPhoneFileToPeerAsync(
+        HttpClient client,
+        string host,
+        string token,
+        string phoneDeviceId,
+        SyncCategory category,
+        string fileName,
+        string localFullPath,
+        long lastModifiedMs,
+        bool overwrite,
+        CancellationToken cancellationToken)
+    {
+        var url = $"https://{host}/api/v1/mesh/phone/upload?phoneDeviceId={Uri.EscapeDataString(phoneDeviceId)}&category={category}&fileName={Uri.EscapeDataString(fileName)}&lastModifiedMs={lastModifiedMs}&overwrite={(overwrite ? "true" : "false")}";
+        await using var stream = new FileStream(localFullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.Asynchronous);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StreamContent(stream),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return null;
+        return await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.SyncUploadResponse, cancellationToken);
+    }
+
+    private async Task<SyncUploadResponse?> DownloadPhoneFileFromPeerAsync(
+        HttpClient client,
+        string host,
+        string token,
+        string phoneDeviceId,
+        SyncCategory category,
+        string fileName,
+        long fallbackLastModifiedMs,
+        bool overwrite,
+        string originDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var url = $"https://{host}/api/v1/mesh/phone/download?phoneDeviceId={Uri.EscapeDataString(phoneDeviceId)}&category={category}&fileName={Uri.EscapeDataString(fileName)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var mtimeMs = fallbackLastModifiedMs;
+        if (response.Headers.TryGetValues("X-JeekPhoto-LastModifiedMs", out var values)
+            && long.TryParse(values.FirstOrDefault(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var headerMs)
+            && headerMs > 0)
+        {
+            mtimeMs = headerMs;
+        }
+
+        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
+        return await _server.Sync.SaveUploadForDeviceAsync(
+            phoneDeviceId, category, fileName, body, mtimeMs, overwrite, originDeviceId, cancellationToken);
+    }
+
+    private MeshPhoneFolderBaseline GetOrResetPeerPhoneBaseline(
+        string peerDeviceId,
+        string folderKey,
+        string phoneDeviceId,
+        SyncCategory category,
+        string localDirKey,
+        string remoteDirKey)
+    {
+        lock (_phoneBaselinesGate)
+        {
+            if (_phoneBaselines.Peers.TryGetValue(peerDeviceId, out var peerEntry)
+                && peerEntry.Folders.TryGetValue(folderKey, out var existing)
+                && string.Equals(existing.LocalDirectoryKey, localDirKey, StringComparison.Ordinal)
+                && string.Equals(existing.RemoteDirectoryKey, remoteDirKey, StringComparison.Ordinal))
+            {
+                return new MeshPhoneFolderBaseline
+                {
+                    PhoneDeviceId = existing.PhoneDeviceId,
+                    Category = existing.Category,
+                    LocalDirectoryKey = existing.LocalDirectoryKey,
+                    RemoteDirectoryKey = existing.RemoteDirectoryKey,
+                    Entries = existing.Entries.Select(e => new MeshRootBaselineEntry
+                    {
+                        RelativePath = e.RelativePath,
+                        Size = e.Size,
+                        LocalLastModifiedMs = e.LocalLastModifiedMs,
+                        RemoteLastModifiedMs = e.RemoteLastModifiedMs,
+                    }).ToList(),
+                };
+            }
+
+            if (!_phoneBaselines.Peers.TryGetValue(peerDeviceId, out var targetPeer))
+            {
+                targetPeer = new MeshPeerPhoneBaselines();
+                _phoneBaselines.Peers[peerDeviceId] = targetPeer;
+            }
+
+            var fresh = new MeshPhoneFolderBaseline
+            {
+                PhoneDeviceId = phoneDeviceId,
+                Category = category,
+                LocalDirectoryKey = localDirKey,
+                RemoteDirectoryKey = remoteDirKey,
+                Entries = [],
+            };
+            targetPeer.Folders[folderKey] = fresh;
+            SavePhoneBaselinesLocked();
+            return new MeshPhoneFolderBaseline
+            {
+                PhoneDeviceId = phoneDeviceId,
+                Category = category,
+                LocalDirectoryKey = localDirKey,
+                RemoteDirectoryKey = remoteDirKey,
+                Entries = [],
+            };
+        }
+    }
+
+    private void SavePeerPhoneBaseline(
+        string peerDeviceId,
+        string folderKey,
+        string phoneDeviceId,
+        SyncCategory category,
+        string localDirKey,
+        string remoteDirKey,
+        IEnumerable<SyncBaselineRecord> records)
+    {
+        lock (_phoneBaselinesGate)
+        {
+            if (!_phoneBaselines.Peers.TryGetValue(peerDeviceId, out var peerEntry))
+            {
+                peerEntry = new MeshPeerPhoneBaselines();
+                _phoneBaselines.Peers[peerDeviceId] = peerEntry;
+            }
+
+            peerEntry.Folders[folderKey] = new MeshPhoneFolderBaseline
+            {
+                PhoneDeviceId = phoneDeviceId,
+                Category = category,
+                LocalDirectoryKey = localDirKey,
+                RemoteDirectoryKey = remoteDirKey,
+                Entries = records
+                    .OrderBy(r => r.RelativePath, StringComparer.OrdinalIgnoreCase)
+                    .Select(r => new MeshRootBaselineEntry
+                    {
+                        RelativePath = r.RelativePath,
+                        Size = r.Size,
+                        LocalLastModifiedMs = r.LocalLastModifiedMs,
+                        RemoteLastModifiedMs = r.RemoteLastModifiedMs,
+                    })
+                    .ToList(),
+            };
+            SavePhoneBaselinesLocked();
+        }
+    }
+
+    private void PrunePhoneBaselinesNotInLocalSet(IEnumerable<string> activeLocalFolderKeys)
+    {
+        var active = new HashSet<string>(activeLocalFolderKeys, StringComparer.Ordinal);
+        lock (_phoneBaselinesGate)
+        {
+            var changed = false;
+            foreach (var peerEntry in _phoneBaselines.Peers.Values)
+            {
+                var stale = peerEntry.Folders.Keys.Where(k => !active.Contains(k)).ToList();
+                foreach (var key in stale)
+                {
+                    if (peerEntry.Folders.Remove(key))
+                        changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                RemoveEmptyPhoneBaselinePeersLocked();
+                SavePhoneBaselinesLocked();
+            }
+        }
+    }
+
+    private void PrunePeerPhoneBaselinesNotInSet(string peerDeviceId, IEnumerable<string> sharedFolderKeys)
+    {
+        var active = new HashSet<string>(sharedFolderKeys, StringComparer.Ordinal);
+        lock (_phoneBaselinesGate)
+        {
+            if (!_phoneBaselines.Peers.TryGetValue(peerDeviceId, out var peerEntry))
+                return;
+
+            var changed = false;
+            var stale = peerEntry.Folders.Keys.Where(k => !active.Contains(k)).ToList();
+            foreach (var key in stale)
+            {
+                if (peerEntry.Folders.Remove(key))
+                    changed = true;
+            }
+
+            if (changed)
+            {
+                RemoveEmptyPhoneBaselinePeersLocked();
+                SavePhoneBaselinesLocked();
+            }
+        }
+    }
+
+    private void RemoveEmptyPhoneBaselinePeersLocked()
+    {
+        var emptyPeers = _phoneBaselines.Peers
+            .Where(kv => kv.Value.Folders.Count == 0)
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var peerId in emptyPeers)
+            _phoneBaselines.Peers.Remove(peerId);
+    }
+
     public MeshMetadataState BuildLocalMetadataState()
     {
         List<MeshFavoriteRecord> favorites;
@@ -2059,6 +2714,7 @@ public sealed class MeshSyncService : IDisposable
                 if (_server.Devices.Revoke(id))
                     anyDeviceChanged = true;
                 _server.Sync.RemoveDeviceStatus(id);
+                OnDeviceRevoked(id);
             }
 
             foreach (var client in trustedClientDevices)
@@ -2101,7 +2757,14 @@ public sealed class MeshSyncService : IDisposable
     {
         if (_disposed)
             return;
+        var localConfig = GetLocalPhoneSyncConfig();
+        var activeKeys = localConfig.Folders
+            .Where(f => f.DirectoryExists && f.MarkerValid)
+            .Select(f => BuildPhoneFolderBaselineKey(f.PhoneDeviceId, f.Category));
+        PrunePhoneBaselinesNotInLocalSet(activeKeys);
         ScheduleBackgroundGossip();
+        if (_server.Mesh.ListPeers().Count > 0)
+            ScheduleBackgroundSync();
     }
 
     private void OnLocalFavoriteChanged(string relPath, bool favorite)
@@ -2426,6 +3089,28 @@ public sealed class MeshSyncService : IDisposable
         catch (Exception ex) when (ex is IOException or JsonException)
         {
             return new MeshRootSyncBaselinesData();
+        }
+    }
+
+    private void SavePhoneBaselinesLocked()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_phoneBaselinesPath)!);
+        SharedDataFile.WriteAllTextAtomic(
+            _phoneBaselinesPath,
+            JsonSerializer.Serialize(_phoneBaselines, CoreJsonContext.Default.MeshPhoneSyncBaselinesData));
+    }
+
+    private static MeshPhoneSyncBaselinesData LoadPhoneBaselines(string path)
+    {
+        try
+        {
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize(File.ReadAllText(path), CoreJsonContext.Default.MeshPhoneSyncBaselinesData) ?? new MeshPhoneSyncBaselinesData()
+                : new MeshPhoneSyncBaselinesData();
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return new MeshPhoneSyncBaselinesData();
         }
     }
 

@@ -2278,6 +2278,20 @@ internal static class DebugMcpServer
             });
         }
 
+        var phoneSyncConfig = Server.MeshSync.GetLocalPhoneSyncConfig();
+        var phoneFoldersArr = new JsonArray();
+        foreach (var f in phoneSyncConfig.Folders)
+        {
+            phoneFoldersArr.Add((JsonNode)new JsonObject
+            {
+                ["phoneDeviceId"] = f.PhoneDeviceId,
+                ["category"] = f.Category.ToString(),
+                ["directoryExists"] = f.DirectoryExists,
+                ["markerValid"] = f.MarkerValid,
+                ["revision"] = f.Revision,
+            });
+        }
+
         var payload = new JsonObject
         {
             ["deviceId"] = Server.Mesh.DeviceId,
@@ -2290,6 +2304,7 @@ internal static class DebugMcpServer
             ["phoneSyncEnabled"] = Server.Settings.PhoneSyncEnabled,
             ["rootSyncExcludedDirs"] = new JsonArray(
                 Server.RootSync.ExcludedRelativeDirectories.Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()),
+            ["sharedPhoneSyncFolders"] = phoneFoldersArr,
             ["peers"] = peers,
             ["authorizedDevices"] = devices,
             ["directory"] = directoryArr,

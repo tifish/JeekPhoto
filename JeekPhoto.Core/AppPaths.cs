@@ -46,6 +46,9 @@ public sealed class AppPaths(string appDirectory)
     /// <summary>Persisted per-peer sync baselines for peer-to-peer PhotoRoot file sync.</summary>
     public string MeshRootBaselinesFile => Path.Combine(DataDirectory, "MeshRootBaselines.json");
 
+    /// <summary>Persisted per-peer sync baselines for peer-to-peer shared phone directory sync.</summary>
+    public string MeshPhoneBaselinesFile => Path.Combine(DataDirectory, "MeshPhoneBaselines.json");
+
     /// <summary>Face models downloaded by Scripts\Faces.py; not version-controlled (non-commercial license).</summary>
     public string FaceModelDirectory => Path.Combine(AppDirectory, "Models", "Faces");
 

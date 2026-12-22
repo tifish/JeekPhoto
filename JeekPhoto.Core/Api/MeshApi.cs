@@ -485,6 +485,210 @@ internal static class MeshApi
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
             });
+
+        var phoneGroup = group.MapGroup("/phone").ExcludeFromDescription();
+
+        phoneGroup.MapGet("/config", Results<Ok<MeshPhoneSyncConfigResponse>, StatusCodeHttpResult> (HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                return TypedResults.Ok(server.MeshSync.GetLocalPhoneSyncConfig());
+            });
+
+        phoneGroup.MapGet("/manifest", Results<Ok<MeshPhoneSyncManifestResponse>, ProblemHttpResult, StatusCodeHttpResult> (
+                string phoneDeviceId,
+                SyncCategory category,
+                long? sinceRevision,
+                bool? refresh,
+                HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                if (!server.MeshSync.IsTrustedSyncPhone(phoneDeviceId))
+                    return TypedResults.Problem("目标手机未授权或已被吊销。", statusCode: StatusCodes.Status403Forbidden);
+                try
+                {
+                    return TypedResults.Ok(server.Sync.GetManifestForDevice(phoneDeviceId, category, sinceRevision, refresh ?? false));
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        phoneGroup.MapPost("/upload", async Task<Results<Ok<SyncUploadResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                string phoneDeviceId,
+                SyncCategory category,
+                string fileName,
+                long? lastModifiedMs,
+                bool? overwrite,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                if (!server.MeshSync.IsTrustedSyncPhone(phoneDeviceId))
+                    return TypedResults.Problem("目标手机未授权或已被吊销。", statusCode: StatusCodes.Status403Forbidden);
+
+                var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+                if (sizeFeature is { IsReadOnly: false })
+                    sizeFeature.MaxRequestBodySize = PhotoImporter.MaxUploadBytes;
+
+                try
+                {
+                    var result = await server.Sync.SaveUploadForDeviceAsync(
+                        phoneDeviceId, category, fileName, context.Request.Body, lastModifiedMs, overwrite ?? false, device.Id, cancellationToken);
+                    TriggerPhoneReconcileAndApply(server, phoneDeviceId, category);
+                    return TypedResults.Ok(result);
+                }
+                catch (Exception ex) when (ex is PhotoImporter.PayloadTooLargeException or SyncPayloadTooLargeException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status413PayloadTooLarge);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or SyncConflictException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        phoneGroup.MapGet("/download", IResult (
+                string phoneDeviceId,
+                SyncCategory category,
+                string fileName,
+                HttpContext context) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                if (!server.MeshSync.IsTrustedSyncPhone(phoneDeviceId))
+                    return TypedResults.Problem("目标手机未授权或已被吊销。", statusCode: StatusCodes.Status403Forbidden);
+                try
+                {
+                    if (!server.Sync.TryResolveDownloadForDevice(phoneDeviceId, category, fileName, out var fullPath, out _, out var lastModifiedMs))
+                        return TypedResults.Problem("文件不存在。", statusCode: StatusCodes.Status404NotFound);
+                    context.Response.Headers["X-JeekPhoto-LastModifiedMs"] = lastModifiedMs.ToString(CultureInfo.InvariantCulture);
+                    return TypedResults.PhysicalFile(fullPath, MediaTypes.ContentTypeOf(fullPath), enableRangeProcessing: true);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        phoneGroup.MapPost("/delete", async Task<Results<Ok<SyncDeleteResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                MeshPhoneSyncDeleteRequest request,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                if (!server.MeshSync.IsTrustedSyncPhone(request.PhoneDeviceId))
+                    return TypedResults.Problem("目标手机未授权或已被吊销。", statusCode: StatusCodes.Status403Forbidden);
+                try
+                {
+                    var result = await server.Sync.DeleteFileForDeviceAsync(
+                        request.PhoneDeviceId, request.Category, request.FileName, request.ExpectedSize, request.ExpectedLastModifiedMs, device.Id, cancellationToken);
+                    if (result.Deleted)
+                        TriggerPhoneReconcileAndApply(server, request.PhoneDeviceId, request.Category);
+                    return TypedResults.Ok(result);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+
+        phoneGroup.MapPost("/conflict-rename", async Task<Results<Ok<SyncConflictRenameResponse>, ProblemHttpResult, StatusCodeHttpResult>> (
+                MeshPhoneSyncConflictRenameRequest request,
+                HttpContext context,
+                CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                    return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                    return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
+                if (!server.MeshSync.IsTrustedSyncPhone(request.PhoneDeviceId))
+                    return TypedResults.Problem("目标手机未授权或已被吊销。", statusCode: StatusCodes.Status403Forbidden);
+                try
+                {
+                    var result = await server.Sync.RenameConflictForDeviceAsync(
+                        request.PhoneDeviceId, request.Category, request.FileName, device.Id, cancellationToken);
+                    TriggerPhoneReconcileAndApply(server, request.PhoneDeviceId, request.Category);
+                    return TypedResults.Ok(result);
+                }
+                catch (FileNotFoundException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+                }
+                catch (ArgumentException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (NotSupportedException ex)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status422UnprocessableEntity);
+                }
+                catch (Exception ex) when (ex is PhoneSyncDisabledException or DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
+                {
+                    return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+                }
+            });
+    }
+
+    private static void TriggerPhoneReconcileAndApply(PhotoServer server, string phoneDeviceId, SyncCategory category)
+    {
+        if (server.Sync.ResolveDirectory(phoneDeviceId, phoneDeviceId, category) is not { } dir)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await server.SyncedPhones.ReconcileDirectoryAsync(dir, CancellationToken.None);
+                server.People?.ApplySyncedFaceRecords();
+                server.Content?.ApplySyncedContentVectors();
+            }
+            catch
+            {
+                // Best effort; SyncedPhoneLibrary watcher also reconciles on change.
+            }
+        });
     }
 
     private static async Task<T?> ReadJsonBodyAsync<T>(

@@ -244,6 +244,40 @@ namespace JeekPhoto.Core.Api
         long ExpectedLastModifiedMs);
 
     public sealed record MeshRootSyncConflictRenameRequest(string Path);
+
+    public sealed record MeshPhoneSyncFolderConfig(
+        string PhoneDeviceId,
+        SyncCategory Category,
+        string DirectoryKey,
+        bool DirectoryExists,
+        long Revision = 0,
+        bool MarkerValid = true);
+
+    public sealed record MeshPhoneSyncConfigResponse(
+        bool PhoneSyncEnabled,
+        IReadOnlyList<MeshPhoneSyncFolderConfig> Folders);
+
+    public sealed record MeshPhoneSyncManifestResponse(
+        string PhoneDeviceId,
+        SyncCategory Category,
+        string DirectoryKey,
+        IReadOnlyList<SyncFileEntry> Files,
+        long Revision = 0,
+        bool Unchanged = false,
+        bool IsDelta = false,
+        IReadOnlyList<string>? DeletedFiles = null);
+
+    public sealed record MeshPhoneSyncDeleteRequest(
+        string PhoneDeviceId,
+        SyncCategory Category,
+        string FileName,
+        long ExpectedSize,
+        long ExpectedLastModifiedMs);
+
+    public sealed record MeshPhoneSyncConflictRenameRequest(
+        string PhoneDeviceId,
+        SyncCategory Category,
+        string FileName);
 }
 
 namespace JeekPhoto.Core

@@ -225,6 +225,91 @@ public sealed class PhotoSyncService : IDisposable
             DeletedFiles: manifest.DeletedPaths.Count > 0 ? manifest.DeletedPaths : null);
     }
 
+    public (bool Configured, SyncDirectoryStatus? Status, string? Directory) GetDirectoryStatusForDevice(string phoneDeviceId, SyncCategory category)
+    {
+        if (!IsPhoneSyncEnabled || string.IsNullOrWhiteSpace(phoneDeviceId))
+            return (false, null, null);
+        var dir = ResolveDirectory(phoneDeviceId, phoneDeviceId, category, createFallbackIfRootExists: false);
+        if (dir is null)
+            return (false, null, null);
+        var status = _engine.GetDirectoryStatus(dir);
+        return (true, status, dir);
+    }
+
+    public MeshPhoneSyncManifestResponse GetManifestForDevice(
+        string phoneDeviceId,
+        SyncCategory category,
+        long? sinceRevision = null,
+        bool forceRefresh = false)
+    {
+        var dir = RequireExistingDirectory(phoneDeviceId, category);
+        var manifest = _engine.GetManifest(dir, sinceRevision, forceRefresh);
+        var entries = manifest.Files.Select(f => new SyncFileEntry(f.RelativePath, f.Size, f.LastModifiedMs)).ToList();
+        return new MeshPhoneSyncManifestResponse(
+            phoneDeviceId,
+            category,
+            ComputeDirectoryKey(dir),
+            entries,
+            manifest.Revision,
+            Unchanged: manifest.Unchanged,
+            IsDelta: manifest.IsDelta,
+            DeletedFiles: manifest.DeletedPaths.Count > 0 ? manifest.DeletedPaths : null);
+    }
+
+    public async Task<SyncUploadResponse> SaveUploadForDeviceAsync(
+        string phoneDeviceId,
+        SyncCategory category,
+        string fileName,
+        Stream content,
+        long? lastModifiedMs,
+        bool overwrite,
+        string? originDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var dir = RequireExistingDirectory(phoneDeviceId, category);
+        var result = await _engine.SaveUploadAsync(dir, fileName, content, lastModifiedMs, overwrite, originDeviceId, cancellationToken);
+        Log.ZLogInformation($"Mesh synced phone upload {phoneDeviceId}/{category}/{result.RelativePath} ({result.Size} bytes)");
+        return new SyncUploadResponse(result.RelativePath, result.Size, result.LastModifiedMs, result.Revision);
+    }
+
+    public bool TryResolveDownloadForDevice(
+        string phoneDeviceId,
+        SyncCategory category,
+        string fileName,
+        out string fullPath,
+        out long size,
+        out long lastModifiedMs)
+    {
+        var dir = RequireExistingDirectory(phoneDeviceId, category);
+        return _engine.TryResolveDownload(dir, fileName, out fullPath, out size, out lastModifiedMs);
+    }
+
+    public async Task<SyncDeleteResponse> DeleteFileForDeviceAsync(
+        string phoneDeviceId,
+        SyncCategory category,
+        string fileName,
+        long expectedSize,
+        long expectedLastModifiedMs,
+        string? originDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var dir = RequireExistingDirectory(phoneDeviceId, category);
+        var res = await _engine.DeleteFileAsync(dir, fileName, expectedSize, expectedLastModifiedMs, originDeviceId, cancellationToken);
+        return new SyncDeleteResponse(res.Deleted, res.SkippedModified, res.Revision);
+    }
+
+    public async Task<SyncConflictRenameResponse> RenameConflictForDeviceAsync(
+        string phoneDeviceId,
+        SyncCategory category,
+        string fileName,
+        string? originDeviceId,
+        CancellationToken cancellationToken)
+    {
+        var dir = RequireExistingDirectory(phoneDeviceId, category);
+        var res = await _engine.RenameConflictAsync(dir, fileName, originDeviceId, cancellationToken);
+        return new SyncConflictRenameResponse(res.NewRelativePath, res.Size, res.LastModifiedMs, res.Revision);
+    }
+
     public SyncFingerprintResponse? GetFingerprint(PairedDevice device, SyncCategory category, string fileName)
     {
         var dir = RequireExistingDirectory(device, category);
@@ -443,11 +528,14 @@ public sealed class PhotoSyncService : IDisposable
         };
     }
 
-    private string RequireExistingDirectory(PairedDevice device, SyncCategory category)
+    private string RequireExistingDirectory(PairedDevice device, SyncCategory category) =>
+        RequireExistingDirectory(device.Id, category, device.Name);
+
+    private string RequireExistingDirectory(string deviceId, SyncCategory category, string? deviceName = null)
     {
         if (!IsPhoneSyncEnabled)
             throw new PhoneSyncDisabledException("电脑端已关闭手机目录同步，请在电脑管理窗口的“设置”页开启。");
-        var dir = ResolveDirectory(device.Id, device.Name, category, createFallbackIfRootExists: true);
+        var dir = ResolveDirectory(deviceId, deviceName ?? deviceId, category, createFallbackIfRootExists: true);
         if (dir is null)
             throw new DirectoryNotFoundException("电脑未设置此手机的同步目录，请在电脑管理窗口的“设置”页为此手机配置同步目录。");
         if (!Directory.Exists(dir))

@@ -66,7 +66,7 @@ public sealed class PhotoServer : IAsyncDisposable
         RootSync = new PhotoRootSyncService(() => Settings, paths.RootSyncIndexDirectory);
         SyncedPhones = CreateSyncedPhoneLibrary(CacheDirectory);
         Devices.Changed += OnDevicesChanged;
-        MeshSync = new MeshSyncService(this, paths.MeshJournalFile, paths.MeshRootBaselinesFile);
+        MeshSync = new MeshSyncService(this, paths.MeshJournalFile, paths.MeshRootBaselinesFile, paths.MeshPhoneBaselinesFile);
         Api = new PhotoService(this);
     }
 
@@ -191,6 +191,7 @@ public sealed class PhotoServer : IAsyncDisposable
         var wasEphemeral = Devices.IsEphemeralDevice(deviceId);
         var revokedLocal = Devices.Revoke(deviceId);
         Sync.RemoveDeviceStatus(deviceId);
+        MeshSync.OnDeviceRevoked(deviceId);
         if (!wasEphemeral)
         {
             Mesh.RecordRevocation(deviceId);
