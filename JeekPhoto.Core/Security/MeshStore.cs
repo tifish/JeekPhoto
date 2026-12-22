@@ -536,13 +536,15 @@ public sealed class MeshStore
                 _data.DeviceId,
                 introducerName);
 
-            var prevJson = JsonSerializer.Serialize(_data, CoreJsonContext.Default.MeshStoreData);
+            var prevDirectory = _data.Directory.ToList();
+            var prevRevoked = _data.Revoked.ToList();
+            var prevPeers = _data.Peers.Select(ClonePeerMetadata).ToList();
 
-            _data.Directory = merged.Directory.Values
+            var nextDirectory = merged.Directory.Values
                 .Where(e => !string.Equals(e.DeviceId, _data.DeviceId, StringComparison.Ordinal))
                 .Select(ToDto)
                 .ToList();
-            _data.Revoked = merged.Revoked
+            var nextRevoked = merged.Revoked
                 .Select(kv => new MeshRevocationDto(kv.Key, kv.Value))
                 .ToList();
 
@@ -552,9 +554,10 @@ public sealed class MeshStore
                 .Where(id => !merged.Directory.ContainsKey(id))
                 .ToList();
 
+            var nextPeers = _data.Peers.Select(ClonePeerRecord).ToList();
             foreach (var revokedId in effectiveNewlyRevoked)
-                _data.Peers.RemoveAll(p => string.Equals(p.DeviceId, revokedId, StringComparison.Ordinal));
-            _data.Peers.RemoveAll(p => merged.Revoked.TryGetValue(p.DeviceId, out var rTs) && p.UpdatedAtMs <= rTs);
+                nextPeers.RemoveAll(p => string.Equals(p.DeviceId, revokedId, StringComparison.Ordinal));
+            nextPeers.RemoveAll(p => merged.Revoked.TryGetValue(p.DeviceId, out var rTs) && p.UpdatedAtMs <= rTs);
 
             // Materialize newly discovered connectable server peers as mesh-authorized peers.
             foreach (var node in merged.DiscoveredConnectablePeers)
@@ -564,10 +567,10 @@ public sealed class MeshStore
                 if (node.Role != "server")
                     continue;
 
-                var existing = _data.Peers.FirstOrDefault(p => string.Equals(p.DeviceId, node.DeviceId, StringComparison.Ordinal));
+                var existing = nextPeers.FirstOrDefault(p => string.Equals(p.DeviceId, node.DeviceId, StringComparison.Ordinal));
                 if (existing is null)
                 {
-                    _data.Peers.Add(new MeshPeerRecord
+                    nextPeers.Add(new MeshPeerRecord
                     {
                         DeviceId = node.DeviceId,
                         Name = node.Name,
@@ -603,9 +606,19 @@ public sealed class MeshStore
                 .Select(ToDto)
                 .ToList();
 
-            var nextJson = JsonSerializer.Serialize(_data, CoreJsonContext.Default.MeshStoreData);
-            if (!string.Equals(prevJson, nextJson, StringComparison.Ordinal))
+            // Ignore pure UpdatedAtMs bumps on already-identical live entries so peers do not
+            // churn Mesh.json on disk or ping-pong gossip endlessly.
+            var substantiveChange =
+                !AreRevokedEquivalent(prevRevoked, nextRevoked)
+                || !AreDirectoriesSemanticallyEquivalent(prevDirectory, nextDirectory)
+                || !ArePeersSemanticallyEquivalent(prevPeers, nextPeers);
+
+            if (substantiveChange)
             {
+                _data.Directory = nextDirectory;
+                _data.Revoked = nextRevoked;
+                _data.Peers = nextPeers;
+                var nextJson = JsonSerializer.Serialize(_data, CoreJsonContext.Default.MeshStoreData);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
                 SharedDataFile.WriteAllTextAtomic(_path, nextJson);
                 storeChanged = true;
@@ -646,6 +659,84 @@ public sealed class MeshStore
             return true;
         return MeshTrust.IsValidHex64(incomingPin)
             && string.Equals(existingPin, incomingPin, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static MeshPeerRecord ClonePeerRecord(MeshPeerRecord peer) => new()
+    {
+        DeviceId = peer.DeviceId,
+        Name = peer.Name,
+        Platform = peer.Platform,
+        Role = peer.Role,
+        Fingerprint = peer.Fingerprint,
+        LanHosts = peer.LanHosts.ToList(),
+        PublicHost = peer.PublicHost,
+        LastHost = peer.LastHost,
+        Source = peer.Source,
+        IntroducedBy = peer.IntroducedBy,
+        ProtectedToken = peer.ProtectedToken,
+        UpdatedAtMs = peer.UpdatedAtMs,
+        LastSyncedAt = peer.LastSyncedAt,
+        LastSyncSummary = peer.LastSyncSummary,
+        LastError = peer.LastError,
+    };
+
+    private static MeshPeerRecord ClonePeerMetadata(MeshPeerRecord peer) => ClonePeerRecord(peer);
+
+    private static bool AreRevokedEquivalent(IReadOnlyList<MeshRevocationDto> left, IReadOnlyList<MeshRevocationDto> right)
+    {
+        if (left.Count != right.Count)
+            return false;
+        var map = left.ToDictionary(r => r.DeviceId, r => r.RevokedAtMs, StringComparer.Ordinal);
+        foreach (var item in right)
+        {
+            if (!map.TryGetValue(item.DeviceId, out var ts) || ts != item.RevokedAtMs)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool AreDirectoriesSemanticallyEquivalent(IReadOnlyList<MeshPeerDto> left, IReadOnlyList<MeshPeerDto> right)
+    {
+        if (left.Count != right.Count)
+            return false;
+        var map = left.ToDictionary(d => d.DeviceId, StringComparer.Ordinal);
+        foreach (var item in right)
+        {
+            if (!map.TryGetValue(item.DeviceId, out var existing))
+                return false;
+            if (!string.Equals(existing.Name, item.Name, StringComparison.Ordinal)
+                || !string.Equals(existing.Platform, item.Platform, StringComparison.Ordinal)
+                || !string.Equals(existing.Role, item.Role, StringComparison.Ordinal)
+                || !string.Equals(existing.Fingerprint, item.Fingerprint, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(existing.PublicHost ?? "", item.PublicHost ?? "", StringComparison.OrdinalIgnoreCase)
+                || !(existing.LanHosts ?? []).SequenceEqual(item.LanHosts ?? [], StringComparer.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool ArePeersSemanticallyEquivalent(IReadOnlyList<MeshPeerRecord> left, IReadOnlyList<MeshPeerRecord> right)
+    {
+        if (left.Count != right.Count)
+            return false;
+        var map = left.ToDictionary(p => p.DeviceId, StringComparer.Ordinal);
+        foreach (var item in right)
+        {
+            if (!map.TryGetValue(item.DeviceId, out var existing))
+                return false;
+            if (!string.Equals(existing.Name, item.Name, StringComparison.Ordinal)
+                || !string.Equals(existing.Platform, item.Platform, StringComparison.Ordinal)
+                || !string.Equals(existing.Role, item.Role, StringComparison.Ordinal)
+                || !string.Equals(existing.Fingerprint, item.Fingerprint, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(existing.PublicHost, item.PublicHost, StringComparison.OrdinalIgnoreCase)
+                || !existing.LanHosts.SequenceEqual(item.LanHosts, StringComparer.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public void UpdatePeerToken(string deviceId, string token, string? lastHost = null)

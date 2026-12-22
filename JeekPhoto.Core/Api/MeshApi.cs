@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.IO.Compression;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using JeekPhoto.Core.Library;
 using JeekPhoto.Core.Sync;
@@ -193,8 +196,7 @@ internal static class MeshApi
                 if (sizeFeature is { IsReadOnly: false })
                     sizeFeature.MaxRequestBodySize = 64L * 1024 * 1024;
 
-                var request = await System.Text.Json.JsonSerializer.DeserializeAsync(
-                    context.Request.Body, ApiJsonContext.Default.MeshMetadataState, cancellationToken);
+                var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshMetadataState, cancellationToken);
                 if (request is null)
                     return TypedResults.StatusCode(StatusCodes.Status400BadRequest);
 
@@ -204,6 +206,115 @@ internal static class MeshApi
             .WithName("meshSync")
             .Accepts<MeshMetadataState>("application/json")
             .WithSummary("Bidirectionally merges Favorites, People, Face detections, Content vectors, and Media metadata across peer servers in the mesh.");
+
+        var syncGroup = group.MapGroup("/sync").ExcludeFromDescription();
+
+        syncGroup.MapPost("/journal", async Task (HttpContext context, CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+
+                var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+                if (sizeFeature is { IsReadOnly: false })
+                    sizeFeature.MaxRequestBodySize = 32L * 1024 * 1024;
+
+                var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshJournalSyncRequest, cancellationToken);
+                if (request is null)
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+
+                var response = server.MeshSync.MergeAndBuildJournalSync(request);
+                server.MeshSync.RefreshLocalMeshDbTables(force: true);
+                await WriteJsonResponseAsync(context, response, ApiJsonContext.Default.MeshJournalSyncResponse, cancellationToken);
+            });
+
+        syncGroup.MapPost("/db/push", async Task (HttpContext context, CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+
+                var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+                if (sizeFeature is { IsReadOnly: false })
+                    sizeFeature.MaxRequestBodySize = 32L * 1024 * 1024;
+
+                var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshDbSyncBatchRequest, cancellationToken);
+                if (request is null)
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+
+                var applied = server.MeshSync.MergeRemoteDbBatch(request);
+                await WriteJsonResponseAsync(context, new MeshDbSyncBatchResponse(applied), ApiJsonContext.Default.MeshDbSyncBatchResponse, cancellationToken);
+            });
+
+        syncGroup.MapPost("/db/pull", async Task (HttpContext context, CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+
+                var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshDbSyncPullRequest, cancellationToken);
+                if (request is null)
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+
+                server.MeshSync.RefreshLocalMeshDbTables(force: false);
+                var response = server.MeshSync.BuildLocalDbPullPage(request);
+                await WriteJsonResponseAsync(context, response, ApiJsonContext.Default.MeshDbSyncPullResponse, cancellationToken);
+            });
+
+        syncGroup.MapPost("/db/seeds", async Task (HttpContext context, CancellationToken cancellationToken) =>
+            {
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                if (!string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+
+                var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshSeedFacesPullRequest, cancellationToken);
+                if (request is null)
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+
+                server.MeshSync.RefreshLocalMeshDbTables(force: false);
+                var response = server.MeshSync.BuildLocalSeedFacesResponse(request);
+                await WriteJsonResponseAsync(context, response, ApiJsonContext.Default.MeshSeedFacesPullResponse, cancellationToken);
+            });
 
         var rootGroup = group.MapGroup("/root").ExcludeFromDescription();
 
@@ -374,6 +485,41 @@ internal static class MeshApi
                     return TypedResults.Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
                 }
             });
+    }
+
+    private static async Task<T?> ReadJsonBodyAsync<T>(
+        HttpContext context,
+        JsonTypeInfo<T> typeInfo,
+        CancellationToken cancellationToken)
+    {
+        var encoding = context.Request.Headers.ContentEncoding.ToString();
+        if (encoding.Contains("gzip", StringComparison.OrdinalIgnoreCase))
+        {
+            await using var gzip = new GZipStream(context.Request.Body, CompressionMode.Decompress, leaveOpen: true);
+            return await JsonSerializer.DeserializeAsync(gzip, typeInfo, cancellationToken);
+        }
+        return await JsonSerializer.DeserializeAsync(context.Request.Body, typeInfo, cancellationToken);
+    }
+
+    private static async Task WriteJsonResponseAsync<T>(
+        HttpContext context,
+        T value,
+        JsonTypeInfo<T> typeInfo,
+        CancellationToken cancellationToken)
+    {
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        var acceptEncoding = context.Request.Headers.AcceptEncoding.ToString();
+        if (acceptEncoding.Contains("gzip", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.Headers.ContentEncoding = "gzip";
+            context.Response.Headers.Append("Vary", "Accept-Encoding");
+            await using var gzip = new GZipStream(context.Response.Body, CompressionLevel.Fastest, leaveOpen: true);
+            await JsonSerializer.SerializeAsync(gzip, value, typeInfo, cancellationToken);
+            await gzip.FlushAsync(cancellationToken);
+            return;
+        }
+        await JsonSerializer.SerializeAsync(context.Response.Body, value, typeInfo, cancellationToken);
     }
 
     private static async Task StreamMeshEventsAsync(PhotoServer server, HttpContext context, CancellationToken cancellationToken)

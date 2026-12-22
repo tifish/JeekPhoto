@@ -265,8 +265,6 @@ public sealed partial class ContentSearch : IDisposable
     internal sealed record StampedIdRow(long Id, long ThumbStamp, long ImageRev);
     internal sealed record LibraryPendingRow(long Id, long ThumbStamp, long ImageRev);
     internal sealed record MediaVectorRow(long Id, byte[] Vector);
-    internal sealed record LocalMediaKeyRow(long Id, string RelPath, long Size, long Mtime);
-    internal sealed record MeshKeyTimestampRow(string MediaKey, long UpdatedAtMs);
     internal sealed record LocalMediaRevRow(long Id, string RelPath, long Mtime, int ImageRev);
     internal sealed record VectorStampRow(long MediaId, long ThumbStamp, int ImageRev);
     private sealed record PendingItem(long Id, long ThumbStamp, long ImageRev, string ThumbPath);
@@ -664,42 +662,60 @@ public sealed partial class ContentSearch : IDisposable
 
     internal sealed record MeshContentDbRow(string MediaKey, long Size, long Mtime, byte[] Vector, long UpdatedAtMs, int Deleted);
 
-    public List<MeshContentVectorRecord> ExportSyncedContentVectors()
+    internal sealed record MeshContentDeltaRow(string MediaKey, long Size, long Mtime, byte[] Vector, long PrevUpdatedAtMs);
+
+    public int RefreshMeshContentRecords()
     {
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         using var connection = _library.Database.Open();
-        var byKey = connection.Query<MeshContentDbRow>(
-                "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_content_records")
-            .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+        var toUpsert = new List<MeshContentDbRow>();
 
-        var localMedia = new Dictionary<long, (string MediaKey, long Size, long Mtime)>();
-        foreach (var row in connection.Query<LocalMediaKeyRow>("SELECT id AS Id, rel_path AS RelPath, size AS Size, mtime AS Mtime FROM media WHERE width > 0"))
-            localMedia[row.Id] = (row.RelPath, row.Size, row.Mtime);
-        if (_syncedPhones is not null)
+        // 1. Fast SQLite-side delta for main library items (returns 0 rows when already up to date).
+        var mainDeltas = connection.Query<MeshContentDeltaRow>("""
+            SELECT m.rel_path AS MediaKey, m.size AS Size, m.mtime AS Mtime, cv.vector AS Vector, COALESCE(mcr.updated_at_ms, 0) AS PrevUpdatedAtMs
+            FROM content_vectors cv
+            JOIN media m ON m.id = cv.media_id AND m.width > 0
+            LEFT JOIN mesh_content_records mcr ON mcr.media_key = m.rel_path
+            WHERE length(cv.vector) > 0
+              AND (mcr.media_key IS NULL OR mcr.deleted != 0 OR mcr.size != m.size OR mcr.mtime != m.mtime OR mcr.vector != cv.vector)
+            """);
+        foreach (var d in mainDeltas)
         {
-            foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
-                localMedia[info.PublicId] = (info.MediaKey, info.Size, info.Mtime);
+            var ts = Math.Max(nowMs, d.PrevUpdatedAtMs + 1);
+            toUpsert.Add(new MeshContentDbRow(d.MediaKey, d.Size, d.Mtime, d.Vector, ts, 0));
         }
 
-        var toUpsert = new List<MeshContentDbRow>();
-        foreach (var vecRow in connection.Query<MediaVectorRow>("SELECT media_id AS Id, vector AS Vector FROM content_vectors WHERE length(vector) > 0"))
+        // 2. Synced phone photos (negative media IDs, small subset).
+        if (_syncedPhones is not null)
         {
-            var mediaId = vecRow.Id;
-            var vector = vecRow.Vector;
-            if (!localMedia.TryGetValue(mediaId, out var meta))
-                continue;
-            if (byKey.TryGetValue(meta.MediaKey, out var existing)
-                && existing.Deleted == 0
-                && existing.Size == meta.Size
-                && existing.Mtime == meta.Mtime
-                && existing.Vector.SequenceEqual(vector))
+            var phoneMedia = new Dictionary<long, (string MediaKey, long Size, long Mtime)>();
+            foreach (var info in _syncedPhones.GetAllMediaKeyInfos())
+                phoneMedia[info.PublicId] = (info.MediaKey, info.Size, info.Mtime);
+
+            if (phoneMedia.Count > 0)
             {
-                continue;
+                var existingPhone = connection.Query<MeshContentDbRow>(
+                        "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_content_records WHERE media_key LIKE 'phone%'")
+                    .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var vecRow in connection.Query<MediaVectorRow>("SELECT media_id AS Id, vector AS Vector FROM content_vectors WHERE media_id < 0 AND length(vector) > 0"))
+                {
+                    if (!phoneMedia.TryGetValue(vecRow.Id, out var meta))
+                        continue;
+                    if (existingPhone.TryGetValue(meta.MediaKey, out var existing)
+                        && existing.Deleted == 0
+                        && existing.Size == meta.Size
+                        && existing.Mtime == meta.Mtime
+                        && existing.Vector.SequenceEqual(vecRow.Vector))
+                    {
+                        continue;
+                    }
+                    var ts = Math.Max(nowMs, (existingPhone.TryGetValue(meta.MediaKey, out var prev) ? prev.UpdatedAtMs : 0L) + 1);
+                    var row = new MeshContentDbRow(meta.MediaKey, meta.Size, meta.Mtime, vecRow.Vector, ts, 0);
+                    existingPhone[meta.MediaKey] = row;
+                    toUpsert.Add(row);
+                }
             }
-            var ts = Math.Max(nowMs, (byKey.TryGetValue(meta.MediaKey, out var prev) ? prev.UpdatedAtMs : 0L) + 1);
-            var row = new MeshContentDbRow(meta.MediaKey, meta.Size, meta.Mtime, vector, ts, 0);
-            byKey[meta.MediaKey] = row;
-            toUpsert.Add(row);
         }
 
         if (toUpsert.Count > 0)
@@ -712,13 +728,70 @@ public sealed partial class ContentSearch : IDisposable
             tx.Commit();
         }
 
-        return byKey.Values
-            .OrderBy(r => r.MediaKey, StringComparer.OrdinalIgnoreCase)
+        return toUpsert.Count;
+    }
+
+    public (List<MeshContentVectorRecord> Items, long LastUpdatedAtMs, string LastMediaKey, bool HasMore) ExportSyncedContentVectorsPage(
+        long afterUpdatedAtMs,
+        string afterMediaKey,
+        int limit,
+        bool phoneOnly,
+        int maxBytes = 1_000_000)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, 1000);
+        var fetchLimit = clampedLimit + 1;
+        using var connection = _library.Database.Open();
+        var rows = phoneOnly
+            ? connection.Query<MeshContentDbRow>("""
+                SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted
+                FROM mesh_content_records
+                WHERE media_key LIKE 'phone%'
+                  AND (updated_at_ms > @AfterTs OR (updated_at_ms = @AfterTs AND media_key COLLATE NOCASE > @AfterKey))
+                ORDER BY updated_at_ms ASC, media_key COLLATE NOCASE ASC
+                LIMIT @FetchLimit
+                """, new { AfterTs = afterUpdatedAtMs, AfterKey = afterMediaKey ?? "", FetchLimit = fetchLimit }).AsList()
+            : connection.Query<MeshContentDbRow>("""
+                SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted
+                FROM mesh_content_records
+                WHERE (updated_at_ms > @AfterTs OR (updated_at_ms = @AfterTs AND media_key COLLATE NOCASE > @AfterKey))
+                ORDER BY updated_at_ms ASC, media_key COLLATE NOCASE ASC
+                LIMIT @FetchLimit
+                """, new { AfterTs = afterUpdatedAtMs, AfterKey = afterMediaKey ?? "", FetchLimit = fetchLimit }).AsList();
+
+        var items = new List<MeshContentVectorRecord>(Math.Min(rows.Count, clampedLimit));
+        var approxBytes = 0;
+        var hasMore = false;
+        var lastTs = afterUpdatedAtMs;
+        var lastKey = afterMediaKey ?? "";
+
+        foreach (var r in rows)
+        {
+            var est = r.MediaKey.Length + ((r.Vector.Length * 4) / 3) + 96;
+            if (items.Count >= clampedLimit || (items.Count > 0 && approxBytes + est > maxBytes))
+            {
+                hasMore = true;
+                break;
+            }
+            items.Add(new MeshContentVectorRecord(r.MediaKey, r.Size, r.Mtime, Convert.ToBase64String(r.Vector), r.Deleted != 0, r.UpdatedAtMs));
+            approxBytes += est;
+            lastTs = r.UpdatedAtMs;
+            lastKey = r.MediaKey;
+        }
+
+        return (items, lastTs, lastKey, hasMore);
+    }
+
+    public List<MeshContentVectorRecord> ExportSyncedContentVectors()
+    {
+        RefreshMeshContentRecords();
+        using var connection = _library.Database.Open();
+        return connection.Query<MeshContentDbRow>(
+                "SELECT media_key AS MediaKey, size AS Size, mtime AS Mtime, vector AS Vector, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_content_records ORDER BY media_key COLLATE NOCASE")
             .Select(r => new MeshContentVectorRecord(r.MediaKey, r.Size, r.Mtime, Convert.ToBase64String(r.Vector), r.Deleted != 0, r.UpdatedAtMs))
             .ToList();
     }
 
-    public int MergeSyncedContentVectors(IReadOnlyList<MeshContentVectorRecord>? incoming)
+    public int MergeSyncedContentVectors(IReadOnlyList<MeshContentVectorRecord>? incoming, bool applyImmediately = true)
     {
         if (incoming is null || incoming.Count == 0)
             return 0;
@@ -726,41 +799,39 @@ public sealed partial class ContentSearch : IDisposable
         var changed = 0;
         using (var connection = _library.Database.Open())
         {
-            var existing = connection.Query<MeshKeyTimestampRow>("SELECT media_key AS MediaKey, updated_at_ms AS UpdatedAtMs FROM mesh_content_records")
-                .ToDictionary(r => r.MediaKey, r => r.UpdatedAtMs, StringComparer.OrdinalIgnoreCase);
-
-            var toWrite = new List<MeshContentDbRow>();
+            using var tx = connection.BeginTransaction();
             foreach (var rec in incoming)
             {
                 if (string.IsNullOrWhiteSpace(rec.MediaKey))
                     continue;
-                if (existing.TryGetValue(rec.MediaKey, out var curTs) && rec.UpdatedAtMs <= curTs)
-                    continue;
                 byte[] vecBytes;
                 try { vecBytes = string.IsNullOrEmpty(rec.VectorBase64) ? [] : Convert.FromBase64String(rec.VectorBase64); }
                 catch (FormatException) { vecBytes = []; }
-                toWrite.Add(new MeshContentDbRow(
+
+                var row = new MeshContentDbRow(
                     rec.MediaKey,
                     rec.Size,
                     rec.Mtime,
                     vecBytes,
                     rec.UpdatedAtMs > 0 ? rec.UpdatedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    rec.Deleted ? 1 : 0));
-                changed++;
-            }
+                    rec.Deleted ? 1 : 0);
 
-            if (toWrite.Count > 0)
-            {
-                using var tx = connection.BeginTransaction();
-                connection.Execute("""
-                    INSERT OR REPLACE INTO mesh_content_records(media_key, size, mtime, vector, updated_at_ms, deleted)
+                changed += connection.Execute("""
+                    INSERT INTO mesh_content_records(media_key, size, mtime, vector, updated_at_ms, deleted)
                     VALUES (@MediaKey, @Size, @Mtime, @Vector, @UpdatedAtMs, @Deleted)
-                    """, toWrite, tx);
-                tx.Commit();
+                    ON CONFLICT(media_key) DO UPDATE SET
+                        size = excluded.size,
+                        mtime = excluded.mtime,
+                        vector = excluded.vector,
+                        updated_at_ms = excluded.updated_at_ms,
+                        deleted = excluded.deleted
+                    WHERE excluded.updated_at_ms > mesh_content_records.updated_at_ms
+                    """, row, tx);
             }
+            tx.Commit();
         }
 
-        if (changed > 0)
+        if (applyImmediately && changed > 0)
             ApplySyncedContentVectors();
         return changed;
     }

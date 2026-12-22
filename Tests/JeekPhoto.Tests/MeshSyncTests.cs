@@ -786,6 +786,127 @@ public class MeshSyncTests
             serverA.People.Load();
             Assert.Equal(2, serverA.Api.GetPersonMedia("person-mom")!.Count);
             Assert.Equal(2, serverA.Api.GetPersonMedia("person-dad")!.Count);
+
+            // 3) Rootless PC-B did not pull irrelevant PhotoRoot content vectors/media meta, and persisted sync cursors.
+            Assert.True(File.Exists(Path.Combine(appB, "Data", "MeshSyncCursors.json")));
+            using (var connB = serverB.Library!.Database.Open())
+            {
+                Assert.Equal(0, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_media_meta"));
+                Assert.Equal(0, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_content_records WHERE media_key NOT LIKE 'phone%'"));
+                Assert.Equal(1, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_content_records WHERE media_key LIKE 'phone%'"));
+            }
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Gossip_ignores_timestamp_only_bumps_and_keeps_self_timestamp_stable()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-gossip-stable-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            serverA = await StartTestServerAsync(root.FullName, "Stable-A");
+            serverB = await StartTestServerAsync(root.FullName, "Stable-B");
+
+            var self1 = serverA.MeshSync.BuildSelfEntry();
+            await Task.Delay(15);
+            var self2 = serverA.MeshSync.BuildSelfEntry();
+            Assert.Equal(self1.UpdatedAtMs, self2.UpdatedAtMs);
+
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+
+            // Merging an identical peer entry with a bumped UpdatedAtMs must NOT mark storeChanged or trigger a gossip storm.
+            var bumpedSelfA = self1 with { UpdatedAtMs = self1.UpdatedAtMs + 60_000 };
+            var (_, _, _, changedAfterTimestampBump) = serverB.Mesh.MergeGossip([bumpedSelfA], null, "Stable-A");
+            Assert.False(changedAfterTimestampBump);
+
+            // Substantive rename DOES mark storeChanged.
+            var renamedSelfA = bumpedSelfA with { Name = "Stable-A-Renamed" };
+            var (_, _, _, changedAfterRename) = serverB.Mesh.MergeGossip([renamedSelfA], null, "Stable-A");
+            Assert.True(changedAfterRename);
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Incremental_paginated_db_sync_backfills_root_when_peer_enables_photo_root()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-scope-upgrade-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var appB = Path.Combine(root.FullName, "PC-B");
+            var rootA = Path.Combine(appA, "PhotoRootA");
+            var rootB = Path.Combine(appB, "PhotoRootB");
+
+            WriteTestJpeg(Path.Combine(rootA, "2026", "0202.Trip", "ROOT_ONLY.jpg"), new DateTime(2026, 2, 2, 10, 0, 0), 80, 140, 200);
+
+            var portA = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = rootA,
+                ServerName = "PC-A-Source",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+            }, portA);
+            await serverA.StartAsync();
+            await serverA.RescanAsync();
+
+            var libId = serverA.Library!.Database.Open().ExecuteScalar<long>(
+                "SELECT id FROM media WHERE rel_path = '2026\\0202.Trip\\ROOT_ONLY.jpg' COLLATE NOCASE");
+            var libRec = serverA.Library.GetMediaRecord(libId)!;
+            using (var connA = serverA.Library.Database.Open())
+            {
+                connA.Execute("INSERT OR REPLACE INTO content_vectors(media_id, thumb_stamp, image_rev, vector) VALUES (@M, @S, 0, @V)",
+                    new { M = libId, S = libRec.Mtime, V = MakeNormalizedHalfBytes(ClipModel.Dimensions, 3) });
+            }
+
+            var portB = GetFreeTcpPort();
+            serverB = new PhotoServer(new AppPaths(appB), new ServerSettings
+            {
+                PhotoRoot = "",
+                ServerName = "PC-B-Upgradable",
+                Port = portB,
+                LanHost = $"127.0.0.1:{portB}",
+                ServerEnabled = true,
+            }, portB);
+            await serverB.StartAsync();
+            await serverB.RescanAsync();
+
+            // Initially rootless -> PC-B skips PhotoRoot vectors/meta.
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+            using (var connB = serverB.Library!.Database.Open())
+            {
+                Assert.Equal(0, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_content_records"));
+                Assert.Equal(0, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_media_meta"));
+            }
+
+            // Now enable PhotoRoot on PC-B -> next sync widens scope from "phone" to "all" and backfills PhotoRoot records!
+            var upgradedSettings = serverB.Settings.Clone();
+            upgradedSettings.PhotoRoot = rootB;
+            await serverB.ApplySettingsAsync(upgradedSettings);
+            await serverB.MeshSync.SyncPeerAsync(serverA.Mesh.DeviceId, waitIfBusy: true);
+
+            using (var connB = serverB.Library!.Database.Open())
+            {
+                Assert.Equal(1, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_content_records WHERE media_key = '2026\\0202.Trip\\ROOT_ONLY.jpg' COLLATE NOCASE"));
+                Assert.Equal(1, connB.ExecuteScalar<long>("SELECT COUNT(*) FROM mesh_media_meta WHERE media_key = '2026\\0202.Trip\\ROOT_ONLY.jpg' COLLATE NOCASE"));
+            }
         }
         finally
         {

@@ -179,6 +179,50 @@ namespace JeekPhoto.Core.Api
         IReadOnlyList<MeshContentVectorRecord>? ContentVectors = null,
         IReadOnlyList<MeshMediaMetaRecord>? MediaMeta = null);
 
+    public sealed record MeshJournalSyncRequest(
+        IReadOnlyList<MeshFavoriteRecord> Favorites,
+        IReadOnlyList<MeshPersonRecord> People,
+        long PullFavoritesSinceMs = 0,
+        long PullPeopleSinceMs = 0);
+
+    public sealed record MeshJournalSyncResponse(
+        IReadOnlyList<MeshFavoriteRecord> Favorites,
+        IReadOnlyList<MeshPersonRecord> People,
+        long MaxFavoriteUpdatedAtMs,
+        long MaxPersonUpdatedAtMs,
+        bool PhotoRootConfigured);
+
+    public sealed record MeshDbSyncBatchRequest(
+        IReadOnlyList<MeshMediaFaceRecord>? FaceRecords = null,
+        IReadOnlyList<MeshContentVectorRecord>? ContentVectors = null,
+        IReadOnlyList<MeshMediaMetaRecord>? MediaMeta = null,
+        bool FinalizeApply = true);
+
+    public sealed record MeshDbSyncBatchResponse(int Applied);
+
+    public sealed record MeshDbSyncPullRequest(
+        string Kind,
+        long AfterUpdatedAtMs = 0,
+        string AfterMediaKey = "",
+        int Limit = 250,
+        bool PhoneOnly = false);
+
+    public sealed record MeshDbSyncPullResponse(
+        IReadOnlyList<MeshMediaFaceRecord>? FaceRecords = null,
+        IReadOnlyList<MeshContentVectorRecord>? ContentVectors = null,
+        IReadOnlyList<MeshMediaMetaRecord>? MediaMeta = null,
+        long LastUpdatedAtMs = 0,
+        string LastMediaKey = "",
+        bool HasMore = false);
+
+    public sealed record MeshSeedFacesPullRequest(
+        IReadOnlyList<string> MediaKeys,
+        long AfterUpdatedAtMs = 0);
+
+    public sealed record MeshSeedFacesPullResponse(
+        IReadOnlyList<MeshMediaFaceRecord> FaceRecords,
+        long MaxUpdatedAtMs);
+
     public sealed record MeshRootSyncConfigResponse(
         bool Configured,
         string DirectoryKey,

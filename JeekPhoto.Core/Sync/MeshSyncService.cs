@@ -1,7 +1,9 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Web;
 using Dapper;
@@ -20,6 +22,37 @@ internal sealed class MeshJournalData
 {
     public List<MeshFavoriteRecord> Favorites { get; set; } = [];
     public List<MeshPersonRecord> People { get; set; } = [];
+}
+
+internal sealed class MeshPeerSyncCursor
+{
+    public string PushScope { get; set; } = "";
+    public string PullScope { get; set; } = "";
+    public long JournalPushFavoritesMs { get; set; }
+    public long JournalPushPeopleMs { get; set; }
+    public long JournalPullFavoritesMs { get; set; }
+    public long JournalPullPeopleMs { get; set; }
+    public long PushFacesTs { get; set; }
+    public string PushFacesKey { get; set; } = "";
+    public long PushVectorsTs { get; set; }
+    public string PushVectorsKey { get; set; } = "";
+    public long PushMetaTs { get; set; }
+    public string PushMetaKey { get; set; } = "";
+    public long PushSeedFacesTs { get; set; }
+    public string PushSeedPathsHash { get; set; } = "";
+    public long PullFacesTs { get; set; }
+    public string PullFacesKey { get; set; } = "";
+    public long PullVectorsTs { get; set; }
+    public string PullVectorsKey { get; set; } = "";
+    public long PullMetaTs { get; set; }
+    public string PullMetaKey { get; set; } = "";
+    public long PullSeedFacesTs { get; set; }
+    public string PullSeedPathsHash { get; set; } = "";
+}
+
+internal sealed class MeshSyncCursorsData
+{
+    public Dictionary<string, MeshPeerSyncCursor> Peers { get; set; } = new(StringComparer.Ordinal);
 }
 
 internal sealed class MeshRootBaselineEntry
@@ -62,13 +95,22 @@ public sealed class MeshSyncService : IDisposable
 
     private readonly PhotoServer _server;
     private readonly string _journalPath;
+    private readonly string _cursorsPath;
     private readonly string _rootBaselinesPath;
     private readonly Lock _journalGate = new();
+    private readonly Lock _cursorsGate = new();
     private readonly Lock _baselinesGate = new();
     private readonly Lock _loopGate = new();
+    private readonly Lock _selfEntryGate = new();
+    private readonly Lock _dbRefreshGate = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly MeshJournalData _journal;
+    private readonly MeshSyncCursorsData _cursors;
     private readonly MeshRootSyncBaselinesData _rootBaselines;
+    private string _selfEntrySignature = "";
+    private long _selfUpdatedAtMs;
+    private DateTimeOffset _lastDbRefreshUtc = DateTimeOffset.MinValue;
     private CancellationTokenSource? _loopCts;
     private Task _loopTask = Task.CompletedTask;
     private CancellationTokenSource? _gossipDebounceCts;
@@ -81,9 +123,12 @@ public sealed class MeshSyncService : IDisposable
     {
         _server = server;
         _journalPath = journalPath;
-        _rootBaselinesPath = rootBaselinesPath ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "MeshRootBaselines.json");
+        var journalDir = Path.GetDirectoryName(Path.GetFullPath(journalPath))!;
+        _cursorsPath = Path.Combine(journalDir, "MeshSyncCursors.json");
+        _rootBaselinesPath = rootBaselinesPath ?? Path.Combine(journalDir, "MeshRootBaselines.json");
         Challenges = new MeshChallengeStore();
         _journal = LoadJournal(journalPath);
+        _cursors = LoadCursors(_cursorsPath);
         _rootBaselines = LoadRootBaselines(_rootBaselinesPath);
         SeedJournalFromStoresLocked();
         SaveJournalLocked();
@@ -166,6 +211,7 @@ public sealed class MeshSyncService : IDisposable
             _syncDebounceCts = null;
         }
 
+        _disposeCts.Cancel();
         cts?.Cancel();
         debounceCts?.Cancel();
         debounceCts?.Dispose();
@@ -182,6 +228,7 @@ public sealed class MeshSyncService : IDisposable
         }
 
         cts?.Dispose();
+        _disposeCts.Dispose();
         _server.Favorites.FavoriteChanged -= OnLocalFavoriteChanged;
         _server.PeopleStore.Changed -= OnLocalPeopleChanged;
         _server.Devices.Changed -= OnLocalDevicesChanged;
@@ -226,12 +273,13 @@ public sealed class MeshSyncService : IDisposable
             token = _gossipDebounceCts.Token;
         }
 
+        var workToken = _disposeCts.Token;
         _ = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(250), token);
-                await GossipAllPeersAsync(waitIfBusy: false, token);
+                await GossipAllPeersAsync(waitIfBusy: false, workToken);
             }
             catch (OperationCanceledException)
             {
@@ -240,7 +288,7 @@ public sealed class MeshSyncService : IDisposable
             {
                 Log.ZLogWarning(ex, $"Event-driven mesh gossip failed");
             }
-        }, token);
+        }, CancellationToken.None);
     }
 
     public async Task<(int GossipedPeers, int FailedPeers)> GossipAllPeersAsync(bool waitIfBusy = true, CancellationToken cancellationToken = default)
@@ -267,6 +315,10 @@ public sealed class MeshSyncService : IDisposable
                     if (await SyncPeerCoreAsync(peer.DeviceId, gossipOnly: true, cancellationToken))
                         gossiped++;
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
                 catch (Exception ex)
                 {
                     failed++;
@@ -288,15 +340,32 @@ public sealed class MeshSyncService : IDisposable
         var lanHosts = addresses.LanHosts.ToList();
         if (lanHosts.Count == 0 && _server.Port > 0)
             lanHosts.Add($"127.0.0.1:{_server.Port}");
+
+        var deviceId = _server.Mesh.DeviceId;
+        var serverName = _server.Settings.ServerName;
+        var fingerprint = _server.CertificateFingerprint;
+        var publicHost = addresses.PublicHost;
+        var signature = $"{deviceId}|{serverName}|{fingerprint}|{string.Join(",", lanHosts)}|{publicHost ?? ""}";
+        long updatedAtMs;
+        lock (_selfEntryGate)
+        {
+            if (!string.Equals(_selfEntrySignature, signature, StringComparison.Ordinal) || _selfUpdatedAtMs <= 0)
+            {
+                _selfEntrySignature = signature;
+                _selfUpdatedAtMs = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), _selfUpdatedAtMs + 1);
+            }
+            updatedAtMs = _selfUpdatedAtMs;
+        }
+
         return new MeshPeerDto(
-            DeviceId: _server.Mesh.DeviceId,
-            Name: _server.Settings.ServerName,
+            DeviceId: deviceId,
+            Name: serverName,
             Platform: "windows",
             Role: "server",
-            Fingerprint: _server.CertificateFingerprint,
+            Fingerprint: fingerprint,
             LanHosts: lanHosts,
-            PublicHost: addresses.PublicHost,
-            UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            PublicHost: publicHost,
+            UpdatedAtMs: updatedAtMs);
     }
 
     /// <summary>
@@ -317,12 +386,13 @@ public sealed class MeshSyncService : IDisposable
             token = _syncDebounceCts.Token;
         }
 
+        var workToken = _disposeCts.Token;
         _ = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(1500), token);
-                await SyncAllPeersAsync(waitIfBusy: false, token);
+                await SyncAllPeersAsync(waitIfBusy: false, workToken);
             }
             catch (OperationCanceledException)
             {
@@ -331,7 +401,7 @@ public sealed class MeshSyncService : IDisposable
             {
                 Log.ZLogWarning(ex, $"Event-driven mesh sync failed");
             }
-        }, token);
+        }, CancellationToken.None);
     }
 
     public void OnLocalFacesChanged()
@@ -535,7 +605,7 @@ public sealed class MeshSyncService : IDisposable
         // Connected/discovered mesh desktop peers participate in automatic sync without per-device toggles.
         var token = _server.Mesh.GetPeerToken(peerDeviceId);
 
-        using var client = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromSeconds(30));
+        using var client = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromSeconds(60));
         string? activeHost = null;
 
         if (string.IsNullOrEmpty(token))
@@ -572,19 +642,14 @@ public sealed class MeshSyncService : IDisposable
         if (gossipOnly)
             return true;
 
-        // 1. Automatic cross-desktop database sync (Favorites, People, Faces, Content Vectors, Media Metadata).
-        var localState = BuildLocalMetadataState();
-        var (remoteMerged, dbHost, dbToken) = await SendWithMeshAuthRetryAsync(
-            client, peer, hosts, usedHost, currentToken,
-            (host, tok, ct) => PostJsonAsync(client, $"https://{host}/api/v1/mesh/sync", localState,
-                ApiJsonContext.Default.MeshMetadataState, ApiJsonContext.Default.MeshMetadataState, tok, ct),
-            cancellationToken);
-
-        var (favChanges, peopleChanges, dbChanges) = MergeRemoteMetadataState(remoteMerged);
+        // 1. Automatic cross-desktop database sync (incremental, paginated, gzip-compressed).
+        var (favChanges, peopleChanges, dbChanges, dbHost, dbToken) =
+            await SyncDatabaseWithPeerAsync(client, peer, hosts, usedHost, currentToken, cancellationToken);
 
         // 2. Automatic PhotoRoot bidirectional file sync (only when both desktops have PhotoRoot configured;
         //    strictly excludes any phone sync directories nested under PhotoRoot).
-        var rootFileChanges = await SyncRootDirectoryWithPeerAsync(client, peer, hosts, dbHost, dbToken, cancellationToken);
+        using var fileClient = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromMinutes(10));
+        var rootFileChanges = await SyncRootDirectoryWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
 
         var parts = new List<string>(4);
         if (favChanges > 0) parts.Add($"收藏 {favChanges}");
@@ -634,6 +699,642 @@ public sealed class MeshSyncService : IDisposable
         }
 
         throw lastError ?? new HttpRequestException($"Could not reach peer {peer.Name}");
+    }
+
+    private async Task<(HttpStatusCode Status, T? Response, string Host, string Token)> SendWithMeshAuthRetryAllowNotFoundAsync<T>(
+        HttpClient client,
+        MeshPeerRecord peer,
+        List<string> hosts,
+        string? preferredHost,
+        string token,
+        Func<string, string, CancellationToken, Task<(HttpStatusCode Status, T? Body)>> call,
+        CancellationToken cancellationToken)
+    {
+        var candidates = OrderCandidateHosts(hosts, preferredHost);
+        Exception? lastError = null;
+        foreach (var host in candidates)
+        {
+            try
+            {
+                var (status, body) = await call(host, token, cancellationToken);
+                if (status == HttpStatusCode.Unauthorized)
+                {
+                    var (freshToken, authHost) = await AuthenticateWithMeshAsync(client, peer, [host], cancellationToken);
+                    token = freshToken;
+                    (status, body) = await call(authHost, token, cancellationToken);
+                }
+
+                if (status == HttpStatusCode.NotFound)
+                    return (HttpStatusCode.NotFound, default, host, token);
+                if (status is >= HttpStatusCode.OK and < HttpStatusCode.MultipleChoices && body is not null)
+                    return (status, body, host, token);
+                lastError = new HttpRequestException($"HTTP {(int)status} from {host}");
+            }
+            catch (MeshRevokedException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                lastError = ex;
+            }
+        }
+
+        throw lastError ?? new HttpRequestException($"Could not reach peer {peer.Name}");
+    }
+
+    private async Task<(int FavChanges, int PeopleChanges, int DbChanges, string Host, string Token)> SyncDatabaseWithPeerAsync(
+        HttpClient client,
+        MeshPeerRecord peer,
+        List<string> hosts,
+        string preferredHost,
+        string currentToken,
+        CancellationToken cancellationToken)
+    {
+        var cursor = GetPeerCursorCopy(peer.DeviceId);
+
+        // 1. Exchange incremental Favorites + People journal and discover remote PhotoRoot status.
+        MeshJournalSyncRequest journalReq;
+        long localMaxFavMs;
+        long localMaxPeopleMs;
+        lock (_journalGate)
+        {
+            SeedJournalFromStoresLocked();
+            localMaxFavMs = _journal.Favorites.Count > 0 ? _journal.Favorites.Max(f => f.UpdatedAtMs) : 0L;
+            localMaxPeopleMs = _journal.People.Count > 0 ? _journal.People.Max(p => p.UpdatedAtMs) : 0L;
+            var favDelta = _journal.Favorites.Where(f => f.UpdatedAtMs > cursor.JournalPushFavoritesMs).ToList();
+            var peopleDelta = _journal.People.Where(p => p.UpdatedAtMs > cursor.JournalPushPeopleMs).ToList();
+            journalReq = new MeshJournalSyncRequest(
+                Favorites: favDelta,
+                People: peopleDelta,
+                PullFavoritesSinceMs: cursor.JournalPullFavoritesMs,
+                PullPeopleSinceMs: cursor.JournalPullPeopleMs);
+        }
+
+        var (journalStatus, journalResp, activeHost, activeToken) = await SendWithMeshAuthRetryAllowNotFoundAsync(
+            client, peer, hosts, preferredHost, currentToken,
+            (h, tok, ct) => PostGzipJsonAsync(client, $"https://{h}/api/v1/mesh/sync/journal", journalReq,
+                ApiJsonContext.Default.MeshJournalSyncRequest, ApiJsonContext.Default.MeshJournalSyncResponse, tok, ct),
+            cancellationToken);
+
+        if (journalStatus == HttpStatusCode.NotFound || journalResp is null)
+        {
+            // Fallback for older peers that only expose monolithic POST /api/v1/mesh/sync (uncompressed JSON, 64 MB cap).
+            if (_server.Content is { IndexedCount: > 2000 } || _server.People is { FaceCount: > 2000 })
+                throw new InvalidOperationException("对端版本过旧，不支持增量分页数据库同步，请先更新对端 JeekPhoto。");
+
+            var localState = BuildLocalMetadataState();
+            var (remoteMerged, fallbackHost, fallbackToken) = await SendWithMeshAuthRetryAsync(
+                client, peer, hosts, activeHost, activeToken,
+                (h, tok, ct) => PostJsonAsync(client, $"https://{h}/api/v1/mesh/sync", localState,
+                    ApiJsonContext.Default.MeshMetadataState, ApiJsonContext.Default.MeshMetadataState, tok, ct),
+                cancellationToken);
+            var (legacyFav, legacyPeople, legacyDb) = MergeRemoteMetadataState(remoteMerged);
+            return (legacyFav, legacyPeople, legacyDb, fallbackHost, fallbackToken);
+        }
+
+        var (favChanges, peopleChanges) = MergeJournalDelta(journalResp.Favorites, journalResp.People);
+        cursor.JournalPushFavoritesMs = Math.Max(cursor.JournalPushFavoritesMs, localMaxFavMs);
+        cursor.JournalPushPeopleMs = Math.Max(cursor.JournalPushPeopleMs, localMaxPeopleMs);
+        cursor.JournalPullFavoritesMs = Math.Max(cursor.JournalPullFavoritesMs, journalResp.MaxFavoriteUpdatedAtMs);
+        cursor.JournalPullPeopleMs = Math.Max(cursor.JournalPullPeopleMs, journalResp.MaxPersonUpdatedAtMs);
+
+        var pushPhoneOnly = !journalResp.PhotoRootConfigured;
+        var pullPhoneOnly = !_server.IsPhotoRootConfigured;
+        var nextPushScope = pushPhoneOnly ? "phone" : "all";
+        var nextPullScope = pullPhoneOnly ? "phone" : "all";
+
+        // If a previously rootless peer enabled PhotoRoot, reset cursors so PhotoRoot records backfill cleanly.
+        if (string.Equals(cursor.PushScope, "phone", StringComparison.Ordinal) && !pushPhoneOnly)
+        {
+            cursor.PushFacesTs = 0;
+            cursor.PushFacesKey = "";
+            cursor.PushVectorsTs = 0;
+            cursor.PushVectorsKey = "";
+            cursor.PushMetaTs = 0;
+            cursor.PushMetaKey = "";
+        }
+        if (string.Equals(cursor.PullScope, "phone", StringComparison.Ordinal) && !pullPhoneOnly)
+        {
+            cursor.PullFacesTs = 0;
+            cursor.PullFacesKey = "";
+            cursor.PullVectorsTs = 0;
+            cursor.PullVectorsKey = "";
+            cursor.PullMetaTs = 0;
+            cursor.PullMetaKey = "";
+        }
+        cursor.PushScope = nextPushScope;
+        cursor.PullScope = nextPullScope;
+        SavePeerCursor(peer.DeviceId, cursor);
+
+        // 2. Refresh local mesh_* tables once before paginated push/pull.
+        RefreshLocalMeshDbTables(force: true);
+
+        const int PageLimit = 200;
+        const int PageMaxBytes = 1_000_000;
+        var pushedAny = false;
+        var dbChanges = 0;
+
+        // 3. Paginated push: Faces -> ContentVectors -> (MediaMeta if peer has PhotoRoot, else People root seed faces).
+        if (_server.People is { } peopleSvc)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (items, lastTs, lastKey, hasMore) = peopleSvc.ExportSyncedFaceRecordsPage(
+                    cursor.PushFacesTs, cursor.PushFacesKey, PageLimit, pushPhoneOnly, PageMaxBytes);
+                if (items.Count == 0)
+                    break;
+
+                var (_, h, tok) = await SendWithMeshAuthRetryAsync(
+                    client, peer, hosts, activeHost, activeToken,
+                    (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
+                        new MeshDbSyncBatchRequest(FaceRecords: items, FinalizeApply: false),
+                        ApiJsonContext.Default.MeshDbSyncBatchRequest, ApiJsonContext.Default.MeshDbSyncBatchResponse, t, ct),
+                    cancellationToken);
+                activeHost = h;
+                activeToken = tok;
+                pushedAny = true;
+                cursor.PushFacesTs = lastTs;
+                cursor.PushFacesKey = lastKey;
+                SavePeerCursor(peer.DeviceId, cursor);
+                if (!hasMore)
+                    break;
+            }
+
+            // Rootless peers also need People.json root seed face records (capped per person) so remote seed matching works.
+            if (pushPhoneOnly)
+            {
+                var seedKeys = GetPeopleRootSeedMediaKeys();
+                var seedHash = HashMediaKeys(seedKeys);
+                if (!string.Equals(cursor.PushSeedPathsHash, seedHash, StringComparison.Ordinal))
+                {
+                    cursor.PushSeedFacesTs = 0;
+                    cursor.PushSeedPathsHash = seedHash;
+                }
+                if (seedKeys.Count > 0)
+                {
+                    var (seedItems, maxSeedTs) = peopleSvc.ExportSyncedFaceRecordsByKeys(seedKeys, cursor.PushSeedFacesTs);
+                    foreach (var chunk in ChunkByApproxSize(seedItems, PageLimit, PageMaxBytes, r => r.MediaKey.Length + r.Faces.Count * 1500 + 96))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var (_, h, tok) = await SendWithMeshAuthRetryAsync(
+                            client, peer, hosts, activeHost, activeToken,
+                            (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
+                                new MeshDbSyncBatchRequest(FaceRecords: chunk, FinalizeApply: false),
+                                ApiJsonContext.Default.MeshDbSyncBatchRequest, ApiJsonContext.Default.MeshDbSyncBatchResponse, t, ct),
+                            cancellationToken);
+                        activeHost = h;
+                        activeToken = tok;
+                        pushedAny = true;
+                    }
+                    cursor.PushSeedFacesTs = Math.Max(cursor.PushSeedFacesTs, maxSeedTs);
+                    SavePeerCursor(peer.DeviceId, cursor);
+                }
+            }
+        }
+
+        if (_server.Content is { } contentSvc)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (items, lastTs, lastKey, hasMore) = contentSvc.ExportSyncedContentVectorsPage(
+                    cursor.PushVectorsTs, cursor.PushVectorsKey, PageLimit, pushPhoneOnly, PageMaxBytes);
+                if (items.Count == 0)
+                    break;
+
+                var (_, h, tok) = await SendWithMeshAuthRetryAsync(
+                    client, peer, hosts, activeHost, activeToken,
+                    (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
+                        new MeshDbSyncBatchRequest(ContentVectors: items, FinalizeApply: false),
+                        ApiJsonContext.Default.MeshDbSyncBatchRequest, ApiJsonContext.Default.MeshDbSyncBatchResponse, t, ct),
+                    cancellationToken);
+                activeHost = h;
+                activeToken = tok;
+                pushedAny = true;
+                cursor.PushVectorsTs = lastTs;
+                cursor.PushVectorsKey = lastKey;
+                SavePeerCursor(peer.DeviceId, cursor);
+                if (!hasMore)
+                    break;
+            }
+        }
+
+        if (!pushPhoneOnly)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (items, lastTs, lastKey, hasMore) = ExportLocalMediaMetaPage(
+                    cursor.PushMetaTs, cursor.PushMetaKey, PageLimit * 4, PageMaxBytes);
+                if (items.Count == 0)
+                    break;
+
+                var (_, h, tok) = await SendWithMeshAuthRetryAsync(
+                    client, peer, hosts, activeHost, activeToken,
+                    (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
+                        new MeshDbSyncBatchRequest(MediaMeta: items, FinalizeApply: false),
+                        ApiJsonContext.Default.MeshDbSyncBatchRequest, ApiJsonContext.Default.MeshDbSyncBatchResponse, t, ct),
+                    cancellationToken);
+                activeHost = h;
+                activeToken = tok;
+                pushedAny = true;
+                cursor.PushMetaTs = lastTs;
+                cursor.PushMetaKey = lastKey;
+                SavePeerCursor(peer.DeviceId, cursor);
+                if (!hasMore)
+                    break;
+            }
+        }
+
+        // Trigger a single deferred ApplySynced* pass on the remote server once all pushed pages have landed.
+        if (pushedAny)
+        {
+            var (_, h, tok) = await SendWithMeshAuthRetryAsync(
+                client, peer, hosts, activeHost, activeToken,
+                (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
+                    new MeshDbSyncBatchRequest(FinalizeApply: true),
+                    ApiJsonContext.Default.MeshDbSyncBatchRequest, ApiJsonContext.Default.MeshDbSyncBatchResponse, t, ct),
+                cancellationToken);
+            activeHost = h;
+            activeToken = tok;
+        }
+
+        // 4. Paginated pull: Faces -> ContentVectors -> (MediaMeta if local has PhotoRoot, else People root seed faces).
+        var pulledFaceChanges = 0;
+        var pulledVectorChanges = 0;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
+                client, peer, hosts, activeHost, activeToken,
+                (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/pull",
+                    new MeshDbSyncPullRequest("faces", cursor.PullFacesTs, cursor.PullFacesKey, PageLimit, pullPhoneOnly),
+                    ApiJsonContext.Default.MeshDbSyncPullRequest, ApiJsonContext.Default.MeshDbSyncPullResponse, t, ct),
+                cancellationToken);
+            activeHost = h;
+            activeToken = tok;
+
+            if (resp.FaceRecords is { Count: > 0 } && _server.People is { } localPeople)
+            {
+                var c = localPeople.MergeSyncedFaceRecords(resp.FaceRecords, applyImmediately: false);
+                pulledFaceChanges += c;
+                dbChanges += c;
+            }
+            if (resp.FaceRecords is { Count: > 0 })
+            {
+                cursor.PullFacesTs = resp.LastUpdatedAtMs;
+                cursor.PullFacesKey = resp.LastMediaKey;
+                SavePeerCursor(peer.DeviceId, cursor);
+            }
+            if (!resp.HasMore || resp.FaceRecords is not { Count: > 0 })
+                break;
+        }
+
+        if (pullPhoneOnly && _server.People is { } localPeopleForSeeds)
+        {
+            var seedKeys = GetPeopleRootSeedMediaKeys();
+            var seedHash = HashMediaKeys(seedKeys);
+            if (!string.Equals(cursor.PullSeedPathsHash, seedHash, StringComparison.Ordinal))
+            {
+                cursor.PullSeedFacesTs = 0;
+                cursor.PullSeedPathsHash = seedHash;
+            }
+            if (seedKeys.Count > 0)
+            {
+                var maxSeedTs = cursor.PullSeedFacesTs;
+                foreach (var keyChunk in seedKeys.Chunk(200))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
+                        client, peer, hosts, activeHost, activeToken,
+                        (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/seeds",
+                            new MeshSeedFacesPullRequest(keyChunk, cursor.PullSeedFacesTs),
+                            ApiJsonContext.Default.MeshSeedFacesPullRequest, ApiJsonContext.Default.MeshSeedFacesPullResponse, t, ct),
+                        cancellationToken);
+                    activeHost = h;
+                    activeToken = tok;
+
+                    if (resp.FaceRecords is { Count: > 0 })
+                    {
+                        var c = localPeopleForSeeds.MergeSyncedFaceRecords(resp.FaceRecords, applyImmediately: false);
+                        pulledFaceChanges += c;
+                        dbChanges += c;
+                    }
+                    if (resp.MaxUpdatedAtMs > maxSeedTs)
+                        maxSeedTs = resp.MaxUpdatedAtMs;
+                }
+                cursor.PullSeedFacesTs = maxSeedTs;
+                SavePeerCursor(peer.DeviceId, cursor);
+            }
+        }
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
+                client, peer, hosts, activeHost, activeToken,
+                (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/pull",
+                    new MeshDbSyncPullRequest("vectors", cursor.PullVectorsTs, cursor.PullVectorsKey, PageLimit, pullPhoneOnly),
+                    ApiJsonContext.Default.MeshDbSyncPullRequest, ApiJsonContext.Default.MeshDbSyncPullResponse, t, ct),
+                cancellationToken);
+            activeHost = h;
+            activeToken = tok;
+
+            if (resp.ContentVectors is { Count: > 0 } && _server.Content is { } localContent)
+            {
+                var c = localContent.MergeSyncedContentVectors(resp.ContentVectors, applyImmediately: false);
+                pulledVectorChanges += c;
+                dbChanges += c;
+            }
+            if (resp.ContentVectors is { Count: > 0 })
+            {
+                cursor.PullVectorsTs = resp.LastUpdatedAtMs;
+                cursor.PullVectorsKey = resp.LastMediaKey;
+                SavePeerCursor(peer.DeviceId, cursor);
+            }
+            if (!resp.HasMore || resp.ContentVectors is not { Count: > 0 })
+                break;
+        }
+
+        if (!pullPhoneOnly)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
+                    client, peer, hosts, activeHost, activeToken,
+                    (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/pull",
+                        new MeshDbSyncPullRequest("meta", cursor.PullMetaTs, cursor.PullMetaKey, PageLimit * 4, false),
+                        ApiJsonContext.Default.MeshDbSyncPullRequest, ApiJsonContext.Default.MeshDbSyncPullResponse, t, ct),
+                    cancellationToken);
+                activeHost = h;
+                activeToken = tok;
+
+                if (resp.MediaMeta is { Count: > 0 })
+                {
+                    dbChanges += MergeRemoteMediaMeta(resp.MediaMeta);
+                    cursor.PullMetaTs = resp.LastUpdatedAtMs;
+                    cursor.PullMetaKey = resp.LastMediaKey;
+                    SavePeerCursor(peer.DeviceId, cursor);
+                }
+                if (!resp.HasMore || resp.MediaMeta is not { Count: > 0 })
+                    break;
+            }
+        }
+
+        // Materialize pulled face detections and content vectors once at the end of the sync round.
+        if (pulledFaceChanges > 0 || peopleChanges > 0)
+            _server.People?.ApplySyncedFaceRecords();
+        if (pulledVectorChanges > 0)
+            _server.Content?.ApplySyncedContentVectors();
+
+        return (favChanges, peopleChanges, dbChanges, activeHost, activeToken);
+    }
+
+    public MeshJournalSyncResponse MergeAndBuildJournalSync(MeshJournalSyncRequest request)
+    {
+        MergeJournalDelta(request.Favorites, request.People);
+        lock (_journalGate)
+        {
+            SeedJournalFromStoresLocked();
+            var maxFav = _journal.Favorites.Count > 0 ? _journal.Favorites.Max(f => f.UpdatedAtMs) : 0L;
+            var maxPeople = _journal.People.Count > 0 ? _journal.People.Max(p => p.UpdatedAtMs) : 0L;
+            var favDelta = _journal.Favorites.Where(f => f.UpdatedAtMs > request.PullFavoritesSinceMs).ToList();
+            var peopleDelta = _journal.People.Where(p => p.UpdatedAtMs > request.PullPeopleSinceMs).ToList();
+            return new MeshJournalSyncResponse(
+                Favorites: favDelta,
+                People: peopleDelta,
+                MaxFavoriteUpdatedAtMs: maxFav,
+                MaxPersonUpdatedAtMs: maxPeople,
+                PhotoRootConfigured: _server.IsPhotoRootConfigured);
+        }
+    }
+
+    public int MergeRemoteDbBatch(MeshDbSyncBatchRequest request)
+    {
+        var changed = 0;
+        var faceChanges = 0;
+        var vectorChanges = 0;
+        if (request.FaceRecords is { Count: > 0 } && _server.People is { } peopleService)
+        {
+            faceChanges = peopleService.MergeSyncedFaceRecords(request.FaceRecords, applyImmediately: false);
+            changed += faceChanges;
+        }
+        if (request.ContentVectors is { Count: > 0 } && _server.Content is { } contentSearch)
+        {
+            vectorChanges = contentSearch.MergeSyncedContentVectors(request.ContentVectors, applyImmediately: false);
+            changed += vectorChanges;
+        }
+        if (request.MediaMeta is { Count: > 0 })
+        {
+            changed += MergeRemoteMediaMeta(request.MediaMeta);
+        }
+        if (request.FinalizeApply)
+        {
+            _server.People?.ApplySyncedFaceRecords();
+            _server.Content?.ApplySyncedContentVectors();
+        }
+        return changed;
+    }
+
+    public MeshDbSyncPullResponse BuildLocalDbPullPage(MeshDbSyncPullRequest request)
+    {
+        var kind = (request.Kind ?? "").Trim().ToLowerInvariant();
+        if (kind == "faces" && _server.People is { } peopleService)
+        {
+            var (items, lastTs, lastKey, hasMore) = peopleService.ExportSyncedFaceRecordsPage(
+                request.AfterUpdatedAtMs, request.AfterMediaKey ?? "", request.Limit, request.PhoneOnly);
+            return new MeshDbSyncPullResponse(FaceRecords: items, LastUpdatedAtMs: lastTs, LastMediaKey: lastKey, HasMore: hasMore);
+        }
+        if (kind == "vectors" && _server.Content is { } contentSearch)
+        {
+            var (items, lastTs, lastKey, hasMore) = contentSearch.ExportSyncedContentVectorsPage(
+                request.AfterUpdatedAtMs, request.AfterMediaKey ?? "", request.Limit, request.PhoneOnly);
+            return new MeshDbSyncPullResponse(ContentVectors: items, LastUpdatedAtMs: lastTs, LastMediaKey: lastKey, HasMore: hasMore);
+        }
+        if (kind == "meta" && !request.PhoneOnly)
+        {
+            var (items, lastTs, lastKey, hasMore) = ExportLocalMediaMetaPage(
+                request.AfterUpdatedAtMs, request.AfterMediaKey ?? "", request.Limit);
+            return new MeshDbSyncPullResponse(MediaMeta: items, LastUpdatedAtMs: lastTs, LastMediaKey: lastKey, HasMore: hasMore);
+        }
+        return new MeshDbSyncPullResponse(LastUpdatedAtMs: request.AfterUpdatedAtMs, LastMediaKey: request.AfterMediaKey ?? "", HasMore: false);
+    }
+
+    public MeshSeedFacesPullResponse BuildLocalSeedFacesResponse(MeshSeedFacesPullRequest request)
+    {
+        if (_server.People is not { } peopleService || request.MediaKeys is not { Count: > 0 })
+            return new MeshSeedFacesPullResponse([], request.AfterUpdatedAtMs);
+        var (items, maxTs) = peopleService.ExportSyncedFaceRecordsByKeys(request.MediaKeys, request.AfterUpdatedAtMs);
+        return new MeshSeedFacesPullResponse(items, maxTs);
+    }
+
+    public void RefreshLocalMeshDbTables(bool force = false)
+    {
+        lock (_dbRefreshGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (!force && (now - _lastDbRefreshUtc) < TimeSpan.FromSeconds(10))
+                return;
+            _server.People?.RefreshMeshFaceRecords(_server.Mesh.DeviceId);
+            _server.Content?.RefreshMeshContentRecords();
+            RefreshMeshMediaMeta();
+            _lastDbRefreshUtc = DateTimeOffset.UtcNow;
+        }
+    }
+
+    private (int FavChanges, int PeopleChanges) MergeJournalDelta(
+        IReadOnlyList<MeshFavoriteRecord>? incomingFavorites,
+        IReadOnlyList<MeshPersonRecord>? incomingPeople)
+    {
+        var favChanges = 0;
+        var peopleChanges = 0;
+        List<MeshFavoriteRecord> favSnapshot;
+        List<MeshPersonRecord> peopleSnapshot;
+
+        lock (_journalGate)
+        {
+            SeedJournalFromStoresLocked();
+
+            var favMap = _journal.Favorites
+                .ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+            foreach (var incoming in incomingFavorites ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Path)) continue;
+                if (!favMap.TryGetValue(incoming.Path, out var existing) || incoming.UpdatedAtMs > existing.UpdatedAtMs)
+                {
+                    favMap[incoming.Path] = incoming;
+                    if (existing is null || existing.Favorite != incoming.Favorite)
+                        favChanges++;
+                }
+            }
+            _journal.Favorites = favMap.Values.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
+
+            var peopleMap = _journal.People
+                .ToDictionary(p => p.Id, StringComparer.Ordinal);
+            foreach (var incoming in incomingPeople ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Id)) continue;
+                if (!peopleMap.TryGetValue(incoming.Id, out var existing) || incoming.UpdatedAtMs > existing.UpdatedAtMs)
+                {
+                    peopleMap[incoming.Id] = incoming;
+                    peopleChanges++;
+                }
+            }
+            _journal.People = peopleMap.Values.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
+
+            if (favChanges > 0 || peopleChanges > 0)
+                SaveJournalLocked();
+
+            favSnapshot = _journal.Favorites.ToList();
+            peopleSnapshot = _journal.People.ToList();
+        }
+
+        _suppressStoreEvents.Value = true;
+        try
+        {
+            if (favChanges > 0)
+            {
+                _server.Favorites.SetBatch(favSnapshot.Select(fav => (fav.Path, fav.Favorite)));
+                _server.Library?.ReloadFavorites();
+            }
+
+            if (peopleChanges > 0)
+            {
+                _server.PeopleStore.Update(list =>
+                {
+                    var byId = list.ToDictionary(p => p.Id, StringComparer.Ordinal);
+                    foreach (var rec in peopleSnapshot)
+                    {
+                        if (rec.Deleted)
+                        {
+                            byId.Remove(rec.Id);
+                        }
+                        else
+                        {
+                            byId[rec.Id] = new PersonRecord
+                            {
+                                Id = rec.Id,
+                                Name = rec.Name,
+                                Faces = (rec.Faces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                                NotFaces = (rec.NotFaces ?? []).Select(f => new FaceRef(f.Path, f.X, f.Y, f.W, f.H)).ToList(),
+                            };
+                        }
+                    }
+                    list.Clear();
+                    list.AddRange(byId.Values);
+                    return true;
+                });
+            }
+        }
+        finally
+        {
+            _suppressStoreEvents.Value = false;
+        }
+
+        return (favChanges, peopleChanges);
+    }
+
+    private List<string> GetPeopleRootSeedMediaKeys(int maxPerPerson = 32)
+    {
+        var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var person in _server.PeopleStore.Snapshot())
+        {
+            var taken = 0;
+            foreach (var face in person.Faces)
+            {
+                if (string.IsNullOrWhiteSpace(face.Path)
+                    || face.Path.StartsWith("phone", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (seen.Add(face.Path))
+                {
+                    keys.Add(face.Path);
+                    taken++;
+                    if (taken >= maxPerPerson)
+                        break;
+                }
+            }
+        }
+        keys.Sort(StringComparer.OrdinalIgnoreCase);
+        return keys;
+    }
+
+    private static string HashMediaKeys(IReadOnlyList<string> keys)
+    {
+        if (keys.Count == 0)
+            return "";
+        var joined = string.Join('\n', keys);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(joined)));
+    }
+
+    private static List<List<T>> ChunkByApproxSize<T>(IReadOnlyList<T> items, int maxItems, int maxBytes, Func<T, int> sizeOf)
+    {
+        var result = new List<List<T>>();
+        if (items.Count == 0)
+            return result;
+        var current = new List<T>();
+        var bytes = 0;
+        foreach (var item in items)
+        {
+            var est = sizeOf(item);
+            if (current.Count > 0 && (current.Count >= maxItems || bytes + est > maxBytes))
+            {
+                result.Add(current);
+                current = new List<T>();
+                bytes = 0;
+            }
+            current.Add(item);
+            bytes += est;
+        }
+        if (current.Count > 0)
+            result.Add(current);
+        return result;
     }
 
     private async Task<(string Token, string Host)> AuthenticateWithMeshAsync(
@@ -1183,46 +1884,38 @@ public sealed class MeshSyncService : IDisposable
         long UpdatedAtMs,
         int Deleted);
 
-    internal sealed record LocalMediaMetaRow(
+    internal sealed record LocalMediaMetaDeltaRow(
         string RelPath,
         string? TakenAt,
         double? Latitude,
         double? Longitude,
         string? Make,
-        string? Model);
+        string? Model,
+        long PrevUpdatedAtMs);
 
-    internal sealed record MeshKeyTimestampRow(string MediaKey, long UpdatedAtMs);
-
-    private List<MeshMediaMetaRecord> ExportLocalMediaMeta()
+    private int RefreshMeshMediaMeta()
     {
         if (_server.Library is not { } library)
-            return [];
+            return 0;
 
         using var conn = library.Database.Open();
-        var byKey = conn.Query<MeshMediaMetaDbRow>(
-                "SELECT media_key AS MediaKey, taken_at AS TakenAt, latitude AS Latitude, longitude AS Longitude, make AS Make, model AS Model, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_media_meta")
-            .ToDictionary(r => r.MediaKey, StringComparer.OrdinalIgnoreCase);
-
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var toUpsert = new List<MeshMediaMetaDbRow>();
-        foreach (var row in conn.Query<LocalMediaMetaRow>(
-                     "SELECT rel_path AS RelPath, taken_at AS TakenAt, latitude AS Latitude, longitude AS Longitude, make AS Make, model AS Model FROM media WHERE width > 0"))
+        foreach (var row in conn.Query<LocalMediaMetaDeltaRow>("""
+            SELECT m.rel_path AS RelPath, m.taken_at AS TakenAt, m.latitude AS Latitude, m.longitude AS Longitude, m.make AS Make, m.model AS Model, COALESCE(mm.updated_at_ms, 0) AS PrevUpdatedAtMs
+            FROM media m
+            LEFT JOIN mesh_media_meta mm ON mm.media_key = m.rel_path
+            WHERE m.width > 0
+              AND (mm.media_key IS NULL OR mm.deleted != 0
+                   OR mm.taken_at IS NOT m.taken_at
+                   OR mm.latitude IS NOT m.latitude
+                   OR mm.longitude IS NOT m.longitude
+                   OR mm.make IS NOT m.make
+                   OR mm.model IS NOT m.model)
+            """))
         {
-            if (byKey.TryGetValue(row.RelPath, out var existing)
-                && existing.Deleted == 0
-                && string.Equals(existing.TakenAt, row.TakenAt, StringComparison.Ordinal)
-                && Nullable.Equals(existing.Latitude, row.Latitude)
-                && Nullable.Equals(existing.Longitude, row.Longitude)
-                && string.Equals(existing.Make, row.Make, StringComparison.Ordinal)
-                && string.Equals(existing.Model, row.Model, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var ts = Math.Max(nowMs, (byKey.TryGetValue(row.RelPath, out var prev) ? prev.UpdatedAtMs : 0L) + 1);
-            var item = new MeshMediaMetaDbRow(row.RelPath, row.TakenAt, row.Latitude, row.Longitude, row.Make, row.Model, ts, 0);
-            byKey[row.RelPath] = item;
-            toUpsert.Add(item);
+            var ts = Math.Max(nowMs, row.PrevUpdatedAtMs + 1);
+            toUpsert.Add(new MeshMediaMetaDbRow(row.RelPath, row.TakenAt, row.Latitude, row.Longitude, row.Make, row.Model, ts, 0));
         }
 
         if (toUpsert.Count > 0)
@@ -1235,30 +1928,78 @@ public sealed class MeshSyncService : IDisposable
             tx.Commit();
         }
 
-        return byKey.Values
-            .OrderBy(r => r.MediaKey, StringComparer.OrdinalIgnoreCase)
+        return toUpsert.Count;
+    }
+
+    private (List<MeshMediaMetaRecord> Items, long LastUpdatedAtMs, string LastMediaKey, bool HasMore) ExportLocalMediaMetaPage(
+        long afterUpdatedAtMs,
+        string afterMediaKey,
+        int limit,
+        int maxBytes = 1_000_000)
+    {
+        if (_server.Library is not { } library)
+            return ([], afterUpdatedAtMs, afterMediaKey ?? "", false);
+
+        var clampedLimit = Math.Clamp(limit, 1, 2000);
+        var fetchLimit = clampedLimit + 1;
+        using var conn = library.Database.Open();
+        var rows = conn.Query<MeshMediaMetaDbRow>("""
+            SELECT media_key AS MediaKey, taken_at AS TakenAt, latitude AS Latitude, longitude AS Longitude, make AS Make, model AS Model, updated_at_ms AS UpdatedAtMs, deleted AS Deleted
+            FROM mesh_media_meta
+            WHERE (updated_at_ms > @AfterTs OR (updated_at_ms = @AfterTs AND media_key COLLATE NOCASE > @AfterKey))
+            ORDER BY updated_at_ms ASC, media_key COLLATE NOCASE ASC
+            LIMIT @FetchLimit
+            """, new { AfterTs = afterUpdatedAtMs, AfterKey = afterMediaKey ?? "", FetchLimit = fetchLimit }).AsList();
+
+        var items = new List<MeshMediaMetaRecord>(Math.Min(rows.Count, clampedLimit));
+        var approxBytes = 0;
+        var hasMore = false;
+        var lastTs = afterUpdatedAtMs;
+        var lastKey = afterMediaKey ?? "";
+
+        foreach (var r in rows)
+        {
+            var est = r.MediaKey.Length + (r.TakenAt?.Length ?? 0) + (r.Make?.Length ?? 0) + (r.Model?.Length ?? 0) + 128;
+            if (items.Count >= clampedLimit || (items.Count > 0 && approxBytes + est > maxBytes))
+            {
+                hasMore = true;
+                break;
+            }
+            items.Add(new MeshMediaMetaRecord(r.MediaKey, r.TakenAt, r.Latitude, r.Longitude, r.Make, r.Model, r.Deleted != 0, r.UpdatedAtMs));
+            approxBytes += est;
+            lastTs = r.UpdatedAtMs;
+            lastKey = r.MediaKey;
+        }
+
+        return (items, lastTs, lastKey, hasMore);
+    }
+
+    private List<MeshMediaMetaRecord> ExportLocalMediaMeta()
+    {
+        if (_server.Library is not { } library)
+            return [];
+
+        RefreshMeshMediaMeta();
+        using var conn = library.Database.Open();
+        return conn.Query<MeshMediaMetaDbRow>(
+                "SELECT media_key AS MediaKey, taken_at AS TakenAt, latitude AS Latitude, longitude AS Longitude, make AS Make, model AS Model, updated_at_ms AS UpdatedAtMs, deleted AS Deleted FROM mesh_media_meta ORDER BY media_key COLLATE NOCASE")
             .Select(r => new MeshMediaMetaRecord(r.MediaKey, r.TakenAt, r.Latitude, r.Longitude, r.Make, r.Model, r.Deleted != 0, r.UpdatedAtMs))
             .ToList();
     }
 
     private int MergeRemoteMediaMeta(IReadOnlyList<MeshMediaMetaRecord> incoming)
     {
-        if (_server.Library is not { } library)
+        if (_server.Library is not { } library || incoming.Count == 0)
             return 0;
 
         var changed = 0;
         using var conn = library.Database.Open();
-        var existing = conn.Query<MeshKeyTimestampRow>("SELECT media_key AS MediaKey, updated_at_ms AS UpdatedAtMs FROM mesh_media_meta")
-            .ToDictionary(r => r.MediaKey, r => r.UpdatedAtMs, StringComparer.OrdinalIgnoreCase);
-
-        var toWrite = new List<MeshMediaMetaDbRow>();
+        using var tx = conn.BeginTransaction();
         foreach (var rec in incoming)
         {
             if (string.IsNullOrWhiteSpace(rec.MediaKey))
                 continue;
-            if (existing.TryGetValue(rec.MediaKey, out var curTs) && rec.UpdatedAtMs <= curTs)
-                continue;
-            toWrite.Add(new MeshMediaMetaDbRow(
+            var row = new MeshMediaMetaDbRow(
                 rec.MediaKey,
                 rec.TakenAt,
                 rec.Latitude,
@@ -1266,19 +2007,22 @@ public sealed class MeshSyncService : IDisposable
                 rec.Make,
                 rec.Model,
                 rec.UpdatedAtMs > 0 ? rec.UpdatedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                rec.Deleted ? 1 : 0));
-            changed++;
-        }
-
-        if (toWrite.Count > 0)
-        {
-            using var tx = conn.BeginTransaction();
-            conn.Execute("""
-                INSERT OR REPLACE INTO mesh_media_meta(media_key, taken_at, latitude, longitude, make, model, updated_at_ms, deleted)
+                rec.Deleted ? 1 : 0);
+            changed += conn.Execute("""
+                INSERT INTO mesh_media_meta(media_key, taken_at, latitude, longitude, make, model, updated_at_ms, deleted)
                 VALUES (@MediaKey, @TakenAt, @Latitude, @Longitude, @Make, @Model, @UpdatedAtMs, @Deleted)
-                """, toWrite, tx);
-            tx.Commit();
+                ON CONFLICT(media_key) DO UPDATE SET
+                    taken_at = excluded.taken_at,
+                    latitude = excluded.latitude,
+                    longitude = excluded.longitude,
+                    make = excluded.make,
+                    model = excluded.model,
+                    updated_at_ms = excluded.updated_at_ms,
+                    deleted = excluded.deleted
+                WHERE excluded.updated_at_ms > mesh_media_meta.updated_at_ms
+                """, row, tx);
         }
+        tx.Commit();
 
         return changed;
     }
@@ -1512,6 +2256,34 @@ public sealed class MeshSyncService : IDisposable
         return (response.StatusCode, parsed);
     }
 
+    private static async Task<(HttpStatusCode Status, TResp? Body)> PostGzipJsonAsync<TReq, TResp>(
+        HttpClient client,
+        string url,
+        TReq body,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TReq> reqType,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TResp> respType,
+        string bearerToken,
+        CancellationToken cancellationToken)
+    {
+        using var compressed = new MemoryStream();
+        await using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            await JsonSerializer.SerializeAsync(gzip, body, reqType, cancellationToken);
+        }
+
+        using var content = new ByteArrayContent(compressed.GetBuffer(), 0, (int)compressed.Length);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        content.Headers.ContentEncoding.Add("gzip");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        using var response = await client.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return (response.StatusCode, default);
+        var parsed = await response.Content.ReadFromJsonAsync(respType, cancellationToken);
+        return (response.StatusCode, parsed);
+    }
+
     private static HttpClient CreatePinnedClient(string fingerprint, TimeSpan timeout)
     {
         var handler = TlsPinning.CreatePinnedHttpHandler(fingerprint, connectTimeout: TimeSpan.FromSeconds(5));
@@ -1547,6 +2319,92 @@ public sealed class MeshSyncService : IDisposable
         if (hosts.Count == 0 || !MeshTrust.IsValidHex64(fp) || code.Length == 0)
             throw new InvalidOperationException("配对链接缺少有效地址、证书指纹或配对码。");
         return new ParsedPairingLink(name.Length > 0 ? name : hosts[0], hosts, fp.ToUpperInvariant(), code);
+    }
+
+    private MeshPeerSyncCursor GetPeerCursorCopy(string peerDeviceId)
+    {
+        lock (_cursorsGate)
+        {
+            if (_cursors.Peers.TryGetValue(peerDeviceId, out var c))
+            {
+                return new MeshPeerSyncCursor
+                {
+                    PushScope = c.PushScope,
+                    PullScope = c.PullScope,
+                    JournalPushFavoritesMs = c.JournalPushFavoritesMs,
+                    JournalPushPeopleMs = c.JournalPushPeopleMs,
+                    JournalPullFavoritesMs = c.JournalPullFavoritesMs,
+                    JournalPullPeopleMs = c.JournalPullPeopleMs,
+                    PushFacesTs = c.PushFacesTs,
+                    PushFacesKey = c.PushFacesKey,
+                    PushVectorsTs = c.PushVectorsTs,
+                    PushVectorsKey = c.PushVectorsKey,
+                    PushMetaTs = c.PushMetaTs,
+                    PushMetaKey = c.PushMetaKey,
+                    PushSeedFacesTs = c.PushSeedFacesTs,
+                    PushSeedPathsHash = c.PushSeedPathsHash,
+                    PullFacesTs = c.PullFacesTs,
+                    PullFacesKey = c.PullFacesKey,
+                    PullVectorsTs = c.PullVectorsTs,
+                    PullVectorsKey = c.PullVectorsKey,
+                    PullMetaTs = c.PullMetaTs,
+                    PullMetaKey = c.PullMetaKey,
+                    PullSeedFacesTs = c.PullSeedFacesTs,
+                    PullSeedPathsHash = c.PullSeedPathsHash,
+                };
+            }
+            return new MeshPeerSyncCursor();
+        }
+    }
+
+    private void SavePeerCursor(string peerDeviceId, MeshPeerSyncCursor cursor)
+    {
+        lock (_cursorsGate)
+        {
+            _cursors.Peers[peerDeviceId] = new MeshPeerSyncCursor
+            {
+                PushScope = cursor.PushScope,
+                PullScope = cursor.PullScope,
+                JournalPushFavoritesMs = cursor.JournalPushFavoritesMs,
+                JournalPushPeopleMs = cursor.JournalPushPeopleMs,
+                JournalPullFavoritesMs = cursor.JournalPullFavoritesMs,
+                JournalPullPeopleMs = cursor.JournalPullPeopleMs,
+                PushFacesTs = cursor.PushFacesTs,
+                PushFacesKey = cursor.PushFacesKey,
+                PushVectorsTs = cursor.PushVectorsTs,
+                PushVectorsKey = cursor.PushVectorsKey,
+                PushMetaTs = cursor.PushMetaTs,
+                PushMetaKey = cursor.PushMetaKey,
+                PushSeedFacesTs = cursor.PushSeedFacesTs,
+                PushSeedPathsHash = cursor.PushSeedPathsHash,
+                PullFacesTs = cursor.PullFacesTs,
+                PullFacesKey = cursor.PullFacesKey,
+                PullVectorsTs = cursor.PullVectorsTs,
+                PullVectorsKey = cursor.PullVectorsKey,
+                PullMetaTs = cursor.PullMetaTs,
+                PullMetaKey = cursor.PullMetaKey,
+                PullSeedFacesTs = cursor.PullSeedFacesTs,
+                PullSeedPathsHash = cursor.PullSeedPathsHash,
+            };
+            Directory.CreateDirectory(Path.GetDirectoryName(_cursorsPath)!);
+            SharedDataFile.WriteAllTextAtomic(
+                _cursorsPath,
+                JsonSerializer.Serialize(_cursors, CoreJsonContext.Default.MeshSyncCursorsData));
+        }
+    }
+
+    private static MeshSyncCursorsData LoadCursors(string path)
+    {
+        try
+        {
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize(File.ReadAllText(path), CoreJsonContext.Default.MeshSyncCursorsData) ?? new MeshSyncCursorsData()
+                : new MeshSyncCursorsData();
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            return new MeshSyncCursorsData();
+        }
     }
 
     private void SaveRootBaselinesLocked()
