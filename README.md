@@ -29,3 +29,5 @@ A **self-hosted home photo & video server for Windows** with native **Android** 
 ## Development
 
 See [AGENTS.md](AGENTS.md) and design docs in [docs/](docs/) (Chinese). Run `Run.cmd` for Debug builds; `Build.cmd` builds Release packages.
+
+License: [Apache-2.0](LICENSE)

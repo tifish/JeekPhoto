@@ -29,3 +29,5 @@
 ## 开发
 
 设计文档见 [docs/](docs/)，开发约定见 [AGENTS.md](AGENTS.md)。`Run.cmd` 用于 Debug 启动，`Build.cmd` 用于 Release 打包。
+
+许可证：[Apache-2.0](LICENSE)
