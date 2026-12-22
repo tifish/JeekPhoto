@@ -1348,6 +1348,323 @@ public class MeshSyncTests
         }
     }
 
+    [Fact]
+    public async Task SyncAllPeers_caller_cancellation_does_not_record_last_error()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-cancel-");
+        PhotoServer? serverA = null;
+        WebApplication? slowPeer = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var portA = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = false,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+            }, portA);
+            await serverA.StartAsync();
+
+            var peerCert = ServerCertificate.LoadOrCreate(Path.Combine(root.FullName, "slow.pfx"));
+            var peerFp = ServerCertificate.Fingerprint(peerCert);
+            var peerPort = GetFreeTcpPort();
+            var peerDeviceId = "slow-desktop-0001";
+            var (_, meshId, _, _) = serverA.Mesh.GetIdentity();
+            var journalReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(k =>
+                k.Listen(IPAddress.Loopback, peerPort, o => o.UseHttps(peerCert)));
+            slowPeer = builder.Build();
+
+            slowPeer.MapPost("/api/v1/mesh/gossip", () =>
+                Results.Json(new MeshGossipResponse(
+                    MeshId: meshId,
+                    ServerDeviceId: peerDeviceId,
+                    ServerName: "PC-Slow",
+                    Directory: [],
+                    Revoked: []), ApiJsonContext.Default.MeshGossipResponse));
+            slowPeer.MapPost("/api/v1/mesh/sync/journal", async (CancellationToken ct) =>
+            {
+                journalReached.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                return Results.Json(new MeshJournalSyncResponse([], [], 0, 0, PhotoRootConfigured: false), ApiJsonContext.Default.MeshJournalSyncResponse);
+            });
+
+            await slowPeer.StartAsync();
+
+            serverA.Mesh.UpsertDirectPeer(
+                new MeshPeerDto(
+                    DeviceId: peerDeviceId,
+                    Name: "PC-Slow",
+                    Platform: "windows",
+                    Role: "server",
+                    Fingerprint: peerFp,
+                    LanHosts: [$"127.0.0.1:{peerPort}"],
+                    UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                token: "slow-token-ok",
+                lastHost: $"127.0.0.1:{peerPort}");
+            serverA.Mesh.UpdatePeerSyncResult(peerDeviceId, DateTimeOffset.UtcNow, "已是最新", error: null);
+
+            using var cts = new CancellationTokenSource();
+            var syncTask = serverA.MeshSync.SyncAllPeersAsync(waitIfBusy: true, cts.Token);
+            await journalReached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            cts.Cancel();
+
+            var (synced, failed) = await syncTask;
+            Assert.Equal(0, synced);
+            Assert.Equal(0, failed);
+
+            var peer = serverA.Mesh.GetPeer(peerDeviceId);
+            Assert.NotNull(peer);
+            Assert.Null(peer!.LastError);
+            Assert.Equal("已是最新", peer.LastSyncSummary);
+        }
+        finally
+        {
+            if (slowPeer is not null) await slowPeer.DisposeAsync();
+            if (serverA is not null) await serverA.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task SyncAllPeers_dispose_during_inflight_sync_does_not_persist_last_error()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-dispose-");
+        PhotoServer? serverA = null;
+        WebApplication? slowPeer = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var portA = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = false,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+            }, portA);
+            await serverA.StartAsync();
+
+            var peerCert = ServerCertificate.LoadOrCreate(Path.Combine(root.FullName, "slow2.pfx"));
+            var peerFp = ServerCertificate.Fingerprint(peerCert);
+            var peerPort = GetFreeTcpPort();
+            var peerDeviceId = "slow-desktop-0002";
+            var (_, meshId, _, _) = serverA.Mesh.GetIdentity();
+            var journalReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(k =>
+                k.Listen(IPAddress.Loopback, peerPort, o => o.UseHttps(peerCert)));
+            slowPeer = builder.Build();
+
+            slowPeer.MapPost("/api/v1/mesh/gossip", () =>
+                Results.Json(new MeshGossipResponse(
+                    MeshId: meshId,
+                    ServerDeviceId: peerDeviceId,
+                    ServerName: "PC-Slow-2",
+                    Directory: [],
+                    Revoked: []), ApiJsonContext.Default.MeshGossipResponse));
+            slowPeer.MapPost("/api/v1/mesh/sync/journal", async (CancellationToken ct) =>
+            {
+                journalReached.TrySetResult();
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                return Results.Json(new MeshJournalSyncResponse([], [], 0, 0, PhotoRootConfigured: false), ApiJsonContext.Default.MeshJournalSyncResponse);
+            });
+
+            await slowPeer.StartAsync();
+
+            serverA.Mesh.UpsertDirectPeer(
+                new MeshPeerDto(
+                    DeviceId: peerDeviceId,
+                    Name: "PC-Slow-2",
+                    Platform: "windows",
+                    Role: "server",
+                    Fingerprint: peerFp,
+                    LanHosts: [$"127.0.0.1:{peerPort}"],
+                    UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                token: "slow-token-ok",
+                lastHost: $"127.0.0.1:{peerPort}");
+            serverA.Mesh.UpdatePeerSyncResult(peerDeviceId, DateTimeOffset.UtcNow, "已是最新", error: null);
+
+            // Simulate manual sync without caller cancellation token interrupted by app shutdown/update.
+            var syncTask = serverA.MeshSync.SyncAllPeersAsync(waitIfBusy: true);
+            await journalReached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            serverA.MeshSync.Dispose();
+
+            var (synced, failed) = await syncTask.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, synced);
+            Assert.Equal(0, failed);
+
+            // Reload Mesh.json from disk to verify persisted state was not polluted with LastError.
+            var persisted = new MeshStore(new AppPaths(appA).MeshFile);
+            var peer = persisted.GetPeer(peerDeviceId);
+            Assert.NotNull(peer);
+            Assert.Null(peer!.LastError);
+            Assert.Equal("已是最新", peer.LastSyncSummary);
+        }
+        finally
+        {
+            if (slowPeer is not null) await slowPeer.DisposeAsync();
+            if (serverA is not null) await serverA.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Desktop_shared_phone_folder_sync_skips_download_when_file_arrived_concurrently_and_persists_partial_baseline()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-phone-dedup-");
+        PhotoServer? serverA = null;
+        WebApplication? peer = null;
+        try
+        {
+            var appA = Path.Combine(root.FullName, "PC-A");
+            var phoneDirA = Path.Combine(appA, "PhoneA");
+            var upload1Path = Path.Combine(phoneDirA, "UP1.jpg");
+            var upload2Path = Path.Combine(phoneDirA, "UP2.jpg");
+            var concurrentPath = Path.Combine(phoneDirA, "ARRIVED.jpg");
+            WriteTestJpeg(upload1Path, new DateTime(2026, 6, 1, 10, 0, 0), 80, 120, 160);
+            WriteTestJpeg(upload2Path, new DateTime(2026, 6, 1, 10, 1, 0), 90, 130, 170);
+
+            var stagedArrived = Path.Combine(root.FullName, "ARRIVED_STAGE.jpg");
+            WriteTestJpeg(stagedArrived, new DateTime(2026, 6, 1, 10, 2, 0), 100, 140, 180);
+            var arrivedInfo = new FileInfo(stagedArrived);
+            var arrivedMtimeMs = new DateTimeOffset(arrivedInfo.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+            var portA = GetFreeTcpPort();
+            serverA = new PhotoServer(new AppPaths(appA), new ServerSettings
+            {
+                PhotoRoot = "",
+                PhoneSyncEnabled = true,
+                ServerName = "PC-A",
+                Port = portA,
+                LanHost = $"127.0.0.1:{portA}",
+                ServerEnabled = true,
+                DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "phone-dedup", PhotosDirectory = phoneDirA }],
+            }, portA);
+            serverA.Devices.AddOrAuthorize("phone-dedup", "Pixel Dedup", role: "phone");
+            await serverA.StartAsync();
+
+            var peerCert = ServerCertificate.LoadOrCreate(Path.Combine(root.FullName, "peer.pfx"));
+            var peerFp = ServerCertificate.Fingerprint(peerCert);
+            var peerPort = GetFreeTcpPort();
+            var peerDeviceId = "peer-dedup-0001";
+            var (_, meshId, _, _) = serverA.Mesh.GetIdentity();
+            var downloadHits = 0;
+            var uploadCount = 0;
+            using var cancelSecondUploadCts = new CancellationTokenSource();
+            var cancelOnSecondUpload = false;
+
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.ConfigureKestrel(k =>
+                k.Listen(IPAddress.Loopback, peerPort, o => o.UseHttps(peerCert)));
+            peer = builder.Build();
+
+            peer.MapPost("/api/v1/mesh/gossip", () =>
+                Results.Json(new MeshGossipResponse(
+                    MeshId: meshId,
+                    ServerDeviceId: peerDeviceId,
+                    ServerName: "PC-Peer",
+                    Directory: [],
+                    Revoked: []), ApiJsonContext.Default.MeshGossipResponse));
+            peer.MapPost("/api/v1/mesh/sync/journal", () =>
+                Results.Json(new MeshJournalSyncResponse([], [], 0, 0, PhotoRootConfigured: false), ApiJsonContext.Default.MeshJournalSyncResponse));
+            peer.MapPost("/api/v1/mesh/sync/db/pull", () =>
+                Results.Json(new MeshDbSyncPullResponse(HasMore: false), ApiJsonContext.Default.MeshDbSyncPullResponse));
+            peer.MapPost("/api/v1/mesh/sync/db/push", () =>
+                Results.Json(new MeshDbSyncBatchResponse(0), ApiJsonContext.Default.MeshDbSyncBatchResponse));
+            peer.MapGet("/api/v1/mesh/root/config", () =>
+                Results.Json(new MeshRootSyncConfigResponse(false, "", false, 0, false), ApiJsonContext.Default.MeshRootSyncConfigResponse));
+            peer.MapGet("/api/v1/mesh/phone/config", () =>
+                Results.Json(new MeshPhoneSyncConfigResponse(true, [
+                    new MeshPhoneSyncFolderConfig("phone-dedup", SyncCategory.Photos, "REMOTE_DIR_KEY", DirectoryExists: true, Revision: 1, MarkerValid: true)
+                ]), ApiJsonContext.Default.MeshPhoneSyncConfigResponse));
+            peer.MapGet("/api/v1/mesh/phone/manifest", () =>
+            {
+                // Simulate the peer concurrently pushing ARRIVED.jpg into phoneDirA right after PC-A already took its local manifest.
+                if (!File.Exists(concurrentPath))
+                {
+                    File.Copy(stagedArrived, concurrentPath);
+                    File.SetLastWriteTimeUtc(concurrentPath, arrivedInfo.LastWriteTimeUtc);
+                }
+                return Results.Json(new MeshPhoneSyncManifestResponse(
+                    "phone-dedup",
+                    SyncCategory.Photos,
+                    "REMOTE_DIR_KEY",
+                    [new SyncFileEntry("ARRIVED.jpg", arrivedInfo.Length, arrivedMtimeMs)],
+                    Revision: 1), ApiJsonContext.Default.MeshPhoneSyncManifestResponse);
+            });
+            peer.MapPost("/api/v1/mesh/phone/upload", async (string fileName, long? lastModifiedMs, HttpContext ctx) =>
+            {
+                uploadCount++;
+                if (cancelOnSecondUpload && uploadCount >= 2)
+                {
+                    cancelSecondUploadCts.Cancel();
+                    await Task.Delay(TimeSpan.FromSeconds(5), ctx.RequestAborted);
+                }
+                using var ms = new MemoryStream();
+                await ctx.Request.Body.CopyToAsync(ms, ctx.RequestAborted);
+                return Results.Json(new SyncUploadResponse(fileName, ms.Length, lastModifiedMs ?? 0, uploadCount), ApiJsonContext.Default.SyncUploadResponse);
+            });
+            peer.MapGet("/api/v1/mesh/phone/download", () =>
+            {
+                Interlocked.Increment(ref downloadHits);
+                return Results.File(stagedArrived, "image/jpeg");
+            });
+
+            await peer.StartAsync();
+
+            serverA.Mesh.UpsertDirectPeer(
+                new MeshPeerDto(
+                    DeviceId: peerDeviceId,
+                    Name: "PC-Peer",
+                    Platform: "windows",
+                    Role: "server",
+                    Fingerprint: peerFp,
+                    LanHosts: [$"127.0.0.1:{peerPort}"],
+                    UpdatedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                token: "dedup-token-ok",
+                lastHost: $"127.0.0.1:{peerPort}");
+
+            // Step 1: Verify concurrent arrival skips /phone/download and records ARRIVED.jpg in baseline.
+            var (syncedFirst, failedFirst) = await serverA.MeshSync.SyncAllPeersAsync(waitIfBusy: true);
+            Assert.Equal(1, syncedFirst);
+            Assert.Equal(0, failedFirst);
+            Assert.Equal(0, downloadHits);
+            var baselinesAfterFirst = await File.ReadAllTextAsync(new AppPaths(appA).MeshPhoneBaselinesFile);
+            Assert.Contains("ARRIVED.jpg", baselinesAfterFirst, StringComparison.OrdinalIgnoreCase);
+
+            // Step 2: Add two more files and cancel mid-batch on the 2nd upload; verify the 1st upload is still persisted in baseline.
+            WriteTestJpeg(Path.Combine(phoneDirA, "UP3.jpg"), new DateTime(2026, 6, 1, 10, 3, 0), 110, 150, 190);
+            WriteTestJpeg(Path.Combine(phoneDirA, "UP4.jpg"), new DateTime(2026, 6, 1, 10, 4, 0), 120, 160, 200);
+            uploadCount = 0;
+            cancelOnSecondUpload = true;
+            var (synced, failed) = await serverA.MeshSync.SyncAllPeersAsync(waitIfBusy: true, cancelSecondUploadCts.Token);
+            Assert.Equal(0, synced);
+            Assert.Equal(0, failed);
+            Assert.Equal(0, downloadHits);
+            Assert.Null(serverA.Mesh.GetPeer(peerDeviceId)?.LastError);
+
+            var baselinesJson = await File.ReadAllTextAsync(new AppPaths(appA).MeshPhoneBaselinesFile);
+            Assert.Contains("UP3.jpg", baselinesJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("UP4.jpg", baselinesJson, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (peer is not null) await peer.DisposeAsync();
+            if (serverA is not null) await serverA.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
     private static void DeleteWithRetry(string path)
     {
         for (var attempt = 0; ; attempt++)

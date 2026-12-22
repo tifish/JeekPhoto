@@ -220,13 +220,15 @@ public sealed class MeshSyncService : IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
         Task loopTask;
         CancellationTokenSource? cts;
         CancellationTokenSource? debounceCts;
         CancellationTokenSource? syncDebounceCts;
         lock (_loopGate)
         {
+            if (_disposed)
+                return;
+            _disposed = true;
             cts = _loopCts;
             _loopCts = null;
             loopTask = _loopTask;
@@ -589,14 +591,44 @@ public sealed class MeshSyncService : IDisposable
         return _server.Mesh.GetPeer(pairedDeviceId) ?? throw new InvalidOperationException("配对后未找到节点记录。");
     }
 
-    public async Task<(int SyncedPeers, int FailedPeers)> SyncAllPeersAsync(bool waitIfBusy = true, CancellationToken cancellationToken = default)
+    private CancellationTokenSource? TryCreateWorkCancellationSource(CancellationToken cancellationToken)
     {
         if (_disposed)
+            return null;
+        try
+        {
+            return CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<(int SyncedPeers, int FailedPeers)> SyncAllPeersAsync(bool waitIfBusy = true, CancellationToken cancellationToken = default)
+    {
+        using var linkedCts = TryCreateWorkCancellationSource(cancellationToken);
+        if (linkedCts is null)
             return (0, 0);
-        if (waitIfBusy)
-            await _syncGate.WaitAsync(cancellationToken);
-        else if (!await _syncGate.WaitAsync(0, cancellationToken))
+        var ct = linkedCts.Token;
+
+        try
+        {
+            if (waitIfBusy)
+                await _syncGate.WaitAsync(ct);
+            else if (!await _syncGate.WaitAsync(0, ct))
+                return (0, 0);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                throw;
             return (0, 0);
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            return (0, 0);
+        }
 
         try
         {
@@ -605,12 +637,16 @@ public sealed class MeshSyncService : IDisposable
             var failed = 0;
             foreach (var peer in peers)
             {
-                if (cancellationToken.IsCancellationRequested)
+                if (ct.IsCancellationRequested)
                     break;
                 try
                 {
-                    if (await SyncPeerCoreAsync(peer.DeviceId, gossipOnly: false, cancellationToken))
+                    if (await SyncPeerCoreAsync(peer.DeviceId, gossipOnly: false, ct))
                         synced++;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception ex)
                 {
@@ -619,7 +655,8 @@ public sealed class MeshSyncService : IDisposable
                     Log.ZLogWarning(ex, $"Mesh sync failed for peer {peer.Name} ({peer.DeviceId})");
                 }
             }
-            Changed?.Invoke();
+            if (!_disposed)
+                Changed?.Invoke();
             return (synced, failed);
         }
         finally
@@ -630,18 +667,37 @@ public sealed class MeshSyncService : IDisposable
 
     public async Task<bool> SyncPeerAsync(string peerDeviceId, bool waitIfBusy = true, CancellationToken cancellationToken = default)
     {
-        if (_disposed)
+        using var linkedCts = TryCreateWorkCancellationSource(cancellationToken);
+        if (linkedCts is null)
             return false;
-        if (waitIfBusy)
-            await _syncGate.WaitAsync(cancellationToken);
-        else if (!await _syncGate.WaitAsync(0, cancellationToken))
-            return false;
+        var ct = linkedCts.Token;
 
         try
         {
-            var result = await SyncPeerCoreAsync(peerDeviceId, gossipOnly: false, cancellationToken);
-            Changed?.Invoke();
+            if (waitIfBusy)
+                await _syncGate.WaitAsync(ct);
+            else if (!await _syncGate.WaitAsync(0, ct))
+                return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = await SyncPeerCoreAsync(peerDeviceId, gossipOnly: false, ct);
+            if (!_disposed)
+                Changed?.Invoke();
             return result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return false;
         }
         finally
         {
@@ -1552,133 +1608,153 @@ public sealed class MeshSyncService : IDisposable
         var localMutatedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var selfId = _server.Mesh.DeviceId;
 
-        foreach (var action in actions)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_server.RootSync.IsPathExcluded(action.RelativePath))
-                continue;
-
-            switch (action)
+            foreach (var action in actions)
             {
-                case SyncPlanAction.RecordBaselineOnly rec:
-                    baselineMap[rec.RelativePath] = new SyncBaselineRecord(rec.RelativePath, rec.Size, rec.LocalLastModifiedMs, rec.RemoteLastModifiedMs);
-                    baselineChanged = true;
-                    break;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_server.RootSync.IsPathExcluded(action.RelativePath))
+                    continue;
 
-                case SyncPlanAction.PruneBaseline prune:
-                    if (baselineMap.Remove(prune.RelativePath))
+                switch (action)
+                {
+                    case SyncPlanAction.RecordBaselineOnly rec:
+                        baselineMap[rec.RelativePath] = new SyncBaselineRecord(rec.RelativePath, rec.Size, rec.LocalLastModifiedMs, rec.RemoteLastModifiedMs);
                         baselineChanged = true;
-                    break;
+                        break;
 
-                case SyncPlanAction.Upload upload:
-                    if (_server.RootSync.TryResolveDownload(upload.Local.RelativePath, out var localPath, out _, out var localMtime))
-                    {
-                        var uploaded = await UploadRootFileToPeerAsync(
-                            client, activeHost, activeToken, upload.Local.RelativePath, localPath, localMtime, upload.Overwrite, cancellationToken);
-                        if (uploaded is not null)
+                    case SyncPlanAction.PruneBaseline prune:
+                        if (baselineMap.Remove(prune.RelativePath))
+                            baselineChanged = true;
+                        break;
+
+                    case SyncPlanAction.Upload upload:
+                        if (_server.RootSync.TryResolveDownload(upload.Local.RelativePath, out var localPath, out _, out var localMtime))
                         {
-                            baselineMap[uploaded.FileName] = new SyncBaselineRecord(uploaded.FileName, uploaded.Size, localMtime, uploaded.LastModifiedMs);
+                            var uploaded = await UploadRootFileToPeerAsync(
+                                client, activeHost, activeToken, upload.Local.RelativePath, localPath, localMtime, upload.Overwrite, cancellationToken);
+                            if (uploaded is not null)
+                            {
+                                baselineMap[uploaded.FileName] = new SyncBaselineRecord(uploaded.FileName, uploaded.Size, localMtime, uploaded.LastModifiedMs);
+                                baselineChanged = true;
+                                fileOps++;
+                            }
+                        }
+                        break;
+
+                    case SyncPlanAction.Download download:
+                    {
+                        // Skip redundant network download if the peer concurrently uploaded the exact same file.
+                        if (_server.RootSync.TryResolveDownload(download.Remote.RelativePath, out _, out var existingSize, out var existingMtime)
+                            && existingSize == download.Remote.Size
+                            && Math.Abs(existingMtime - download.Remote.LastModifiedMs) <= PhotoImporter.SyncTimestampToleranceMs)
+                        {
+                            baselineMap[download.Remote.RelativePath] = new SyncBaselineRecord(
+                                download.Remote.RelativePath, existingSize, existingMtime, download.Remote.LastModifiedMs);
+                            baselineChanged = true;
+                            break;
+                        }
+
+                        var committed = await DownloadRootFileFromPeerAsync(
+                            client, activeHost, activeToken, download.Remote.RelativePath, download.Remote.LastModifiedMs,
+                            overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
+                        if (committed is not null)
+                        {
+                            baselineMap[committed.FileName] = new SyncBaselineRecord(committed.FileName, committed.Size, committed.LastModifiedMs, download.Remote.LastModifiedMs);
+                            baselineChanged = true;
+                            fileOps++;
+                            AddTouchedRelativeDir(localMutatedDirs, committed.FileName);
+                        }
+                        break;
+                    }
+
+                    case SyncPlanAction.DeleteRemote delRemote:
+                    {
+                        var (status, body) = await PostJsonAsync(
+                            client,
+                            $"https://{activeHost}/api/v1/mesh/root/delete",
+                            new MeshRootSyncDeleteRequest(delRemote.Remote.RelativePath, delRemote.Remote.Size, delRemote.Remote.LastModifiedMs),
+                            ApiJsonContext.Default.MeshRootSyncDeleteRequest,
+                            ApiJsonContext.Default.SyncDeleteResponse,
+                            activeToken,
+                            cancellationToken);
+                        if (status == HttpStatusCode.OK && body is { Deleted: true })
+                        {
+                            baselineMap.Remove(delRemote.Remote.RelativePath);
                             baselineChanged = true;
                             fileOps++;
                         }
+                        break;
                     }
-                    break;
 
-                case SyncPlanAction.Download download:
-                {
-                    var committed = await DownloadRootFileFromPeerAsync(
-                        client, activeHost, activeToken, download.Remote.RelativePath, download.Remote.LastModifiedMs,
-                        overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
-                    if (committed is not null)
+                    case SyncPlanAction.DeleteLocal delLocal:
                     {
-                        baselineMap[committed.FileName] = new SyncBaselineRecord(committed.FileName, committed.Size, committed.LastModifiedMs, download.Remote.LastModifiedMs);
-                        baselineChanged = true;
-                        fileOps++;
-                        AddTouchedRelativeDir(localMutatedDirs, committed.FileName);
-                    }
-                    break;
-                }
-
-                case SyncPlanAction.DeleteRemote delRemote:
-                {
-                    var (status, body) = await PostJsonAsync(
-                        client,
-                        $"https://{activeHost}/api/v1/mesh/root/delete",
-                        new MeshRootSyncDeleteRequest(delRemote.Remote.RelativePath, delRemote.Remote.Size, delRemote.Remote.LastModifiedMs),
-                        ApiJsonContext.Default.MeshRootSyncDeleteRequest,
-                        ApiJsonContext.Default.SyncDeleteResponse,
-                        activeToken,
-                        cancellationToken);
-                    if (status == HttpStatusCode.OK && body is { Deleted: true })
-                    {
-                        baselineMap.Remove(delRemote.Remote.RelativePath);
-                        baselineChanged = true;
-                        fileOps++;
-                    }
-                    break;
-                }
-
-                case SyncPlanAction.DeleteLocal delLocal:
-                {
-                    var delRes = await _server.RootSync.DeleteFileAsync(
-                        delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
-                    if (delRes.Deleted)
-                    {
-                        baselineMap.Remove(delLocal.Local.RelativePath);
-                        baselineChanged = true;
-                        fileOps++;
-                        AddTouchedRelativeDir(localMutatedDirs, delLocal.Local.RelativePath);
-                    }
-                    break;
-                }
-
-                case SyncPlanAction.ResolveConflict conflict:
-                {
-                    var (cStatus, conflictRenamed) = await PostJsonAsync(
-                        client,
-                        $"https://{activeHost}/api/v1/mesh/root/conflict-rename",
-                        new MeshRootSyncConflictRenameRequest(conflict.Remote.RelativePath),
-                        ApiJsonContext.Default.MeshRootSyncConflictRenameRequest,
-                        ApiJsonContext.Default.SyncConflictRenameResponse,
-                        activeToken,
-                        cancellationToken);
-                    if (cStatus == HttpStatusCode.OK && conflictRenamed is not null
-                        && _server.RootSync.TryResolveDownload(conflict.Local.RelativePath, out var conflictLocalPath, out _, out var conflictLocalMtime))
-                    {
-                        var uploaded = await UploadRootFileToPeerAsync(
-                            client, activeHost, activeToken, conflict.Local.RelativePath, conflictLocalPath, conflictLocalMtime, overwrite: true, cancellationToken);
-                        if (uploaded is not null)
+                        var delRes = await _server.RootSync.DeleteFileAsync(
+                            delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
+                        if (delRes.Deleted)
                         {
-                            baselineMap[uploaded.FileName] = new SyncBaselineRecord(uploaded.FileName, uploaded.Size, conflictLocalMtime, uploaded.LastModifiedMs);
+                            baselineMap.Remove(delLocal.Local.RelativePath);
                             baselineChanged = true;
                             fileOps++;
+                            AddTouchedRelativeDir(localMutatedDirs, delLocal.Local.RelativePath);
                         }
-
-                        var downloadedConflict = await DownloadRootFileFromPeerAsync(
-                            client, activeHost, activeToken, conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
-                            overwrite: false, selfId, cancellationToken);
-                        if (downloadedConflict is not null)
-                        {
-                            baselineMap[downloadedConflict.FileName] = new SyncBaselineRecord(
-                                downloadedConflict.FileName, downloadedConflict.Size, downloadedConflict.LastModifiedMs, conflictRenamed.LastModifiedMs);
-                            baselineChanged = true;
-                            fileOps++;
-                            AddTouchedRelativeDir(localMutatedDirs, downloadedConflict.FileName);
-                        }
+                        break;
                     }
-                    break;
+
+                    case SyncPlanAction.ResolveConflict conflict:
+                    {
+                        var (cStatus, conflictRenamed) = await PostJsonAsync(
+                            client,
+                            $"https://{activeHost}/api/v1/mesh/root/conflict-rename",
+                            new MeshRootSyncConflictRenameRequest(conflict.Remote.RelativePath),
+                            ApiJsonContext.Default.MeshRootSyncConflictRenameRequest,
+                            ApiJsonContext.Default.SyncConflictRenameResponse,
+                            activeToken,
+                            cancellationToken);
+                        if (cStatus == HttpStatusCode.OK && conflictRenamed is not null
+                            && _server.RootSync.TryResolveDownload(conflict.Local.RelativePath, out var conflictLocalPath, out _, out var conflictLocalMtime))
+                        {
+                            var uploaded = await UploadRootFileToPeerAsync(
+                                client, activeHost, activeToken, conflict.Local.RelativePath, conflictLocalPath, conflictLocalMtime, overwrite: true, cancellationToken);
+                            if (uploaded is not null)
+                            {
+                                baselineMap[uploaded.FileName] = new SyncBaselineRecord(uploaded.FileName, uploaded.Size, conflictLocalMtime, uploaded.LastModifiedMs);
+                                baselineChanged = true;
+                                fileOps++;
+                            }
+
+                            var downloadedConflict = await DownloadRootFileFromPeerAsync(
+                                client, activeHost, activeToken, conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
+                                overwrite: false, selfId, cancellationToken);
+                            if (downloadedConflict is not null)
+                            {
+                                baselineMap[downloadedConflict.FileName] = new SyncBaselineRecord(
+                                    downloadedConflict.FileName, downloadedConflict.Size, downloadedConflict.LastModifiedMs, conflictRenamed.LastModifiedMs);
+                                baselineChanged = true;
+                                fileOps++;
+                                AddTouchedRelativeDir(localMutatedDirs, downloadedConflict.FileName);
+                            }
+                        }
+                        break;
+                    }
                 }
             }
         }
-
-        if (baselineChanged)
-            SavePeerRootBaseline(peer.DeviceId, localConfig.DirectoryKey, remoteConfig.DirectoryKey, baselineMap.Values);
+        finally
+        {
+            if (baselineChanged)
+                SavePeerRootBaseline(peer.DeviceId, localConfig.DirectoryKey, remoteConfig.DirectoryKey, baselineMap.Values);
+        }
 
         if (localMutatedDirs.Count > 0 && _server.Library is { HasValidRoot: true } library)
         {
             try
             {
                 await library.ReconcileAsync(localMutatedDirs, cancellationToken, honorPause: false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -2036,133 +2112,149 @@ public sealed class MeshSyncService : IDisposable
                 var baselineChanged = false;
                 var localMutated = false;
 
-                foreach (var action in actions)
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    switch (action)
+                    foreach (var action in actions)
                     {
-                        case SyncPlanAction.RecordBaselineOnly rec:
-                            baselineMap[rec.RelativePath] = new SyncBaselineRecord(
-                                rec.RelativePath, rec.Size, rec.LocalLastModifiedMs, rec.RemoteLastModifiedMs);
-                            baselineChanged = true;
-                            break;
+                        cancellationToken.ThrowIfCancellationRequested();
 
-                        case SyncPlanAction.PruneBaseline prune:
-                            if (baselineMap.Remove(prune.RelativePath))
+                        switch (action)
+                        {
+                            case SyncPlanAction.RecordBaselineOnly rec:
+                                baselineMap[rec.RelativePath] = new SyncBaselineRecord(
+                                    rec.RelativePath, rec.Size, rec.LocalLastModifiedMs, rec.RemoteLastModifiedMs);
                                 baselineChanged = true;
-                            break;
+                                break;
 
-                        case SyncPlanAction.Upload upload:
-                            if (_server.Sync.TryResolveDownloadForDevice(phoneId, category, upload.Local.RelativePath, out var localPath, out _, out var localMtime))
-                            {
-                                var uploaded = await UploadPhoneFileToPeerAsync(
-                                    client, activeHost, activeToken, phoneId, category,
-                                    upload.Local.RelativePath, localPath, localMtime, upload.Overwrite, cancellationToken);
-                                if (uploaded is not null)
-                                {
-                                    baselineMap[uploaded.FileName] = new SyncBaselineRecord(
-                                        uploaded.FileName, uploaded.Size, localMtime, uploaded.LastModifiedMs);
+                            case SyncPlanAction.PruneBaseline prune:
+                                if (baselineMap.Remove(prune.RelativePath))
                                     baselineChanged = true;
-                                    totalFileOps++;
+                                break;
+
+                            case SyncPlanAction.Upload upload:
+                                if (_server.Sync.TryResolveDownloadForDevice(phoneId, category, upload.Local.RelativePath, out var localPath, out _, out var localMtime))
+                                {
+                                    var uploaded = await UploadPhoneFileToPeerAsync(
+                                        client, activeHost, activeToken, phoneId, category,
+                                        upload.Local.RelativePath, localPath, localMtime, upload.Overwrite, cancellationToken);
+                                    if (uploaded is not null)
+                                    {
+                                        baselineMap[uploaded.FileName] = new SyncBaselineRecord(
+                                            uploaded.FileName, uploaded.Size, localMtime, uploaded.LastModifiedMs);
+                                        baselineChanged = true;
+                                        totalFileOps++;
+                                    }
                                 }
-                            }
-                            break;
+                                break;
 
-                        case SyncPlanAction.Download download:
-                        {
-                            var committed = await DownloadPhoneFileFromPeerAsync(
-                                client, activeHost, activeToken, phoneId, category,
-                                download.Remote.RelativePath, download.Remote.LastModifiedMs,
-                                overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
-                            if (committed is not null)
+                            case SyncPlanAction.Download download:
                             {
-                                baselineMap[committed.FileName] = new SyncBaselineRecord(
-                                    committed.FileName, committed.Size, committed.LastModifiedMs, download.Remote.LastModifiedMs);
-                                baselineChanged = true;
-                                totalFileOps++;
-                                localMutated = true;
-                            }
-                            break;
-                        }
-
-                        case SyncPlanAction.DeleteRemote delRemote:
-                        {
-                            var (status, body) = await PostJsonAsync(
-                                client,
-                                $"https://{activeHost}/api/v1/mesh/phone/delete",
-                                new MeshPhoneSyncDeleteRequest(phoneId, category, delRemote.Remote.RelativePath, delRemote.Remote.Size, delRemote.Remote.LastModifiedMs),
-                                ApiJsonContext.Default.MeshPhoneSyncDeleteRequest,
-                                ApiJsonContext.Default.SyncDeleteResponse,
-                                activeToken,
-                                cancellationToken);
-                            if (status == HttpStatusCode.OK && body is { Deleted: true })
-                            {
-                                baselineMap.Remove(delRemote.Remote.RelativePath);
-                                baselineChanged = true;
-                                totalFileOps++;
-                            }
-                            break;
-                        }
-
-                        case SyncPlanAction.DeleteLocal delLocal:
-                        {
-                            var delRes = await _server.Sync.DeleteFileForDeviceAsync(
-                                phoneId, category, delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
-                            if (delRes.Deleted)
-                            {
-                                baselineMap.Remove(delLocal.Local.RelativePath);
-                                baselineChanged = true;
-                                totalFileOps++;
-                                localMutated = true;
-                            }
-                            break;
-                        }
-
-                        case SyncPlanAction.ResolveConflict conflict:
-                        {
-                            var (cStatus, conflictRenamed) = await PostJsonAsync(
-                                client,
-                                $"https://{activeHost}/api/v1/mesh/phone/conflict-rename",
-                                new MeshPhoneSyncConflictRenameRequest(phoneId, category, conflict.Remote.RelativePath),
-                                ApiJsonContext.Default.MeshPhoneSyncConflictRenameRequest,
-                                ApiJsonContext.Default.SyncConflictRenameResponse,
-                                activeToken,
-                                cancellationToken);
-                            if (cStatus == HttpStatusCode.OK && conflictRenamed is not null
-                                && _server.Sync.TryResolveDownloadForDevice(phoneId, category, conflict.Local.RelativePath, out var conflictLocalPath, out _, out var conflictLocalMtime))
-                            {
-                                var uploaded = await UploadPhoneFileToPeerAsync(
-                                    client, activeHost, activeToken, phoneId, category,
-                                    conflict.Local.RelativePath, conflictLocalPath, conflictLocalMtime, overwrite: true, cancellationToken);
-                                if (uploaded is not null)
+                                // Skip redundant network download if the peer concurrently uploaded the exact same file.
+                                if (_server.Sync.TryResolveDownloadForDevice(phoneId, category, download.Remote.RelativePath, out _, out var existingSize, out var existingMtime)
+                                    && existingSize == download.Remote.Size
+                                    && Math.Abs(existingMtime - download.Remote.LastModifiedMs) <= PhotoImporter.SyncTimestampToleranceMs)
                                 {
-                                    baselineMap[uploaded.FileName] = new SyncBaselineRecord(
-                                        uploaded.FileName, uploaded.Size, conflictLocalMtime, uploaded.LastModifiedMs);
+                                    baselineMap[download.Remote.RelativePath] = new SyncBaselineRecord(
+                                        download.Remote.RelativePath, existingSize, existingMtime, download.Remote.LastModifiedMs);
                                     baselineChanged = true;
-                                    totalFileOps++;
+                                    break;
                                 }
 
-                                var downloadedConflict = await DownloadPhoneFileFromPeerAsync(
+                                var committed = await DownloadPhoneFileFromPeerAsync(
                                     client, activeHost, activeToken, phoneId, category,
-                                    conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
-                                    overwrite: false, selfId, cancellationToken);
-                                if (downloadedConflict is not null)
+                                    download.Remote.RelativePath, download.Remote.LastModifiedMs,
+                                    overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
+                                if (committed is not null)
                                 {
-                                    baselineMap[downloadedConflict.FileName] = new SyncBaselineRecord(
-                                        downloadedConflict.FileName, downloadedConflict.Size, downloadedConflict.LastModifiedMs, conflictRenamed.LastModifiedMs);
+                                    baselineMap[committed.FileName] = new SyncBaselineRecord(
+                                        committed.FileName, committed.Size, committed.LastModifiedMs, download.Remote.LastModifiedMs);
                                     baselineChanged = true;
                                     totalFileOps++;
                                     localMutated = true;
                                 }
+                                break;
                             }
-                            break;
+
+                            case SyncPlanAction.DeleteRemote delRemote:
+                            {
+                                var (status, body) = await PostJsonAsync(
+                                    client,
+                                    $"https://{activeHost}/api/v1/mesh/phone/delete",
+                                    new MeshPhoneSyncDeleteRequest(phoneId, category, delRemote.Remote.RelativePath, delRemote.Remote.Size, delRemote.Remote.LastModifiedMs),
+                                    ApiJsonContext.Default.MeshPhoneSyncDeleteRequest,
+                                    ApiJsonContext.Default.SyncDeleteResponse,
+                                    activeToken,
+                                    cancellationToken);
+                                if (status == HttpStatusCode.OK && body is { Deleted: true })
+                                {
+                                    baselineMap.Remove(delRemote.Remote.RelativePath);
+                                    baselineChanged = true;
+                                    totalFileOps++;
+                                }
+                                break;
+                            }
+
+                            case SyncPlanAction.DeleteLocal delLocal:
+                            {
+                                var delRes = await _server.Sync.DeleteFileForDeviceAsync(
+                                    phoneId, category, delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
+                                if (delRes.Deleted)
+                                {
+                                    baselineMap.Remove(delLocal.Local.RelativePath);
+                                    baselineChanged = true;
+                                    totalFileOps++;
+                                    localMutated = true;
+                                }
+                                break;
+                            }
+
+                            case SyncPlanAction.ResolveConflict conflict:
+                            {
+                                var (cStatus, conflictRenamed) = await PostJsonAsync(
+                                    client,
+                                    $"https://{activeHost}/api/v1/mesh/phone/conflict-rename",
+                                    new MeshPhoneSyncConflictRenameRequest(phoneId, category, conflict.Remote.RelativePath),
+                                    ApiJsonContext.Default.MeshPhoneSyncConflictRenameRequest,
+                                    ApiJsonContext.Default.SyncConflictRenameResponse,
+                                    activeToken,
+                                    cancellationToken);
+                                if (cStatus == HttpStatusCode.OK && conflictRenamed is not null
+                                    && _server.Sync.TryResolveDownloadForDevice(phoneId, category, conflict.Local.RelativePath, out var conflictLocalPath, out _, out var conflictLocalMtime))
+                                {
+                                    var uploaded = await UploadPhoneFileToPeerAsync(
+                                        client, activeHost, activeToken, phoneId, category,
+                                        conflict.Local.RelativePath, conflictLocalPath, conflictLocalMtime, overwrite: true, cancellationToken);
+                                    if (uploaded is not null)
+                                    {
+                                        baselineMap[uploaded.FileName] = new SyncBaselineRecord(
+                                            uploaded.FileName, uploaded.Size, conflictLocalMtime, uploaded.LastModifiedMs);
+                                        baselineChanged = true;
+                                        totalFileOps++;
+                                    }
+
+                                    var downloadedConflict = await DownloadPhoneFileFromPeerAsync(
+                                        client, activeHost, activeToken, phoneId, category,
+                                        conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
+                                        overwrite: false, selfId, cancellationToken);
+                                    if (downloadedConflict is not null)
+                                    {
+                                        baselineMap[downloadedConflict.FileName] = new SyncBaselineRecord(
+                                            downloadedConflict.FileName, downloadedConflict.Size, downloadedConflict.LastModifiedMs, conflictRenamed.LastModifiedMs);
+                                        baselineChanged = true;
+                                        totalFileOps++;
+                                        localMutated = true;
+                                    }
+                                }
+                                break;
+                            }
                         }
                     }
                 }
-
-                if (baselineChanged)
-                    SavePeerPhoneBaseline(peer.DeviceId, folderKey, phoneId, category, localFolder.DirectoryKey, remoteFolder.DirectoryKey, baselineMap.Values);
+                finally
+                {
+                    if (baselineChanged)
+                        SavePeerPhoneBaseline(peer.DeviceId, folderKey, phoneId, category, localFolder.DirectoryKey, remoteFolder.DirectoryKey, baselineMap.Values);
+                }
 
                 if (localMutated)
                 {
@@ -2171,6 +2263,10 @@ public sealed class MeshSyncService : IDisposable
                         await _server.SyncedPhones.ReconcileDirectoryAsync(localDir, cancellationToken);
                         _server.People?.ApplySyncedFaceRecords();
                         _server.Content?.ApplySyncedContentVectors();
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
