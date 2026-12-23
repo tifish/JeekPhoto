@@ -189,13 +189,14 @@ internal static class MeshApi
                 HttpContext context,
                 CancellationToken cancellationToken) =>
             {
-                if (PairingApi.GetAuthenticatedDevice(context) is not { } _)
+                if (PairingApi.GetAuthenticatedDevice(context) is not { } device)
                     return TypedResults.StatusCode(StatusCodes.Status401Unauthorized);
 
                 var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
                 if (sizeFeature is { IsReadOnly: false })
                     sizeFeature.MaxRequestBodySize = 64L * 1024 * 1024;
 
+                using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.None, "database", "database");
                 var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshMetadataState, cancellationToken);
                 if (request is null)
                     return TypedResults.StatusCode(StatusCodes.Status400BadRequest);
@@ -226,6 +227,7 @@ internal static class MeshApi
                 if (sizeFeature is { IsReadOnly: false })
                     sizeFeature.MaxRequestBodySize = 32L * 1024 * 1024;
 
+                using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.None, "database", "comparing");
                 var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshJournalSyncRequest, cancellationToken);
                 if (request is null)
                 {
@@ -255,6 +257,7 @@ internal static class MeshApi
                 if (sizeFeature is { IsReadOnly: false })
                     sizeFeature.MaxRequestBodySize = 32L * 1024 * 1024;
 
+                using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Download, "database", "database");
                 var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshDbSyncBatchRequest, cancellationToken);
                 if (request is null)
                 {
@@ -279,6 +282,7 @@ internal static class MeshApi
                     return;
                 }
 
+                using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Upload, "database", "database");
                 var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshDbSyncPullRequest, cancellationToken);
                 if (request is null)
                 {
@@ -304,6 +308,7 @@ internal static class MeshApi
                     return;
                 }
 
+                using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Upload, "database", "database");
                 var request = await ReadJsonBodyAsync(context, ApiJsonContext.Default.MeshSeedFacesPullRequest, cancellationToken);
                 if (request is null)
                 {
@@ -338,6 +343,7 @@ internal static class MeshApi
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
                 try
                 {
+                    using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.None, "root", "comparing");
                     return TypedResults.Ok(server.RootSync.GetManifest(sinceRevision, refresh ?? false));
                 }
                 catch (Exception ex) when (ex is DirectoryNotFoundException or SyncFolderMarkerMissingException or IOException or UnauthorizedAccessException)
@@ -364,6 +370,7 @@ internal static class MeshApi
 
                 try
                 {
+                    using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Download, "root", "root", path);
                     var result = await server.RootSync.SaveUploadAsync(path, context.Request.Body, lastModifiedMs, overwrite ?? false, device.Id, cancellationToken);
                     if (server.Library is { HasValidRoot: true } library)
                     {
@@ -403,6 +410,7 @@ internal static class MeshApi
                     if (!server.RootSync.TryResolveDownload(path, out var fullPath, out _, out var lastModifiedMs))
                         return TypedResults.Problem("文件不存在。", statusCode: StatusCodes.Status404NotFound);
                     context.Response.Headers["X-JeekPhoto-LastModifiedMs"] = lastModifiedMs.ToString(CultureInfo.InvariantCulture);
+                    context.Response.RegisterForDispose(server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Upload, "root", "root", path));
                     return TypedResults.PhysicalFile(fullPath, MediaTypes.ContentTypeOf(fullPath), enableRangeProcessing: true);
                 }
                 catch (ExcludedPhoneDirectoryException ex)
@@ -512,6 +520,7 @@ internal static class MeshApi
                     return TypedResults.Problem("目标手机未授权或已被吊销。", statusCode: StatusCodes.Status403Forbidden);
                 try
                 {
+                    using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.None, "phone", "comparing");
                     return TypedResults.Ok(server.Sync.GetManifestForDevice(phoneDeviceId, category, sinceRevision, refresh ?? false));
                 }
                 catch (ArgumentException ex)
@@ -546,6 +555,7 @@ internal static class MeshApi
 
                 try
                 {
+                    using var syncScope = server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Download, "phone", "phone", fileName);
                     var result = await server.Sync.SaveUploadForDeviceAsync(
                         phoneDeviceId, category, fileName, context.Request.Body, lastModifiedMs, overwrite ?? false, device.Id, cancellationToken);
                     TriggerPhoneReconcileAndApply(server, phoneDeviceId, category);
@@ -586,6 +596,7 @@ internal static class MeshApi
                     if (!server.Sync.TryResolveDownloadForDevice(phoneDeviceId, category, fileName, out var fullPath, out _, out var lastModifiedMs))
                         return TypedResults.Problem("文件不存在。", statusCode: StatusCodes.Status404NotFound);
                     context.Response.Headers["X-JeekPhoto-LastModifiedMs"] = lastModifiedMs.ToString(CultureInfo.InvariantCulture);
+                    context.Response.RegisterForDispose(server.MeshSync.BeginPassiveSync(device, SyncTransferDirection.Upload, "phone", "phone", fileName));
                     return TypedResults.PhysicalFile(fullPath, MediaTypes.ContentTypeOf(fullPath), enableRangeProcessing: true);
                 }
                 catch (ArgumentException ex)

@@ -249,6 +249,12 @@ public partial class BrowserView : UserControl
             await update.Run();
     }
 
+    private async void OnSyncClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SyncAction is { } action)
+            await action.Run();
+    }
+
     private async void OnSettingsClicked(object? sender, RoutedEventArgs e)
     {
         if (Vm?.SettingsAction is { } action)

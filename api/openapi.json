@@ -5148,6 +5148,19 @@
           "error": {
             "type": "string",
             "nullable": true
+          },
+          "direction": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/SyncTransferDirection"
+              }
+            ]
           }
         }
       },
@@ -5218,6 +5231,14 @@
             "default": 0
           }
         }
+      },
+      "SyncTransferDirection": {
+        "enum": [
+          "None",
+          "Upload",
+          "Download",
+          null
+        ]
       },
       "SyncUploadChunkResponse": {
         "required": [

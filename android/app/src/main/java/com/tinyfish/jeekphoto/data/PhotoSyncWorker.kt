@@ -365,13 +365,19 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     val totalActions = plans.sumOf { it.actions.size }
                     var doneActions = 0
                     var lastProgressPostMs = 0L
+                    var lastReportedDirection: SyncProgressReport.Direction? = null
                     val stateMutex = Mutex()
                     val smallFileParallelism = computeAdaptiveConcurrency(app, connection)
 
                     fun shouldPauseOrCancel(): Boolean =
                         isStopped || store.cancelRequested || currentNetworkBlock() != SyncNetworkBlock.None
 
-                    suspend fun recordProgressLocked(cat: SyncCategory, phaseText: String, fileName: String) {
+                    suspend fun recordProgressLocked(
+                        cat: SyncCategory,
+                        phaseText: String,
+                        fileName: String,
+                        direction: SyncProgressReport.Direction,
+                    ) {
                         ensureBannerStarted(cat, phaseText)
                         store.updateProgress(
                             state = SyncRunState.SYNCING,
@@ -386,8 +392,10 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             deletedLocal = deletedLocal,
                         )
                         val nowMs = System.currentTimeMillis()
-                        if (totalActions > 1 && (lastProgressPostMs == 0L || nowMs - lastProgressPostMs >= PROGRESS_REPORT_INTERVAL_MS)) {
+                        val directionChanged = lastReportedDirection != direction
+                        if (totalActions > 1 && (lastProgressPostMs == 0L || directionChanged || nowMs - lastProgressPostMs >= PROGRESS_REPORT_INTERVAL_MS)) {
                             lastProgressPostMs = nowMs
+                            lastReportedDirection = direction
                             reportServerProgress(
                                 connection,
                                 active = true,
@@ -400,6 +408,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 downloaded = downloaded,
                                 deletedRemote = deletedRemote,
                                 deletedLocal = deletedLocal,
+                                direction = direction,
                             )
                         }
                     }
@@ -423,7 +432,8 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             }
 
                             val phaseText = actionPhase(action)
-                            stateMutex.withLock { recordProgressLocked(cat, phaseText, action.fileName) }
+                            val direction = actionDirection(action)
+                            stateMutex.withLock { recordProgressLocked(cat, phaseText, action.fileName, direction) }
 
                             when (action) {
                                 is SyncAction.Upload -> {
@@ -933,6 +943,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         deletedRemote: Int,
         deletedLocal: Int,
         error: String? = null,
+        direction: SyncProgressReport.Direction = SyncProgressReport.Direction.NONE,
     ) {
         val reportCategory = when (category) {
             SyncCategory.PHOTOS -> SyncProgressReport.Category.PHOTOS
@@ -953,6 +964,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     deletedRemote = deletedRemote,
                     deletedLocal = deletedLocal,
                     error = error,
+                    direction = if (active) direction else SyncProgressReport.Direction.NONE,
                 ),
             )
         }
@@ -961,6 +973,12 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
     private fun categoryLabel(category: SyncCategory): String = when (category) {
         SyncCategory.PHOTOS -> "照片"
         SyncCategory.SCREENSHOTS -> "截图"
+    }
+
+    private fun actionDirection(action: SyncAction): SyncProgressReport.Direction = when (action) {
+        is SyncAction.Upload -> SyncProgressReport.Direction.UPLOAD
+        is SyncAction.Download -> SyncProgressReport.Direction.DOWNLOAD
+        else -> SyncProgressReport.Direction.NONE
     }
 
     private fun actionPhase(action: SyncAction): String = when (action) {

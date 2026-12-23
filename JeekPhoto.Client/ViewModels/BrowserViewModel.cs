@@ -197,6 +197,18 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private PageAction? _settingsAction;
 
+    /// <summary>Opens the unified Sync view in the management window (local host only).</summary>
+    [ObservableProperty]
+    private PageAction? _syncAction;
+
+    /// <summary>Whether any sync session (phone or PC-to-PC mesh) is currently active (local host only).</summary>
+    [ObservableProperty]
+    private bool _isSyncActive;
+
+    /// <summary>Tooltip for the left-rail Sync button (shows peer name and direction when syncing).</summary>
+    [ObservableProperty]
+    private string _syncTooltip = Localizer.Get(LocKeys.Nav_SyncTip);
+
     /// <summary>Opens the companion Android QR download dialog (CNB vs GitHub speed test).</summary>
     [ObservableProperty]
     private PageAction? _mobileDownloadAction;

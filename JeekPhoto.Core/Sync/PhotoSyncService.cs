@@ -16,6 +16,8 @@ public sealed class DeviceSyncStatus
     public string DeviceId { get; set; } = "";
     public string DeviceName { get; set; } = "";
     public bool Active { get; set; }
+    /// <summary>Transfer direction from the local PC's perspective (Upload = PC sending to phone; Download = PC receiving from phone).</summary>
+    public SyncTransferDirection Direction { get; set; }
     public SyncCategory? Category { get; set; }
     public string Phase { get; set; } = "";
     public int Done { get; set; }
@@ -49,7 +51,79 @@ public sealed class PhotoSyncService : IDisposable
     private readonly Func<string, bool>? _isEphemeralDevice;
     private readonly object _stateGate = new();
     private readonly ConcurrentDictionary<string, DeviceSyncStatus> _statuses = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, LiveTransferTracker> _activeTransfers = new(StringComparer.Ordinal);
     private readonly FileSyncEngine _engine;
+
+    private sealed class LiveTransferTracker
+    {
+        public readonly object Gate = new();
+        public string DeviceName = "";
+        public int ActiveUploads;
+        public int ActiveDownloads;
+        public SyncTransferDirection LastDirection;
+        public SyncCategory? LastCategory;
+        public string LastFileName = "";
+        public DateTimeOffset LastUpdatedAt;
+    }
+
+    private sealed class TransferScope(PhotoSyncService owner, string deviceId, SyncTransferDirection localDirection) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                owner.EndTransfer(deviceId, localDirection);
+        }
+    }
+
+#if DEBUG
+    private readonly object _simGate = new();
+    private IReadOnlyList<DeviceSyncStatus>? _simulatedActiveStatuses;
+    private DateTimeOffset _simulatedUntil;
+
+    public void SetSimulatedActiveStatuses(IReadOnlyList<DeviceSyncStatus> statuses, TimeSpan duration)
+    {
+        var clamped = duration <= TimeSpan.Zero ? TimeSpan.FromSeconds(15)
+            : duration > TimeSpan.FromSeconds(120) ? TimeSpan.FromSeconds(120)
+            : duration;
+        lock (_simGate)
+        {
+            _simulatedActiveStatuses = statuses.ToList();
+            _simulatedUntil = DateTimeOffset.Now + clamped;
+        }
+        StatusChanged?.Invoke();
+    }
+
+    public void ClearSimulatedActiveStatuses()
+    {
+        bool had;
+        lock (_simGate)
+        {
+            had = _simulatedActiveStatuses is not null;
+            _simulatedActiveStatuses = null;
+            _simulatedUntil = default;
+        }
+        if (had)
+            StatusChanged?.Invoke();
+    }
+
+    private IReadOnlyList<DeviceSyncStatus>? GetActiveSimulation(DateTimeOffset now)
+    {
+        lock (_simGate)
+        {
+            if (_simulatedActiveStatuses is null)
+                return null;
+            if (now > _simulatedUntil)
+            {
+                _simulatedActiveStatuses = null;
+                _simulatedUntil = default;
+                return null;
+            }
+            return _simulatedActiveStatuses;
+        }
+    }
+#endif
 
 #if DEBUG
     private string? _syncRootOverride;
@@ -424,15 +498,77 @@ public sealed class PhotoSyncService : IDisposable
         return new SyncConflictRenameResponse(res.NewRelativePath, res.Size, res.LastModifiedMs, res.Revision);
     }
 
+    /// <summary>
+    /// Tracks an in-flight SyncApi HTTP transfer from the local PC's perspective:
+    /// <see cref="SyncTransferDirection.Download"/> when the phone is uploading to this PC;
+    /// <see cref="SyncTransferDirection.Upload"/> when the phone is downloading from this PC.
+    /// </summary>
+    public IDisposable BeginTransfer(PairedDevice device, SyncTransferDirection localDirection, SyncCategory category, string fileName)
+    {
+        var tracker = _activeTransfers.GetOrAdd(device.Id, _ => new LiveTransferTracker());
+        lock (tracker.Gate)
+        {
+            tracker.DeviceName = device.Name;
+            if (localDirection == SyncTransferDirection.Upload)
+                tracker.ActiveUploads++;
+            else if (localDirection == SyncTransferDirection.Download)
+                tracker.ActiveDownloads++;
+            tracker.LastDirection = localDirection;
+            tracker.LastCategory = category;
+            tracker.LastFileName = fileName;
+            tracker.LastUpdatedAt = DateTimeOffset.Now;
+        }
+        StatusChanged?.Invoke();
+        return new TransferScope(this, device.Id, localDirection);
+    }
+
+    private void EndTransfer(string deviceId, SyncTransferDirection localDirection)
+    {
+        if (!_activeTransfers.TryGetValue(deviceId, out var tracker))
+            return;
+        lock (tracker.Gate)
+        {
+            if (localDirection == SyncTransferDirection.Upload && tracker.ActiveUploads > 0)
+                tracker.ActiveUploads--;
+            else if (localDirection == SyncTransferDirection.Download && tracker.ActiveDownloads > 0)
+                tracker.ActiveDownloads--;
+            tracker.LastUpdatedAt = DateTimeOffset.Now;
+        }
+        StatusChanged?.Invoke();
+    }
+
+    private (bool InFlight, SyncTransferDirection Direction, SyncCategory? Category, string FileName, string DeviceName, DateTimeOffset UpdatedAt) TryGetLiveTransfer(
+        string deviceId,
+        DateTimeOffset now)
+    {
+        if (!_activeTransfers.TryGetValue(deviceId, out var tracker))
+            return default;
+        lock (tracker.Gate)
+        {
+            var stale = (now - tracker.LastUpdatedAt) > ActiveStaleTimeout;
+            if (stale)
+                return default;
+            var inFlight = tracker.ActiveUploads > 0 || tracker.ActiveDownloads > 0;
+            var dir = inFlight
+                ? (tracker.ActiveUploads > 0 && tracker.ActiveDownloads > 0
+                    ? tracker.LastDirection
+                    : tracker.ActiveUploads > 0 ? SyncTransferDirection.Upload : SyncTransferDirection.Download)
+                : ((now - tracker.LastUpdatedAt) <= TimeSpan.FromSeconds(5) ? tracker.LastDirection : SyncTransferDirection.None);
+            return (inFlight, dir, tracker.LastCategory, tracker.LastFileName, tracker.DeviceName, tracker.LastUpdatedAt);
+        }
+    }
+
     public void ReportProgress(PairedDevice device, SyncProgressReport report)
     {
         var now = DateTimeOffset.Now;
+        var live = TryGetLiveTransfer(device.Id, now);
+        var liveDirection = live.Direction != SyncTransferDirection.None ? live.Direction : (SyncTransferDirection?)null;
         var shouldPersist = false;
 
         _statuses.AddOrUpdate(
             device.Id,
-            _ => BuildStatus(device, report, now, existing: null, out shouldPersist),
-            (_, existing) => BuildStatus(device, report, now, existing, out shouldPersist));
+            _ => BuildStatus(device, report, now, existing: null, liveDirection, out shouldPersist),
+            (_, existing) => BuildStatus(device, report, now, existing, liveDirection, out shouldPersist));
 
         if (shouldPersist)
             SavePersistedSummaries();
@@ -443,28 +579,99 @@ public sealed class PhotoSyncService : IDisposable
     public IReadOnlyList<DeviceSyncStatus> GetStatuses()
     {
         var now = DateTimeOffset.Now;
-        var result = new List<DeviceSyncStatus>(_statuses.Count);
+        var result = new List<DeviceSyncStatus>(_statuses.Count + _activeTransfers.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+#if DEBUG
+        if (GetActiveSimulation(now) is { Count: > 0 } simulated)
+        {
+            foreach (var sim in simulated)
+            {
+                seen.Add(sim.DeviceId);
+                result.Add(new DeviceSyncStatus
+                {
+                    DeviceId = sim.DeviceId,
+                    DeviceName = sim.DeviceName,
+                    Active = sim.Active,
+                    Direction = sim.Direction,
+                    Category = sim.Category,
+                    Phase = sim.Phase,
+                    Done = sim.Done,
+                    Total = sim.Total,
+                    CurrentFile = sim.CurrentFile,
+                    Uploaded = sim.Uploaded,
+                    Downloaded = sim.Downloaded,
+                    DeletedRemote = sim.DeletedRemote,
+                    DeletedLocal = sim.DeletedLocal,
+                    Error = sim.Error,
+                    UpdatedAt = now,
+                    LastCompletedAt = sim.LastCompletedAt,
+                    LastSummary = sim.LastSummary,
+                });
+            }
+        }
+#endif
+
         foreach (var status in _statuses.Values)
         {
-            var active = status.Active && (now - status.UpdatedAt) <= ActiveStaleTimeout;
+            if (!seen.Add(status.DeviceId))
+                continue;
+            var live = TryGetLiveTransfer(status.DeviceId, now);
+            var reportActive = status.Active && (now - status.UpdatedAt) <= ActiveStaleTimeout;
+            var active = reportActive || live.InFlight;
+            var direction = !active
+                ? SyncTransferDirection.None
+                : (live.InFlight && live.Direction != SyncTransferDirection.None
+                    ? live.Direction
+                    : status.Direction);
+            var currentFile = !active ? ""
+                : !string.IsNullOrEmpty(status.CurrentFile) && reportActive ? status.CurrentFile
+                : live.FileName;
+            var category = reportActive ? (status.Category ?? live.Category) : (live.InFlight ? live.Category : status.Category);
+            var phase = reportActive ? status.Phase : "";
+
             result.Add(new DeviceSyncStatus
             {
                 DeviceId = status.DeviceId,
-                DeviceName = status.DeviceName,
+                DeviceName = !string.IsNullOrEmpty(status.DeviceName) ? status.DeviceName : live.DeviceName,
                 Active = active,
-                Category = status.Category,
-                Phase = active ? status.Phase : "",
-                Done = status.Done,
-                Total = status.Total,
-                CurrentFile = active ? status.CurrentFile : "",
+                Direction = direction,
+                Category = category,
+                Phase = phase,
+                Done = reportActive ? status.Done : 0,
+                Total = reportActive ? status.Total : 0,
+                CurrentFile = currentFile,
                 Uploaded = status.Uploaded,
                 Downloaded = status.Downloaded,
                 DeletedRemote = status.DeletedRemote,
                 DeletedLocal = status.DeletedLocal,
                 Error = status.Error,
-                UpdatedAt = status.UpdatedAt,
+                UpdatedAt = live.InFlight && live.UpdatedAt > status.UpdatedAt ? live.UpdatedAt : status.UpdatedAt,
                 LastCompletedAt = status.LastCompletedAt,
                 LastSummary = status.LastSummary,
+            });
+        }
+
+        // Include devices that have an active SyncApi transfer even before their first /progress POST.
+        foreach (var kv in _activeTransfers)
+        {
+            if (!seen.Add(kv.Key))
+                continue;
+            var live = TryGetLiveTransfer(kv.Key, now);
+            if (!live.InFlight)
+                continue;
+            result.Add(new DeviceSyncStatus
+            {
+                DeviceId = kv.Key,
+                DeviceName = !string.IsNullOrEmpty(live.DeviceName) ? live.DeviceName : kv.Key,
+                Active = true,
+                Direction = live.Direction,
+                Category = live.Category,
+                Phase = "",
+                Done = 0,
+                Total = 0,
+                CurrentFile = live.FileName,
+                UpdatedAt = live.UpdatedAt,
             });
         }
 
@@ -473,11 +680,113 @@ public sealed class PhotoSyncService : IDisposable
 
     public bool RemoveDeviceStatus(string deviceId)
     {
-        if (string.IsNullOrWhiteSpace(deviceId) || !_statuses.TryRemove(deviceId, out _))
+        if (string.IsNullOrWhiteSpace(deviceId))
+            return false;
+        _activeTransfers.TryRemove(deviceId, out _);
+        if (!_statuses.TryRemove(deviceId, out _))
             return false;
         SavePersistedSummaries();
         StatusChanged?.Invoke();
         return true;
+    }
+
+    /// <summary>
+    /// Resolves the transfer direction from the local PC's perspective:
+    /// Upload = PC sending data to phone; Download = PC receiving data from phone.
+    /// Supports both explicit <see cref="SyncProgressReport.Direction"/> (phone perspective)
+    /// and backward-compatible inference from live SyncApi requests, phase text, and counter deltas.
+    /// </summary>
+    public static SyncTransferDirection ResolveLocalDirection(
+        SyncProgressReport report,
+        DeviceSyncStatus? existing,
+        SyncTransferDirection? liveApiLocalDirection = null)
+    {
+        if (!report.Active)
+            return SyncTransferDirection.None;
+
+        // 1. Explicit direction reported by newer Android clients (reported from phone perspective -> invert for PC).
+        if (report.Direction is { } reportedClientDir)
+        {
+            return reportedClientDir switch
+            {
+                SyncTransferDirection.Upload => SyncTransferDirection.Download,
+                SyncTransferDirection.Download => SyncTransferDirection.Upload,
+                _ => liveApiLocalDirection is SyncTransferDirection.Upload or SyncTransferDirection.Download
+                    ? liveApiLocalDirection.Value
+                    : SyncTransferDirection.None,
+            };
+        }
+
+        // 2. Legacy client fallback: prefer explicit phase text when unambiguous.
+        var phaseDir = InferLocalDirectionFromClientPhase(report.Phase, out var isExplicitNonTransferPhase);
+        if (phaseDir != SyncTransferDirection.None)
+            return phaseDir;
+
+        // 3. Live SyncApi HTTP transfer direction (exact PC-side observation).
+        if (liveApiLocalDirection is SyncTransferDirection.Upload or SyncTransferDirection.Download)
+            return liveApiLocalDirection.Value;
+
+        if (isExplicitNonTransferPhase)
+            return SyncTransferDirection.None;
+
+        // 4. Counter delta inference (phone Uploaded++ => PC Download; phone Downloaded++ => PC Upload).
+        if (existing is { Active: true })
+        {
+            var uploadedDelta = report.Uploaded - existing.Uploaded;
+            var downloadedDelta = report.Downloaded - existing.Downloaded;
+            if (uploadedDelta > 0 && downloadedDelta <= 0)
+                return SyncTransferDirection.Download;
+            if (downloadedDelta > 0 && uploadedDelta <= 0)
+                return SyncTransferDirection.Upload;
+        }
+        else
+        {
+            if (report.Uploaded > 0 && report.Downloaded == 0)
+                return SyncTransferDirection.Download;
+            if (report.Downloaded > 0 && report.Uploaded == 0)
+                return SyncTransferDirection.Upload;
+        }
+
+        return SyncTransferDirection.None;
+    }
+
+    private static SyncTransferDirection InferLocalDirectionFromClientPhase(string? phase, out bool isExplicitNonTransfer)
+    {
+        isExplicitNonTransfer = false;
+        if (string.IsNullOrWhiteSpace(phase))
+            return SyncTransferDirection.None;
+
+        var trimmed = phase.Trim();
+        // Phone uploading to PC => PC Downloading.
+        if (trimmed.Contains("上传", StringComparison.Ordinal)
+            || trimmed.Contains("upload", StringComparison.OrdinalIgnoreCase))
+            return SyncTransferDirection.Download;
+
+        // Phone downloading from PC => PC Uploading.
+        if (trimmed.Contains("下载", StringComparison.Ordinal)
+            || trimmed.Contains("download", StringComparison.OrdinalIgnoreCase))
+            return SyncTransferDirection.Upload;
+
+        if (trimmed.Contains("扫描", StringComparison.Ordinal)
+            || trimmed.Contains("对比", StringComparison.Ordinal)
+            || trimmed.Contains("准备", StringComparison.Ordinal)
+            || trimmed.Contains("重命名", StringComparison.Ordinal)
+            || trimmed.Contains("删除", StringComparison.Ordinal)
+            || trimmed.Contains("冲突", StringComparison.Ordinal)
+            || trimmed.Contains("更新记录", StringComparison.Ordinal)
+            || trimmed.Contains("完成", StringComparison.Ordinal)
+            || trimmed.Contains("出错", StringComparison.Ordinal)
+            || trimmed.Contains("scan", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("compar", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("prepar", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("renam", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("delet", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("conflict", StringComparison.OrdinalIgnoreCase))
+        {
+            isExplicitNonTransfer = true;
+        }
+
+        return SyncTransferDirection.None;
     }
 
     public static string FormatSummary(SyncProgressReport report)
@@ -497,6 +806,7 @@ public sealed class PhotoSyncService : IDisposable
         SyncProgressReport report,
         DateTimeOffset now,
         DeviceSyncStatus? existing,
+        SyncTransferDirection? liveApiLocalDirection,
         out bool shouldPersist)
     {
         shouldPersist = !report.Active;
@@ -506,12 +816,14 @@ public sealed class PhotoSyncService : IDisposable
         var completedAt = !report.Active && string.IsNullOrWhiteSpace(report.Error)
             ? now
             : existing?.LastCompletedAt;
+        var direction = ResolveLocalDirection(report, existing, liveApiLocalDirection);
 
         return new DeviceSyncStatus
         {
             DeviceId = device.Id,
             DeviceName = device.Name,
             Active = report.Active,
+            Direction = direction,
             Category = report.Category,
             Phase = report.Phase,
             Done = report.Done,
@@ -534,10 +846,10 @@ public sealed class PhotoSyncService : IDisposable
     private string RequireExistingDirectory(string deviceId, SyncCategory category, string? deviceName = null)
     {
         if (!IsPhoneSyncEnabled)
-            throw new PhoneSyncDisabledException("电脑端已关闭手机目录同步，请在电脑管理窗口的“设置”页开启。");
+            throw new PhoneSyncDisabledException("电脑端已关闭手机目录同步，请在电脑管理窗口的“同步”页开启。");
         var dir = ResolveDirectory(deviceId, deviceName ?? deviceId, category, createFallbackIfRootExists: true);
         if (dir is null)
-            throw new DirectoryNotFoundException("电脑未设置此手机的同步目录，请在电脑管理窗口的“设置”页为此手机配置同步目录。");
+            throw new DirectoryNotFoundException("电脑未设置此手机的同步目录，请在电脑管理窗口的“同步”页为此手机配置同步目录。");
         if (!Directory.Exists(dir))
             throw new DirectoryNotFoundException($"电脑端的同步目录不存在：{dir}。请检查磁盘或重新配置。");
         return dir;

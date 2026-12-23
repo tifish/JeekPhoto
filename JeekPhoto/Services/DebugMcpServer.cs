@@ -103,14 +103,213 @@ internal static class DebugMcpServer
                 || string.Equals(section, "pc", StringComparison.OrdinalIgnoreCase);
             var summary = await OnUiAsync(() =>
             {
-                CurrentApp.ShowSettings(expandConnectPc);
+                CurrentApp.ShowSync(expandConnectPc, section);
                 if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
                 {
-                    return $"Settings tab shown (pairedDevices={vm.PairedDevices.Count}, photoRoot='{vm.PhotoRoot}', phoneSyncEnabled={vm.PhoneSyncEnabled}, phoneEditors={vm.PhoneSyncDeviceFolders.Count}, expandConnectPc={vm.IsConnectPcExpanded}).";
+                    return $"Sync tab shown (activeTab={mw.ActiveTabName}, activeSyncs={vm.ActiveSyncItems.Count}, meshPeers={vm.MeshPeerItems.Count}, phoneSyncEnabled={vm.PhoneSyncEnabled}, phoneEditors={vm.PhoneSyncDeviceFolders.Count}, expandConnectPc={vm.IsConnectPcExpanded}).";
                 }
-                return "Settings tab shown.";
+                return "Sync tab shown.";
             });
             return ToolText(summary);
+        });
+        host.AddTool("sync_probe", async args =>
+        {
+            var action = (args["action"]?.GetValue<string>() ?? "status").Trim().ToLowerInvariant();
+            switch (action)
+            {
+                case "click_browser_sync":
+                {
+                    var clicked = await await OnUiAsync(async () =>
+                    {
+                        var browser = CurrentApp.ShowBrowser()
+                            ?? throw new InvalidOperationException("Browser window could not be opened.");
+                        var btn = browser.GetVisualDescendants()
+                            .OfType<Avalonia.Controls.Button>()
+                            .FirstOrDefault(b => b.Name == "LocalSyncButton");
+                        var visible = btn is { IsVisible: true };
+                        if (browser.Browser.SyncAction is { } syncAction)
+                            await syncAction.Run();
+                        var mw = Desktop?.MainWindow as Views.MainWindow;
+                        return new JsonObject
+                        {
+                            ["buttonFound"] = btn is not null,
+                            ["buttonVisible"] = visible,
+                            ["mainWindowVisible"] = mw?.IsVisible == true,
+                            ["activeTab"] = mw?.ActiveTabName ?? "",
+                        };
+                    });
+                    return ToolText(clicked.ToJsonString(PrettyOptions));
+                }
+                case "simulate_active":
+                {
+#if DEBUG
+                    var preset = (args["preset"]?.GetValue<string>() ?? "mixed").Trim().ToLowerInvariant();
+                    var durationSec = Math.Clamp(args["durationSeconds"]?.GetValue<int>() ?? 30, 1, 120);
+                    var duration = TimeSpan.FromSeconds(durationSec);
+                    var now = DateTimeOffset.Now;
+                    var phoneList = new List<JeekPhoto.Core.Sync.DeviceSyncStatus>();
+                    var meshList = new List<JeekPhoto.Core.Sync.MeshActiveSyncStatus>();
+
+                    if (preset is "mixed" or "phone_download")
+                    {
+                        phoneList.Add(new JeekPhoto.Core.Sync.DeviceSyncStatus
+                        {
+                            DeviceId = "sim-phone-1",
+                            DeviceName = "Pixel 10",
+                            Active = true,
+                            Direction = JeekPhoto.Core.Api.SyncTransferDirection.Download,
+                            Category = JeekPhoto.Core.Api.SyncCategory.Photos,
+                            Phase = "上传",
+                            Done = 4,
+                            Total = 12,
+                            CurrentFile = "PXL_20260401_102030.jpg",
+                            UpdatedAt = now,
+                        });
+                    }
+                    if (preset is "phone_upload")
+                    {
+                        phoneList.Add(new JeekPhoto.Core.Sync.DeviceSyncStatus
+                        {
+                            DeviceId = "sim-phone-2",
+                            DeviceName = "Pixel 10",
+                            Active = true,
+                            Direction = JeekPhoto.Core.Api.SyncTransferDirection.Upload,
+                            Category = JeekPhoto.Core.Api.SyncCategory.Screenshots,
+                            Phase = "下载",
+                            Done = 2,
+                            Total = 5,
+                            CurrentFile = "Screenshot_20260401.png",
+                            UpdatedAt = now,
+                        });
+                    }
+                    if (preset is "mixed" or "mesh_upload")
+                    {
+                        meshList.Add(new JeekPhoto.Core.Sync.MeshActiveSyncStatus
+                        {
+                            PeerId = "sim-pc-1",
+                            PeerName = "Office-PC",
+                            Role = JeekPhoto.Core.Sync.MeshSyncRole.Initiator,
+                            Direction = JeekPhoto.Core.Api.SyncTransferDirection.Upload,
+                            Scope = "root",
+                            Phase = "root",
+                            CurrentFile = "2026/0401/DSC_0123.JPG",
+                            Done = 7,
+                            Total = 18,
+                            StartedAt = DateTimeOffset.UtcNow,
+                            UpdatedAt = DateTimeOffset.UtcNow,
+                        });
+                    }
+                    if (preset is "mixed" or "mesh_download")
+                    {
+                        meshList.Add(new JeekPhoto.Core.Sync.MeshActiveSyncStatus
+                        {
+                            PeerId = "sim-pc-2",
+                            PeerName = "Laptop-PC",
+                            Role = JeekPhoto.Core.Sync.MeshSyncRole.Responder,
+                            Direction = JeekPhoto.Core.Api.SyncTransferDirection.Download,
+                            Scope = "database",
+                            Phase = "database",
+                            CurrentFile = "",
+                            Done = 0,
+                            Total = 0,
+                            StartedAt = DateTimeOffset.UtcNow,
+                            UpdatedAt = DateTimeOffset.UtcNow,
+                        });
+                    }
+
+                    if (phoneList.Count > 0)
+                        Server.Sync.SetSimulatedActiveStatuses(phoneList, duration);
+                    else
+                        Server.Sync.ClearSimulatedActiveStatuses();
+
+                    if (meshList.Count > 0)
+                        Server.MeshSync.SetSimulatedActiveSyncs(meshList, duration);
+                    else
+                        Server.MeshSync.ClearSimulatedActiveSyncs();
+
+                    await await OnUiAsync(async () =>
+                    {
+                        if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
+                        {
+                            vm.RefreshPairedDevices();
+                            vm.RefreshSyncStatus();
+                        }
+                        CurrentApp.RefreshBrowserSyncIndicator();
+                        await CurrentApp.UpdateBackgroundStateAsync();
+                        return true;
+                    });
+#endif
+                    break;
+                }
+                case "clear_simulated":
+                {
+#if DEBUG
+                    Server.Sync.ClearSimulatedActiveStatuses();
+                    Server.MeshSync.ClearSimulatedActiveSyncs();
+                    await await OnUiAsync(async () =>
+                    {
+                        if (Desktop?.MainWindow is Views.MainWindow mw && mw.DataContext is ViewModels.MainWindowViewModel vm)
+                        {
+                            vm.RefreshPairedDevices();
+                            vm.RefreshSyncStatus();
+                        }
+                        CurrentApp.RefreshBrowserSyncIndicator();
+                        await CurrentApp.UpdateBackgroundStateAsync();
+                        return true;
+                    });
+#endif
+                    break;
+                }
+                case "status":
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown sync_probe action '{action}'.");
+            }
+
+            var snapshot = await OnUiAsync(() =>
+            {
+                var mw = Desktop?.MainWindow as Views.MainWindow;
+                var vm = mw?.DataContext as ViewModels.MainWindowViewModel;
+                var browser = CurrentApp.Browser;
+                var browserBtn = browser?.GetVisualDescendants()
+                    .OfType<Avalonia.Controls.Button>()
+                    .FirstOrDefault(b => b.Name == "LocalSyncButton");
+                var activeSessions = ViewModels.SyncStatusFormatter.BuildActiveSessions(
+                    Server.Sync.GetStatuses(),
+                    Server.MeshSync.GetActiveSyncs());
+                var sessionsJson = new JsonArray();
+                foreach (var s in activeSessions)
+                {
+                    sessionsJson.Add(new JsonObject
+                    {
+                        ["peerId"] = s.PeerId,
+                        ["peerName"] = s.PeerName,
+                        ["isPhone"] = s.IsPhone,
+                        ["isResponder"] = s.IsResponder,
+                        ["direction"] = s.Direction.ToString(),
+                        ["directionBadge"] = s.DirectionBadgeText,
+                        ["detail"] = s.DetailText,
+                        ["progress"] = s.ProgressText,
+                    });
+                }
+                return new JsonObject
+                {
+                    ["activeTab"] = mw?.ActiveTabName ?? "",
+                    ["mainWindowVisible"] = mw?.IsVisible == true,
+                    ["activeSyncCount"] = activeSessions.Count,
+                    ["activeSyncs"] = sessionsJson,
+                    ["mainSyncText"] = vm?.SyncText ?? "",
+                    ["mainHasActiveSync"] = vm?.HasActiveSync ?? false,
+                    ["meshPeerCount"] = vm?.MeshPeerItems.Count ?? Server.Mesh.ListPeers().Count,
+                    ["phoneSyncEnabled"] = Server.Settings.PhoneSyncEnabled,
+                    ["browserOpen"] = browser is not null,
+                    ["browserSyncButtonVisible"] = browserBtn is { IsVisible: true },
+                    ["browserIsSyncActive"] = browser?.Browser.IsSyncActive ?? false,
+                    ["browserSyncTooltip"] = browser?.Browser.SyncTooltip ?? "",
+                    ["trayText"] = CurrentApp.TrayText,
+                };
+            });
+            return ToolText(snapshot.ToJsonString(PrettyOptions));
         });
         host.AddTool("show_mobile_download_window", async _ =>
         {

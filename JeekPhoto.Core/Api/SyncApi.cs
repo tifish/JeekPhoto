@@ -301,6 +301,7 @@ internal static class SyncApi
 
         try
         {
+            using var transferScope = server.Sync.BeginTransfer(device, SyncTransferDirection.Download, category, fileName);
             var result = await server.Sync.SaveUploadAsync(
                 device, category, fileName, context.Request.Body, lastModifiedMs, overwrite, cancellationToken);
             return TypedResults.Ok(result);
@@ -343,6 +344,7 @@ internal static class SyncApi
 
         try
         {
+            using var transferScope = server.Sync.BeginTransfer(device, SyncTransferDirection.Download, category, fileName);
             var result = await server.Sync.AppendUploadChunkAsync(
                 device, category, fileName, offset, totalSize, lastModifiedMs, overwrite, context.Request.Body, cancellationToken);
             return TypedResults.Ok(result);
@@ -376,6 +378,7 @@ internal static class SyncApi
                 return TypedResults.Problem("文件不存在。", statusCode: StatusCodes.Status404NotFound);
 
             context.Response.Headers["X-JeekPhoto-LastModifiedMs"] = lastModifiedMs.ToString(CultureInfo.InvariantCulture);
+            context.Response.RegisterForDispose(server.Sync.BeginTransfer(device, SyncTransferDirection.Upload, category, fileName));
             return TypedResults.PhysicalFile(fullPath, MediaTypes.ContentTypeOf(fullPath), enableRangeProcessing: true);
         }
         catch (ArgumentException ex)

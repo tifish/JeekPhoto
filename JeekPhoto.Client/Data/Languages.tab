@@ -38,6 +38,7 @@ Common_KeepOfflineEllipsis	Keep Offline…	离线保存…
 Common_KeepOffline	Keep Offline	离线保存
 Tray_BrowsePhotos	Browse Photos	浏览照片
 Tray_OpenManagement	Open Management Window	打开管理窗口
+Tray_Sync	Sync…	同步…
 Tray_Settings	Settings…	设置…
 Tray_MobileDownload	Scan to Download Mobile App…	扫码下载手机端…
 Tray_PairPhone	Pair Phone…	配对手机…
@@ -53,6 +54,7 @@ Tray_Exit	Exit	退出
 Tray_StatusServiceDisabled	{0} · {1:N0} photos, {2:N0} videos (Server port disabled)	{0} · 照片 {1:N0}，视频 {2:N0}（服务端口已关闭）
 Tray_StatusNotRunning	{0} · Not running: {1}	{0} · 未运行：{1}
 Tray_StatusSyncing	{0} · Syncing {1} ({2})	{0} · 正在同步 {1}（{2}）
+Tray_StatusSyncingMulti	{0} · Syncing {1} ({2}, +{3} more)	{0} · 正在同步 {1}（{2}，另有 {3} 项）
 Tray_StatusScanError	{0} · Scan error: {1}	{0} · 扫描出错：{1}
 Tray_StatusPaused	{0} · {1}	{0} · {1}
 Tray_StatusManualPaused	Background processing paused manually	后台处理已手动暂停
@@ -80,6 +82,10 @@ Nav_PhonePhotosTipUnconfigured	Phone Photos (Ctrl+5)\nNo synced phone folders co
 Nav_PhonePhotosTipSummary	Phone Photos (Ctrl+5)\n{0} · {1:N0} items total	手机照片（Ctrl+5）\n{0} · 共 {1:N0} 项
 Nav_Offline	Offline	离线
 Nav_OfflineTip	Offline Content (Ctrl+6)	离线内容（Ctrl+6）
+Nav_Sync	Sync	同步
+Nav_SyncTip	Sync	同步
+Nav_SyncActiveTip	Syncing with {0} · {1}	正在与 {0} 同步 · {1}
+Nav_SyncActiveMultiTip	Syncing with {0} · {1} (+{2} more)	正在与 {0} 同步 · {1}（另有 {2} 项）
 Nav_Settings	Settings	设置
 Nav_SettingsTip	Settings (Ctrl+, or Ctrl+S)	设置（Ctrl+, 或 Ctrl+S）
 TopBar_BackTip	Back (Alt+← or Alt+A)	返回（Alt+← 或 Alt+A）
@@ -529,10 +535,12 @@ Shortcuts_KeySpaceCheck	Space / Check badge	空格 / 勾选角标
 Shortcuts_KeyMenu	Menu / Shift+F10 / C	菜单键 / Shift+F10 / C
 Main_WindowTitle	JeekPhoto Server	JeekPhoto 照片服务
 Main_TabStatus	Status	状态
+Main_TabSync	Sync	同步
 Main_TabSettings	Settings	设置
 Main_HeroTitle	JeekPhoto Control Center	JeekPhoto 服务控制中心
 Main_HeroSubtitle	Private photo library indexing, LAN & remote access, and phone sync management	私人照片库索引、局域网与远程访问、手机同步管理
 Main_QuickBrowse	Browse Photos	浏览照片
+Main_QuickSync	Sync	同步
 Main_QuickSettings	Pairing & Settings	配对与设置
 Main_QuickMobileDl	Scan to Download Mobile…	扫码下载手机端…
 Main_QuickAbout	About & Updates…	关于与检查更新…
@@ -594,6 +602,35 @@ Main_PeopleSummary	People: {0}{1:N0} faces, {2:N0} named, {3:N0} unnamed groups{
 Main_InstallModels	Install Models	安装模型
 Main_ModelsHint	Automatically downloads missing AI models (~2 GB for content search); no pre-installed Python needed.	自动下载缺少的模型（画面识别约 2 GB），不需要事先安装 Python。
 Sync_PhotosDir	Photos Folder	照片目录
+Sync_CardActivity	Active Syncs	正在进行的同步
+Sync_CardMesh	PC-to-PC Sync	电脑间同步
+Sync_CardMeshSubtitle	Automatically syncs database (Favorites, People, Faces), Photo Root, and shared phone directories with paired PCs.	自动与已互联电脑同步数据库（收藏、人物、人脸）、照片根目录以及共同配置的手机目录。
+Sync_CardPhone	Phone Sync	手机同步
+Sync_ActiveCountBadge	Syncing ({0})	同步中 ({0})
+Sync_IdleBadge	Idle	空闲
+Sync_IdleTitle	No active sync right now	当前没有正在进行的同步
+Sync_IdleOverview	{0} paired PC(s) · {1} paired phone(s)	已互联 {0} 台电脑 · 已配对 {1} 台手机
+Sync_DirUpload	Uploading	上传
+Sync_DirDownload	Downloading	下载
+Sync_DirPhaseConnecting	Connecting	连接中
+Sync_DirPhaseComparing	Comparing	对比中
+Sync_DirPhasePreparing	Preparing	准备中
+Sync_DirPhaseSyncing	Syncing	同步中
+Sync_ScopeDatabase	Database	数据库
+Sync_ScopeRoot	Photo Root	照片根目录
+Sync_ScopePhone	Phone Folders	手机目录
+Sync_ScopeMesh	Mesh Sync	电脑互联
+Sync_DevicePhone	Phone	手机
+Sync_DevicePc	PC	电脑
+Sync_RoleResponder	Incoming	对端连接
+Sync_ProgressInProgress	In progress	进行中
+Sync_NoMeshPeersHint	No other PCs connected yet. Click "Connect Another PC" and paste a pairing link from another JeekPhoto PC to sync automatically.	尚未连接其他电脑。点击“连接另一台电脑”粘贴对方电脑的配对链接，即可自动互同步。
+Sync_ManageInSyncTab	Open Sync…	前往同步界面…
+Sync_StatusActiveSingle	Sync: {0} ({1})	同步：正在与 {0} 同步（{1}）
+Sync_StatusActiveMulti	Sync: {0} ({1}, +{2} more)	同步：正在与 {0} 同步（{1}，另有 {2} 项）
+Sync_PeerSyncingNow	{0} · {1}	{0} · {1}
+Sync_MeshIdleCompleted	PC Sync: {0} last synced at {1} ({2})	电脑同步：{0} 最近于 {1}（{2}）
+Sync_MeshIdleError	PC Sync: {0} last failed: {1}	电脑同步：{0} 上次出错：{1}
 Sync_ScreenshotsDir	Screenshots Folder	截图目录
 Sync_SyncAllPeers	Sync All PCs	同步全部电脑
 Sync_ConnectPcHint	On the other PC, open Settings → "Pair New Device…" and copy the pairing link, then paste it below to automatically sync database data (Favorites, People, Faces) and enabled Photo Root folders:	在另一台电脑打开“设置 → 配对新设备…”并复制配对链接，粘贴到下方即可互联并自动同步数据库（收藏、人物、人脸等）及已开启的照片根目录：

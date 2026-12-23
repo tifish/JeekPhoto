@@ -71,6 +71,8 @@ public partial class App : Application
             Host.Updater.AvailableChanged += OnUpdateAvailableChanged;
             Host.Updater.StateChanged += OnUpdateStateChanged;
             Host.Server.SettingsChanged += OnServerSettingsChanged;
+            Host.Server.Sync.StatusChanged += OnGlobalSyncStateChanged;
+            Host.Server.MeshSync.Changed += OnGlobalSyncStateChanged;
             Host.Server.LanPairing.SessionRequested += session => Dispatcher.UIThread.Post(() => ShowLanPairingRequest(session));
             _statusTimer.Tick += (_, _) => _ = UpdateBackgroundStateAsync();
             _statusTimer.Start();
@@ -140,6 +142,32 @@ public partial class App : Application
     }
 
     private bool _updatingState;
+    private int _syncIndicatorRefreshPosted;
+
+    private void OnGlobalSyncStateChanged()
+    {
+        if (_exiting || Interlocked.Exchange(ref _syncIndicatorRefreshPosted, 1) != 0)
+            return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _syncIndicatorRefreshPosted, 0);
+            if (_exiting)
+                return;
+            RefreshBrowserSyncIndicator();
+            _ = UpdateBackgroundStateAsync();
+        });
+    }
+
+    internal void RefreshBrowserSyncIndicator()
+    {
+        if (Browser is not { } browser)
+            return;
+        var activeSessions = SyncStatusFormatter.BuildActiveSessions(
+            Host.Server.Sync.GetStatuses(),
+            Host.Server.MeshSync.GetActiveSyncs());
+        browser.Browser.IsSyncActive = activeSessions.Count > 0;
+        browser.Browser.SyncTooltip = SyncStatusFormatter.FormatBrowserSyncTooltip(activeSessions);
+    }
 
     /// <summary>Refreshes the tray tooltip and keeps the computer awake while it is needed.</summary>
     public async Task UpdateBackgroundStateAsync()
@@ -161,15 +189,23 @@ public partial class App : Application
         }
 
         var phoneActive = Host.Server.LastPhoneRequest is { } last && DateTimeOffset.Now - last < TimeSpan.FromMinutes(10);
-        var activeSync = Host.Server.Sync.GetStatuses().FirstOrDefault(s => s.Active);
+        var activeSessions = SyncStatusFormatter.BuildActiveSessions(
+            Host.Server.Sync.GetStatuses(),
+            Host.Server.MeshSync.GetActiveSyncs());
+        if (Browser is { } browser)
+        {
+            browser.Browser.IsSyncActive = activeSessions.Count > 0;
+            browser.Browser.SyncTooltip = SyncStatusFormatter.FormatBrowserSyncTooltip(activeSessions);
+        }
+
         // The content model stays loaded only while there are items to recognize.
-        SleepGuard.Update(phoneActive || activeSync is not null || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
+        SleepGuard.Update(phoneActive || activeSessions.Count > 0 || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
 
         var brand = AppVersion.TrayBrandText;
         var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
         TrayText = !status.ServerEnabled ? Localizer.Get(LocKeys.Tray_StatusServiceDisabled, brand, status.PhotoCount, status.VideoCount)
             : !status.Listening ? Localizer.Get(LocKeys.Tray_StatusNotRunning, brand, status.ListenError)
-            : activeSync is not null ? Localizer.Get(LocKeys.Tray_StatusSyncing, brand, activeSync.DeviceName, activeSync.Total > 0 ? $"{activeSync.Done}/{activeSync.Total}" : activeSync.Phase)
+            : activeSessions.Count > 0 ? SyncStatusFormatter.FormatTraySyncText(brand, activeSessions)
             : status.LastScanError is { Length: > 0 } error ? Localizer.Get(LocKeys.Tray_StatusScanError, brand, error)
             : activityPaused ? Localizer.Get(LocKeys.Tray_StatusPaused, brand, status.GenerationPaused ? Localizer.Get(LocKeys.Tray_StatusManualPaused) : Host.Governor.Describe())
             : status.Scanning ? Localizer.Get(LocKeys.Tray_StatusScanning, brand)
@@ -197,6 +233,8 @@ public partial class App : Application
         {
             browser.Title = DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle));
             var vm = browser.Browser;
+            if (vm.SyncAction is { } sync)
+                vm.SyncAction = sync with { Label = Localizer.Get(LocKeys.Nav_Sync) };
             if (vm.SettingsAction is { } settings)
                 vm.SettingsAction = settings with { Label = Localizer.Get(LocKeys.Nav_Settings) };
             if (vm.MobileDownloadAction is { } mobile)
@@ -205,6 +243,7 @@ public partial class App : Application
                 vm.AboutAction = about with { Label = Localizer.Get(LocKeys.TopBar_AboutTip) };
             if (Host.Updater.Available is { } available && vm.Update is not null)
                 vm.Update = CreateBrowserUpdateAction(available);
+            RefreshBrowserSyncIndicator();
         }
     });
 
@@ -218,6 +257,8 @@ public partial class App : Application
         _companionSyncTimer.Stop();
         _updateCheckTimer.Stop();
         Host.Server.SettingsChanged -= OnServerSettingsChanged;
+        Host.Server.Sync.StatusChanged -= OnGlobalSyncStateChanged;
+        Host.Server.MeshSync.Changed -= OnGlobalSyncStateChanged;
         Host.Updater.StateChanged -= OnUpdateStateChanged;
         Host.Updater.AvailableChanged -= OnUpdateAvailableChanged;
         SleepGuard.Update(false);
@@ -290,6 +331,13 @@ public partial class App : Application
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
         window.Activate();
+    }
+
+    /// <summary>Opens the management window directly on the unified Sync tab.</summary>
+    public void ShowSync(bool expandConnectPc = false, string? section = null)
+    {
+        ShowMainWindow();
+        (Desktop.MainWindow as MainWindow)?.ShowSync(expandConnectPc, section);
     }
 
     /// <summary>Opens the management window directly on the unified Settings tab.</summary>
@@ -596,6 +644,8 @@ public partial class App : Application
 
     private void OnPairClicked(object? sender, EventArgs e) => ShowPairing();
 
+    private void OnSyncClicked(object? sender, EventArgs e) => ShowSync();
+
     private void OnSettingsClicked(object? sender, EventArgs e) => ShowSettings();
 
     private void OnMobileDownloadClicked(object? sender, EventArgs e) => ShowMobileDownload();
@@ -632,6 +682,11 @@ public partial class App : Application
                 var session = new BrowserSession(new LocalPhotoSource(Host.Server), Path.Combine(Host.Paths.DataDirectory, "Browser.json"));
                 var vm = new BrowserViewModel(session)
                 {
+                    SyncAction = new PageAction(Localizer.Get(LocKeys.Nav_Sync), () =>
+                    {
+                        ShowSync();
+                        return Task.CompletedTask;
+                    }),
                     SettingsAction = new PageAction(Localizer.Get(LocKeys.Nav_Settings), () =>
                     {
                         ShowSettings();
@@ -666,6 +721,7 @@ public partial class App : Application
                     Browser = null;
             };
             Browser = window;
+            RefreshBrowserSyncIndicator();
         }
 
         window.Show();

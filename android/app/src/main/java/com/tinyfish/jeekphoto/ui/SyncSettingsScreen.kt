@@ -380,13 +380,13 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         }
                         !pcAllowsPhoneSync -> {
                             SyncInfoBox(
-                                text = "电脑端已关闭手机目录同步，请在电脑管理窗口「设置」页开启手机目录同步。",
+                                text = "电脑端已关闭手机目录同步，请在电脑管理窗口「同步」页开启手机目录同步。",
                                 isError = false,
                             )
                         }
                         allEnabledUnconfiguredOnPc -> {
                             SyncInfoBox(
-                                text = "电脑未设置此手机的同步目录，当前不会同步。如需同步，请在电脑管理窗口「设置 → 手机同步目录」中为此手机指定目录。",
+                                text = "电脑未设置此手机的同步目录，当前不会同步。如需同步，请在电脑管理窗口「同步 → 手机同步」中为此手机指定目录。",
                                 isError = false,
                                 testTag = "syncPcConfigStatus",
                             )

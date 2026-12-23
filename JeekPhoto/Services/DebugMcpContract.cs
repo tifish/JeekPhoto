@@ -26,11 +26,19 @@ public static class DebugMcpContract
             {
                 ["expandConnectPc"] = Prop("boolean", "Optional: expand the inline Connect Another PC pairing input."),
             }),
-        Tool("show_sync_window", "Alias for show_settings_window (opens the unified Settings tab).",
+        Tool("show_sync_window", "Open (or activate) the management window directly on the unified Sync tab (Active Syncs, PC-to-PC Sync, Phone Sync).",
             new()
             {
-                ["section"] = Prop("string", "Optional: pass 'pc' to expand the inline Connect Another PC pairing input."),
+                ["section"] = Prop("string", "Optional: 'activity', 'pc'/'mesh', or 'phone'/'phone_sync'."),
                 ["expandConnectPc"] = Prop("boolean", "Optional: expand the inline Connect Another PC pairing input."),
+            }),
+        Tool("sync_probe",
+            "Inspect or test the unified Sync UI across Browser left-rail Sync button, MainWindow Sync tab, Status tab, and Tray tooltip (Debug only).",
+            new()
+            {
+                ["action"] = Prop("string", "status (default), click_browser_sync, simulate_active, or clear_simulated."),
+                ["preset"] = Prop("string", "For simulate_active: mixed (default), phone_download, phone_upload, mesh_upload, mesh_download."),
+                ["durationSeconds"] = Prop("integer", "Auto-expiry duration in seconds for simulate_active (default 30, max 120)."),
             }),
         Tool("show_mobile_download_window", "Open (or activate) the PC-hosted companion Android QR download dialog (serves directly from this PC's server and auto-syncs the latest Android APK).", new()),
         Tool("get_mobile_download",

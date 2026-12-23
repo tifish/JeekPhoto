@@ -65,6 +65,19 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<PairedDeviceItem> VisiblePairedDevices { get; } = [];
 
+    public ObservableCollection<PairedDeviceItem> MeshPeerItems { get; } = [];
+
+    public ObservableCollection<ActiveSyncSessionItem> ActiveSyncItems { get; } = [];
+
+    public bool HasActiveSync => ActiveSyncItems.Count > 0;
+
+    public string ActiveSyncBadgeText => HasActiveSync
+        ? Localizer.Get(LocKeys.Sync_ActiveCountBadge, ActiveSyncItems.Count)
+        : Localizer.Get(LocKeys.Sync_IdleBadge);
+
+    [ObservableProperty]
+    private string _syncIdleSummaryText = "";
+
     private const int DefaultVisibleDeviceCount = 2;
 
     [ObservableProperty]
@@ -103,7 +116,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool HasMeshPeers => PairedDevices.Any(d => d.IsPcPeer);
+    public bool HasMeshPeers => MeshPeerItems.Count > 0;
 
     private int _devicesRefreshPosted;
     private int _syncStatusRefreshPosted;
@@ -120,6 +133,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             Interlocked.Exchange(ref _devicesRefreshPosted, 0);
             RefreshPairedDevices();
+            RefreshSyncStatus();
         });
     }
 
@@ -238,28 +252,63 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             .Where(c => !string.IsNullOrWhiteSpace(c.DeviceId))
             .ToDictionary(c => c.DeviceId, StringComparer.Ordinal);
         var existingById = PhoneSyncDeviceFolders.ToDictionary(e => e.DeviceId, StringComparer.Ordinal);
+        var statusesById = Server.Sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
+        var phoneSyncOn = Server.Settings.PhoneSyncEnabled;
 
         PhoneSyncDeviceFolders.Clear();
         foreach (var phone in phones)
         {
             savedById.TryGetValue(phone.Id, out var saved);
+            DevicePhoneSyncFolderEditor editor;
             if (!overwriteDrafts && existingById.TryGetValue(phone.Id, out var prev))
             {
                 prev.DeviceName = phone.Name;
                 prev.RefreshLanguage();
-                PhoneSyncDeviceFolders.Add(prev);
+                editor = prev;
             }
             else
             {
-                PhoneSyncDeviceFolders.Add(new DevicePhoneSyncFolderEditor(
+                editor = new DevicePhoneSyncFolderEditor(
                     phone.Id,
                     phone.Name,
                     saved?.PhotosDirectory ?? "",
-                    saved?.ScreenshotsDirectory ?? ""));
+                    saved?.ScreenshotsDirectory ?? "");
             }
+
+            var status = statusesById.GetValueOrDefault(phone.Id);
+            var effectivePhotos = Server.Sync.ResolveDirectory(phone.Id, phone.Name, SyncCategory.Photos, createFallbackIfRootExists: false);
+            var effectiveScreenshots = Server.Sync.ResolveDirectory(phone.Id, phone.Name, SyncCategory.Screenshots, createFallbackIfRootExists: false);
+            var hasAnyDir = effectivePhotos is not null || effectiveScreenshots is not null;
+            var statusText = hasAnyDir || status is not null
+                ? SyncStatusFormatter.FormatPhoneRowStatus(status)
+                : Localizer.Get(LocKeys.Sync_RowUnconfigured);
+            var statusIsError = phoneSyncOn && hasAnyDir && !string.IsNullOrWhiteSpace(status?.Error);
+            var (stateBadge, isSuccess, isInfo, isError) = BuildPhoneStateBadge(phoneSyncOn, hasAnyDir, status);
+            editor.UpdateSyncState(statusText, statusIsError, stateBadge, isSuccess, isInfo, isError);
+            PhoneSyncDeviceFolders.Add(editor);
         }
 
         OnPropertyChanged(nameof(HasPhoneSyncDeviceFolders));
+    }
+
+    private static (string Badge, bool IsSuccess, bool IsInfo, bool IsError) BuildPhoneStateBadge(
+        bool phoneSyncOn,
+        bool hasAnyDir,
+        DeviceSyncStatus? status)
+    {
+        if (!phoneSyncOn)
+            return (Localizer.Get(LocKeys.Sync_BadgeDisabled), false, false, false);
+        if (!hasAnyDir)
+            return (Localizer.Get(LocKeys.Sync_BadgeUnconfigured), false, false, false);
+        if (status is { Active: true })
+        {
+            var badge = SyncStatusFormatter.FormatDirectionOrPhase(status.Direction, status.Phase);
+            var isDownload = status.Direction == SyncTransferDirection.Download;
+            return (badge, isDownload, !isDownload, false);
+        }
+        if (status is { Error.Length: > 0 })
+            return (Localizer.Get(LocKeys.Sync_BadgeError), false, false, true);
+        return (Localizer.Get(LocKeys.Sync_BadgeReady), true, false, false);
     }
 
     public void RefreshPairedDevices()
@@ -286,6 +335,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             var devices = Server.Devices.List().OrderByDescending(d => d.LastSeenAt ?? d.CreatedAt).ToList();
             var peers = Server.Mesh.ListPeers();
             var peersById = peers.ToDictionary(p => p.DeviceId, StringComparer.Ordinal);
+            var activeMeshByPeerId = Server.MeshSync.GetActiveSyncs()
+                .GroupBy(s => s.PeerId, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
             var statusesById = Server.Sync.GetStatuses().ToDictionary(s => s.DeviceId, StringComparer.Ordinal);
             var customConfigs = (Server.Settings.DeviceSyncFolders ?? [])
                 .Where(c => !string.IsNullOrWhiteSpace(c.DeviceId)
@@ -304,7 +356,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
 
                 if (peersById.TryGetValue(device.Id, out var matchingPeer))
                 {
-                    built.Add(BuildMeshPeerItem(matchingPeer));
+                    built.Add(BuildMeshPeerItem(matchingPeer, activeMeshByPeerId.GetValueOrDefault(matchingPeer.DeviceId)));
                     continue;
                 }
 
@@ -339,32 +391,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     var effectiveScreenshots = Server.Sync.ResolveDirectory(device.Id, device.Name, SyncCategory.Screenshots, createFallbackIfRootExists: false);
                     var hasAnyDir = effectivePhotos is not null || effectiveScreenshots is not null;
 
-                    if (!phoneSyncOn)
-                    {
-                        stateBadge = Localizer.Get(LocKeys.Sync_BadgeDisabled);
-                    }
-                    else if (!hasAnyDir)
-                    {
-                        stateBadge = Localizer.Get(LocKeys.Sync_BadgeUnconfigured);
-                    }
-                    else if (status is { Active: true })
-                    {
-                        stateBadge = Localizer.Get(LocKeys.Sync_BadgeSyncing);
-                        isInfo = true;
-                    }
-                    else if (status is { Error.Length: > 0 })
-                    {
-                        stateBadge = Localizer.Get(LocKeys.Sync_BadgeError);
-                        isError = true;
-                    }
-                    else
-                    {
-                        stateBadge = Localizer.Get(LocKeys.Sync_BadgeReady);
-                        isSuccess = true;
-                    }
-
+                    (stateBadge, isSuccess, isInfo, isError) = BuildPhoneStateBadge(phoneSyncOn, hasAnyDir, status);
                     statusText = hasAnyDir || status is not null
-                        ? FormatDeviceSyncStatus(status)
+                        ? SyncStatusFormatter.FormatPhoneRowStatus(status)
                         : Localizer.Get(LocKeys.Sync_RowUnconfigured);
                     statusIsError = phoneSyncOn && hasAnyDir && !string.IsNullOrWhiteSpace(status?.Error);
 
@@ -401,12 +430,17 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 if (!seenIds.Add(peer.DeviceId))
                     continue;
-                built.Add(BuildMeshPeerItem(peer));
+                built.Add(BuildMeshPeerItem(peer, activeMeshByPeerId.GetValueOrDefault(peer.DeviceId)));
             }
 
             PairedDevices.Clear();
+            MeshPeerItems.Clear();
             foreach (var item in built)
+            {
                 PairedDevices.Add(item);
+                if (item.IsPcPeer)
+                    MeshPeerItems.Add(item);
+            }
             RebuildVisiblePairedDevices();
             SyncPhoneDeviceFolderEditors(devices, overwriteDrafts: false);
 
@@ -421,7 +455,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static PairedDeviceItem BuildMeshPeerItem(MeshPeerRecord peer)
+    private static PairedDeviceItem BuildMeshPeerItem(MeshPeerRecord peer, MeshActiveSyncStatus? activeSync)
     {
         var endpoints = peer.LanHosts.ToList();
         if (!string.IsNullOrWhiteSpace(peer.PublicHost))
@@ -431,18 +465,40 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             : string.IsNullOrEmpty(peer.IntroducedBy)
                 ? Localizer.Get(LocKeys.Sync_MeshAutoDiscovered)
                 : Localizer.Get(LocKeys.Sync_MeshIntroducedBy, peer.IntroducedBy);
-        var hasError = !string.IsNullOrWhiteSpace(peer.LastError);
-        var statusLabel = hasError
-            ? Localizer.Get(LocKeys.Sync_MeshFailed, peer.LastError!)
-            : peer.LastSyncedAt is { } ts
-                ? Localizer.Get(LocKeys.Sync_MeshLastSynced, $"{ts:HH:mm:ss}", peer.LastSyncSummary)
-                : Localizer.Get(LocKeys.Sync_MeshEnabledWaiting);
+        var hasError = activeSync is null && !string.IsNullOrWhiteSpace(peer.LastError);
+        var statusLabel = activeSync is not null
+            ? SyncStatusFormatter.FormatMeshPeerActiveStatus(activeSync)
+            : hasError
+                ? Localizer.Get(LocKeys.Sync_MeshFailed, peer.LastError!)
+                : peer.LastSyncedAt is { } ts
+                    ? Localizer.Get(LocKeys.Sync_MeshLastSynced, $"{ts:HH:mm:ss}", peer.LastSyncSummary)
+                    : Localizer.Get(LocKeys.Sync_MeshEnabledWaiting);
         var hostsText = endpoints.Count > 0
             ? string.Join(AppLocalization.ListSeparator, endpoints)
             : Localizer.Get(LocKeys.Sync_MeshNoEndpoints);
-        var stateBadge = hasError
-            ? Localizer.Get(LocKeys.Sync_BadgeError)
-            : Localizer.Get(LocKeys.Sync_BadgeReady);
+        string stateBadge;
+        bool isSuccess, isInfo, isError;
+        if (activeSync is not null)
+        {
+            stateBadge = SyncStatusFormatter.FormatDirectionOrPhase(activeSync.Direction, activeSync.Phase);
+            isSuccess = activeSync.Direction == SyncTransferDirection.Download;
+            isInfo = activeSync.Direction != SyncTransferDirection.Download;
+            isError = false;
+        }
+        else if (hasError)
+        {
+            stateBadge = Localizer.Get(LocKeys.Sync_BadgeError);
+            isSuccess = false;
+            isInfo = false;
+            isError = true;
+        }
+        else
+        {
+            stateBadge = Localizer.Get(LocKeys.Sync_BadgeReady);
+            isSuccess = true;
+            isInfo = false;
+            isError = false;
+        }
 
         return new PairedDeviceItem(
             Id: peer.DeviceId,
@@ -452,9 +508,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             IsPhone: false,
             IsPcPeer: true,
             StateBadgeText: stateBadge,
-            IsBadgeSuccess: !hasError,
-            IsBadgeInfo: false,
-            IsBadgeError: hasError,
+            IsBadgeSuccess: isSuccess,
+            IsBadgeInfo: isInfo,
+            IsBadgeError: isError,
             StatusText: statusLabel,
             StatusIsError: hasError,
             CustomFolderSummary: "");
@@ -1339,54 +1395,50 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (_disposed)
             return;
-        var statuses = Server.Sync.GetStatuses();
-        var active = statuses.FirstOrDefault(s => s.Active);
-        if (active is not null)
-        {
-            SyncActive = true;
-            SyncIndeterminate = active.Total <= 0;
-            SyncProgressMax = active.Total > 0 ? active.Total : 1;
-            SyncProgressValue = active.Total > 0 ? Math.Clamp(active.Done, 0, active.Total) : 0;
-            var catLabel = AppLocalization.CategoryLabel(active.Category ?? SyncCategory.Photos);
-            var detail = active.Total > 0
-                ? $"{active.Done}/{active.Total}" + (string.IsNullOrEmpty(active.CurrentFile) ? "" : $" · {active.CurrentFile}")
-                : (string.IsNullOrEmpty(active.Phase) ? Localizer.Get(LocKeys.Sync_ScanningPhase) : active.Phase);
-            SyncText = Localizer.Get(LocKeys.Sync_ActiveMain, active.DeviceName, catLabel, detail);
-            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ActiveSummary, active.DeviceName, catLabel, detail);
-            PhoneSyncSummaryIsError = false;
-            return;
-        }
 
-        SyncActive = false;
-        SyncIndeterminate = false;
-        SyncProgressMax = 1;
-        SyncProgressValue = 0;
+        var statuses = Server.Sync.GetStatuses();
+        var meshActiveSyncs = Server.MeshSync.GetActiveSyncs();
+        var activeSessions = SyncStatusFormatter.BuildActiveSessions(statuses, meshActiveSyncs);
+
+        ActiveSyncItems.Clear();
+        foreach (var session in activeSessions)
+            ActiveSyncItems.Add(session);
+        OnPropertyChanged(nameof(HasActiveSync));
+        OnPropertyChanged(nameof(ActiveSyncBadgeText));
 
         var phones = Server.Devices.List().Where(d => d.Role != "server" && d.Role != "viewer").ToList();
+        var peers = Server.Mesh.ListPeers();
         var phoneIds = phones.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        var phoneStatuses = statuses.Where(s => phoneIds.Contains(s.DeviceId)).ToList();
-        var latestError = phoneStatuses.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.Error));
-        var latestCompleted = phoneStatuses.FirstOrDefault(s => s.LastCompletedAt is not null);
-        var showLatestError = latestError is not null
-                              && (latestCompleted is null || latestError.UpdatedAt >= latestCompleted.UpdatedAt);
+        var phoneStatuses = statuses.Where(s => phoneIds.Contains(s.DeviceId) || s.Active).ToList();
+        var activePhone = phoneStatuses.FirstOrDefault(s => s.Active);
+        var latestPhoneError = phoneStatuses.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.Error));
+        var latestPhoneCompleted = phoneStatuses.FirstOrDefault(s => s.LastCompletedAt is not null);
+        var showLatestPhoneError = latestPhoneError is not null
+                                   && (latestPhoneCompleted is null || latestPhoneError.UpdatedAt >= latestPhoneCompleted.UpdatedAt);
 
-        if (!Server.Settings.PhoneSyncEnabled)
+        // Phone-specific card header summary.
+        if (activePhone is not null)
         {
-            SyncText = Localizer.Get(LocKeys.Sync_PhoneDisabledMain);
+            var catLabel = AppLocalization.CategoryLabel(activePhone.Category ?? SyncCategory.Photos);
+            var dirLabel = SyncStatusFormatter.FormatDirectionOrPhase(activePhone.Direction, activePhone.Phase);
+            var detail = activePhone.Total > 0
+                ? $"{dirLabel} · {activePhone.Done}/{activePhone.Total}" + (string.IsNullOrEmpty(activePhone.CurrentFile) ? "" : $" · {activePhone.CurrentFile}")
+                : (string.IsNullOrEmpty(activePhone.CurrentFile) ? dirLabel : $"{dirLabel} · {activePhone.CurrentFile}");
+            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ActiveSummary, activePhone.DeviceName, catLabel, detail);
+            PhoneSyncSummaryIsError = false;
+        }
+        else if (!Server.Settings.PhoneSyncEnabled)
+        {
             PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_PhoneDisabledSummary);
             PhoneSyncSummaryIsError = false;
-            return;
         }
-
-        if (showLatestError && latestError is { Error: { Length: > 0 } err })
+        else if (showLatestPhoneError && latestPhoneError is { Error: { Length: > 0 } phoneErr })
         {
-            SyncText = Localizer.Get(LocKeys.Sync_ErrorMain, latestError.DeviceName, err);
-            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ErrorSummary, latestError.DeviceName, err);
+            PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ErrorSummary, latestPhoneError.DeviceName, phoneErr);
             PhoneSyncSummaryIsError = true;
         }
         else if (phones.Count == 0)
         {
-            SyncText = Localizer.Get(LocKeys.Sync_NoPhonesMain);
             PhoneSyncSummaryText = "";
             PhoneSyncSummaryIsError = false;
         }
@@ -1396,41 +1448,87 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             var configuredPhoneCount = phones.Count(p =>
                 Server.Sync.ResolveDirectory(p.Id, p.Name, SyncCategory.Photos, createFallbackIfRootExists: false) is not null
                 || Server.Sync.ResolveDirectory(p.Id, p.Name, SyncCategory.Screenshots, createFallbackIfRootExists: false) is not null);
-            if (latestCompleted is { LastCompletedAt: { } completed })
-            {
-                SyncText = Localizer.Get(LocKeys.Sync_IdleCompleted, latestCompleted.DeviceName, $"{completed:MM-dd HH:mm:ss}", latestCompleted.LastSummary);
-                PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_RowLastSync, $"{completed:MM-dd HH:mm}", latestCompleted.LastSummary);
-            }
+            if (latestPhoneCompleted is { LastCompletedAt: { } completed })
+                PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_RowLastSync, $"{completed:MM-dd HH:mm}", latestPhoneCompleted.LastSummary);
             else if (configuredPhoneCount == 0)
-            {
-                SyncText = Localizer.Get(LocKeys.Sync_NoneConfiguredMain);
                 PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_NoneConfiguredSummary, phones.Count);
-            }
             else
-            {
-                SyncText = Localizer.Get(LocKeys.Sync_ReadyMain);
                 PhoneSyncSummaryText = Localizer.Get(LocKeys.Sync_ReadySummary, configuredPhoneCount);
-            }
         }
-    }
 
-    private static string FormatDeviceSyncStatus(DeviceSyncStatus? status)
-    {
-        if (status is null)
-            return Localizer.Get(LocKeys.Sync_RowNeverSynced);
-        if (status.Active)
+        // Unified active sync state (Status card + Sync tab progress).
+        if (activeSessions.Count > 0)
         {
-            var cat = AppLocalization.CategoryLabel(status.Category ?? SyncCategory.Photos);
-            return status.Total > 0
-                ? Localizer.Get(LocKeys.Sync_RowSyncingCount, cat, status.Done, status.Total, status.CurrentFile).Trim()
-                : Localizer.Get(LocKeys.Sync_RowSyncingPhase, cat, status.Phase);
+            var primary = activeSessions[0];
+            SyncActive = true;
+            SyncIndeterminate = primary.IsIndeterminate;
+            SyncProgressMax = primary.ProgressMax;
+            SyncProgressValue = primary.ProgressValue;
+            SyncText = SyncStatusFormatter.FormatStatusCardActiveText(activeSessions);
+            SyncIdleSummaryText = "";
+            return;
         }
 
-        if (!string.IsNullOrWhiteSpace(status.Error))
-            return Localizer.Get(LocKeys.Sync_RowLastError, status.Error);
-        if (status.LastCompletedAt is { } completed)
-            return Localizer.Get(LocKeys.Sync_RowLastSync, $"{completed:MM-dd HH:mm}", status.LastSummary);
-        return Localizer.Get(LocKeys.Sync_RowNeverSynced);
+        SyncActive = false;
+        SyncIndeterminate = false;
+        SyncProgressMax = 1;
+        SyncProgressValue = 0;
+
+        var overview = Localizer.Get(LocKeys.Sync_IdleOverview, peers.Count, phones.Count);
+        var latestMeshErrorPeer = peers.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.LastError));
+        var latestMeshCompletedPeer = peers
+            .Where(p => p.LastSyncedAt is not null)
+            .OrderByDescending(p => p.LastSyncedAt)
+            .FirstOrDefault();
+
+        if (!Server.Settings.PhoneSyncEnabled && peers.Count == 0)
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_PhoneDisabledMain);
+            SyncIdleSummaryText = overview;
+            return;
+        }
+
+        if (showLatestPhoneError && latestPhoneError is { Error: { Length: > 0 } err })
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_ErrorMain, latestPhoneError.DeviceName, err);
+            SyncIdleSummaryText = $"{overview} · {SyncText}";
+        }
+        else if (latestMeshErrorPeer is { LastError: { Length: > 0 } meshErr })
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_MeshIdleError, latestMeshErrorPeer.Name, meshErr);
+            SyncIdleSummaryText = $"{overview} · {SyncText}";
+        }
+        else if (latestPhoneCompleted is { LastCompletedAt: { } completed }
+                 && (latestMeshCompletedPeer?.LastSyncedAt is null || completed >= latestMeshCompletedPeer.LastSyncedAt.Value))
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_IdleCompleted, latestPhoneCompleted.DeviceName, $"{completed:MM-dd HH:mm:ss}", latestPhoneCompleted.LastSummary);
+            SyncIdleSummaryText = $"{overview} · {Localizer.Get(LocKeys.Sync_RowLastSync, $"{completed:MM-dd HH:mm}", $"{latestPhoneCompleted.DeviceName} ({latestPhoneCompleted.LastSummary})")}";
+        }
+        else if (latestMeshCompletedPeer is { LastSyncedAt: { } meshTs })
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_MeshIdleCompleted, latestMeshCompletedPeer.Name, $"{meshTs:MM-dd HH:mm:ss}", latestMeshCompletedPeer.LastSyncSummary);
+            SyncIdleSummaryText = $"{overview} · {SyncText}";
+        }
+        else if (!Server.Settings.PhoneSyncEnabled)
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_PhoneDisabledMain);
+            SyncIdleSummaryText = overview;
+        }
+        else if (phones.Count == 0)
+        {
+            SyncText = Localizer.Get(LocKeys.Sync_NoPhonesMain);
+            SyncIdleSummaryText = overview;
+        }
+        else
+        {
+            var configuredPhoneCount = phones.Count(p =>
+                Server.Sync.ResolveDirectory(p.Id, p.Name, SyncCategory.Photos, createFallbackIfRootExists: false) is not null
+                || Server.Sync.ResolveDirectory(p.Id, p.Name, SyncCategory.Screenshots, createFallbackIfRootExists: false) is not null);
+            SyncText = configuredPhoneCount == 0
+                ? Localizer.Get(LocKeys.Sync_NoneConfiguredMain)
+                : Localizer.Get(LocKeys.Sync_ReadyMain);
+            SyncIdleSummaryText = overview;
+        }
     }
 
     private static bool TryEnsureDirectory(string path, out string error)
@@ -1766,6 +1864,40 @@ public sealed partial class DevicePhoneSyncFolderEditor : ObservableObject
     public bool HasScreenshotsDirectory => !string.IsNullOrWhiteSpace(ScreenshotsDirectory);
 
     public bool HasConfiguredFolders => HasPhotosDirectory || HasScreenshotsDirectory;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSyncStatusText))]
+    private string _syncStatusText = "";
+
+    [ObservableProperty]
+    private bool _syncStatusIsError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSyncStateBadge))]
+    private string _syncStateBadgeText = "";
+
+    [ObservableProperty]
+    private bool _isSyncBadgeSuccess;
+
+    [ObservableProperty]
+    private bool _isSyncBadgeInfo;
+
+    [ObservableProperty]
+    private bool _isSyncBadgeError;
+
+    public bool HasSyncStatusText => !string.IsNullOrWhiteSpace(SyncStatusText);
+
+    public bool HasSyncStateBadge => !string.IsNullOrWhiteSpace(SyncStateBadgeText);
+
+    public void UpdateSyncState(string statusText, bool isError, string stateBadge, bool badgeSuccess, bool badgeInfo, bool badgeError)
+    {
+        SyncStatusText = statusText;
+        SyncStatusIsError = isError;
+        SyncStateBadgeText = stateBadge;
+        IsSyncBadgeSuccess = badgeSuccess;
+        IsSyncBadgeInfo = badgeInfo;
+        IsSyncBadgeError = badgeError;
+    }
 
     public string BadgeText => (HasPhotosDirectory, HasScreenshotsDirectory) switch
     {

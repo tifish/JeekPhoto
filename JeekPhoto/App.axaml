@@ -13,6 +13,7 @@
                     <NativeMenu>
                         <NativeMenuItem Header="{loc:Localize Tray_BrowsePhotos}" Click="OnBrowseClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_OpenManagement}" Click="OnOpenClicked" />
+                        <NativeMenuItem Header="{loc:Localize Tray_Sync}" Click="OnSyncClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_Settings}" Click="OnSettingsClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_MobileDownload}" Click="OnMobileDownloadClicked" />
                         <NativeMenuItem Header="{loc:Localize Tray_PairPhone}" Click="OnPairClicked" />

@@ -2470,7 +2470,15 @@ public sealed class SyncedPhoneLibrary : IDisposable
     private static string FormatStatusText(DeviceSyncStatus? status)
     {
         if (status is { Active: true })
-            return status.Total > 0 ? $"正在同步 {status.Done}/{status.Total}" : "正在同步…";
+        {
+            var dirLabel = status.Direction switch
+            {
+                SyncTransferDirection.Upload => "上传中",
+                SyncTransferDirection.Download => "下载中",
+                _ => "正在同步",
+            };
+            return status.Total > 0 ? $"{dirLabel} {status.Done}/{status.Total}" : $"{dirLabel}…";
+        }
         if (status is { Error.Length: > 0 })
             return $"上次同步出错：{status.Error}";
         if (status is { LastCompletedAt: { } completed })

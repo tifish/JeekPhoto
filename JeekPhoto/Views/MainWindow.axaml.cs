@@ -91,23 +91,52 @@ public partial class MainWindow : Window
         };
     }
 
+    public string ActiveTabName =>
+        SyncTab.IsChecked == true ? "Sync"
+        : SettingsTab.IsChecked == true ? "Settings"
+        : "Status";
+
     public void ShowStatus() => StatusTab.IsChecked = true;
 
-    public void ShowSettings(bool expandConnectPc = false, string? section = null)
+    public void ShowSync(bool expandConnectPc = false, string? section = null)
     {
-        SettingsTab.IsChecked = true;
+        SyncTab.IsChecked = true;
         if (expandConnectPc && Vm is { } vm)
             vm.IsConnectPcExpanded = true;
         Control? target = section?.ToLowerInvariant() switch
         {
+            "activity" or "active" => ActiveSyncCard,
+            "mesh" or "pc" => MeshSyncCard,
+            "phone" or "phone_sync" => PhoneSyncCard,
+            _ => expandConnectPc ? MeshSyncCard : null,
+        };
+        if (target is not null)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(
+                () => SyncScrollViewer.Offset = new(0, target.Bounds.Y),
+                Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    public void ShowSettings(bool expandConnectPc = false, string? section = null)
+    {
+        var normalized = section?.ToLowerInvariant();
+        if (expandConnectPc || normalized is "sync" or "phone_sync" or "mesh" or "pc")
+        {
+            ShowSync(expandConnectPc, normalized);
+            return;
+        }
+
+        SettingsTab.IsChecked = true;
+        Control? target = normalized switch
+        {
             "appearance" => AppearanceCard,
             "storage" => StorageCard,
             "root" => RootDirectoryCard,
-            "phone_sync" => PhoneSyncCard,
             "pairing" => PairingCard,
             "network" => CacheNetworkCard,
             "system" => SystemCard,
-            _ => expandConnectPc ? PairingCard : null,
+            _ => null,
         };
         if (target is not null)
         {
@@ -165,6 +194,10 @@ public partial class MainWindow : Window
     private void OnDownloadLinkClicked(object? sender, RoutedEventArgs e) => ShowDownloadLink();
 
     private void OnBrowseClicked(object? sender, RoutedEventArgs e) => App.ShowBrowser();
+
+    private void OnSyncQuickClicked(object? sender, RoutedEventArgs e) => ShowSync();
+
+    private void OnConnectPcFromSettingsClicked(object? sender, RoutedEventArgs e) => ShowSync(expandConnectPc: true, section: "pc");
 
     private void OnSettingsQuickClicked(object? sender, RoutedEventArgs e) => ShowSettings();
 

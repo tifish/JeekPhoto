@@ -307,6 +307,20 @@ public sealed record SyncConflictRenameResponse(
     long LastModifiedMs,
     long Revision = 0);
 
+/// <summary>
+/// Transfer direction relative to the reporting/viewing endpoint:
+/// Upload = sending data/files to peer; Download = receiving data/files from peer;
+/// None = non-transfer phase (scanning, comparing, renaming, deleting).
+/// In <see cref="SyncProgressReport"/>, this is reported from the phone client's perspective
+/// (matching <c>Uploaded</c>/<c>Downloaded</c>), and converted by the PC server to the PC's perspective.
+/// </summary>
+public enum SyncTransferDirection
+{
+    None,
+    Upload,
+    Download,
+}
+
 public sealed record SyncProgressReport(
     bool Active,
     SyncCategory? Category,
@@ -318,7 +332,8 @@ public sealed record SyncProgressReport(
     int Downloaded,
     int DeletedRemote,
     int DeletedLocal,
-    string? Error = null);
+    string? Error = null,
+    SyncTransferDirection? Direction = null);
 
 public sealed record ImportFromSyncRequest(
     SyncCategory Category,

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -94,6 +95,32 @@ internal sealed class MeshPhoneSyncBaselinesData
     public Dictionary<string, MeshPeerPhoneBaselines> Peers { get; set; } = new(StringComparer.Ordinal);
 }
 
+public enum MeshSyncRole
+{
+    /// <summary>This PC initiated the mesh sync connection to the peer PC.</summary>
+    Initiator,
+    /// <summary>The peer PC connected to this PC's MeshApi.</summary>
+    Responder,
+}
+
+public sealed class MeshActiveSyncStatus
+{
+    public string PeerId { get; init; } = "";
+    public string PeerName { get; init; } = "";
+    public MeshSyncRole Role { get; init; }
+    /// <summary>Transfer direction from this local PC's perspective (Upload = sending to peer; Download = receiving from peer).</summary>
+    public SyncTransferDirection Direction { get; init; }
+    /// <summary>Logical sync area: "mesh", "database", "root", or "phone".</summary>
+    public string Scope { get; init; } = "";
+    /// <summary>Phase key: "connecting", "comparing", "database", "root", or "phone".</summary>
+    public string Phase { get; init; } = "";
+    public string CurrentFile { get; init; } = "";
+    public int Done { get; init; }
+    public int Total { get; init; }
+    public DateTimeOffset StartedAt { get; init; }
+    public DateTimeOffset UpdatedAt { get; init; }
+}
+
 /// <summary>
 /// Peer-to-peer mesh coordinator for JeekPhoto PC servers:
 /// - Handles outbound pairing with other JeekPhoto PCs (merging meshes without sync groups).
@@ -140,6 +167,400 @@ public sealed class MeshSyncService : IDisposable
     private volatile bool _disposed;
     private readonly AsyncLocal<bool> _suppressStoreEvents = new();
     private readonly AsyncLocal<bool> _suppressDeviceEvents = new();
+    private readonly ConcurrentDictionary<string, MeshActiveSyncEntry> _activeInitiatorSyncs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PassivePeerActivity> _activeResponderSyncs = new(StringComparer.Ordinal);
+
+    internal TimeSpan PassiveGraceWindow { get; set; } = TimeSpan.FromSeconds(2.5);
+    internal TimeSpan ActiveStaleTimeout { get; set; } = TimeSpan.FromMinutes(2);
+    internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
+
+    private sealed class MeshActiveSyncEntry
+    {
+        public readonly Lock Gate = new();
+        public string PeerId = "";
+        public string PeerName = "";
+        public SyncTransferDirection Direction;
+        public string Scope = "";
+        public string Phase = "";
+        public string CurrentFile = "";
+        public int Done;
+        public int Total;
+        public DateTimeOffset StartedAt;
+        public DateTimeOffset UpdatedAt;
+    }
+
+    private sealed class PassivePeerActivity
+    {
+        public readonly Lock Gate = new();
+        public string PeerId = "";
+        public string PeerName = "";
+        public int InFlightCount;
+        public SyncTransferDirection Direction;
+        public string Scope = "";
+        public string Phase = "";
+        public string CurrentFile = "";
+        public DateTimeOffset StartedAt;
+        public DateTimeOffset UpdatedAt;
+        public DateTimeOffset LastCompletedAt;
+        public long CleanupVersion;
+    }
+
+    private sealed class PassiveSyncScope(MeshSyncService owner, string peerId) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                owner.EndPassiveSync(peerId);
+        }
+    }
+
+    private sealed class InitiatorSyncScope(MeshSyncService owner, string peerId) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                owner.EndInitiatorSync(peerId);
+        }
+    }
+
+#if DEBUG
+    private readonly Lock _simGate = new();
+    private IReadOnlyList<MeshActiveSyncStatus>? _simulatedActiveSyncs;
+    private DateTimeOffset _simulatedUntil;
+
+    public void SetSimulatedActiveSyncs(IReadOnlyList<MeshActiveSyncStatus> statuses, TimeSpan duration)
+    {
+        var clamped = duration <= TimeSpan.Zero ? TimeSpan.FromSeconds(15)
+            : duration > TimeSpan.FromSeconds(120) ? TimeSpan.FromSeconds(120)
+            : duration;
+        lock (_simGate)
+        {
+            _simulatedActiveSyncs = statuses.ToList();
+            _simulatedUntil = UtcNow() + clamped;
+        }
+        NotifyChanged();
+    }
+
+    public void ClearSimulatedActiveSyncs()
+    {
+        bool had;
+        lock (_simGate)
+        {
+            had = _simulatedActiveSyncs is not null;
+            _simulatedActiveSyncs = null;
+            _simulatedUntil = default;
+        }
+        if (had)
+            NotifyChanged();
+    }
+
+    private IReadOnlyList<MeshActiveSyncStatus>? GetActiveSimulation(DateTimeOffset now)
+    {
+        lock (_simGate)
+        {
+            if (_simulatedActiveSyncs is null)
+                return null;
+            if (now > _simulatedUntil)
+            {
+                _simulatedActiveSyncs = null;
+                _simulatedUntil = default;
+                return null;
+            }
+            return _simulatedActiveSyncs;
+        }
+    }
+#endif
+
+    private void NotifyChanged()
+    {
+        if (!_disposed)
+            Changed?.Invoke();
+    }
+
+    /// <summary>Returns all currently active PC-to-PC mesh sync sessions (both initiated by this PC and incoming via MeshApi).</summary>
+    public IReadOnlyList<MeshActiveSyncStatus> GetActiveSyncs()
+    {
+        var now = UtcNow();
+        var list = new List<MeshActiveSyncStatus>();
+
+#if DEBUG
+        if (GetActiveSimulation(now) is { Count: > 0 } simulated)
+        {
+            foreach (var s in simulated)
+            {
+                list.Add(new MeshActiveSyncStatus
+                {
+                    PeerId = s.PeerId,
+                    PeerName = s.PeerName,
+                    Role = s.Role,
+                    Direction = s.Direction,
+                    Scope = s.Scope,
+                    Phase = s.Phase,
+                    CurrentFile = s.CurrentFile,
+                    Done = s.Done,
+                    Total = s.Total,
+                    StartedAt = s.StartedAt == default ? now : s.StartedAt,
+                    UpdatedAt = now,
+                });
+            }
+        }
+#endif
+
+        foreach (var kv in _activeInitiatorSyncs)
+        {
+            var entry = kv.Value;
+            MeshActiveSyncStatus? snapshot = null;
+            lock (entry.Gate)
+            {
+                if ((now - entry.UpdatedAt) <= ActiveStaleTimeout)
+                {
+                    snapshot = new MeshActiveSyncStatus
+                    {
+                        PeerId = entry.PeerId,
+                        PeerName = entry.PeerName,
+                        Role = MeshSyncRole.Initiator,
+                        Direction = entry.Direction,
+                        Scope = entry.Scope,
+                        Phase = entry.Phase,
+                        CurrentFile = entry.CurrentFile,
+                        Done = entry.Done,
+                        Total = entry.Total,
+                        StartedAt = entry.StartedAt,
+                        UpdatedAt = entry.UpdatedAt,
+                    };
+                }
+            }
+            if (snapshot is not null)
+                list.Add(snapshot);
+        }
+
+        foreach (var kv in _activeResponderSyncs)
+        {
+            var entry = kv.Value;
+            MeshActiveSyncStatus? snapshot = null;
+            var expired = false;
+            lock (entry.Gate)
+            {
+                var stale = (now - entry.UpdatedAt) > ActiveStaleTimeout;
+                var graceExpired = entry.InFlightCount == 0 && (now - entry.LastCompletedAt) > PassiveGraceWindow;
+                if (stale || graceExpired)
+                {
+                    expired = true;
+                }
+                else
+                {
+                    snapshot = new MeshActiveSyncStatus
+                    {
+                        PeerId = entry.PeerId,
+                        PeerName = entry.PeerName,
+                        Role = MeshSyncRole.Responder,
+                        Direction = entry.Direction,
+                        Scope = entry.Scope,
+                        Phase = entry.Phase,
+                        CurrentFile = entry.CurrentFile,
+                        Done = 0,
+                        Total = 0,
+                        StartedAt = entry.StartedAt,
+                        UpdatedAt = entry.UpdatedAt,
+                    };
+                }
+            }
+
+            if (expired)
+                _activeResponderSyncs.TryRemove(kv.Key, out _);
+            else if (snapshot is not null)
+                list.Add(snapshot);
+        }
+
+        return list.OrderBy(s => s.StartedAt).ThenBy(s => s.PeerName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    internal IDisposable BeginInitiatorSyncScope(
+        string peerId,
+        string peerName,
+        SyncTransferDirection direction,
+        string scope,
+        string phase,
+        string currentFile = "",
+        int done = 0,
+        int total = 0)
+    {
+        BeginInitiatorSync(peerId, peerName, direction, scope, phase, currentFile, done, total);
+        return new InitiatorSyncScope(this, peerId);
+    }
+
+    private void BeginInitiatorSync(
+        string peerId,
+        string peerName,
+        SyncTransferDirection direction = SyncTransferDirection.None,
+        string scope = "mesh",
+        string phase = "connecting",
+        string currentFile = "",
+        int done = 0,
+        int total = 0)
+    {
+        var now = UtcNow();
+        var entry = _activeInitiatorSyncs.GetOrAdd(peerId, _ => new MeshActiveSyncEntry());
+        lock (entry.Gate)
+        {
+            entry.PeerId = peerId;
+            entry.PeerName = string.IsNullOrWhiteSpace(peerName) ? peerId : peerName;
+            entry.Direction = direction;
+            entry.Scope = scope;
+            entry.Phase = phase;
+            entry.CurrentFile = currentFile;
+            entry.Done = done;
+            entry.Total = total;
+            entry.StartedAt = now;
+            entry.UpdatedAt = now;
+        }
+        NotifyChanged();
+    }
+
+    internal void UpdateInitiatorSync(
+        string peerId,
+        SyncTransferDirection direction,
+        string scope,
+        string phase,
+        string currentFile = "",
+        int done = 0,
+        int total = 0)
+    {
+        if (!_activeInitiatorSyncs.TryGetValue(peerId, out var entry))
+            return;
+        var now = UtcNow();
+        lock (entry.Gate)
+        {
+            entry.Direction = direction;
+            entry.Scope = scope;
+            entry.Phase = phase;
+            entry.CurrentFile = currentFile;
+            entry.Done = done;
+            entry.Total = total;
+            entry.UpdatedAt = now;
+        }
+        NotifyChanged();
+    }
+
+    private void EndInitiatorSync(string peerId)
+    {
+        if (_activeInitiatorSyncs.TryRemove(peerId, out _))
+            NotifyChanged();
+    }
+
+    /// <summary>
+    /// Tracks an incoming peer desktop sync operation handled by MeshApi from the local PC's perspective:
+    /// Upload = peer is pulling/downloading data from this PC; Download = peer is pushing/uploading data to this PC.
+    /// Automatically expires after <see cref="PassiveGraceWindow"/> once all in-flight requests complete.
+    /// </summary>
+    public IDisposable BeginPassiveSync(
+        PairedDevice peerDevice,
+        SyncTransferDirection localDirection,
+        string scope,
+        string phase,
+        string currentFile = "")
+    {
+        var now = UtcNow();
+        var peerName = _server.Mesh.GetPeer(peerDevice.Id)?.Name;
+        if (string.IsNullOrWhiteSpace(peerName))
+            peerName = string.IsNullOrWhiteSpace(peerDevice.Name) ? peerDevice.Id : peerDevice.Name;
+
+        var entry = _activeResponderSyncs.GetOrAdd(peerDevice.Id, _ => new PassivePeerActivity
+        {
+            PeerId = peerDevice.Id,
+            PeerName = peerName,
+            StartedAt = now,
+        });
+
+        lock (entry.Gate)
+        {
+            if (entry.InFlightCount == 0 && (now - entry.LastCompletedAt) > PassiveGraceWindow)
+                entry.StartedAt = now;
+            entry.PeerId = peerDevice.Id;
+            entry.PeerName = peerName;
+            entry.InFlightCount++;
+            entry.CleanupVersion++;
+            if (localDirection != SyncTransferDirection.None || entry.InFlightCount == 1)
+                entry.Direction = localDirection;
+            entry.Scope = scope;
+            entry.Phase = phase;
+            if (!string.IsNullOrEmpty(currentFile) || localDirection == SyncTransferDirection.None)
+                entry.CurrentFile = currentFile;
+            entry.UpdatedAt = now;
+        }
+
+        NotifyChanged();
+        return new PassiveSyncScope(this, peerDevice.Id);
+    }
+
+    private void EndPassiveSync(string peerId)
+    {
+        if (!_activeResponderSyncs.TryGetValue(peerId, out var entry))
+            return;
+
+        long cleanupVersion = 0;
+        var shouldScheduleCleanup = false;
+        var grace = PassiveGraceWindow;
+        var now = UtcNow();
+
+        lock (entry.Gate)
+        {
+            if (entry.InFlightCount > 0)
+                entry.InFlightCount--;
+            entry.UpdatedAt = now;
+            entry.LastCompletedAt = now;
+            if (entry.InFlightCount == 0)
+            {
+                if (grace <= TimeSpan.Zero)
+                {
+                    _activeResponderSyncs.TryRemove(peerId, out _);
+                }
+                else
+                {
+                    cleanupVersion = ++entry.CleanupVersion;
+                    shouldScheduleCleanup = true;
+                }
+            }
+        }
+
+        NotifyChanged();
+
+        if (shouldScheduleCleanup && !_disposed)
+        {
+            var delay = grace + TimeSpan.FromMilliseconds(150);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(delay, _disposeCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                if (!_activeResponderSyncs.TryGetValue(peerId, out var current) || !ReferenceEquals(current, entry))
+                    return;
+
+                var removed = false;
+                lock (entry.Gate)
+                {
+                    if (entry.InFlightCount == 0 && entry.CleanupVersion == cleanupVersion)
+                        removed = _activeResponderSyncs.TryRemove(peerId, out _);
+                }
+                if (removed)
+                    NotifyChanged();
+            });
+        }
+    }
 
     public MeshSyncService(PhotoServer server, string journalPath, string? rootBaselinesPath = null, string? phoneBaselinesPath = null)
     {
@@ -755,28 +1176,36 @@ public sealed class MeshSyncService : IDisposable
         if (gossipOnly)
             return true;
 
-        // 1. Automatic cross-desktop database sync (incremental, paginated, gzip-compressed).
-        var (favChanges, peopleChanges, dbChanges, dbHost, dbToken) =
-            await SyncDatabaseWithPeerAsync(client, peer, hosts, usedHost, currentToken, cancellationToken);
+        BeginInitiatorSync(peer.DeviceId, peer.Name, SyncTransferDirection.None, "mesh", "connecting");
+        try
+        {
+            // 1. Automatic cross-desktop database sync (incremental, paginated, gzip-compressed).
+            var (favChanges, peopleChanges, dbChanges, dbHost, dbToken) =
+                await SyncDatabaseWithPeerAsync(client, peer, hosts, usedHost, currentToken, cancellationToken);
 
-        // 2. Automatic PhotoRoot bidirectional file sync (only when both desktops have PhotoRoot configured;
-        //    strictly excludes any phone sync directories nested under PhotoRoot).
-        using var fileClient = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromMinutes(10));
-        var rootFileChanges = await SyncRootDirectoryWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
+            // 2. Automatic PhotoRoot bidirectional file sync (only when both desktops have PhotoRoot configured;
+            //    strictly excludes any phone sync directories nested under PhotoRoot).
+            using var fileClient = CreatePinnedClient(peer.Fingerprint, TimeSpan.FromMinutes(10));
+            var rootFileChanges = await SyncRootDirectoryWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
 
-        // 3. Automatic shared phone directory bidirectional file sync (when both desktops sync the same
-        //    phone's same directory, mapping to each desktop's own configured local folder).
-        var phoneFileChanges = await SyncSharedPhoneDirectoriesWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
+            // 3. Automatic shared phone directory bidirectional file sync (when both desktops sync the same
+            //    phone's same directory, mapping to each desktop's own configured local folder).
+            var phoneFileChanges = await SyncSharedPhoneDirectoriesWithPeerAsync(fileClient, peer, hosts, dbHost, dbToken, cancellationToken);
 
-        var parts = new List<string>(5);
-        if (favChanges > 0) parts.Add($"收藏 {favChanges}");
-        if (peopleChanges > 0) parts.Add($"人物 {peopleChanges}");
-        if (dbChanges > 0) parts.Add($"数据库 {dbChanges}");
-        if (rootFileChanges > 0) parts.Add($"根目录文件 {rootFileChanges}");
-        if (phoneFileChanges > 0) parts.Add($"手机目录文件 {phoneFileChanges}");
-        var summary = parts.Count > 0 ? $"同步 {string.Join("、", parts)} 项" : "已是最新";
-        _server.Mesh.UpdatePeerSyncResult(peerDeviceId, DateTimeOffset.Now, summary, error: null);
-        return true;
+            var parts = new List<string>(5);
+            if (favChanges > 0) parts.Add($"收藏 {favChanges}");
+            if (peopleChanges > 0) parts.Add($"人物 {peopleChanges}");
+            if (dbChanges > 0) parts.Add($"数据库 {dbChanges}");
+            if (rootFileChanges > 0) parts.Add($"根目录文件 {rootFileChanges}");
+            if (phoneFileChanges > 0) parts.Add($"手机目录文件 {phoneFileChanges}");
+            var summary = parts.Count > 0 ? $"同步 {string.Join("、", parts)} 项" : "已是最新";
+            _server.Mesh.UpdatePeerSyncResult(peerDeviceId, DateTimeOffset.Now, summary, error: null);
+            return true;
+        }
+        finally
+        {
+            EndInitiatorSync(peer.DeviceId);
+        }
     }
 
     private async Task<(T Response, string Host, string Token)> SendWithMeshAuthRetryAsync<T>(
@@ -870,6 +1299,7 @@ public sealed class MeshSyncService : IDisposable
         CancellationToken cancellationToken)
     {
         var cursor = GetPeerCursorCopy(peer.DeviceId);
+        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "database", "comparing");
 
         // 1. Exchange incremental Favorites + People journal and discover remote PhotoRoot status.
         MeshJournalSyncRequest journalReq;
@@ -954,6 +1384,7 @@ public sealed class MeshSyncService : IDisposable
         var dbChanges = 0;
 
         // 3. Paginated push: Faces -> ContentVectors -> (MediaMeta if peer has PhotoRoot, else People root seed faces).
+        var pushedRecords = 0;
         if (_server.People is { } peopleSvc)
         {
             while (true)
@@ -964,6 +1395,7 @@ public sealed class MeshSyncService : IDisposable
                 if (items.Count == 0)
                     break;
 
+                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "database", "database", done: pushedRecords);
                 var (_, h, tok) = await SendWithMeshAuthRetryAsync(
                     client, peer, hosts, activeHost, activeToken,
                     (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
@@ -973,6 +1405,7 @@ public sealed class MeshSyncService : IDisposable
                 activeHost = h;
                 activeToken = tok;
                 pushedAny = true;
+                pushedRecords += items.Count;
                 cursor.PushFacesTs = lastTs;
                 cursor.PushFacesKey = lastKey;
                 SavePeerCursor(peer.DeviceId, cursor);
@@ -996,6 +1429,7 @@ public sealed class MeshSyncService : IDisposable
                     foreach (var chunk in ChunkByApproxSize(seedItems, PageLimit, PageMaxBytes, r => r.MediaKey.Length + r.Faces.Count * 1500 + 96))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "database", "database", done: pushedRecords);
                         var (_, h, tok) = await SendWithMeshAuthRetryAsync(
                             client, peer, hosts, activeHost, activeToken,
                             (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
@@ -1005,6 +1439,7 @@ public sealed class MeshSyncService : IDisposable
                         activeHost = h;
                         activeToken = tok;
                         pushedAny = true;
+                        pushedRecords += chunk.Count;
                     }
                     cursor.PushSeedFacesTs = Math.Max(cursor.PushSeedFacesTs, maxSeedTs);
                     SavePeerCursor(peer.DeviceId, cursor);
@@ -1022,6 +1457,7 @@ public sealed class MeshSyncService : IDisposable
                 if (items.Count == 0)
                     break;
 
+                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "database", "database", done: pushedRecords);
                 var (_, h, tok) = await SendWithMeshAuthRetryAsync(
                     client, peer, hosts, activeHost, activeToken,
                     (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
@@ -1031,6 +1467,7 @@ public sealed class MeshSyncService : IDisposable
                 activeHost = h;
                 activeToken = tok;
                 pushedAny = true;
+                pushedRecords += items.Count;
                 cursor.PushVectorsTs = lastTs;
                 cursor.PushVectorsKey = lastKey;
                 SavePeerCursor(peer.DeviceId, cursor);
@@ -1049,6 +1486,7 @@ public sealed class MeshSyncService : IDisposable
                 if (items.Count == 0)
                     break;
 
+                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "database", "database", done: pushedRecords);
                 var (_, h, tok) = await SendWithMeshAuthRetryAsync(
                     client, peer, hosts, activeHost, activeToken,
                     (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/push",
@@ -1058,6 +1496,7 @@ public sealed class MeshSyncService : IDisposable
                 activeHost = h;
                 activeToken = tok;
                 pushedAny = true;
+                pushedRecords += items.Count;
                 cursor.PushMetaTs = lastTs;
                 cursor.PushMetaKey = lastKey;
                 SavePeerCursor(peer.DeviceId, cursor);
@@ -1082,10 +1521,12 @@ public sealed class MeshSyncService : IDisposable
         // 4. Paginated pull: Faces -> ContentVectors -> (MediaMeta if local has PhotoRoot, else People root seed faces).
         var pulledFaceChanges = 0;
         var pulledVectorChanges = 0;
+        var pulledRecords = 0;
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "database", "database", done: pulledRecords);
             var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
                 client, peer, hosts, activeHost, activeToken,
                 (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/pull",
@@ -1100,6 +1541,7 @@ public sealed class MeshSyncService : IDisposable
                 var c = localPeople.MergeSyncedFaceRecords(resp.FaceRecords, applyImmediately: false);
                 pulledFaceChanges += c;
                 dbChanges += c;
+                pulledRecords += resp.FaceRecords.Count;
             }
             if (resp.FaceRecords is { Count: > 0 })
             {
@@ -1126,6 +1568,7 @@ public sealed class MeshSyncService : IDisposable
                 foreach (var keyChunk in seedKeys.Chunk(200))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "database", "database", done: pulledRecords);
                     var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
                         client, peer, hosts, activeHost, activeToken,
                         (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/seeds",
@@ -1140,6 +1583,7 @@ public sealed class MeshSyncService : IDisposable
                         var c = localPeopleForSeeds.MergeSyncedFaceRecords(resp.FaceRecords, applyImmediately: false);
                         pulledFaceChanges += c;
                         dbChanges += c;
+                        pulledRecords += resp.FaceRecords.Count;
                     }
                     if (resp.MaxUpdatedAtMs > maxSeedTs)
                         maxSeedTs = resp.MaxUpdatedAtMs;
@@ -1152,6 +1596,7 @@ public sealed class MeshSyncService : IDisposable
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "database", "database", done: pulledRecords);
             var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
                 client, peer, hosts, activeHost, activeToken,
                 (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/pull",
@@ -1166,6 +1611,7 @@ public sealed class MeshSyncService : IDisposable
                 var c = localContent.MergeSyncedContentVectors(resp.ContentVectors, applyImmediately: false);
                 pulledVectorChanges += c;
                 dbChanges += c;
+                pulledRecords += resp.ContentVectors.Count;
             }
             if (resp.ContentVectors is { Count: > 0 })
             {
@@ -1182,6 +1628,7 @@ public sealed class MeshSyncService : IDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "database", "database", done: pulledRecords);
                 var (resp, h, tok) = await SendWithMeshAuthRetryAsync(
                     client, peer, hosts, activeHost, activeToken,
                     (host, t, ct) => PostGzipJsonAsync(client, $"https://{host}/api/v1/mesh/sync/db/pull",
@@ -1194,6 +1641,7 @@ public sealed class MeshSyncService : IDisposable
                 if (resp.MediaMeta is { Count: > 0 })
                 {
                     dbChanges += MergeRemoteMediaMeta(resp.MediaMeta);
+                    pulledRecords += resp.MediaMeta.Count;
                     cursor.PullMetaTs = resp.LastUpdatedAtMs;
                     cursor.PullMetaKey = resp.LastMediaKey;
                     SavePeerCursor(peer.DeviceId, cursor);
@@ -1561,6 +2009,7 @@ public sealed class MeshSyncService : IDisposable
         if (!localConfig.Configured || !localConfig.DirectoryExists || !localConfig.MarkerValid)
             return 0;
 
+        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "root", "comparing");
         var (remoteConfig, host, currentToken) = await SendWithMeshAuthRetryAsync(
             client, peer, hosts, preferredHost, token,
             (h, tok, ct) => GetJsonAsync(client, $"https://{h}/api/v1/mesh/root/config",
@@ -1607,6 +2056,8 @@ public sealed class MeshSyncService : IDisposable
         var fileOps = 0;
         var localMutatedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var selfId = _server.Mesh.DeviceId;
+        var totalWork = actions.Count(a => a is not SyncPlanAction.RecordBaselineOnly and not SyncPlanAction.PruneBaseline);
+        var doneWork = 0;
 
         try
         {
@@ -1629,6 +2080,7 @@ public sealed class MeshSyncService : IDisposable
                         break;
 
                     case SyncPlanAction.Upload upload:
+                        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "root", "root", upload.Local.RelativePath, doneWork, totalWork);
                         if (_server.RootSync.TryResolveDownload(upload.Local.RelativePath, out var localPath, out _, out var localMtime))
                         {
                             var uploaded = await UploadRootFileToPeerAsync(
@@ -1640,6 +2092,7 @@ public sealed class MeshSyncService : IDisposable
                                 fileOps++;
                             }
                         }
+                        doneWork++;
                         break;
 
                     case SyncPlanAction.Download download:
@@ -1652,9 +2105,11 @@ public sealed class MeshSyncService : IDisposable
                             baselineMap[download.Remote.RelativePath] = new SyncBaselineRecord(
                                 download.Remote.RelativePath, existingSize, existingMtime, download.Remote.LastModifiedMs);
                             baselineChanged = true;
+                            doneWork++;
                             break;
                         }
 
+                        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "root", "root", download.Remote.RelativePath, doneWork, totalWork);
                         var committed = await DownloadRootFileFromPeerAsync(
                             client, activeHost, activeToken, download.Remote.RelativePath, download.Remote.LastModifiedMs,
                             overwrite: download.ReplaceExisting is not null, selfId, cancellationToken);
@@ -1665,11 +2120,13 @@ public sealed class MeshSyncService : IDisposable
                             fileOps++;
                             AddTouchedRelativeDir(localMutatedDirs, committed.FileName);
                         }
+                        doneWork++;
                         break;
                     }
 
                     case SyncPlanAction.DeleteRemote delRemote:
                     {
+                        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "root", "root", delRemote.Remote.RelativePath, doneWork, totalWork);
                         var (status, body) = await PostJsonAsync(
                             client,
                             $"https://{activeHost}/api/v1/mesh/root/delete",
@@ -1684,11 +2141,13 @@ public sealed class MeshSyncService : IDisposable
                             baselineChanged = true;
                             fileOps++;
                         }
+                        doneWork++;
                         break;
                     }
 
                     case SyncPlanAction.DeleteLocal delLocal:
                     {
+                        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "root", "root", delLocal.Local.RelativePath, doneWork, totalWork);
                         var delRes = await _server.RootSync.DeleteFileAsync(
                             delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
                         if (delRes.Deleted)
@@ -1698,11 +2157,13 @@ public sealed class MeshSyncService : IDisposable
                             fileOps++;
                             AddTouchedRelativeDir(localMutatedDirs, delLocal.Local.RelativePath);
                         }
+                        doneWork++;
                         break;
                     }
 
                     case SyncPlanAction.ResolveConflict conflict:
                     {
+                        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "root", "root", conflict.Local.RelativePath, doneWork, totalWork);
                         var (cStatus, conflictRenamed) = await PostJsonAsync(
                             client,
                             $"https://{activeHost}/api/v1/mesh/root/conflict-rename",
@@ -1723,6 +2184,7 @@ public sealed class MeshSyncService : IDisposable
                                 fileOps++;
                             }
 
+                            UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "root", "root", conflictRenamed.NewFileName, doneWork, totalWork);
                             var downloadedConflict = await DownloadRootFileFromPeerAsync(
                                 client, activeHost, activeToken, conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
                                 overwrite: false, selfId, cancellationToken);
@@ -1735,6 +2197,7 @@ public sealed class MeshSyncService : IDisposable
                                 AddTouchedRelativeDir(localMutatedDirs, downloadedConflict.FileName);
                             }
                         }
+                        doneWork++;
                         break;
                     }
                 }
@@ -2020,6 +2483,7 @@ public sealed class MeshSyncService : IDisposable
         if (!localConfig.PhoneSyncEnabled || localEligible.Count == 0)
             return 0;
 
+        UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "phone", "comparing");
         var (configStatus, remoteConfig, host, currentToken) = await SendWithMeshAuthRetryAllowNotFoundAsync(
             client, peer, hosts, preferredHost, token,
             (h, tok, ct) => GetJsonAsync(client, $"https://{h}/api/v1/mesh/phone/config",
@@ -2111,6 +2575,8 @@ public sealed class MeshSyncService : IDisposable
 
                 var baselineChanged = false;
                 var localMutated = false;
+                var totalWork = actions.Count(a => a is not SyncPlanAction.RecordBaselineOnly and not SyncPlanAction.PruneBaseline);
+                var doneWork = 0;
 
                 try
                 {
@@ -2132,6 +2598,7 @@ public sealed class MeshSyncService : IDisposable
                                 break;
 
                             case SyncPlanAction.Upload upload:
+                                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "phone", "phone", upload.Local.RelativePath, doneWork, totalWork);
                                 if (_server.Sync.TryResolveDownloadForDevice(phoneId, category, upload.Local.RelativePath, out var localPath, out _, out var localMtime))
                                 {
                                     var uploaded = await UploadPhoneFileToPeerAsync(
@@ -2145,6 +2612,7 @@ public sealed class MeshSyncService : IDisposable
                                         totalFileOps++;
                                     }
                                 }
+                                doneWork++;
                                 break;
 
                             case SyncPlanAction.Download download:
@@ -2157,9 +2625,11 @@ public sealed class MeshSyncService : IDisposable
                                     baselineMap[download.Remote.RelativePath] = new SyncBaselineRecord(
                                         download.Remote.RelativePath, existingSize, existingMtime, download.Remote.LastModifiedMs);
                                     baselineChanged = true;
+                                    doneWork++;
                                     break;
                                 }
 
+                                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "phone", "phone", download.Remote.RelativePath, doneWork, totalWork);
                                 var committed = await DownloadPhoneFileFromPeerAsync(
                                     client, activeHost, activeToken, phoneId, category,
                                     download.Remote.RelativePath, download.Remote.LastModifiedMs,
@@ -2172,11 +2642,13 @@ public sealed class MeshSyncService : IDisposable
                                     totalFileOps++;
                                     localMutated = true;
                                 }
+                                doneWork++;
                                 break;
                             }
 
                             case SyncPlanAction.DeleteRemote delRemote:
                             {
+                                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "phone", "phone", delRemote.Remote.RelativePath, doneWork, totalWork);
                                 var (status, body) = await PostJsonAsync(
                                     client,
                                     $"https://{activeHost}/api/v1/mesh/phone/delete",
@@ -2191,11 +2663,13 @@ public sealed class MeshSyncService : IDisposable
                                     baselineChanged = true;
                                     totalFileOps++;
                                 }
+                                doneWork++;
                                 break;
                             }
 
                             case SyncPlanAction.DeleteLocal delLocal:
                             {
+                                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.None, "phone", "phone", delLocal.Local.RelativePath, doneWork, totalWork);
                                 var delRes = await _server.Sync.DeleteFileForDeviceAsync(
                                     phoneId, category, delLocal.Local.RelativePath, delLocal.Local.Size, delLocal.Local.LastModifiedMs, selfId, cancellationToken);
                                 if (delRes.Deleted)
@@ -2205,11 +2679,13 @@ public sealed class MeshSyncService : IDisposable
                                     totalFileOps++;
                                     localMutated = true;
                                 }
+                                doneWork++;
                                 break;
                             }
 
                             case SyncPlanAction.ResolveConflict conflict:
                             {
+                                UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Upload, "phone", "phone", conflict.Local.RelativePath, doneWork, totalWork);
                                 var (cStatus, conflictRenamed) = await PostJsonAsync(
                                     client,
                                     $"https://{activeHost}/api/v1/mesh/phone/conflict-rename",
@@ -2232,6 +2708,7 @@ public sealed class MeshSyncService : IDisposable
                                         totalFileOps++;
                                     }
 
+                                    UpdateInitiatorSync(peer.DeviceId, SyncTransferDirection.Download, "phone", "phone", conflictRenamed.NewFileName, doneWork, totalWork);
                                     var downloadedConflict = await DownloadPhoneFileFromPeerAsync(
                                         client, activeHost, activeToken, phoneId, category,
                                         conflictRenamed.NewFileName, conflictRenamed.LastModifiedMs,
@@ -2245,6 +2722,7 @@ public sealed class MeshSyncService : IDisposable
                                         localMutated = true;
                                     }
                                 }
+                                doneWork++;
                                 break;
                             }
                         }

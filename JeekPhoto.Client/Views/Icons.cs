@@ -101,4 +101,10 @@ public static class Icons
 
     public static readonly Geometry Phone = Geometry.Parse(
         "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z");
+
+    public static readonly Geometry Upload = Geometry.Parse(
+        "M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z");
+
+    public static readonly Geometry Download = Geometry.Parse(
+        "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z");
 }
