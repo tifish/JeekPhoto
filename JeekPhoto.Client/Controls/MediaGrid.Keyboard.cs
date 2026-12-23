@@ -22,6 +22,10 @@ public sealed partial class MediaGrid
     /// <summary>The cell the keyboard cursor is on.</summary>
     public (int Section, int Index)? CursorCell => _cursor;
 
+    /// <summary>Returns the first visible cell when sections are loaded, or null.</summary>
+    internal (int Section, int Index)? FirstVisibleCellOrDefault() =>
+        Sections is { Count: > 0 } sections ? FirstVisibleCell(sections) : null;
+
     /// <summary>The cursor tried to leave the grid: -1 above the first row, +1 below the last.</summary>
     public event Action<int>? CursorExit;
 

@@ -35,6 +35,17 @@ public abstract class PageView : UserControl
     /// <summary>Whether the page has loaded far enough to find its items.</summary>
     protected virtual bool CanLocate => MainGrid?.Sections is { Count: > 0 };
 
+    /// <summary>Resolves the currently selected or focused media item for browse-view copy shortcuts.</summary>
+    internal MediaItem? GetCopyTarget(Visual? focused)
+    {
+        if (Page is not { } page || MainGrid is not { } grid || !grid.IsEffectivelyVisible)
+            return null;
+        if (focused is CardGrid && !page.HasSelection)
+            return null;
+        var cursor = grid.CursorCell ?? (grid.IsFocused ? grid.FirstVisibleCellOrDefault() : null);
+        return GridActions.ResolveCopyTarget(grid.Sections, cursor, page.Selection);
+    }
+
     /// <summary>The section and index of an item in <see cref="MainGrid"/>; pages that load lazily override it.</summary>
     protected virtual Task<(int Section, int Index)?> LocateAsync(MediaItem item) =>
         Task.FromResult(MainGrid?.Sections is { } sections ? GridActions.Find(sections, item.Id) : null);

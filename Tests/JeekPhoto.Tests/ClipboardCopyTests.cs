@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Avalonia.Controls;
+using Avalonia.Input;
 using JeekPhoto.Client;
 using JeekPhoto.Client.Imaging;
 using JeekPhoto.Client.Models;
@@ -8,6 +9,7 @@ using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekPhoto.Core.Library;
+using SkiaSharp;
 
 namespace JeekPhoto.Tests;
 
@@ -269,6 +271,124 @@ public sealed class ClipboardCopyTests
         Assert.DoesNotContain("GridCopyFilePathMenuItem", remoteVideoNames);
     }
 
+    [Fact]
+    public void BrowseCopyShortcut_ResolvesSelectedOrFocusedTarget()
+    {
+        var p1 = new MediaItem { Id = 1, Kind = MediaKind.Photo, Width = 100, Height = 80, Version = 1 };
+        var p2 = new MediaItem { Id = 2, Kind = MediaKind.Photo, Width = 100, Height = 80, Version = 1 };
+        var v3 = new MediaItem { Id = 3, Kind = MediaKind.Video, Width = 1920, Height = 1080, Version = 1 };
+        var list = new FixedMediaList([p1, p2, v3]);
+        IReadOnlyList<MediaSection> sections =
+        [
+            new MediaSection("Day 1", list, 0, 2),
+            new MediaSection("Day 2", list, 2, 1),
+        ];
+
+        // No selection: uses focused cursor item.
+        Assert.Equal(p2, GridActions.ResolveCopyTarget(sections, cursor: (0, 1), selection: null));
+        Assert.Equal(v3, GridActions.ResolveCopyTarget(sections, cursor: (1, 0), selection: new HashSet<long>()));
+        Assert.Null(GridActions.ResolveCopyTarget(sections, cursor: null, selection: null));
+
+        // Selection active and cursor is inside selection: prefers cursor item.
+        Assert.Equal(p2, GridActions.ResolveCopyTarget(sections, cursor: (0, 1), selection: new HashSet<long> { 1, 2 }));
+
+        // Selection active and cursor is outside selection (or null): picks first selected item in section order.
+        Assert.Equal(p2, GridActions.ResolveCopyTarget(sections, cursor: (0, 0), selection: new HashSet<long> { 2, 3 }));
+        Assert.Equal(v3, GridActions.ResolveCopyTarget(sections, cursor: null, selection: new HashSet<long> { 3 }));
+    }
+
+    [Fact]
+    public void BrowseCopyShortcut_RespectsFocusPopupAndModeGuards()
+    {
+        Assert.Equal(
+            BrowseCopyAction.CopyImage,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control, isBrowsing: true, isTextInputFocused: false, hasOpenPopupOrDialog: false, focusedInCardGrid: false, hasSelection: false));
+        Assert.Equal(
+            BrowseCopyAction.CopyFilePath,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control | KeyModifiers.Shift, isBrowsing: true, isTextInputFocused: false, hasOpenPopupOrDialog: false, focusedInCardGrid: false, hasSelection: false));
+
+        // TextBox / search input focused: must not intercept text copy.
+        Assert.Equal(
+            BrowseCopyAction.None,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control, isBrowsing: true, isTextInputFocused: true, hasOpenPopupOrDialog: false, focusedInCardGrid: false, hasSelection: true));
+        Assert.Equal(
+            BrowseCopyAction.None,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control | KeyModifiers.Shift, isBrowsing: true, isTextInputFocused: true, hasOpenPopupOrDialog: false, focusedInCardGrid: false, hasSelection: true));
+
+        // Open popup / menu / dialog: must not intercept.
+        Assert.Equal(
+            BrowseCopyAction.None,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control, isBrowsing: true, isTextInputFocused: false, hasOpenPopupOrDialog: true, focusedInCardGrid: false, hasSelection: false));
+
+        // Viewer open: browse shortcut stays idle (ViewerView handles its own Ctrl+C / Ctrl+Shift+C).
+        Assert.Equal(
+            BrowseCopyAction.None,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control, isBrowsing: false, isTextInputFocused: false, hasOpenPopupOrDialog: false, focusedInCardGrid: false, hasSelection: false));
+
+        // CardGrid focused without media selection: do not copy unrelated photo; allowed when media selection exists.
+        Assert.Equal(
+            BrowseCopyAction.None,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control, isBrowsing: true, isTextInputFocused: false, hasOpenPopupOrDialog: false, focusedInCardGrid: true, hasSelection: false));
+        Assert.Equal(
+            BrowseCopyAction.CopyImage,
+            GridActions.DecideBrowseCopyShortcut(Key.C, KeyModifiers.Control, isBrowsing: true, isTextInputFocused: false, hasOpenPopupOrDialog: false, focusedInCardGrid: true, hasSelection: true));
+    }
+
+    [Fact]
+    public async Task BrowseCopyShortcut_ExecutesImageAndPathWithVideoAndRemoteGuards()
+    {
+        AppLocalization.Initialize("en");
+        var photo = new MediaItem { Id = 21, Kind = MediaKind.Photo, Width = 4, Height = 3, Version = 1 };
+        var video = new MediaItem { Id = 22, Kind = MediaKind.Video, Width = 1920, Height = 1080, Version = 1 };
+        var pngBytes = EncodeTestPng(4, 3);
+
+        // Local mode: photo Ctrl+C writes PNG + DIB; photo/video Ctrl+Shift+C writes path; video Ctrl+C is a no-op.
+        var localPaths = new Dictionary<long, string>
+        {
+            [21] = @"D:\Photos\21.png",
+            [22] = @"D:\Photos\22.mp4",
+        };
+        var images = new Dictionary<long, byte[]> { [21] = pngBytes };
+        using var localBrowser = CreateBrowser(new FakePhotoSource(isLocal: true, localPaths, images), out var localClipboard);
+
+        Assert.True(await GridActions.ExecuteBrowseCopyAsync(localBrowser, photo, BrowseCopyAction.CopyImage));
+        Assert.NotNull(localClipboard.LastImage);
+        Assert.Equal((4, 3), (localClipboard.LastImage!.Width, localClipboard.LastImage.Height));
+        Assert.True(localClipboard.LastImage.PngBytes.Length > 0);
+        Assert.True(localClipboard.LastImage.DibBytes.Length > 40);
+
+        Assert.True(await GridActions.ExecuteBrowseCopyAsync(localBrowser, photo, BrowseCopyAction.CopyFilePath));
+        Assert.Equal(@"D:\Photos\21.png", localClipboard.LastText);
+
+        Assert.True(await GridActions.ExecuteBrowseCopyAsync(localBrowser, video, BrowseCopyAction.CopyFilePath));
+        Assert.Equal(@"D:\Photos\22.mp4", localClipboard.LastText);
+
+        var imageBeforeVideo = localClipboard.LastImage;
+        Assert.False(await GridActions.ExecuteBrowseCopyAsync(localBrowser, video, BrowseCopyAction.CopyImage));
+        Assert.Same(imageBeforeVideo, localClipboard.LastImage);
+
+        // Remote mode: photo Ctrl+C still writes image; Ctrl+Shift+C does not write an invalid path.
+        using var remoteBrowser = CreateBrowser(new FakePhotoSource(isLocal: false, [], images), out var remoteClipboard);
+        Assert.True(await GridActions.ExecuteBrowseCopyAsync(remoteBrowser, photo, BrowseCopyAction.CopyImage));
+        Assert.NotNull(remoteClipboard.LastImage);
+
+        Assert.False(await GridActions.ExecuteBrowseCopyAsync(remoteBrowser, photo, BrowseCopyAction.CopyFilePath));
+        Assert.Null(remoteClipboard.LastText);
+
+        Assert.False(await GridActions.ExecuteBrowseCopyAsync(remoteBrowser, video, BrowseCopyAction.CopyImage));
+        Assert.False(await GridActions.ExecuteBrowseCopyAsync(remoteBrowser, video, BrowseCopyAction.CopyFilePath));
+        Assert.Null(remoteClipboard.LastText);
+    }
+
+    private static byte[] EncodeTestPng(int width, int height)
+    {
+        using var bmp = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        bmp.Erase(new SKColor(40, 120, 220, 255));
+        using var img = SKImage.FromBitmap(bmp);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
     private static List<string> MenuNames(ContextMenu menu) =>
         (menu.ItemsSource as System.Collections.IEnumerable ?? Array.Empty<object>())
             .OfType<MenuItem>()
@@ -282,6 +402,15 @@ public sealed class ClipboardCopyTests
         var browser = new BrowserViewModel(session);
         clipboard = new FakeClipboard();
         browser.Clipboard = clipboard;
+        browser.ImageEncoder = (bytes, turn) =>
+        {
+            using var bmp = SKBitmap.Decode(bytes);
+            var bgra = bmp.Bytes;
+            var orientation = ExifOrientation.CombineWithClockwiseTurn(ExifOrientation.Read(bytes), turn);
+            var (upright, w, h) = ClipboardImageEncoder.ApplyOrientation(bgra, bmp.Width, bmp.Height, orientation);
+            var dib = ClipboardImageEncoder.EncodeDib24(upright, w, h);
+            return new ClipboardImageData(bytes, dib, w, h);
+        };
         return browser;
     }
 
@@ -294,7 +423,7 @@ public sealed class ClipboardCopyTests
         public void SetImage(ClipboardImageData image) => LastImage = image;
     }
 
-    private sealed class FakePhotoSource(bool isLocal, Dictionary<long, string> localPaths) : IPhotoSource
+    private sealed class FakePhotoSource(bool isLocal, Dictionary<long, string> localPaths, Dictionary<long, byte[]>? images = null) : IPhotoSource
     {
         public string Name => "TestServer";
         public bool IsLocal => isLocal;
@@ -332,7 +461,8 @@ public sealed class ClipboardCopyTests
         public Task<FolderSummary?> RenameFolderAsync(long id, string newName) => Task.FromResult<FolderSummary?>(null);
         public Task<FolderSummary?> MoveFolderAsync(long id, long? targetParentFolderId, string? targetParentPath) => Task.FromResult<FolderSummary?>(null);
         public Task<DeleteFolderResponse?> DeleteFolderAsync(long id) => Task.FromResult<DeleteFolderResponse?>(null);
-        public Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default) => Task.FromResult<Stream?>(null);
+        public Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Stream?>(images is not null && images.TryGetValue(request.Id, out var bytes) ? new MemoryStream(bytes, writable: false) : null);
         public Task<VideoSource?> GetVideoAsync(MediaItem item, CancellationToken cancellationToken = default) => Task.FromResult<VideoSource?>(null);
         public string? LocalPath(long id) => localPaths.TryGetValue(id, out var path) ? path : null;
         public void Dispose() { }

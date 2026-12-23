@@ -38,6 +38,8 @@ public static class ShortcutsWindow
                 ($"PageUp / Down{or}Q / E", Localizer.Get(LocKeys.Shortcuts_GridPage)),
                 ($"Enter{or}F", Localizer.Get(LocKeys.Shortcuts_GridOpen)),
                 (Localizer.Get(LocKeys.Shortcuts_KeySpaceCheck), Localizer.Get(LocKeys.Shortcuts_GridSelect)),
+                ("Ctrl+C", Localizer.Get(LocKeys.Shortcuts_GridCopyImage)),
+                ("Ctrl+Shift+C", Localizer.Get(LocKeys.Shortcuts_GridCopyPath)),
                 (Localizer.Get(LocKeys.Shortcuts_KeyMenu), Localizer.Get(LocKeys.Shortcuts_GridMenu)),
                 ("Esc", Localizer.Get(LocKeys.Shortcuts_GridEsc)),
             ]),

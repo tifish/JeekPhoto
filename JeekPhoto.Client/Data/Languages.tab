@@ -497,6 +497,8 @@ Shortcuts_GridHomeEnd	Jump to first / last item	跳转到第一项、最后一�
 Shortcuts_GridPage	Page up / down	上下翻一屏
 Shortcuts_GridOpen	Open current item	打开当前项
 Shortcuts_GridSelect	Select or deselect (opens on card pages; supports Shift+Click & drag-select)	选择或取消选择（卡片页打开；支持 Shift+单击连选与拖动多选）
+Shortcuts_GridCopyImage	Copy selected or focused image to clipboard	复制当前选中或聚焦图片到剪贴板
+Shortcuts_GridCopyPath	Copy selected or focused file path (local)	复制当前选中或聚焦文件路径（本机）
 Shortcuts_GridMenu	Open context menu (use W / S / F inside menu)	打开右键菜单（菜单内可用 W S F 操作）
 Shortcuts_GridEsc	Clear selection, or go back	取消选择，或返回上一页
 Shortcuts_ViewerPrevNext	Previous / next item (pans when zoomed in)	上一张、下一张（放大后为移动画面）

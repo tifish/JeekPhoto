@@ -11,9 +11,104 @@ using JeekPhoto.Core.Library;
 
 namespace JeekPhoto.Client.Views;
 
+internal enum BrowseCopyAction
+{
+    None,
+    CopyImage,
+    CopyFilePath,
+}
+
 /// <summary>What clicking a grid does on every page: open the viewer, select, or show the context menu.</summary>
 internal static class GridActions
 {
+    private static WeakReference<ContextMenu>? _openMenu;
+
+    internal static bool IsMenuOpen => _openMenu is { } weak && weak.TryGetTarget(out var menu) && menu.IsOpen;
+
+    /// <summary>
+    /// Decides whether a key gesture in the browser window should trigger browse-view copy.
+    /// Never intercepts when the viewer is open, a text input/selectable text has focus, a popup/dialog
+    /// is open, or a non-media card grid is focused without an active media selection.
+    /// </summary>
+    internal static BrowseCopyAction DecideBrowseCopyShortcut(
+        Key key,
+        KeyModifiers modifiers,
+        bool isBrowsing,
+        bool isTextInputFocused,
+        bool hasOpenPopupOrDialog,
+        bool focusedInCardGrid,
+        bool hasSelection)
+    {
+        if (!isBrowsing || key != Key.C || isTextInputFocused || hasOpenPopupOrDialog)
+            return BrowseCopyAction.None;
+        if (focusedInCardGrid && !hasSelection)
+            return BrowseCopyAction.None;
+        if (modifiers == KeyModifiers.Control)
+            return BrowseCopyAction.CopyImage;
+        if (modifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+            return BrowseCopyAction.CopyFilePath;
+        return BrowseCopyAction.None;
+    }
+
+    /// <summary>
+    /// Resolves the target item for browse-view copy shortcuts: prefers the cursor item when it belongs
+    /// to the active selection, otherwise the first selected item in section order, or falls back to
+    /// the focused cursor item when nothing is selected.
+    /// </summary>
+    internal static MediaItem? ResolveCopyTarget(
+        IReadOnlyList<MediaSection>? sections,
+        (int Section, int Index)? cursor,
+        IReadOnlySet<long>? selection)
+    {
+        if (sections is not { Count: > 0 })
+            return null;
+
+        MediaItem? cursorItem = null;
+        if (cursor is { } at && at.Section >= 0 && at.Section < sections.Count
+            && at.Index >= 0 && at.Index < sections[at.Section].Count)
+        {
+            cursorItem = sections[at.Section].ItemAt(at.Index);
+        }
+
+        if (selection is { Count: > 0 })
+        {
+            if (cursorItem is not null && selection.Contains(cursorItem.Id))
+                return cursorItem;
+            for (var s = 0; s < sections.Count; s++)
+            {
+                var section = sections[s];
+                for (var i = 0; i < section.Count; i++)
+                {
+                    if (section.ItemAt(i) is { } candidate && selection.Contains(candidate.Id))
+                        return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        return cursorItem;
+    }
+
+    /// <summary>Executes a browse-view copy shortcut while honoring video and local/remote guards.</summary>
+    internal static async Task<bool> ExecuteBrowseCopyAsync(
+        BrowserViewModel browser,
+        MediaItem? target,
+        BrowseCopyAction action,
+        CancellationToken cancellationToken = default)
+    {
+        if (target is null || action == BrowseCopyAction.None)
+            return false;
+        var latest = browser.Session.Updates.Latest(target);
+        return action switch
+        {
+            BrowseCopyAction.CopyImage when latest.Kind == MediaKind.Photo =>
+                await browser.CopyImageAsync(latest, cancellationToken: cancellationToken),
+            BrowseCopyAction.CopyFilePath when !string.IsNullOrEmpty(browser.Session.Source.LocalPath(latest.Id)) =>
+                browser.CopyFilePath(latest),
+            _ => false,
+        };
+    }
     public static void Attach(MediaGrid grid, Func<PageViewModel?> page)
     {
         grid.ItemInvoked += (_, e) =>
@@ -102,6 +197,7 @@ internal static class GridActions
             menu.Placement = PlacementMode.Pointer;
         }
 
+        _openMenu = new WeakReference<ContextMenu>(menu);
         menu.Open(target);
     }
 

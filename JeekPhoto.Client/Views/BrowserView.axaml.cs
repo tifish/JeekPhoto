@@ -1,9 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using Avalonia.Interactivity;
+using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.ViewModels;
+using JeekPhoto.Core.Library;
 
 namespace JeekPhoto.Client.Views;
 
@@ -78,9 +81,40 @@ public partial class BrowserView : UserControl
     {
         if (e.Handled || Vm is not { } vm)
             return;
-        var typing = e.Source is TextBox;
+        var typing = IsTextInputFocused(e.Source);
         var ctrl = e.KeyModifiers == KeyModifiers.Control;
         var browsing = vm.Viewer is null;
+
+        if (e.Key == Key.C && browsing && (ctrl || e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift)))
+        {
+            var focused = _window?.FocusManager?.GetFocusedElement() as Visual;
+            var action = GridActions.DecideBrowseCopyShortcut(
+                key: e.Key,
+                modifiers: e.KeyModifiers,
+                isBrowsing: browsing,
+                isTextInputFocused: typing,
+                hasOpenPopupOrDialog: HasOpenPopupOrDialog(e.Source),
+                focusedInCardGrid: focused is CardGrid,
+                hasSelection: vm.Page is { HasSelection: true });
+            if (action != BrowseCopyAction.None && ActivePageView(vm) is { } activePage
+                && activePage.GetCopyTarget(focused) is { } target)
+            {
+                var latest = vm.Session.Updates.Latest(target);
+                if (action == BrowseCopyAction.CopyImage && latest.Kind == MediaKind.Photo)
+                {
+                    _ = vm.CopyImageAsync(latest);
+                    e.Handled = true;
+                }
+                else if (action == BrowseCopyAction.CopyFilePath && !string.IsNullOrEmpty(vm.Session.Source.LocalPath(latest.Id)))
+                {
+                    vm.CopyFilePath(latest);
+                    e.Handled = true;
+                }
+            }
+
+            return;
+        }
+
         e.Handled = true;
         switch (e.Key)
         {
@@ -149,6 +183,52 @@ public partial class BrowserView : UserControl
                 e.Handled = false;
                 break;
         }
+    }
+
+    private PageView? ActivePageView(BrowserViewModel vm) =>
+        this.GetVisualDescendants()
+            .OfType<PageView>()
+            .FirstOrDefault(p => p.IsEffectivelyVisible && ReferenceEquals(p.DataContext, vm.Page));
+
+    private bool IsTextInputFocused(object? eventSource) =>
+        HasAncestorOfType<TextBox>(eventSource as Visual)
+        || HasAncestorOfType<SelectableTextBlock>(eventSource as Visual)
+        || HasAncestorOfType<TextBox>(_window?.FocusManager?.GetFocusedElement() as Visual)
+        || HasAncestorOfType<SelectableTextBlock>(_window?.FocusManager?.GetFocusedElement() as Visual);
+
+    private bool HasOpenPopupOrDialog(object? eventSource)
+    {
+        if (GridActions.IsMenuOpen)
+            return true;
+        if (_window is Window owner)
+        {
+            foreach (var owned in owner.OwnedWindows)
+            {
+                if (owned.IsVisible)
+                    return true;
+            }
+        }
+        return IsInPopupOrMenu(eventSource as Visual)
+            || IsInPopupOrMenu(_window?.FocusManager?.GetFocusedElement() as Visual);
+    }
+
+    private bool IsInPopupOrMenu(Visual? visual)
+    {
+        if (visual is null)
+            return false;
+        if (TopLevel.GetTopLevel(visual) is { } root && _window is not null && !ReferenceEquals(root, _window))
+            return true;
+        return HasAncestorOfType<Popup>(visual) || HasAncestorOfType<MenuBase>(visual);
+    }
+
+    private static bool HasAncestorOfType<T>(Visual? visual) where T : Visual
+    {
+        for (var current = visual; current is not null; current = current.GetVisualParent())
+        {
+            if (current is T)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>The search page with the keyboard in its box.</summary>

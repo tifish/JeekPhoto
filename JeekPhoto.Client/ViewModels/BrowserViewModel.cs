@@ -774,6 +774,9 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
     /// <summary>System clipboard writer; replaceable in unit tests.</summary>
     internal IClipboardService Clipboard { get; set; } = WindowsClipboard.Instance;
 
+    /// <summary>Image decoder/encoder for clipboard copies; replaceable in unit tests without an Avalonia render backend.</summary>
+    internal Func<byte[], int, ClipboardImageData> ImageEncoder { get; set; } = ClipboardImageEncoder.DecodeAndEncode;
+
     /// <summary>Copies the item's local full file path to the clipboard when available on this computer.</summary>
     public bool CopyFilePath(MediaItem item)
     {
@@ -832,7 +835,7 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
                 using var buffer = new MemoryStream();
                 await stream.CopyToAsync(buffer, cancellationToken);
                 var bytes = buffer.ToArray();
-                var imageData = await Task.Run(() => ClipboardImageEncoder.DecodeAndEncode(bytes, clockwiseTurnDegrees), cancellationToken);
+                var imageData = await Task.Run(() => ImageEncoder(bytes, clockwiseTurnDegrees), cancellationToken);
                 Clipboard.SetImage(imageData);
             }
 
