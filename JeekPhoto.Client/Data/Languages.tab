@@ -508,6 +508,7 @@ Shortcuts_ViewerOriginal	Load original photo	加载原图
 Shortcuts_ViewerRotate	Lossless rotate right / left	向右、向左无损旋转
 Shortcuts_ViewerFav	Favorite / unfavorite	收藏 / 取消收藏
 Shortcuts_ViewerInfo	Show or hide details panel	展开或收起详细信息面板
+Shortcuts_ViewerToolbar	Show or hide top toolbar (or click photo)	显示或隐藏顶部工具栏（也可单击图片）
 Shortcuts_ViewerFileOps	Rename file / move to Recycle Bin	重命名文件 / 移入回收站
 Shortcuts_ViewerCopyImage	Copy image to clipboard	复制图片到剪贴板
 Shortcuts_ViewerCopyPath	Copy file path (local)	复制文件路径（本机）

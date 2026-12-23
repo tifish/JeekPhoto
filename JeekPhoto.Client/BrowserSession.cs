@@ -19,6 +19,9 @@ public sealed class BrowserSettings
     /// <summary>Last selected synced phone category ("Photos" or "Screenshots").</summary>
     public string LastPhoneCategory { get; set; } = "Photos";
 
+    /// <summary>Whether the viewer's top toolbar is visible (remembered across runs).</summary>
+    public bool ViewerToolbarVisible { get; set; } = true;
+
     public List<string> SearchHistory { get; set; } = [];
 }
 

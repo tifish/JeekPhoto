@@ -1557,6 +1557,20 @@ internal static class DebugMcpServer
                         btn.Command.Execute(btn.CommandParameter);
                     break;
                 }
+                case "toggle_toolbar":
+                    (browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.")).ToggleToolbar();
+                    break;
+                case "click_floating_back":
+                {
+                    var btn = FindDescendantByName(win, "FloatingBackButton") as Button
+                        ?? throw new InvalidOperationException("FloatingBackButton not found.");
+                    if (!btn.IsVisible)
+                        throw new InvalidOperationException("FloatingBackButton is not visible.");
+                    btn.Focus();
+                    if (btn.Command?.CanExecute(btn.CommandParameter) == true)
+                        btn.Command.Execute(btn.CommandParameter);
+                    break;
+                }
                 case "next":
                     (browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.")).Next();
                     break;
@@ -1629,6 +1643,9 @@ internal static class DebugMcpServer
             var player = view?.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.VideoPlayer>().FirstOrDefault();
             var zoomImage = FindDescendantByName(win, "Image") as JeekPhoto.Client.Controls.ZoomImage;
             var image = zoomImage as Control;
+            var toolbar = FindDescendantByName(win, "Toolbar") as Control;
+            var stage = FindDescendantByName(win, "Stage") as Control;
+            var floatingBackBtn = FindDescendantByName(win, "FloatingBackButton") as Control;
             var prevBtn = FindDescendantByName(win, "PreviousButton") as Control;
             var nextBtn = FindDescendantByName(win, "NextButton") as Control;
             var toolbarPrevBtn = FindDescendantByName(win, "ToolbarPreviousButton") as Control;
@@ -1734,6 +1751,13 @@ internal static class DebugMcpServer
                 ["canPrevious"] = viewer?.CanPrevious,
                 ["canNext"] = viewer?.CanNext,
                 ["infoVisible"] = viewer?.InfoVisible,
+                ["toolbarVisible"] = viewer?.ToolbarVisible,
+                ["savedToolbarVisible"] = browser.Session.Settings.ViewerToolbarVisible,
+                ["toolbarControlVisible"] = toolbar?.IsVisible,
+                ["toolbarHeight"] = toolbar is { IsVisible: true } ? Math.Round(toolbar.Bounds.Height, 1) : 0,
+                ["stageTop"] = stage is not null && view is not null && stage.TranslatePoint(default, view) is { } st ? Math.Round(st.Y, 1) : (double?)null,
+                ["stageHeight"] = stage is not null ? Math.Round(stage.Bounds.Height, 1) : (double?)null,
+                ["floatingBackButtonVisible"] = floatingBackBtn?.IsVisible,
                 ["isFavorite"] = viewer?.IsFavorite,
                 ["isZoomed"] = zoomImage?.IsZoomed,
                 ["zoomText"] = zoomImage?.ZoomText,

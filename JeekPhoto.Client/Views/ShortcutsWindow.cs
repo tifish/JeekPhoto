@@ -52,6 +52,7 @@ public static class ShortcutsWindow
                 ("R / Shift+R", Localizer.Get(LocKeys.Shortcuts_ViewerRotate)),
                 ("F", Localizer.Get(LocKeys.Shortcuts_ViewerFav)),
                 ($"I{or}V", Localizer.Get(LocKeys.Shortcuts_ViewerInfo)),
+                (space, Localizer.Get(LocKeys.Shortcuts_ViewerToolbar)),
                 ("F2 / Delete (Ctrl+X)", Localizer.Get(LocKeys.Shortcuts_ViewerFileOps)),
                 ("Ctrl+C", Localizer.Get(LocKeys.Shortcuts_ViewerCopyImage)),
                 ("Ctrl+Shift+C", Localizer.Get(LocKeys.Shortcuts_ViewerCopyPath)),

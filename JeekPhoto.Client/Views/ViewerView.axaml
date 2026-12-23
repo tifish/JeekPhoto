@@ -44,6 +44,32 @@
             <Setter Property="Height" Value="19" />
         </Style>
 
+        <Style Selector="Button.FloatingBack">
+            <Setter Property="Background" Value="#9912151E" />
+            <Setter Property="BorderBrush" Value="#38FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#E5EAF3" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.FloatingBack:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#CC1E2432" />
+            <Setter Property="BorderBrush" Value="#66FFFFFF" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Button.FloatingBack:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#E6283145" />
+        </Style>
+        <Style Selector="Button.FloatingBack PathIcon">
+            <Setter Property="Width" Value="19" />
+            <Setter Property="Height" Value="19" />
+        </Style>
+
         <Style Selector="Button.Side">
             <Setter Property="Background" Value="#7A12141B" />
             <Setter Property="BorderBrush" Value="#2EFFFFFF" />
@@ -90,44 +116,9 @@
 
     <ThemeVariantScope RequestedThemeVariant="Dark">
     <Grid ColumnDefinitions="*,Auto">
-        <Grid x:Name="Stage" Background="#090A0D">
-            <c:ZoomImage x:Name="Image" Source="{Binding Image}" ContentSize="{Binding ContentSize}" Orientation="{Binding Orientation}"
-                         Turn="{Binding Turn}" IsVisible="{Binding !Playing}" />
-            <!-- Over the zoom control (which keeps the mouse) for Ultra HDR photos on HDR screens. -->
-            <c:HdrPhotoView x:Name="HdrView" Target="{Binding #Image}" Picture="{Binding Hdr}" IsVisible="False" />
-            <c:VideoPlayer x:Name="Player" Source="{Binding Video}" Cover="{Binding Image}" IsVisible="{Binding Playing}" />
-
-            <Button Classes="PlayHero" x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
-                    HorizontalAlignment="Center" VerticalAlignment="Center"
-                    ToolTip.Tip="{loc:Localize Viewer_PlayTip}">
-                <PathIcon Data="{x:Static views:Icons.Play}" Width="42" Height="42" Foreground="White" Margin="4,0,0,0" />
-            </Button>
-
-            <Border IsVisible="{Binding VideoMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" Background="#D6141720"
-                    BorderBrush="#33FFFFFF" BorderThickness="1" Padding="22,12" CornerRadius="10">
-                <TextBlock x:Name="VideoMessageText" Text="{Binding VideoMessage}" Foreground="White" FontSize="13.5" />
-            </Border>
-
-            <TextBlock Text="{loc:Localize Viewer_ImageFailed}" IsVisible="{Binding ImageFailed}" Foreground="#8E97AA" FontSize="14"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-
-            <Button Classes="Side" x:Name="PreviousButton" HorizontalAlignment="Left" Margin="18,0,0,0"
-                    Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip.Tip="{loc:Localize Viewer_PreviousTip}">
-                <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="28" Height="28" />
-            </Button>
-            <Button Classes="Side" x:Name="NextButton" HorizontalAlignment="Right" Margin="0,0,18,0"
-                    Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip.Tip="{loc:Localize Viewer_NextTip}">
-                <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="28" Height="28" />
-            </Button>
-
-            <Border x:Name="Toolbar" VerticalAlignment="Top" Background="#DB12151E"
+        <Grid x:Name="ViewerPane" RowDefinitions="Auto,*" Background="#090A0D">
+            <Border x:Name="Toolbar" Grid.Row="0" Background="#12151E"
                     BorderBrush="#24FFFFFF" BorderThickness="0,0,0,1" Padding="10,7">
-                <Border.Transitions>
-                    <Transitions>
-                        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
-                    </Transitions>
-                </Border.Transitions>
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                         <Button Classes="Bar" x:Name="CloseButton" Command="{Binding CloseCommand}" ToolTip.Tip="{loc:Localize Viewer_CloseTip}">
@@ -219,7 +210,58 @@
                 </DockPanel>
             </Border>
 
-            <ProgressBar IsIndeterminate="True" IsVisible="{Binding LoadingOriginal}" VerticalAlignment="Top" Height="3" />
+            <Grid x:Name="Stage" Grid.Row="1" Background="#090A0D">
+                <c:ZoomImage x:Name="Image" Source="{Binding Image}" ContentSize="{Binding ContentSize}" Orientation="{Binding Orientation}"
+                             Turn="{Binding Turn}" IsVisible="{Binding !Playing}" />
+                <!-- Over the zoom control (which keeps the mouse) for Ultra HDR photos on HDR screens. -->
+                <c:HdrPhotoView x:Name="HdrView" Target="{Binding #Image}" Picture="{Binding Hdr}" IsVisible="False" />
+                <c:VideoPlayer x:Name="Player" Source="{Binding Video}" Cover="{Binding Image}" IsVisible="{Binding Playing}" />
+
+                <Button Classes="PlayHero" x:Name="PlayButton" IsVisible="{Binding ShowPlayButton}" Command="{Binding PlayCommand}"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        ToolTip.Tip="{loc:Localize Viewer_PlayTip}">
+                    <PathIcon Data="{x:Static views:Icons.Play}" Width="42" Height="42" Foreground="White" Margin="4,0,0,0" />
+                </Button>
+
+                <Border IsVisible="{Binding VideoMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Background="#D6141720"
+                        BorderBrush="#33FFFFFF" BorderThickness="1" Padding="22,12" CornerRadius="10">
+                    <TextBlock x:Name="VideoMessageText" Text="{Binding VideoMessage}" Foreground="White" FontSize="13.5" />
+                </Border>
+
+                <TextBlock Text="{loc:Localize Viewer_ImageFailed}" IsVisible="{Binding ImageFailed}" Foreground="#8E97AA" FontSize="14"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                <Button Classes="Side" x:Name="PreviousButton" HorizontalAlignment="Left" Margin="18,0,0,0"
+                        Command="{Binding PreviousCommand}" IsEnabled="{Binding CanPrevious}" ToolTip.Tip="{loc:Localize Viewer_PreviousTip}">
+                    <PathIcon Data="{x:Static views:Icons.ChevronLeft}" Width="28" Height="28" />
+                </Button>
+                <Button Classes="Side" x:Name="NextButton" HorizontalAlignment="Right" Margin="0,0,18,0"
+                        Command="{Binding NextCommand}" IsEnabled="{Binding CanNext}" ToolTip.Tip="{loc:Localize Viewer_NextTip}">
+                    <PathIcon Data="{x:Static views:Icons.ChevronRight}" Width="28" Height="28" />
+                </Button>
+
+                <Button Classes="FloatingBack" x:Name="FloatingBackButton"
+                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,7,0,0"
+                        Command="{Binding CloseCommand}" IsVisible="False"
+                        ToolTip.Tip="{loc:Localize Viewer_CloseTip}">
+                    <PathIcon Data="{x:Static views:Icons.Back}" />
+                </Button>
+
+                <!-- Owned non-topmost popup keeps the hidden-mode back button visible above D3D11 Ultra HDR native surfaces. -->
+                <Popup x:Name="HdrBackPopup" PlacementTarget="{Binding #Stage}"
+                       Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="BottomRight"
+                       HorizontalOffset="10" VerticalOffset="7"
+                       IsLightDismissEnabled="False" Topmost="False">
+                    <Button Classes="FloatingBack" x:Name="HdrFloatingBackButton"
+                            Command="{Binding CloseCommand}"
+                            ToolTip.Tip="{loc:Localize Viewer_CloseTip}">
+                        <PathIcon Data="{x:Static views:Icons.Back}" />
+                    </Button>
+                </Popup>
+
+                <ProgressBar IsIndeterminate="True" IsVisible="{Binding LoadingOriginal}" VerticalAlignment="Top" Height="3" />
+            </Grid>
         </Grid>
 
         <Border Grid.Column="1" x:Name="InfoPanel" Width="336" Background="{DynamicResource SurfaceRailBrush}" IsVisible="{Binding InfoVisible}"

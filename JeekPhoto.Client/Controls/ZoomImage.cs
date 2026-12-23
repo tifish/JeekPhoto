@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Jeek.Avalonia.Localization;
+using JeekPhoto.Client.ViewModels;
 
 namespace JeekPhoto.Client.Controls;
 
@@ -53,6 +54,8 @@ public sealed class ZoomImage : Control
     private double _pixelZoom;
     private string _zoomText = Localizer.Get(LocKeys.Viewer_ZoomFit);
     private readonly DispatcherTimer _turnTimer = new() { Interval = TimeSpan.FromMilliseconds(15) };
+    private readonly ImageClickGestureTracker _clickTracker = new();
+    private readonly DispatcherTimer _singleClickTimer = new() { Interval = ImageClickGestureTracker.DefaultDoubleClickDelay };
 
     static ZoomImage()
     {
@@ -64,6 +67,12 @@ public sealed class ZoomImage : Control
     public ZoomImage()
     {
         _turnTimer.Tick += (_, _) => StepTurn();
+        _singleClickTimer.Tick += (_, _) =>
+        {
+            _singleClickTimer.Stop();
+            if (_clickTracker.OnSingleClickTimerElapsed())
+                SingleClicked?.Invoke();
+        };
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -128,6 +137,16 @@ public sealed class ZoomImage : Control
     /// <summary>Raised after each render with the view it used: zoom, pan, turn or a new bitmap.</summary>
     public event Action? ViewChanged;
 
+    /// <summary>Raised after a confirmed left single-click (not a drag or double-click).</summary>
+    public event Action? SingleClicked;
+
+    /// <summary>Cancels any pending single-click confirmation timer (e.g. when a popup opens or media changes).</summary>
+    public void CancelPendingSingleClick()
+    {
+        _singleClickTimer.Stop();
+        _clickTracker.Cancel();
+    }
+
     /// <summary>True while zoomed in beyond fitting the window; the viewer then leaves the arrow keys alone.</summary>
     public bool IsZoomed => !_fitted;
 
@@ -136,6 +155,7 @@ public sealed class ZoomImage : Control
         base.OnPropertyChanged(change);
         if (change.Property == ContentSizeProperty)
         {
+            CancelPendingSingleClick();
             Fit();
         }
         else if (change.Property == TurnProperty)
@@ -319,6 +339,7 @@ public sealed class ZoomImage : Control
         base.OnPointerWheelChanged(e);
         if (e.Delta.Y == 0)
             return;
+        CancelPendingSingleClick();
         ZoomBy(Math.Pow(1.25, e.Delta.Y), e.GetPosition(this));
         e.Handled = true;
     }
@@ -327,15 +348,30 @@ public sealed class ZoomImage : Control
     {
         base.OnPointerPressed(e);
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            return;
-        if (e.ClickCount == 2)
         {
-            ToggleActualSize(e.GetPosition(this));
+            CancelPendingSingleClick();
+            return;
+        }
+        Focus();
+        var pos = e.GetPosition(this);
+        var action = _clickTracker.OnLeftPressed(pos, e.ClickCount);
+        _singleClickTimer.Stop();
+        if (action == ImageClickAction.DoubleClick)
+        {
+            _dragFrom = null;
+            ToggleActualSize(pos);
             e.Handled = true;
             return;
         }
 
-        _dragFrom = e.GetPosition(this);
+        if (e.ClickCount > 2)
+        {
+            _dragFrom = null;
+            e.Handled = true;
+            return;
+        }
+
+        _dragFrom = pos;
         _dragOffset = _offset;
         e.Pointer.Capture(this);
     }
@@ -345,9 +381,13 @@ public sealed class ZoomImage : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (_dragFrom is not { } from || _fitted)
+        if (_dragFrom is not { } from)
             return;
-        _offset = _dragOffset + (e.GetPosition(this) - from);
+        var pos = e.GetPosition(this);
+        var dragging = _clickTracker.OnPointerMoved(pos);
+        if (_fitted || !dragging)
+            return;
+        _offset = _dragOffset + (pos - from);
         ClampOffset();
         InvalidateVisual();
         Cursor = PanCursor;
@@ -356,14 +396,23 @@ public sealed class ZoomImage : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        var pos = e.GetPosition(this);
+        var shouldScheduleSingleClick = e.InitialPressMouseButton == MouseButton.Left
+            && _clickTracker.OnLeftReleased(pos, new Rect(Bounds.Size));
         _dragFrom = null;
         Cursor = Cursor.Default;
         e.Pointer.Capture(null);
+        if (shouldScheduleSingleClick)
+        {
+            _singleClickTimer.Stop();
+            _singleClickTimer.Start();
+        }
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        CancelPendingSingleClick();
         _dragFrom = null;
         Cursor = Cursor.Default;
     }
@@ -373,5 +422,6 @@ public sealed class ZoomImage : Control
         base.OnDetachedFromVisualTree(e);
         Localizer.LanguageChanged -= OnLanguageChanged;
         _turnTimer.Stop();
+        CancelPendingSingleClick();
     }
 }

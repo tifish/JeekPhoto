@@ -45,6 +45,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     {
         _browser = browser;
         List = list;
+        _toolbarVisible = browser.Session.Settings.ViewerToolbarVisible;
         _settleTimer.Tick += (_, _) => _ = SendTurnAsync();
         list.ItemsChanged += OnItemsChanged;
         browser.Session.Updates.Changed += OnUpdatesChanged;
@@ -99,6 +100,9 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private bool _infoVisible;
+
+    [ObservableProperty]
+    private bool _toolbarVisible = true;
 
     [ObservableProperty]
     private IReadOnlyList<InfoRow> _info = [];
@@ -527,6 +531,18 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
         CanLoadOriginal = WantsOriginal(updated);
         Image = preview ?? Image;
         Turn = 0;
+    }
+
+    [RelayCommand]
+    public void ToggleToolbar() => SetToolbarVisible(!ToolbarVisible);
+
+    public void SetToolbarVisible(bool visible)
+    {
+        if (ToolbarVisible == visible && Session.Settings.ViewerToolbarVisible == visible)
+            return;
+        ToolbarVisible = visible;
+        Session.Settings.ViewerToolbarVisible = visible;
+        Session.SaveSettings();
     }
 
     [RelayCommand]

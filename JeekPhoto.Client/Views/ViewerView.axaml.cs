@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -11,29 +12,23 @@ using JeekPhoto.Client.ViewModels;
 namespace JeekPhoto.Client.Views;
 
 /// <summary>
-/// The viewer: the photo or video over the whole window, side arrows, and a top bar that
-/// hides after the mouse has rested for a while. Keys: ←/→ or A/D (PageUp/PageDown or Q/E) move,
-/// Home/End (Shift+Q/E), Esc closes, F11/T full screen, I/V info, F favorite, R / Shift+R rotate,
-/// 0/C fit, +/- or X/Z zoom, arrows/WASD pan when zoomed, O/G original, F2 rename, Del/Ctrl+X delete,
-/// Ctrl+E Explorer; Enter/Space plays a video, then Space pauses, ←/→ or A/D seek, ↑/↓ or W/S volume,
-/// M/B mutes. ShortcutsWindow lists them for the user.
+/// The viewer: the photo or video with a non-overlapping top toolbar (toggled by clicking the
+/// photo or pressing Space, remembered across runs) and a persistent top-left back button when
+/// the toolbar is hidden. Keys: ←/→ or A/D (PageUp/PageDown or Q/E) move, Home/End (Shift+Q/E),
+/// Esc closes, F11/T full screen, I/V info, F favorite, R / Shift+R rotate, 0/C fit, +/- or X/Z
+/// zoom, arrows/WASD pan when zoomed, O/G original, F2 rename, Del/Ctrl+X delete, Ctrl+C copy image,
+/// Ctrl+Shift+C copy file path, Ctrl+E Explorer, Space toggles toolbar on photos; Enter/Space plays
+/// a video, then Space pauses, ←/→ or A/D seek, ↑/↓ or W/S volume, M/B mutes. ShortcutsWindow lists
+/// them for the user.
 /// </summary>
 public partial class ViewerView : UserControl
 {
-    private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
     private ContextMenu? _contextMenu;
     private Point? _rightPressAt;
 
     public ViewerView()
     {
         InitializeComponent();
-        _hideTimer.Tick += (_, _) =>
-        {
-            _hideTimer.Stop();
-            if (!Toolbar.IsPointerOver && !_docked && MoreButton.Flyout?.IsOpen != true && _contextMenu?.IsOpen != true)
-                Toolbar.Opacity = 0;
-        };
-        Toolbar.SizeChanged += (_, _) => UpdateDocking();
         Image.PropertyChanged += (_, e) =>
         {
             if (e.Property == ZoomImage.PixelZoomProperty)
@@ -41,6 +36,12 @@ public partial class ViewerView : UserControl
         };
         Stage.PointerPressed += OnStagePointerPressed;
         Stage.PointerReleased += OnStagePointerReleased;
+        Image.SingleClicked += OnImageSingleClicked;
+        if (MoreButton.Flyout is { } flyout)
+        {
+            flyout.Opened += (_, _) => Image.CancelPendingSingleClick();
+            flyout.Closed += (_, _) => Image.CancelPendingSingleClick();
+        }
     }
 
     private TopLevel? _window;
@@ -48,7 +49,6 @@ public partial class ViewerView : UserControl
     private ViewerViewModel? Vm => DataContext as ViewerViewModel;
 
     private ViewerViewModel? _subscribed;
-    private bool _docked;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -58,7 +58,8 @@ public partial class ViewerView : UserControl
         _subscribed = Vm;
         if (_subscribed is { } vm)
             vm.PropertyChanged += OnVmPropertyChanged;
-        UpdateDocking();
+        Image.CancelPendingSingleClick();
+        UpdateChromeLayout();
     }
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -66,21 +67,23 @@ public partial class ViewerView : UserControl
         if (e.PropertyName == nameof(ViewerViewModel.Item))
             CloseContextMenu();
         if (e.PropertyName is nameof(ViewerViewModel.Playing) or nameof(ViewerViewModel.Item)
-            or nameof(ViewerViewModel.CanPrevious) or nameof(ViewerViewModel.CanNext))
+            or nameof(ViewerViewModel.CanPrevious) or nameof(ViewerViewModel.CanNext)
+            or nameof(ViewerViewModel.ToolbarVisible))
         {
-            UpdateDocking();
+            if (e.PropertyName is nameof(ViewerViewModel.Playing) or nameof(ViewerViewModel.Item))
+                Image.CancelPendingSingleClick();
+            UpdateChromeLayout();
             if (e.PropertyName == nameof(ViewerViewModel.Playing) && Vm?.Playing == true)
                 Dispatcher.UIThread.Post(() => Focus(), DispatcherPriority.Input);
         }
     }
 
     /// <summary>
-    /// Native surfaces (the video's, the HDR photo's) cover anything drawn over them, so while
-    /// one shows, the top toolbar stays above it instead of floating over the picture, and the
-    /// side arrows move into the top toolbar. Ultra HDR photos get the HDR view when the window's
-    /// screen is in HDR mode.
+    /// Updates top toolbar visibility, hidden-state back button, and native-surface navigation
+    /// controls. The toolbar occupies its own Grid row above Stage so it never overlaps the image;
+    /// when hidden, Stage expands to fill the space and a top-left back button remains visible.
     /// </summary>
-    private void UpdateDocking()
+    private void UpdateChromeLayout()
     {
         var vm = Vm;
         var display = vm is { Playing: false, Item: { Hdr: true, Kind: Core.Library.MediaKind.Photo } } && TopLevel.GetTopLevel(this) is { } top
@@ -90,17 +93,32 @@ public partial class ViewerView : UserControl
         HdrView.IsVisible = display is not null;
         HdrView.Display = display;
         Image.SuppressDraw = display is not null && HdrView.IsVisible;
-        _docked = vm?.Playing == true || display is not null;
-        var topMargin = _docked ? Toolbar.Bounds.Height : 0;
-        Player.Margin = Image.Margin = HdrView.Margin = new Thickness(0, topMargin, 0, 0);
-        PreviousButton.IsVisible = !_docked && vm?.CanPrevious == true;
-        NextButton.IsVisible = !_docked && vm?.CanNext == true;
-        var showToolbarNav = _docked && vm is not null && (vm.CanPrevious || vm.CanNext);
-        ToolbarNavSeparator.IsVisible = showToolbarNav;
-        ToolbarPreviousButton.IsVisible = showToolbarNav;
-        ToolbarNextButton.IsVisible = showToolbarNav;
-        if (_docked)
-            Toolbar.Opacity = 1;
+
+        var layout = ViewerChromeLayout.Compute(
+            preferredToolbarVisible: vm?.ToolbarVisible ?? true,
+            playingVideo: vm?.Playing == true,
+            hdrActive: HdrView.IsVisible,
+            canPrevious: vm?.CanPrevious == true,
+            canNext: vm?.CanNext == true);
+
+        Toolbar.IsVisible = layout.ShowToolbar;
+        FloatingBackButton.IsVisible = layout.ShowStageBackButton;
+        var showHdrBackPopup = layout.ShowHdrBackPopup
+            && IsVisible
+            && _window is not Window { WindowState: WindowState.Minimized };
+        HdrBackPopup.IsOpen = showHdrBackPopup;
+
+        PreviousButton.IsVisible = layout.ShowPreviousSideButton;
+        NextButton.IsVisible = layout.ShowNextSideButton;
+        ToolbarNavSeparator.IsVisible = layout.ShowToolbarNavButtons;
+        ToolbarPreviousButton.IsVisible = layout.ShowToolbarNavButtons;
+        ToolbarNextButton.IsVisible = layout.ShowToolbarNavButtons;
+
+        if (!layout.ShowToolbar && _window?.FocusManager?.GetFocusedElement() is Visual focused
+            && Toolbar.IsVisualAncestorOf(focused))
+        {
+            Focus();
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -114,7 +132,12 @@ public partial class ViewerView : UserControl
         // The viewer's keys work wherever the focus is while it is open: they are taken at the window, first.
         _window = TopLevel.GetTopLevel(this);
         _window?.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
-        ShowToolbar();
+        if (_window is Window win)
+        {
+            win.PositionChanged += OnWindowPositionChanged;
+            win.PropertyChanged += OnWindowPropertyChanged;
+        }
+        UpdateChromeLayout();
         Focus();
         Dispatcher.UIThread.Post(() => Focus(), DispatcherPriority.Loaded);
     }
@@ -129,25 +152,89 @@ public partial class ViewerView : UserControl
         }
         var attachedWindow = _window;
         attachedWindow?.RemoveHandler(KeyDownEvent, OnKeyDownTunnel);
+        if (attachedWindow is Window attachedWin)
+        {
+            attachedWin.PositionChanged -= OnWindowPositionChanged;
+            attachedWin.PropertyChanged -= OnWindowPropertyChanged;
+        }
         _window = null;
-        _hideTimer.Stop();
         CloseContextMenu();
+        Image.CancelPendingSingleClick();
+        HdrBackPopup.IsOpen = false;
         // Leaving full screen with the viewer.
         if ((attachedWindow ?? e.RootVisual as TopLevel) is Window { WindowState: WindowState.FullScreen } window)
             window.WindowState = WindowState.Normal;
     }
 
-    protected override void OnPointerMoved(PointerEventArgs e)
+    private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e)
     {
-        base.OnPointerMoved(e);
-        ShowToolbar();
+        if (HdrBackPopup.IsOpen)
+        {
+            HdrBackPopup.IsOpen = false;
+            HdrBackPopup.IsOpen = true;
+        }
     }
 
-    private void ShowToolbar()
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        Toolbar.Opacity = 1;
-        _hideTimer.Stop();
-        _hideTimer.Start();
+        if (e.Property == Window.WindowStateProperty)
+            UpdateChromeLayout();
+    }
+
+    private void OnImageSingleClicked()
+    {
+        if (Vm is not { } vm || vm.Playing || HasOpenPopupOrDialog(null))
+            return;
+        vm.ToggleToolbarCommand.Execute(null);
+    }
+
+    private bool HasOpenPopupOrDialog(object? eventSource)
+    {
+        if (MoreButton.Flyout?.IsOpen == true || _contextMenu?.IsOpen == true)
+            return true;
+        if (_window is Window owner)
+        {
+            foreach (var owned in owner.OwnedWindows)
+            {
+                if (owned.IsVisible)
+                    return true;
+            }
+        }
+        if (eventSource is Visual sourceVisual)
+        {
+            if (TopLevel.GetTopLevel(sourceVisual) is { } root && _window is not null && !ReferenceEquals(root, _window))
+                return true;
+            if (HasAncestorOfType<Popup>(sourceVisual) || HasAncestorOfType<MenuBase>(sourceVisual))
+                return true;
+        }
+        return false;
+    }
+
+    private bool IsInteractiveControlFocused(object? eventSource)
+    {
+        var candidate = eventSource as Visual ?? _window?.FocusManager?.GetFocusedElement() as Visual;
+        if (candidate is null || !this.IsVisualAncestorOf(candidate))
+            return false;
+
+        for (Visual? current = candidate; current is not null && !ReferenceEquals(current, this); current = current.GetVisualParent())
+        {
+            if (current is Button or TextBox or MenuItem or MenuBase or ComboBox or Slider
+                or NumericUpDown or ListBoxItem or TreeViewItem or TabItem or ScrollBar or Popup)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool HasAncestorOfType<T>(Visual visual) where T : Visual
+    {
+        for (Visual? current = visual; current is not null; current = current.GetVisualParent())
+        {
+            if (current is T)
+                return true;
+        }
+        return false;
     }
 
     private void OnKeyDownTunnel(object? sender, KeyEventArgs e)
@@ -156,11 +243,44 @@ public partial class ViewerView : UserControl
             return;
         // Ignore a TextBox only if it actually lives inside the viewer; a hidden search box behind
         // the viewer must not block viewer shortcuts. Also let SelectableTextBlock handle Ctrl+A/C.
-        if (e.Source is TextBox textBox && this.IsVisualAncestorOf(textBox))
+        var isTextInputFocused = e.Source is TextBox textBox && this.IsVisualAncestorOf(textBox);
+        if (isTextInputFocused)
             return;
         if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.A or Key.C
             && e.Source is SelectableTextBlock selectable && this.IsVisualAncestorOf(selectable))
             return;
+
+        if (e.Key == Key.Space)
+        {
+            var action = ViewerSpaceKeyPolicy.Decide(
+                modifiers: e.KeyModifiers,
+                hasOpenPopupOrDialog: HasOpenPopupOrDialog(e.Source),
+                isTextInputFocused: isTextInputFocused,
+                isInteractiveControlFocused: IsInteractiveControlFocused(e.Source),
+                isVideo: vm.IsVideo,
+                showPlayButton: vm.ShowPlayButton,
+                playing: vm.Playing);
+            switch (action)
+            {
+                case ViewerSpaceAction.ToggleToolbar:
+                    Image.CancelPendingSingleClick();
+                    vm.ToggleToolbarCommand.Execute(null);
+                    e.Handled = true;
+                    return;
+                case ViewerSpaceAction.PlayVideo:
+                    Image.CancelPendingSingleClick();
+                    vm.PlayCommand.Execute(null);
+                    e.Handled = true;
+                    return;
+                case ViewerSpaceAction.ToggleVideoPause:
+                    Player.TogglePause();
+                    e.Handled = true;
+                    return;
+                default:
+                    return;
+            }
+        }
+
         var handled = true;
         // While a video plays, ←/→ (A/D) seek and ↑/↓ (W/S) change the volume (Ctrl+←/→, Ctrl+A/D,
         // PageUp/PageDown or Q/E still switch items); zoomed in, arrows/WASD move the photo.
@@ -264,10 +384,10 @@ public partial class ViewerView : UserControl
             case Key.OemMinus or Key.Subtract or Key.Z when vm.IsPhoto && e.KeyModifiers == KeyModifiers.None:
                 Image.ZoomBy(0.8);
                 break;
-            case Key.Enter or Key.Space when vm.ShowPlayButton && e.KeyModifiers == KeyModifiers.None:
+            case Key.Enter when vm.ShowPlayButton && e.KeyModifiers == KeyModifiers.None:
                 vm.PlayCommand.Execute(null);
                 break;
-            case Key.Enter or Key.Space when vm.Playing && e.KeyModifiers == KeyModifiers.None:
+            case Key.Enter when vm.Playing && e.KeyModifiers == KeyModifiers.None:
                 Player.TogglePause();
                 break;
             case Key.Delete when e.KeyModifiers == KeyModifiers.None:
@@ -284,15 +404,18 @@ public partial class ViewerView : UserControl
 
         if (handled)
         {
+            Image.CancelPendingSingleClick();
             e.Handled = true;
-            ShowToolbar();
         }
     }
 
     private void OnStagePointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (e.GetCurrentPoint(Stage).Properties.IsRightButtonPressed && IsStageContent(e.Source))
+        {
+            Image.CancelPendingSingleClick();
             _rightPressAt = e.GetPosition(Stage);
+        }
         else
             _rightPressAt = null;
     }
@@ -314,6 +437,7 @@ public partial class ViewerView : UserControl
         if (source is not Visual visual)
             return true;
         return !IsWithin(visual, Toolbar)
+            && !IsWithin(visual, FloatingBackButton)
             && !IsWithin(visual, PreviousButton)
             && !IsWithin(visual, NextButton);
     }
@@ -359,9 +483,12 @@ public partial class ViewerView : UserControl
 
     internal bool OpenContextMenu(Point? at)
     {
+        Image.CancelPendingSingleClick();
         CloseContextMenu();
         if (BuildContextMenu() is not { } menu)
             return false;
+        menu.Opened += (_, _) => Image.CancelPendingSingleClick();
+        menu.Closed += (_, _) => Image.CancelPendingSingleClick();
         _contextMenu = menu;
         GridActions.Open(menu, Stage, at);
         return true;
