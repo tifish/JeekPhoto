@@ -3,8 +3,10 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Jeek.Avalonia.Localization;
+using JeekPhoto.Client.Imaging;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
 
 namespace JeekPhoto.Client.ViewModels;
 
@@ -767,6 +769,85 @@ public sealed partial class BrowserViewModel : ObservableObject, IDisposable
             _people.MarkDirty();
         if (_phonePhotos is not null && !ReferenceEquals(_phonePhotos, Page))
             _phonePhotos.MarkDirty();
+    }
+
+    /// <summary>System clipboard writer; replaceable in unit tests.</summary>
+    internal IClipboardService Clipboard { get; set; } = WindowsClipboard.Instance;
+
+    /// <summary>Copies the item's local full file path to the clipboard when available on this computer.</summary>
+    public bool CopyFilePath(MediaItem item)
+    {
+        if (Session.Source.LocalPath(item.Id) is not { Length: > 0 } path)
+            return false;
+        try
+        {
+            Clipboard.SetText(path);
+            ShowToast(Localizer.Get(LocKeys.Browser_FilePathCopiedToast));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Localizer.Get(LocKeys.Browser_CopyFilePathFailed, ex.Message));
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Decodes a photo (preferring the original and falling back to preview), applies EXIF orientation
+    /// and any unsaved clockwise rotation, and writes PNG + CF_DIB payloads to the Windows clipboard.
+    /// </summary>
+    public async Task<bool> CopyImageAsync(MediaItem item, int clockwiseTurnDegrees = 0, CancellationToken cancellationToken = default)
+    {
+        var latest = Session.Updates.Latest(item);
+        if (latest.Kind != MediaKind.Photo)
+            return false;
+        try
+        {
+            Stream? stream = null;
+            Exception? originalError = null;
+            try
+            {
+                stream = await Session.Source.OpenImageAsync(ImageRequest.Original(latest), cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                originalError = ex;
+            }
+
+            stream ??= await Session.Source.OpenImageAsync(ImageRequest.Preview(latest), cancellationToken);
+            if (stream is null)
+            {
+                if (originalError is not null)
+                    throw originalError;
+                ShowToast(Localizer.Get(LocKeys.Browser_FileNotFound));
+                return false;
+            }
+
+            await using (stream)
+            {
+                using var buffer = new MemoryStream();
+                await stream.CopyToAsync(buffer, cancellationToken);
+                var bytes = buffer.ToArray();
+                var imageData = await Task.Run(() => ClipboardImageEncoder.DecodeAndEncode(bytes, clockwiseTurnDegrees), cancellationToken);
+                Clipboard.SetImage(imageData);
+            }
+
+            ShowToast(Localizer.Get(LocKeys.Browser_ImageCopiedToast));
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ShowToast(Localizer.Get(LocKeys.Browser_CopyImageFailed, ex.Message));
+            return false;
+        }
     }
 
     private static MediaItem Copy(MediaItem item, bool favorite) => new()

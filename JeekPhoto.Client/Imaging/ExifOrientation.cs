@@ -3,17 +3,55 @@ using System.Buffers.Binary;
 namespace JeekPhoto.Client.Imaging;
 
 /// <summary>
-/// Reads the EXIF orientation tag of a JPEG. Originals are sent as they are, so a photo stored
-/// sideways with a tag saying so is turned upright when drawn; previews and converted originals
-/// are already upright.
+/// Reads the EXIF orientation tag of JPEG, PNG (eXIf) and WebP (EXIF) images. Originals are sent
+/// as they are, so a photo stored sideways with a tag saying so is turned upright when drawn or
+/// copied; previews and converted originals are already upright.
 /// </summary>
 public static class ExifOrientation
 {
-    /// <summary>The orientation (1-8), or 1 when the file is not a JPEG or has no tag.</summary>
+    private static ReadOnlySpan<byte> PngSignature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+    /// <summary>True when the orientation swaps width and height (5-8).</summary>
+    public static bool SwapsDimensions(int orientation) => orientation is >= 5 and <= 8;
+
+    /// <summary>Composes an EXIF orientation (1-8) with an additional clockwise rotation (0/90/180/270).</summary>
+    public static int CombineWithClockwiseTurn(int orientation, int clockwiseDegrees)
+    {
+        var current = orientation is >= 1 and <= 8 ? orientation : 1;
+        var steps = ((clockwiseDegrees % 360) + 360) % 360 / 90;
+        for (var i = 0; i < steps; i++)
+        {
+            current = current switch
+            {
+                1 => 6,
+                2 => 7,
+                3 => 8,
+                4 => 5,
+                5 => 2,
+                6 => 3,
+                7 => 4,
+                8 => 1,
+                _ => 1,
+            };
+        }
+
+        return current;
+    }
+
+    /// <summary>The orientation (1-8), or 1 when the file has no EXIF orientation tag.</summary>
     public static int Read(ReadOnlySpan<byte> data)
     {
-        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8)
-            return 1;
+        if (data.Length >= 4 && data[0] == 0xFF && data[1] == 0xD8)
+            return ReadJpeg(data);
+        if (data.Length >= 8 && data[..8].SequenceEqual(PngSignature))
+            return ReadPng(data);
+        if (data.Length >= 12 && data[..4].SequenceEqual("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8))
+            return ReadWebP(data);
+        return 1;
+    }
+
+    private static int ReadJpeg(ReadOnlySpan<byte> data)
+    {
         var position = 2;
         while (position + 4 <= data.Length)
         {
@@ -30,6 +68,56 @@ public static class ExifOrientation
             if (marker == 0xE1 && length >= 8 && segment + 6 <= data.Length && data.Slice(segment, 6).SequenceEqual("Exif\0\0"u8))
                 return FromTiff(data.Slice(segment + 6, Math.Min(length - 8, data.Length - segment - 6)));
             position += 2 + length;
+        }
+
+        return 1;
+    }
+
+    private static int ReadPng(ReadOnlySpan<byte> data)
+    {
+        var position = 8;
+        while (position + 12 <= data.Length)
+        {
+            var length = BinaryPrimitives.ReadUInt32BigEndian(data[position..]);
+            var type = data.Slice(position + 4, 4);
+            var payloadOffset = position + 8;
+            if (length > (uint)(data.Length - payloadOffset))
+                return 1;
+            if (type.SequenceEqual("eXIf"u8))
+                return FromTiff(data.Slice(payloadOffset, (int)length));
+            if (type.SequenceEqual("IEND"u8))
+                return 1;
+            var next = payloadOffset + (long)length + 4;
+            if (next > data.Length)
+                return 1;
+            position = (int)next;
+        }
+
+        return 1;
+    }
+
+    private static int ReadWebP(ReadOnlySpan<byte> data)
+    {
+        var position = 12;
+        while (position + 8 <= data.Length)
+        {
+            var fourCc = data.Slice(position, 4);
+            var length = BinaryPrimitives.ReadUInt32LittleEndian(data[(position + 4)..]);
+            var payloadOffset = position + 8;
+            if (length > (uint)(data.Length - payloadOffset))
+                return 1;
+            if (fourCc.SequenceEqual("EXIF"u8))
+            {
+                var payload = data.Slice(payloadOffset, (int)length);
+                if (payload.Length >= 6 && payload[..6].SequenceEqual("Exif\0\0"u8))
+                    payload = payload[6..];
+                return FromTiff(payload);
+            }
+            var padded = (long)length + (length & 1);
+            var next = payloadOffset + padded;
+            if (next > data.Length)
+                return 1;
+            position = (int)next;
         }
 
         return 1;

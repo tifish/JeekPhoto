@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.ViewModels;
 
@@ -20,6 +21,8 @@ namespace JeekPhoto.Client.Views;
 public partial class ViewerView : UserControl
 {
     private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    private ContextMenu? _contextMenu;
+    private Point? _rightPressAt;
 
     public ViewerView()
     {
@@ -27,7 +30,7 @@ public partial class ViewerView : UserControl
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            if (!Toolbar.IsPointerOver && !_docked && MoreButton.Flyout?.IsOpen != true)
+            if (!Toolbar.IsPointerOver && !_docked && MoreButton.Flyout?.IsOpen != true && _contextMenu?.IsOpen != true)
                 Toolbar.Opacity = 0;
         };
         Toolbar.SizeChanged += (_, _) => UpdateDocking();
@@ -36,6 +39,8 @@ public partial class ViewerView : UserControl
             if (e.Property == ZoomImage.PixelZoomProperty)
                 Vm?.OnPixelZoomChanged(Image.PixelZoom);
         };
+        Stage.PointerPressed += OnStagePointerPressed;
+        Stage.PointerReleased += OnStagePointerReleased;
     }
 
     private TopLevel? _window;
@@ -58,6 +63,8 @@ public partial class ViewerView : UserControl
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ViewerViewModel.Item))
+            CloseContextMenu();
         if (e.PropertyName is nameof(ViewerViewModel.Playing) or nameof(ViewerViewModel.Item)
             or nameof(ViewerViewModel.CanPrevious) or nameof(ViewerViewModel.CanNext))
         {
@@ -124,6 +131,7 @@ public partial class ViewerView : UserControl
         attachedWindow?.RemoveHandler(KeyDownEvent, OnKeyDownTunnel);
         _window = null;
         _hideTimer.Stop();
+        CloseContextMenu();
         // Leaving full screen with the viewer.
         if ((attachedWindow ?? e.RootVisual as TopLevel) is Window { WindowState: WindowState.FullScreen } window)
             window.WindowState = WindowState.Normal;
@@ -207,6 +215,16 @@ public partial class ViewerView : UserControl
             case Key.O or Key.G when e.KeyModifiers == KeyModifiers.None && vm.CanLoadOriginal:
                 vm.LoadOriginalCommand.Execute(null);
                 break;
+            case Key.C when e.KeyModifiers == KeyModifiers.Control && vm.IsPhoto:
+                vm.CopyImageCommand.Execute(null);
+                break;
+            case Key.C when e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && vm.CanCopyFilePath:
+                vm.CopyFilePathCommand.Execute(null);
+                break;
+            case Key.Apps when e.KeyModifiers == KeyModifiers.None:
+            case Key.F10 when e.KeyModifiers == KeyModifiers.Shift:
+                OpenContextMenu(new Point(Stage.Bounds.Width / 2, Stage.Bounds.Height / 2));
+                break;
             case Key.E when e.KeyModifiers == KeyModifiers.Control && vm.IsLocal:
                 vm.ShowInExplorerCommand.Execute(null);
                 break;
@@ -268,6 +286,93 @@ public partial class ViewerView : UserControl
         {
             e.Handled = true;
             ShowToolbar();
+        }
+    }
+
+    private void OnStagePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(Stage).Properties.IsRightButtonPressed && IsStageContent(e.Source))
+            _rightPressAt = e.GetPosition(Stage);
+        else
+            _rightPressAt = null;
+    }
+
+    private void OnStagePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var start = _rightPressAt;
+        _rightPressAt = null;
+        if (e.InitialPressMouseButton != MouseButton.Right || start is not { } pressedAt || !IsStageContent(e.Source))
+            return;
+        if (Vector.Distance(pressedAt, e.GetPosition(Stage)) > 8)
+            return;
+        if (OpenContextMenu(at: null))
+            e.Handled = true;
+    }
+
+    private bool IsStageContent(object? source)
+    {
+        if (source is not Visual visual)
+            return true;
+        return !IsWithin(visual, Toolbar)
+            && !IsWithin(visual, PreviousButton)
+            && !IsWithin(visual, NextButton);
+    }
+
+    private static bool IsWithin(Visual visual, Visual ancestor) =>
+        ReferenceEquals(visual, ancestor) || ancestor.IsVisualAncestorOf(visual);
+
+    internal ContextMenu? BuildContextMenu()
+    {
+        if (Vm is not { Item: not null } vm)
+            return null;
+        var items = new List<Control>();
+        if (vm.IsPhoto)
+            items.Add(new MenuItem { Name = "ViewerCtxCopyImageMenuItem", Header = Localizer.Get(LocKeys.Viewer_MenuCopyImage), Command = vm.CopyImageCommand });
+        if (vm.CanCopyFilePath)
+            items.Add(new MenuItem { Name = "ViewerCtxCopyFilePathMenuItem", Header = Localizer.Get(LocKeys.Viewer_MenuCopyFilePath), Command = vm.CopyFilePathCommand });
+        if (items.Count > 0)
+            items.Add(new Separator());
+
+        if (vm.IsLibraryItem)
+        {
+            items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Grid_ShowInFolder), Command = vm.ShowInFolderCommand });
+            items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Grid_ShowInTimeline), Command = vm.ShowInTimelineCommand });
+            items.Add(new Separator());
+        }
+
+        if (vm.CanOrganizePhonePhoto)
+            items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Phone_OrganizeToLibraryEllipsis), Command = vm.OrganizeCommand });
+        items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Viewer_MenuRename), Command = vm.RenameCommand });
+        if (vm.CanMoveItem)
+            items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Common_MoveToEllipsis), Command = vm.MoveCommand });
+        items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Viewer_MenuDelete), Command = vm.DeleteCommand });
+
+        if (vm.IsLocal)
+        {
+            items.Add(new Separator());
+            items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Viewer_MenuOpenDefault), Command = vm.OpenFileCommand });
+            items.Add(new MenuItem { Header = Localizer.Get(LocKeys.Viewer_MenuShowInExplorer), Command = vm.ShowInExplorerCommand });
+        }
+
+        return new ContextMenu { ItemsSource = items };
+    }
+
+    internal bool OpenContextMenu(Point? at)
+    {
+        CloseContextMenu();
+        if (BuildContextMenu() is not { } menu)
+            return false;
+        _contextMenu = menu;
+        GridActions.Open(menu, Stage, at);
+        return true;
+    }
+
+    private void CloseContextMenu()
+    {
+        if (_contextMenu is { } menu)
+        {
+            _contextMenu = null;
+            menu.Close();
         }
     }
 

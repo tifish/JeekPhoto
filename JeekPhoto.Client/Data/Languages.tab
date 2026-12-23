@@ -132,6 +132,10 @@ Browser_FolderMovedToast	Moved folder "{0}".	已移动文件夹“{0}”。
 Browser_DeleteFolderTitle	Delete Folder	删除文件夹
 Browser_DeleteFolderPrompt	Move folder "{0}" ({1:N0} items) to the computer's Recycle Bin?	将文件夹“{0}”（共 {1:N0} 项）移入电脑的回收站？
 Browser_FolderDeletedToast	Moved folder "{0}" to Recycle Bin.	已将文件夹“{0}”移入回收站。
+Browser_ImageCopiedToast	Image copied to clipboard.	已复制图片到剪贴板。
+Browser_FilePathCopiedToast	File path copied to clipboard.	已复制文件路径到剪贴板。
+Browser_CopyImageFailed	Failed to copy image: {0}	复制图片失败：{0}
+Browser_CopyFilePathFailed	Failed to copy file path: {0}	复制文件路径失败：{0}
 Page_SelectionCount	{0} selected	已选 {0} 项
 Page_LoadFailed	Failed to load: {0}	加载失败：{0}
 Selection_Clear	Clear Selection	取消选择
@@ -230,6 +234,8 @@ Grid_Select	Select	选择
 Grid_Deselect	Deselect	取消选择
 Grid_Favorite	Favorite	收藏
 Grid_Unfavorite	Unfavorite	取消收藏
+Grid_CopyImage	Copy Image	复制图片
+Grid_CopyFilePath	Copy File Path	复制文件路径
 Grid_ShowInExplorer	Show in Explorer	在资源管理器中显示
 Viewer_PlayTip	Play (Enter or Space)	播放（Enter 或 空格）
 Viewer_ImageFailed	Unable to display this photo	无法显示这张照片
@@ -252,6 +258,8 @@ Viewer_InfoCloseTip	Close (I or V)	关闭（I 或 V）
 Viewer_DetailsHeader	Details	详细信息
 Viewer_MenuRename	Rename… (F2)	重命名… (F2)
 Viewer_MenuDelete	Move to Recycle Bin… (Del / Ctrl+X)	移入回收站… (Del / Ctrl+X)
+Viewer_MenuCopyImage	Copy Image (Ctrl+C)	复制图片 (Ctrl+C)
+Viewer_MenuCopyFilePath	Copy File Path (Ctrl+Shift+C)	复制文件路径 (Ctrl+Shift+C)
 Viewer_MenuOpenDefault	Open with Default App	用默认程序打开
 Viewer_MenuShowInExplorer	Show in Explorer (Ctrl+E)	在资源管理器中显示 (Ctrl+E)
 Viewer_LoadOriginalFailed	Failed to load original: {0}	原图加载失败：{0}
@@ -501,6 +509,8 @@ Shortcuts_ViewerRotate	Lossless rotate right / left	向右、向左无损旋转
 Shortcuts_ViewerFav	Favorite / unfavorite	收藏 / 取消收藏
 Shortcuts_ViewerInfo	Show or hide details panel	展开或收起详细信息面板
 Shortcuts_ViewerFileOps	Rename file / move to Recycle Bin	重命名文件 / 移入回收站
+Shortcuts_ViewerCopyImage	Copy image to clipboard	复制图片到剪贴板
+Shortcuts_ViewerCopyPath	Copy file path (local)	复制文件路径（本机）
 Shortcuts_ViewerExplorer	Show in Explorer (local)	在资源管理器中显示（本机）
 Shortcuts_ViewerFullScreen	Toggle full screen	切换全屏
 Shortcuts_ViewerEsc	Exit full screen, or close viewer	退出全屏，或关闭大图

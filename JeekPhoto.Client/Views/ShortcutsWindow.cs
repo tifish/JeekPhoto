@@ -53,6 +53,8 @@ public static class ShortcutsWindow
                 ("F", Localizer.Get(LocKeys.Shortcuts_ViewerFav)),
                 ($"I{or}V", Localizer.Get(LocKeys.Shortcuts_ViewerInfo)),
                 ("F2 / Delete (Ctrl+X)", Localizer.Get(LocKeys.Shortcuts_ViewerFileOps)),
+                ("Ctrl+C", Localizer.Get(LocKeys.Shortcuts_ViewerCopyImage)),
+                ("Ctrl+Shift+C", Localizer.Get(LocKeys.Shortcuts_ViewerCopyPath)),
                 ("Ctrl+E", Localizer.Get(LocKeys.Shortcuts_ViewerExplorer)),
                 ($"F11{or}T", Localizer.Get(LocKeys.Shortcuts_ViewerFullScreen)),
                 ("Esc", Localizer.Get(LocKeys.Shortcuts_ViewerEsc)),

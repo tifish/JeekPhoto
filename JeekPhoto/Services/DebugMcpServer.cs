@@ -1341,6 +1341,7 @@ internal static class DebugMcpServer
             if (ResolveVisualRoot(path) is not BrowserWindow win)
                 throw new InvalidOperationException($"'{path}' is not a BrowserWindow.");
             var browser = win.Browser;
+            JsonObject? contextMenuProbe = null;
 
             switch (action)
             {
@@ -1565,6 +1566,60 @@ internal static class DebugMcpServer
                 case "close":
                     browser.CloseViewer();
                     break;
+                case "grid_context_menu":
+                {
+                    var page = browser.Page ?? throw new InvalidOperationException("No active page.");
+                    var desiredKind = args["kind"]?.GetValue<string>();
+                    var requestedId = args["mediaId"]?.GetValue<long>();
+                    JeekPhoto.Core.Api.MediaItem? target = null;
+                    if (requestedId is { } explicitId)
+                    {
+                        var found = await browser.Session.Source.LookupMediaAsync([explicitId]);
+                        target = found.FirstOrDefault();
+                    }
+
+                    if (target is null)
+                    {
+                        var grid = win.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.MediaGrid>().FirstOrDefault(g => g.IsEffectivelyVisible)
+                            ?? win.GetVisualDescendants().OfType<JeekPhoto.Client.Controls.MediaGrid>().FirstOrDefault();
+                        if (grid?.Sections is { } sections)
+                        {
+                            foreach (var sec in sections)
+                            {
+                                for (var i = 0; i < sec.Count; i++)
+                                {
+                                    if (sec.ItemAt(i) is not { } candidate)
+                                        continue;
+                                    if (!string.IsNullOrEmpty(desiredKind)
+                                        && !string.Equals(candidate.Kind.ToString(), desiredKind, StringComparison.OrdinalIgnoreCase))
+                                        continue;
+                                    target = candidate;
+                                    break;
+                                }
+
+                                if (target is not null)
+                                    break;
+                            }
+                        }
+                    }
+
+                    if (target is null)
+                        throw new InvalidOperationException("No matching media item found in the active grid.");
+
+                    var menu = JeekPhoto.Client.Views.GridActions.ContextMenuFor(page, target);
+                    contextMenuProbe = await ProbeContextMenuAsync(menu, target, browser.Session.Source.LocalPath(target.Id), args["invoke"]?.GetValue<string>(), isViewer: false);
+                    break;
+                }
+                case "viewer_context_menu":
+                {
+                    var viewerVm = browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.");
+                    var viewerView = win.GetVisualDescendants().OfType<ViewerView>().FirstOrDefault()
+                        ?? throw new InvalidOperationException("ViewerView is not attached.");
+                    var target = viewerVm.Item ?? throw new InvalidOperationException("Viewer has no active item.");
+                    var menu = viewerView.BuildContextMenu() ?? throw new InvalidOperationException("Viewer context menu could not be built.");
+                    contextMenuProbe = await ProbeContextMenuAsync(menu, target, browser.Session.Source.LocalPath(target.Id), args["invoke"]?.GetValue<string>(), isViewer: true);
+                    break;
+                }
                 default:
                     throw new ArgumentException($"Unknown action '{action}'.");
             }
@@ -1663,6 +1718,7 @@ internal static class DebugMcpServer
                 ["isPhoneSyncActive"] = browser.IsPhoneSyncActive,
                 ["phonePhotos"] = phonePhotosObj,
                 ["windowState"] = win.WindowState.ToString(),
+                ["contextMenu"] = contextMenuProbe,
                 ["viewerOpen"] = viewer is not null,
                 ["index"] = viewer?.Index,
                 ["count"] = viewer?.List.Count,
@@ -1718,6 +1774,80 @@ internal static class DebugMcpServer
             };
         }).WaitAsync(TimeSpan.FromSeconds(15));
         return ToolText(result.ToJsonString(PrettyOptions));
+    }
+
+    private static async Task<JsonObject> ProbeContextMenuAsync(
+        ContextMenu menu,
+        JeekPhoto.Core.Api.MediaItem target,
+        string? localPath,
+        string? invoke,
+        bool isViewer)
+    {
+        var itemsArr = new JsonArray();
+        MenuItem? copyImageItem = null;
+        MenuItem? copyPathItem = null;
+        if (menu.ItemsSource is System.Collections.IEnumerable controls)
+        {
+            foreach (var obj in controls)
+            {
+                if (obj is MenuItem mi)
+                {
+                    itemsArr.Add(new JsonObject
+                    {
+                        ["name"] = mi.Name,
+                        ["header"] = mi.Header?.ToString(),
+                        ["isVisible"] = mi.IsVisible,
+                        ["isEnabled"] = mi.IsEnabled,
+                    });
+                    if (mi.Name is "GridCopyImageMenuItem" or "ViewerCtxCopyImageMenuItem")
+                        copyImageItem = mi;
+                    else if (mi.Name is "GridCopyFilePathMenuItem" or "ViewerCtxCopyFilePathMenuItem")
+                        copyPathItem = mi;
+                }
+            }
+        }
+
+        bool? invoked = null;
+        if (!string.IsNullOrEmpty(invoke))
+        {
+            var chosen = invoke switch
+            {
+                "copy_image" => copyImageItem ?? throw new InvalidOperationException("Copy Image menu item is not present."),
+                "copy_path" => copyPathItem ?? throw new InvalidOperationException("Copy File Path menu item is not present."),
+                _ => throw new ArgumentException($"Unknown invoke target '{invoke}'."),
+            };
+
+            if (chosen.Command is CommunityToolkit.Mvvm.Input.IAsyncRelayCommand asyncCmd)
+            {
+                await asyncCmd.ExecuteAsync(chosen.CommandParameter);
+                invoked = true;
+            }
+            else if (chosen.Command is { } cmd)
+            {
+                cmd.Execute(chosen.CommandParameter);
+                invoked = true;
+            }
+            else
+            {
+                chosen.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                invoked = true;
+            }
+        }
+
+        return new JsonObject
+        {
+            ["surface"] = isViewer ? "viewer" : "grid",
+            ["mediaId"] = target.Id,
+            ["kind"] = target.Kind.ToString(),
+            ["width"] = target.Width,
+            ["height"] = target.Height,
+            ["localPath"] = localPath,
+            ["hasCopyImage"] = copyImageItem is { IsVisible: true },
+            ["hasCopyFilePath"] = copyPathItem is { IsVisible: true },
+            ["invoked"] = invoke,
+            ["invokeOk"] = invoked,
+            ["items"] = itemsArr,
+        };
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetFocus")]

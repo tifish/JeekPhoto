@@ -185,6 +185,9 @@
                             <PathIcon Data="{x:Static views:Icons.More}" />
                             <Button.Flyout>
                                 <MenuFlyout>
+                                    <MenuItem x:Name="ViewerCopyImageMenuItem" Header="{loc:Localize Viewer_MenuCopyImage}" Command="{Binding CopyImageCommand}" IsVisible="{Binding IsPhoto}" />
+                                    <MenuItem x:Name="ViewerCopyFilePathMenuItem" Header="{loc:Localize Viewer_MenuCopyFilePath}" Command="{Binding CopyFilePathCommand}" IsVisible="{Binding CanCopyFilePath}" />
+                                    <Separator IsVisible="{Binding CanCopyAny}" />
                                     <MenuItem Header="{loc:Localize Grid_ShowInFolder}" Command="{Binding ShowInFolderCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <MenuItem Header="{loc:Localize Grid_ShowInTimeline}" Command="{Binding ShowInTimelineCommand}" IsVisible="{Binding IsLibraryItem}" />
                                     <Separator IsVisible="{Binding IsLibraryItem}" />

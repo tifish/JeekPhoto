@@ -62,6 +62,7 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private int _index;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCopyFilePath), nameof(CanCopyAny))]
     private MediaItem? _item;
 
     [ObservableProperty]
@@ -149,7 +150,12 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
     private bool _canLoadOriginal;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCopyAny))]
     private bool _isPhoto;
+
+    public bool CanCopyFilePath => IsLocal && Item is { } item && !string.IsNullOrEmpty(Session.Source.LocalPath(item.Id));
+
+    public bool CanCopyAny => IsPhoto || CanCopyFilePath;
 
     [ObservableProperty]
     private bool _isHdrPhoto;
@@ -707,6 +713,24 @@ public sealed partial class ViewerViewModel : ObservableObject, IDisposable
                 _browser.ShowToast(Localizer.Get(LocKeys.Viewer_OpenFileFailed, ex.Message));
             }
         }
+    }
+
+    /// <summary>Copies the current photo's upright image content to the Windows clipboard.</summary>
+    [RelayCommand]
+    public async Task CopyImageAsync()
+    {
+        if (Item is not { Kind: MediaKind.Photo } item)
+            return;
+        var pendingTurn = _turnItem?.Id == item.Id ? Turn : 0;
+        await _browser.CopyImageAsync(item, pendingTurn);
+    }
+
+    /// <summary>On the server computer: copies the current item's full local file path to the clipboard.</summary>
+    [RelayCommand]
+    public void CopyFilePath()
+    {
+        if (Item is { } item)
+            _browser.CopyFilePath(item);
     }
 
     /// <summary>On the server computer: shows the file in Explorer.</summary>

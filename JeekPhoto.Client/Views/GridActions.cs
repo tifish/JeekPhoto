@@ -1,11 +1,13 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using CommunityToolkit.Mvvm.Input;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core.Api;
+using JeekPhoto.Core.Library;
 
 namespace JeekPhoto.Client.Views;
 
@@ -38,7 +40,7 @@ internal static class GridActions
         };
     }
 
-    private static ContextMenu ContextMenuFor(PageViewModel page, MediaItem item)
+    internal static ContextMenu ContextMenuFor(PageViewModel page, MediaItem item)
     {
         var browser = page.Browser;
         var latest = browser.Session.Updates.Latest(item);
@@ -54,7 +56,8 @@ internal static class GridActions
             items.Add(MenuItem(latest.Favorite ? Localizer.Get(LocKeys.Grid_Unfavorite) : Localizer.Get(LocKeys.Grid_Favorite), () => _ = browser.SetFavoriteAsync(item, !latest.Favorite)));
         if (page is not OfflineSetPageViewModel)
         {
-            items.Add(new Separator());
+            if (items.Count > 0)
+                items.Add(new Separator());
             if (!isLibraryItem && browser.CanOrganizePhonePhotos)
                 items.Add(MenuItem(Localizer.Get(LocKeys.Phone_OrganizeToLibraryEllipsis), () => _ = browser.OrganizePhonePhotosAsync([item])));
             items.Add(MenuItem(Localizer.Get(LocKeys.Common_RenameEllipsis), () => _ = browser.RenameMediaAsync(item)));
@@ -62,7 +65,21 @@ internal static class GridActions
                 items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToEllipsis), () => _ = browser.MoveMediaAsync([item])));
             items.Add(MenuItem(Localizer.Get(LocKeys.Common_MoveToRecycleBinEllipsis), () => _ = browser.DeleteMediaAsync([item])));
         }
-        if (browser.Session.Source.LocalPath(item.Id) is { } path)
+
+        var canCopyImage = latest.Kind == MediaKind.Photo;
+        var path = browser.Session.Source.LocalPath(item.Id);
+        var hasLocalPath = !string.IsNullOrEmpty(path);
+        if (canCopyImage || hasLocalPath)
+        {
+            if (items.Count > 0)
+                items.Add(new Separator());
+            if (canCopyImage)
+                items.Add(new MenuItem { Name = "GridCopyImageMenuItem", Header = Localizer.Get(LocKeys.Grid_CopyImage), Command = new AsyncRelayCommand(() => browser.CopyImageAsync(latest)) });
+            if (hasLocalPath)
+                items.Add(new MenuItem { Name = "GridCopyFilePathMenuItem", Header = Localizer.Get(LocKeys.Grid_CopyFilePath), Command = new RelayCommand(() => browser.CopyFilePath(latest)) });
+        }
+
+        if (hasLocalPath)
         {
             items.Add(new Separator());
             items.Add(MenuItem(Localizer.Get(LocKeys.Grid_ShowInExplorer), () => Shell.ShowInExplorer(path)));

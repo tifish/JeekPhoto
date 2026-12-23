@@ -21,6 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="JeekPhoto" />
     <InternalsVisibleTo Include="JeekPhoto.Tests" />
   </ItemGroup>
 

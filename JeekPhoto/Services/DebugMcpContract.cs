@@ -85,7 +85,7 @@ public static class DebugMcpContract
             "Inspect or drive the desktop browser and photo/video viewer in Browser (or RemoteBrowser): browser tab/page/grid size/nav rail/synced phone photos/window state, switch tabs/devices/categories, open a folder or synced phone item in the viewer, start/pause playback, inspect zoom/info/favorite/volume/mute, visibility, and focus.",
             new()
             {
-                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, toggle_busy_days, open_phone_media, organize_selected, organize_current, organize_day, refresh, open_media, open_folder_media, play, click_play, next, previous, close."),
+                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, toggle_busy_days, open_phone_media, organize_selected, organize_current, organize_day, refresh, open_media, open_folder_media, play, click_play, next, previous, close, grid_context_menu, viewer_context_menu."),
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
                 ["tab"] = Prop("string", "Tab name for select_tab (Folders, Timeline, People, Search, PhonePhotos, Offline, Settings)."),
                 ["deviceId"] = Prop("string", "Device id for select_phone_device."),
@@ -93,7 +93,9 @@ public static class DebugMcpContract
                 ["day"] = Prop("string", "Day string (yyyy-MM-dd) for organize_day (defaults to first visible day)."),
                 ["index"] = Prop("integer", "0-based item index for open_phone_media."),
                 ["folderId"] = Prop("integer", "Folder id for open_folder_media."),
-                ["mediaId"] = Prop("integer", "Media id for open_media, open_folder_media, or organize_selected."),
+                ["mediaId"] = Prop("integer", "Media id for open_media, open_folder_media, organize_selected, or grid_context_menu."),
+                ["kind"] = Prop("string", "Optional media kind filter (Photo or Video) for grid_context_menu."),
+                ["invoke"] = Prop("string", "Optional menu action to invoke (copy_image or copy_path) for grid_context_menu / viewer_context_menu."),
                 ["year"] = Prop("string", "For organize_*: optional 4-digit year override in the organize target dialog."),
                 ["folderName"] = Prop("string", "For organize_*: optional folder name override in the organize target dialog."),
                 ["location"] = Prop("string", "For organize_*: optional location field input in the organize target dialog."),
