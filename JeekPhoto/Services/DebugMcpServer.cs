@@ -1770,6 +1770,82 @@ internal static class DebugMcpServer
                         btn.Command.Execute(btn.CommandParameter);
                     break;
                 }
+                case "click_stage":
+                case "double_click_stage":
+                case "drag_stage":
+                case "right_click_stage":
+                {
+                    _ = browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.");
+                    var stageCtrl = FindDescendantByName(win, "Stage") as Control
+                        ?? throw new InvalidOperationException("Stage not found.");
+                    var hdrViewCtrl = FindDescendantByName(win, "HdrView") as JeekPhoto.Client.Controls.HdrPhotoView;
+                    var hdrSurfaceCtrl = FindDescendantByName(win, "HdrSurface") as JeekPhoto.Client.Controls.NativeSurface;
+                    var targetHwnd = hdrViewCtrl is { IsVisible: true } && hdrSurfaceCtrl is { Handle: var hdrHwnd } && hdrHwnd != IntPtr.Zero
+                        ? hdrHwnd
+                        : win.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+                    if (targetHwnd == IntPtr.Zero)
+                        throw new InvalidOperationException("Target window handle is unavailable.");
+
+                    var xRatio = Math.Clamp(args["xRatio"]?.GetValue<double>() ?? 0.5, 0.05, 0.95);
+                    var yRatio = Math.Clamp(args["yRatio"]?.GetValue<double>() ?? 0.5, 0.05, 0.95);
+                    var waitMs = Math.Clamp(args["waitMs"]?.GetValue<int>() ?? 380, 0, 5000);
+                    var startLocal = new Point(stageCtrl.Bounds.Width * xRatio, stageCtrl.Bounds.Height * yRatio);
+                    var startClient = ToClientPoint(stageCtrl, startLocal, targetHwnd);
+                    var startLParam = MakeMouseLParam(startClient.X, startClient.Y);
+
+                    if (action == "click_stage")
+                    {
+                        PostMessage(targetHwnd, WmMouseMove, IntPtr.Zero, startLParam);
+                        PostMessage(targetHwnd, WmLButtonDown, (IntPtr)MkLButton, startLParam);
+                        await Task.Delay(25);
+                        PostMessage(targetHwnd, WmLButtonUp, IntPtr.Zero, startLParam);
+                        if (waitMs > 0)
+                            await Task.Delay(waitMs);
+                    }
+                    else if (action == "double_click_stage")
+                    {
+                        PostMessage(targetHwnd, WmMouseMove, IntPtr.Zero, startLParam);
+                        PostMessage(targetHwnd, WmLButtonDown, (IntPtr)MkLButton, startLParam);
+                        await Task.Delay(20);
+                        PostMessage(targetHwnd, WmLButtonUp, IntPtr.Zero, startLParam);
+                        await Task.Delay(40);
+                        PostMessage(targetHwnd, WmLButtonDown, (IntPtr)MkLButton, startLParam);
+                        await Task.Delay(20);
+                        PostMessage(targetHwnd, WmLButtonUp, IntPtr.Zero, startLParam);
+                        if (waitMs > 0)
+                            await Task.Delay(waitMs);
+                    }
+                    else if (action == "drag_stage")
+                    {
+                        var dragDx = args["dragDx"]?.GetValue<double>() ?? 80;
+                        var dragDy = args["dragDy"]?.GetValue<double>() ?? 40;
+                        PostMessage(targetHwnd, WmMouseMove, IntPtr.Zero, startLParam);
+                        PostMessage(targetHwnd, WmLButtonDown, (IntPtr)MkLButton, startLParam);
+                        await Task.Delay(20);
+                        IntPtr endLParam = startLParam;
+                        const int steps = 4;
+                        for (var step = 1; step <= steps; step++)
+                        {
+                            var frac = (double)step / steps;
+                            var pt = ToClientPoint(stageCtrl, new Point(startLocal.X + dragDx * frac, startLocal.Y + dragDy * frac), targetHwnd);
+                            endLParam = MakeMouseLParam(pt.X, pt.Y);
+                            PostMessage(targetHwnd, WmMouseMove, (IntPtr)MkLButton, endLParam);
+                            await Task.Delay(15);
+                        }
+                        PostMessage(targetHwnd, WmLButtonUp, IntPtr.Zero, endLParam);
+                        if (waitMs > 0)
+                            await Task.Delay(waitMs);
+                    }
+                    else if (action == "right_click_stage")
+                    {
+                        PostMessage(targetHwnd, WmMouseMove, IntPtr.Zero, startLParam);
+                        PostMessage(targetHwnd, WmRButtonDown, (IntPtr)MkRButton, startLParam);
+                        await Task.Delay(25);
+                        PostMessage(targetHwnd, WmRButtonUp, IntPtr.Zero, startLParam);
+                        await Task.Delay(Math.Max(120, Math.Min(waitMs, 500)));
+                    }
+                    break;
+                }
                 case "next":
                     (browser.Viewer ?? throw new InvalidOperationException("Viewer is not open.")).Next();
                     break;
@@ -1845,6 +1921,8 @@ internal static class DebugMcpServer
             var toolbar = FindDescendantByName(win, "Toolbar") as Control;
             var stage = FindDescendantByName(win, "Stage") as Control;
             var floatingBackBtn = FindDescendantByName(win, "FloatingBackButton") as Control;
+            var hdrView = FindDescendantByName(win, "HdrView") as JeekPhoto.Client.Controls.HdrPhotoView;
+            var hdrBackPopup = FindDescendantByName(win, "HdrBackPopup") as Avalonia.Controls.Primitives.Popup;
             var prevBtn = FindDescendantByName(win, "PreviousButton") as Control;
             var nextBtn = FindDescendantByName(win, "NextButton") as Control;
             var toolbarPrevBtn = FindDescendantByName(win, "ToolbarPreviousButton") as Control;
@@ -1957,9 +2035,14 @@ internal static class DebugMcpServer
                 ["stageTop"] = stage is not null && view is not null && stage.TranslatePoint(default, view) is { } st ? Math.Round(st.Y, 1) : (double?)null,
                 ["stageHeight"] = stage is not null ? Math.Round(stage.Bounds.Height, 1) : (double?)null,
                 ["floatingBackButtonVisible"] = floatingBackBtn?.IsVisible,
+                ["hdrActive"] = hdrView?.IsVisible,
+                ["hdrBackPopupOpen"] = hdrBackPopup?.IsOpen,
+                ["contextMenuOpen"] = view?.IsContextMenuOpen,
                 ["isFavorite"] = viewer?.IsFavorite,
                 ["isZoomed"] = zoomImage?.IsZoomed,
                 ["zoomText"] = zoomImage?.ZoomText,
+                ["zoomOffsetX"] = zoomImage is not null ? Math.Round(zoomImage.PanOffset.X, 1) : (double?)null,
+                ["zoomOffsetY"] = zoomImage is not null ? Math.Round(zoomImage.PanOffset.Y, 1) : (double?)null,
                 ["imageVisible"] = image?.IsVisible,
                 ["playerVisible"] = player?.IsVisible,
                 ["videoCoverVisible"] = videoCover?.IsVisible,
@@ -2073,8 +2156,40 @@ internal static class DebugMcpServer
         };
     }
 
+    private const uint WmMouseMove = 0x0200;
+    private const uint WmLButtonDown = 0x0201;
+    private const uint WmLButtonUp = 0x0202;
+    private const uint WmRButtonDown = 0x0204;
+    private const uint WmRButtonUp = 0x0205;
+    private const int MkLButton = 0x0001;
+    private const int MkRButton = 0x0002;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct Win32Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    private static Win32Point ToClientPoint(Visual visual, Point localPoint, IntPtr targetHwnd)
+    {
+        var screen = visual.PointToScreen(localPoint);
+        var pt = new Win32Point { X = screen.X, Y = screen.Y };
+        ScreenToClient(targetHwnd, ref pt);
+        return pt;
+    }
+
+    private static IntPtr MakeMouseLParam(int x, int y) =>
+        (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetFocus")]
     private static extern IntPtr GetWin32Focus();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref Win32Point lpPoint);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     private static async Task<JsonObject> VisualTreeAsync(JsonObject args)
     {

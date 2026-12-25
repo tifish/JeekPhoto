@@ -36,6 +36,7 @@ public partial class ViewerView : UserControl
         };
         Stage.PointerPressed += OnStagePointerPressed;
         Stage.PointerReleased += OnStagePointerReleased;
+        AddHandler(PointerPressedEvent, OnViewerPointerPressedTunnel, RoutingStrategies.Tunnel);
         Image.SingleClicked += OnImageSingleClicked;
         if (MoreButton.Flyout is { } flyout)
         {
@@ -408,6 +409,14 @@ public partial class ViewerView : UserControl
             e.Handled = true;
         }
     }
+
+    private void OnViewerPointerPressedTunnel(object? sender, PointerPressedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, Image))
+            Image.CancelPendingSingleClick();
+    }
+
+    internal bool IsContextMenuOpen => _contextMenu?.IsOpen == true;
 
     private void OnStagePointerPressed(object? sender, PointerPressedEventArgs e)
     {

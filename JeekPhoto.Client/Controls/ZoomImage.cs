@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Rendering;
 using Avalonia.Threading;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.ViewModels;
@@ -16,7 +17,7 @@ namespace JeekPhoto.Client.Controls;
 /// so swapping a sharper bitmap in keeps the zoom. Originals stored sideways are turned by
 /// their EXIF <see cref="Orientation"/>; <see cref="Turn"/> shows a rotation not yet saved.
 /// </summary>
-public sealed class ZoomImage : Control
+public sealed class ZoomImage : Control, ICustomHitTest
 {
     public static readonly StyledProperty<Bitmap?> SourceProperty =
         AvaloniaProperty.Register<ZoomImage, Bitmap?>(nameof(Source));
@@ -149,6 +150,19 @@ public sealed class ZoomImage : Control
 
     /// <summary>True while zoomed in beyond fitting the window; the viewer then leaves the arrow keys alone.</summary>
     public bool IsZoomed => !_fitted;
+
+    internal Vector PanOffset => _offset;
+
+    internal bool HasPendingSingleClick => _clickTracker.HasPendingSingleClick;
+
+    internal void FlushSingleClickForTest()
+    {
+        _singleClickTimer.Stop();
+        if (_clickTracker.OnSingleClickTimerElapsed())
+            SingleClicked?.Invoke();
+    }
+
+    bool ICustomHitTest.HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -344,64 +358,107 @@ public sealed class ZoomImage : Control
         e.Handled = true;
     }
 
+    private static Cursor? _panCursor;
+
+    private Cursor? TryGetPanCursor()
+    {
+        if (_panCursor is not null)
+            return _panCursor;
+        if (TopLevel.GetTopLevel(this) is null)
+            return null;
+        return _panCursor = new(StandardCursorType.SizeAll);
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (HandlePointerPressed(
+            e.GetPosition(this),
+            e.GetCurrentPoint(this).Properties.IsLeftButtonPressed,
+            e.ClickCount,
+            capture: () => e.Pointer.Capture(this),
+            releaseCapture: () =>
+            {
+                if (ReferenceEquals(e.Pointer.Captured, this))
+                    e.Pointer.Capture(null);
+            }))
+        {
+            e.Handled = true;
+        }
+    }
+
+    internal bool HandlePointerPressed(Point pos, bool isLeftButtonPressed, int clickCount, Action? capture, Action? releaseCapture)
+    {
+        if (!isLeftButtonPressed)
         {
             CancelPendingSingleClick();
-            return;
+            _dragFrom = null;
+            Cursor = null;
+            releaseCapture?.Invoke();
+            return false;
         }
         Focus();
-        var pos = e.GetPosition(this);
-        var action = _clickTracker.OnLeftPressed(pos, e.ClickCount);
+        var action = _clickTracker.OnLeftPressed(pos, clickCount);
         _singleClickTimer.Stop();
         if (action == ImageClickAction.DoubleClick)
         {
             _dragFrom = null;
             ToggleActualSize(pos);
-            e.Handled = true;
-            return;
+            return true;
         }
 
-        if (e.ClickCount > 2)
+        if (clickCount > 2)
         {
             _dragFrom = null;
-            e.Handled = true;
-            return;
+            return true;
         }
 
         _dragFrom = pos;
         _dragOffset = _offset;
-        e.Pointer.Capture(this);
+        capture?.Invoke();
+        return false;
     }
-
-    private static readonly Cursor PanCursor = new(StandardCursorType.SizeAll);
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        HandlePointerMoved(e.GetPosition(this));
+    }
+
+    internal void HandlePointerMoved(Point pos)
+    {
         if (_dragFrom is not { } from)
             return;
-        var pos = e.GetPosition(this);
         var dragging = _clickTracker.OnPointerMoved(pos);
         if (_fitted || !dragging)
             return;
         _offset = _dragOffset + (pos - from);
         ClampOffset();
         InvalidateVisual();
-        Cursor = PanCursor;
+        if (TryGetPanCursor() is { } panCursor)
+            Cursor = panCursor;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        var pos = e.GetPosition(this);
-        var shouldScheduleSingleClick = e.InitialPressMouseButton == MouseButton.Left
+        HandlePointerReleased(
+            e.GetPosition(this),
+            e.InitialPressMouseButton,
+            releaseCapture: () =>
+            {
+                if (ReferenceEquals(e.Pointer.Captured, this))
+                    e.Pointer.Capture(null);
+            });
+    }
+
+    internal void HandlePointerReleased(Point pos, MouseButton initialPressButton, Action? releaseCapture)
+    {
+        var shouldScheduleSingleClick = initialPressButton == MouseButton.Left
             && _clickTracker.OnLeftReleased(pos, new Rect(Bounds.Size));
         _dragFrom = null;
-        Cursor = Cursor.Default;
-        e.Pointer.Capture(null);
+        Cursor = null;
+        releaseCapture?.Invoke();
         if (shouldScheduleSingleClick)
         {
             _singleClickTimer.Stop();
@@ -412,9 +469,17 @@ public sealed class ZoomImage : Control
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
-        CancelPendingSingleClick();
+        HandlePointerCaptureLost();
+    }
+
+    internal void HandlePointerCaptureLost()
+    {
+        // Releasing capture at the end of PointerReleased raises PointerCaptureLost synchronously
+        // (or immediately after in MouseDevice). Only abort an in-progress press/drag, never an
+        // already-released pending single click.
+        _clickTracker.CancelActivePress();
         _dragFrom = null;
-        Cursor = Cursor.Default;
+        Cursor = null;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)

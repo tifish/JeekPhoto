@@ -120,11 +120,20 @@ internal sealed class ImageClickGestureTracker
         return true;
     }
 
-    public void Cancel()
+    /// <summary>
+    /// Aborts an in-progress press/drag (for example when pointer capture is lost before release)
+    /// without clearing an already-released pending single click.
+    /// </summary>
+    public void CancelActivePress()
     {
         _pressOrigin = null;
         _dragged = false;
         _suppressedByMultiClick = false;
+    }
+
+    public void Cancel()
+    {
+        CancelActivePress();
         _pendingSingleClick = false;
     }
 

@@ -93,8 +93,13 @@ public static class DebugMcpContract
             "Inspect or drive the desktop browser and photo/video viewer in Browser (or RemoteBrowser): browser tab/page/grid size/nav rail/synced phone photos/window state, switch tabs/devices/categories, open a folder or synced phone item in the viewer, start/pause playback, inspect zoom/info/favorite/volume/mute, visibility, and focus.",
             new()
             {
-                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, toggle_busy_days, open_phone_media, organize_selected, organize_current, organize_day, refresh, open_media, open_folder_media, play, click_play, toggle_toolbar, click_floating_back, next, previous, close, grid_context_menu, viewer_context_menu."),
+                ["action"] = Prop("string", "status (default), select_tab, select_phone_device, select_phone_category, toggle_busy_days, open_phone_media, organize_selected, organize_current, organize_day, refresh, open_media, open_folder_media, play, click_play, toggle_toolbar, click_floating_back, click_stage, double_click_stage, drag_stage, right_click_stage, next, previous, close, grid_context_menu, viewer_context_menu."),
                 ["path"] = Prop("string", "Root visual path (default Browser; also RemoteBrowser)."),
+                ["xRatio"] = Prop("number", "Horizontal ratio within viewer Stage for click_stage/double_click_stage/drag_stage/right_click_stage (default 0.5)."),
+                ["yRatio"] = Prop("number", "Vertical ratio within viewer Stage for click_stage/double_click_stage/drag_stage/right_click_stage (default 0.5)."),
+                ["dragDx"] = Prop("number", "Horizontal drag delta in DIPs for drag_stage (default 80)."),
+                ["dragDy"] = Prop("number", "Vertical drag delta in DIPs for drag_stage (default 40)."),
+                ["waitMs"] = Prop("integer", "Milliseconds to wait after pointer input for click_stage/double_click_stage/drag_stage/right_click_stage (default 380)."),
                 ["tab"] = Prop("string", "Tab name for select_tab (Folders, Timeline, People, Search, PhonePhotos, Offline, Settings)."),
                 ["deviceId"] = Prop("string", "Device id for select_phone_device."),
                 ["category"] = Prop("string", "Category for select_phone_category (Photos or Screenshots)."),

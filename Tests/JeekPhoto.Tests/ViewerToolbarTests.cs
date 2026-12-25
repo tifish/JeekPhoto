@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Input;
+using Avalonia.Rendering;
 using JeekPhoto.Client;
+using JeekPhoto.Client.Controls;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Core;
@@ -240,6 +242,151 @@ public sealed class ViewerToolbarTests : IDisposable
         tracker.Cancel();
         Assert.False(tracker.HasPendingSingleClick);
         Assert.False(tracker.OnSingleClickTimerElapsed());
+    }
+
+    [Fact]
+    public void ClickGestureTracker_CancelActivePress_PreservesPendingSingleClick_AndAbortsInFlightPress()
+    {
+        var tracker = new ImageClickGestureTracker();
+        var bounds = new Rect(0, 0, 800, 600);
+        var pos = new Point(250, 200);
+
+        // Capture lost during normal release teardown must keep pending single click intact.
+        Assert.Equal(ImageClickAction.None, tracker.OnLeftPressed(pos, clickCount: 1));
+        Assert.True(tracker.OnLeftReleased(pos, bounds));
+        tracker.CancelActivePress();
+        Assert.True(tracker.HasPendingSingleClick);
+        Assert.True(tracker.OnSingleClickTimerElapsed());
+
+        // Unexpected capture lost before release must abort the active press.
+        Assert.Equal(ImageClickAction.None, tracker.OnLeftPressed(pos, clickCount: 1));
+        tracker.CancelActivePress();
+        Assert.False(tracker.OnLeftReleased(pos, bounds));
+        Assert.False(tracker.HasPendingSingleClick);
+    }
+
+    [Fact]
+    public void ZoomImage_LeftSingleClick_SurvivesCaptureRelease_AndRaisesSingleClicked()
+    {
+        var zoom = CreateSizedZoomImage();
+        var singleClicks = 0;
+        zoom.SingleClicked += () => singleClicks++;
+
+        var captured = false;
+        var captureLostCount = 0;
+        void Capture() => captured = true;
+        void ReleaseCapture()
+        {
+            if (!captured)
+                return;
+            captured = false;
+            captureLostCount++;
+            zoom.HandlePointerCaptureLost();
+        }
+
+        var pos = new Point(400, 300);
+
+        Assert.False(zoom.HandlePointerPressed(pos, isLeftButtonPressed: true, clickCount: 1, Capture, ReleaseCapture));
+        Assert.True(captured);
+
+        // HandlePointerReleased releases capture, which synchronously invokes HandlePointerCaptureLost.
+        zoom.HandlePointerReleased(pos, MouseButton.Left, ReleaseCapture);
+        Assert.False(captured);
+        Assert.Equal(1, captureLostCount);
+        Assert.True(zoom.HasPendingSingleClick);
+
+        zoom.FlushSingleClickForTest();
+        Assert.Equal(1, singleClicks);
+        Assert.False(zoom.HasPendingSingleClick);
+    }
+
+    [Fact]
+    public void ZoomImage_DoubleClickDragRightClickAndMidPressCaptureLoss_DoNotRaiseSingleClicked()
+    {
+        var zoom = CreateSizedZoomImage();
+        var singleClicks = 0;
+        zoom.SingleClicked += () => singleClicks++;
+
+        var captured = false;
+        void Capture() => captured = true;
+        void ReleaseCapture()
+        {
+            if (!captured)
+                return;
+            captured = false;
+            zoom.HandlePointerCaptureLost();
+        }
+
+        var pos = new Point(400, 300);
+
+        // 1. Double-click within the pending window cancels single click and toggles zoom.
+        zoom.HandlePointerPressed(pos, isLeftButtonPressed: true, clickCount: 1, Capture, ReleaseCapture);
+        zoom.HandlePointerReleased(pos, MouseButton.Left, ReleaseCapture);
+        Assert.True(zoom.HasPendingSingleClick);
+
+        Assert.True(zoom.HandlePointerPressed(pos, isLeftButtonPressed: true, clickCount: 2, Capture, ReleaseCapture));
+        zoom.HandlePointerReleased(pos, MouseButton.Left, ReleaseCapture);
+        Assert.False(zoom.HasPendingSingleClick);
+        Assert.True(zoom.IsZoomed);
+        zoom.FlushSingleClickForTest();
+        Assert.Equal(0, singleClicks);
+
+        // 2. Drag (> 5 DIP) pans when zoomed and does not trigger single click.
+        var dragEnd = new Point(460, 330);
+        zoom.HandlePointerPressed(pos, isLeftButtonPressed: true, clickCount: 1, Capture, ReleaseCapture);
+        zoom.HandlePointerMoved(dragEnd);
+        zoom.HandlePointerReleased(dragEnd, MouseButton.Left, ReleaseCapture);
+        Assert.False(zoom.HasPendingSingleClick);
+        Assert.NotEqual(default, zoom.PanOffset);
+        zoom.FlushSingleClickForTest();
+        Assert.Equal(0, singleClicks);
+
+        // 3. Unexpected capture loss before release aborts the press.
+        zoom.HandlePointerPressed(pos, isLeftButtonPressed: true, clickCount: 1, Capture, ReleaseCapture);
+        Assert.True(captured);
+        ReleaseCapture(); // unexpected capture loss mid-press
+        zoom.HandlePointerReleased(pos, MouseButton.Left, ReleaseCapture);
+        Assert.False(zoom.HasPendingSingleClick);
+        zoom.FlushSingleClickForTest();
+        Assert.Equal(0, singleClicks);
+
+        // 4. Right button press cancels any pending single click.
+        zoom.HandlePointerPressed(pos, isLeftButtonPressed: true, clickCount: 1, Capture, ReleaseCapture);
+        zoom.HandlePointerReleased(pos, MouseButton.Left, ReleaseCapture);
+        Assert.True(zoom.HasPendingSingleClick);
+
+        zoom.HandlePointerPressed(pos, isLeftButtonPressed: false, clickCount: 1, Capture, ReleaseCapture);
+        Assert.False(zoom.HasPendingSingleClick);
+        zoom.FlushSingleClickForTest();
+        Assert.Equal(0, singleClicks);
+    }
+
+    [Fact]
+    public void ZoomImage_HitTest_CoversEntireBoundsIncludingSuppressDraw()
+    {
+        var zoom = CreateSizedZoomImage();
+        zoom.SuppressDraw = true;
+        var hitTest = (ICustomHitTest)zoom;
+
+        Assert.True(hitTest.HitTest(new Point(0, 0)));
+        Assert.True(hitTest.HitTest(new Point(400, 300)));
+        Assert.True(hitTest.HitTest(new Point(799, 599)));
+        Assert.False(hitTest.HitTest(new Point(-1, 300)));
+        Assert.False(hitTest.HitTest(new Point(801, 300)));
+    }
+
+    private static ZoomImage CreateSizedZoomImage()
+    {
+        var zoom = new ZoomImage
+        {
+            Width = 800,
+            Height = 600,
+            ContentSize = new Size(4000, 3000),
+        };
+        zoom.Measure(new Size(800, 600));
+        zoom.Arrange(new Rect(0, 0, 800, 600));
+        zoom.Fit();
+        return zoom;
     }
 
     [Fact]
