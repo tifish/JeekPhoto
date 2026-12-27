@@ -1,7 +1,9 @@
 package com.tinyfish.jeekphoto.data
 
 import com.tinyfish.jeekphoto.api.models.SyncCategory
+import com.tinyfish.jeekphoto.net.ConnectionState
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.net.shouldRestartEventStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
@@ -41,15 +43,20 @@ class SyncEventClient(
     private val lock = Any()
     private var job: Job? = null
     private var activeConnection: ServerConnection? = null
+    private var activeHost: String? = null
     @Volatile
     private var activeCall: Call? = null
 
-    /** Idempotent: does not restart if already listening on the same connection. */
-    fun start(connection: ServerConnection) {
+    /** Idempotent on the same connection and host; restarts when switching routes (e.g. WAN -> LAN). */
+    fun start(
+        connection: ServerConnection,
+        host: String? = (connection.state.value as? ConnectionState.Connected)?.host,
+    ) {
         synchronized(lock) {
-            if (activeConnection === connection && job?.isActive == true) return
+            if (!shouldRestartEventStream(activeConnection, activeHost, connection, host, job?.isActive == true)) return
             stopLocked()
             activeConnection = connection
+            activeHost = host
             val sseClient = connection.client.newBuilder()
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .build()
@@ -101,6 +108,7 @@ class SyncEventClient(
 
     private fun stopLocked() {
         activeConnection = null
+        activeHost = null
         activeCall?.cancel()
         activeCall = null
         job?.cancel()

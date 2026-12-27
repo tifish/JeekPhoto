@@ -146,4 +146,55 @@ class HostSelectionTest {
         assertTrue(winner.isLan)
         assertEquals("External host must not be contacted when UDP discovery finds PC on LAN", 0, externalProbes.get())
     }
+
+    @Test
+    fun checksLocalNetworkPermissionOnApi37RegardlessOfTargetSdk() {
+        assertFalse(isLocalNetworkPermissionRequired(sdkInt = 36))
+        assertTrue(hasLocalNetworkPermission(sdkInt = 36, granted = false))
+
+        assertTrue(isLocalNetworkPermissionRequired(sdkInt = 37))
+        assertFalse(hasLocalNetworkPermission(sdkInt = 37, granted = false))
+        assertTrue(hasLocalNetworkPermission(sdkInt = 37, granted = true))
+    }
+
+    @Test
+    fun restartsEventStreamWhenActiveHostSwitchesFromExternalToLan() {
+        val conn = Any()
+        assertFalse(
+            shouldRestartEventStream(
+                activeConnection = conn,
+                activeHost = "192.168.1.7:52187",
+                targetConnection = conn,
+                targetHost = "192.168.1.7:52187",
+                isJobActive = true,
+            ),
+        )
+        assertTrue(
+            shouldRestartEventStream(
+                activeConnection = conn,
+                activeHost = "h.198059.xyz:52187",
+                targetConnection = conn,
+                targetHost = "192.168.1.7:52187",
+                isJobActive = true,
+            ),
+        )
+        assertTrue(
+            shouldRestartEventStream(
+                activeConnection = conn,
+                activeHost = "192.168.1.7:52187",
+                targetConnection = Any(),
+                targetHost = "192.168.1.7:52187",
+                isJobActive = true,
+            ),
+        )
+        assertTrue(
+            shouldRestartEventStream(
+                activeConnection = conn,
+                activeHost = "192.168.1.7:52187",
+                targetConnection = conn,
+                targetHost = "192.168.1.7:52187",
+                isJobActive = false,
+            ),
+        )
+    }
 }

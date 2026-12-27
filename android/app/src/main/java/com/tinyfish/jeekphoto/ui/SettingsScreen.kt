@@ -1,11 +1,7 @@
 package com.tinyfish.jeekphoto.ui
 
-import android.Manifest
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,7 +53,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
@@ -69,6 +64,9 @@ import com.tinyfish.jeekphoto.data.canManageMedia
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
+import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
+import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
+import com.tinyfish.jeekphoto.net.isLocalNetworkPermissionRequired
 import com.tinyfish.jeekphoto.update.AppUpdater
 import java.time.Instant
 import java.time.ZoneId
@@ -118,10 +116,24 @@ fun SettingsScreen(
     var editingHost by remember { mutableStateOf(false) }
     var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
     var localNetworkGranted by remember { mutableStateOf(hasLocalNetworkPermission(context)) }
+    var pendingLanScanAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val nowGranted = allowed || hasLocalNetworkPermission(context)
         localNetworkGranted = nowGranted
-        if (nowGranted) connection.preferLanIfAvailable()
+        val action = pendingLanScanAction
+        pendingLanScanAction = null
+        if (nowGranted) {
+            connection.preferLanIfAvailable()
+            action?.invoke()
+        }
+    }
+    fun runWithLocalNetworkPermission(action: () -> Unit) {
+        if (hasLocalNetworkPermission(context)) {
+            action()
+        } else {
+            pendingLanScanAction = action
+            localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION)
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val granted = canManageMedia()
@@ -304,37 +316,15 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("connectionText"),
                     )
-                    if (!localNetworkGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("localNetworkPermissionCard"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    "需要“本地网络”权限",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    if (!localNetworkGranted && isLocalNetworkPermissionRequired()) {
+                        LocalNetworkPermissionCard(
+                            onRequestPermission = { localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION) },
+                            onOpenAppSettings = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
                                 )
-                                Text(
-                                    "Android 17 默认拦截局域网直连，未授权时只能回退外网。授予权限后即可自动切回内网高速直连。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { localNetworkLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }) {
-                                        Text("授予权限")
-                                    }
-                                    OutlinedButton(onClick = {
-                                        context.startActivity(
-                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
-                                        )
-                                    }) {
-                                        Text("应用设置")
-                                    }
-                                }
-                            }
-                        }
+                            },
+                        )
                     }
                     val advertisedLan = connection.config.lanHosts.ifEmpty {
                         connection.config.hosts.filter { com.tinyfish.jeekphoto.net.isLanHost(it) }
@@ -444,7 +434,7 @@ fun SettingsScreen(
                         if (ignoredLanServers.isNotEmpty()) {
                             Button(
                                 enabled = !lanScanning,
-                                onClick = { app.lanPairing.resetIgnoredAndRescan() },
+                                onClick = { runWithLocalNetworkPermission { app.lanPairing.resetIgnoredAndRescan() } },
                                 modifier = Modifier.testTag("resetIgnoredLanServersButton"),
                             ) {
                                 Text(if (lanScanning) "正在搜索…" else "重新发起询问")
@@ -452,7 +442,7 @@ fun SettingsScreen(
                         }
                         OutlinedButton(
                             enabled = !lanScanning,
-                            onClick = { app.lanPairing.scanManually() },
+                            onClick = { runWithLocalNetworkPermission { app.lanPairing.scanManually() } },
                             modifier = Modifier.testTag("scanLanServersButton"),
                         ) {
                             Text(if (lanScanning) "正在扫描…" else "扫描局域网电脑")
@@ -855,7 +845,35 @@ private fun isValidIpv6Literal(host: String): Boolean {
     }
 }
 
-private fun hasLocalNetworkPermission(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
-        context.applicationInfo.targetSdkVersion < Build.VERSION_CODES.CINNAMON_BUN ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+@Composable
+internal fun LocalNetworkPermissionCard(
+    onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("localNetworkPermissionCard"),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "需要“本地网络”权限",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+                "Android 17 默认拦截局域网直连，未授权时只能回退外网。授予权限后即可自动切回内网高速直连。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRequestPermission) {
+                    Text("授予权限")
+                }
+                OutlinedButton(onClick = onOpenAppSettings) {
+                    Text("应用设置")
+                }
+            }
+        }
+    }
+}

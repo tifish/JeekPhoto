@@ -2,6 +2,8 @@ package com.tinyfish.jeekphoto.ui
 
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,7 +47,10 @@ import androidx.navigation.navArgument
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.data.LanPairingUiState
 import com.tinyfish.jeekphoto.data.PairingUri
+import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
 import com.tinyfish.jeekphoto.net.PairingClient
+import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
+import com.tinyfish.jeekphoto.net.isLocalNetworkPermissionRequired
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -67,6 +72,8 @@ object Routes {
 
     fun folder(id: Long) = "folder/$id"
 }
+
+private var localNetworkAutoPromptedThisProcess = false
 
 /** Pairing until a server is paired; then the gallery. */
 @Composable
@@ -134,6 +141,21 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
     }
 
     val hdrThumbs by app.settings.hdrThumbnails.collectAsState(initial = false)
+    val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed || hasLocalNetworkPermission(context)) {
+            current.preferLanIfAvailable()
+        }
+    }
+    LaunchedEffect(current) {
+        if (isLocalNetworkPermissionRequired() &&
+            !localNetworkAutoPromptedThisProcess &&
+            app.isLanNetworkTransport() &&
+            !hasLocalNetworkPermission(context)
+        ) {
+            localNetworkAutoPromptedThisProcess = true
+            localNetworkPermissionLauncher.launch(LOCAL_NETWORK_PERMISSION)
+        }
+    }
     HdrWindowMode(hdrThumbs)
     LanPairingDialogs(lanPairingState)
     CompositionLocalProvider(

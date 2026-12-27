@@ -283,7 +283,14 @@ class ServerConnection(
     }
 
     private suspend fun applyWinner(winner: ProbeResult) {
+        val previousHost = currentHost
         currentHost = winner.host
+        if (previousHost != null && !previousHost.equals(winner.host, ignoreCase = true)) {
+            try {
+                client.connectionPool.evictAll()
+            } catch (_: Exception) {
+            }
+        }
         _photoRootConfigured.value = winner.photoRootConfigured
         _state.value = ConnectionState.Connected(winner.host, winner.isLan)
         if (settings.lastHost() != winner.host) settings.setLastHost(winner.host)

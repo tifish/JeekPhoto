@@ -1,8 +1,10 @@
 package com.tinyfish.jeekphoto.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -67,6 +69,9 @@ import com.tinyfish.jeekphoto.data.isWifiSsidExcluded
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
+import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
+import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
+import com.tinyfish.jeekphoto.net.isLocalNetworkPermissionRequired
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -113,6 +118,12 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     var switchingServerId by remember { mutableStateOf<String?>(null) }
     var meshSwitchMessage by remember { mutableStateOf<String?>(null) }
     var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
+    var localNetworkGranted by remember { mutableStateOf(hasLocalNetworkPermission(context)) }
+    val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        val nowGranted = allowed || hasLocalNetworkPermission(context)
+        localNetworkGranted = nowGranted
+        if (nowGranted) connection.preferLanIfAvailable()
+    }
     var deleteConsent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
 
     val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
@@ -144,6 +155,11 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         manageMediaGranted = canManageMedia()
+        val lanGranted = hasLocalNetworkPermission(context)
+        if (lanGranted && !localNetworkGranted) {
+            connection.preferLanIfAvailable()
+        }
+        localNetworkGranted = lanGranted
         configRefreshTick++
     }
 
@@ -324,6 +340,17 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                             )
                         }
                         SyncStatusPill(text = badgeText, tone = badgeTone)
+                    }
+
+                    if (!localNetworkGranted && isLocalNetworkPermissionRequired()) {
+                        LocalNetworkPermissionCard(
+                            onRequestPermission = { localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION) },
+                            onOpenAppSettings = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                                )
+                            },
+                        )
                     }
 
                     // Multi-PC switcher right on the current PC card (no per-device sync toggle)

@@ -30,6 +30,7 @@ import com.tinyfish.jeekphoto.data.evaluateSyncNetworkPolicy
 import com.tinyfish.jeekphoto.data.normalizeWifiSsid
 import com.tinyfish.jeekphoto.net.OfflineApiCache
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
 import com.tinyfish.jeekphoto.offline.OfflineInterceptor
 import com.tinyfish.jeekphoto.offline.OfflineStore
 import com.tinyfish.jeekphoto.ui.Favorites
@@ -233,10 +234,10 @@ class JeekPhotoApp : Application() {
         offlineRefresh?.cancel()
         offlineRefresh = scope.launch {
             connection.state.collect { state ->
-                val connected = state is com.tinyfish.jeekphoto.net.ConnectionState.Connected
+                val connected = state as? com.tinyfish.jeekphoto.net.ConnectionState.Connected
                 val now = System.currentTimeMillis()
-                if (connected) {
-                    meshEvents.start(connection)
+                if (connected != null) {
+                    meshEvents.start(connection, connected.host)
                     if (now - lastOfflineRefresh > 60 * 60 * 1000L) {
                         lastOfflineRefresh = now
                         offline.refresh(connection)
@@ -244,7 +245,7 @@ class JeekPhotoApp : Application() {
                 } else {
                     meshEvents.stop()
                 }
-                updateSyncEventStream()
+                updateSyncEventStream(connected?.host)
             }
         }
     }
@@ -435,8 +436,8 @@ class JeekPhotoApp : Application() {
         }
     }
 
-    /** True on Wi-Fi, Ethernet, or VPN (or when active network capabilities cannot be read): try LAN first. */
-    fun isLanPreferredNetwork(): Boolean {
+    /** True on Wi-Fi, Ethernet, or VPN (or when active network capabilities cannot be read). */
+    fun isLanNetworkTransport(): Boolean {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return true
         if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
@@ -447,6 +448,10 @@ class JeekPhotoApp : Application() {
         }
         return !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
     }
+
+    /** True when on a LAN-capable network AND allowed to reach local addresses (Android 17+ LNP). */
+    fun isLanPreferredNetwork(): Boolean =
+        isLanNetworkTransport() && hasLocalNetworkPermission(this)
 
     private val mediaSyncDebounceJob = AtomicReference<Job?>(null)
 
@@ -529,11 +534,12 @@ class JeekPhotoApp : Application() {
         }
     }
 
-    private suspend fun updateSyncEventStream() {
+    private suspend fun updateSyncEventStream(connectedHost: String? = null) {
         val conn = _connection.value
+        val host = connectedHost ?: (conn?.state?.value as? com.tinyfish.jeekphoto.net.ConnectionState.Connected)?.host
         val enabled = settings.syncPhotosNow() || settings.syncScreenshotsNow()
-        if (conn != null && conn.isConnected && enabled && syncNetworkBlock() == SyncNetworkBlock.None) {
-            syncEvents.start(conn)
+        if (conn != null && host != null && enabled && syncNetworkBlock() == SyncNetworkBlock.None) {
+            syncEvents.start(conn, host)
         } else {
             syncEvents.stop()
         }

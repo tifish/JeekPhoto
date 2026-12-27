@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.tinyfish.jeekphoto.data.QrImageDecoder
+import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
+import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -124,9 +126,25 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpe
                     Text("  从图片识别")
                 }
                 Spacer(Modifier.height(12.dp))
+                var pendingLanAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+                    val action = pendingLanAction
+                    pendingLanAction = null
+                    if (allowed || hasLocalNetworkPermission(context)) {
+                        action?.invoke()
+                    }
+                }
+                fun runWithLocalNetworkPermission(action: () -> Unit) {
+                    if (hasLocalNetworkPermission(context)) {
+                        action()
+                    } else {
+                        pendingLanAction = action
+                        localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION)
+                    }
+                }
                 TextButton(
                     enabled = !lanScanning,
-                    onClick = { app.lanPairing.scanManually() },
+                    onClick = { runWithLocalNetworkPermission { app.lanPairing.scanManually() } },
                     modifier = Modifier.testTag("pairScreenScanLan"),
                 ) {
                     Icon(Icons.Default.WifiFind, contentDescription = null)
@@ -135,7 +153,7 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpe
                 if (ignoredServers.isNotEmpty()) {
                     TextButton(
                         enabled = !lanScanning,
-                        onClick = { app.lanPairing.resetIgnoredAndRescan() },
+                        onClick = { runWithLocalNetworkPermission { app.lanPairing.resetIgnoredAndRescan() } },
                         modifier = Modifier.testTag("pairScreenResetIgnored"),
                     ) {
                         Text("已忽略 ${ignoredServers.size} 台电脑 · 重新询问")
