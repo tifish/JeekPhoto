@@ -46,7 +46,7 @@ android {
     defaultConfig {
         applicationId = "com.tinyfish.jeekphoto"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = gitCommitCount
         versionName = "$gitCommitCount"
     }
