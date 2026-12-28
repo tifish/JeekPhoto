@@ -32,8 +32,8 @@ import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.RotateLeft
-import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.DropdownMenu
@@ -194,14 +194,14 @@ fun ViewerScreen(onClose: () -> Unit) {
                         enabled = !rotation.busy,
                         modifier = Modifier.size(40.dp).testTag("rotateLeftButton"),
                     ) {
-                        Icon(Icons.Default.RotateLeft, contentDescription = "向左旋转", tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.RotateLeft, contentDescription = "向左旋转", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     IconButton(
                         onClick = { rotation.turn(current, connection, 90) },
                         enabled = !rotation.busy,
                         modifier = Modifier.size(40.dp).testTag("rotateRightButton"),
                     ) {
-                        Icon(Icons.Default.RotateRight, contentDescription = "向右旋转", tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "向右旋转", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
                 if (current != null) {

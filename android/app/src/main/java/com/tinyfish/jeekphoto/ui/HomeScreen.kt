@@ -216,7 +216,7 @@ fun HomeScreen(
             modifier = Modifier.weight(1f).maybeNestedScroll(scrollBehavior),
             contentWindowInsets = listScaffoldInsets(hasStartRail = compactLandscape),
             topBar = {
-                if (selecting && activeSelection != null) {
+                if (activeSelection != null && activeSelection.isNotEmpty()) {
                     TopAppBar(
                         expandedHeight = listTopBarHeight(compactLandscape),
                         windowInsets = listTopBarInsets(hasStartRail = compactLandscape),

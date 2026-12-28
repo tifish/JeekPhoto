@@ -16,38 +16,38 @@
       },
       "Magick.NET-Q8-x64": {
         "type": "Direct",
-        "requested": "[15.1.1, )",
-        "resolved": "15.1.1",
-        "contentHash": "QEVGfonCIUkYZXglP1rD3yfwLomDevVe93RoFTpK+74YXV1YpHfymZMLJjakw4No1wU8EwjnHGjt/o77rwwYIg==",
+        "requested": "[15.1.2, )",
+        "resolved": "15.1.2",
+        "contentHash": "c9LyDNPF+POaqUp3DWl0ZrSHMKVnmJTVzCmXL/NCA2eDi7eXXnc2TLIvtoxeMZnQdARNAUAh9kvCyBEx0Fhakg==",
         "dependencies": {
-          "Magick.NET.Core": "15.1.1"
+          "Magick.NET.Core": "15.1.2"
         }
       },
       "MetadataExtractor": {
         "type": "Direct",
-        "requested": "[2.9.3, )",
-        "resolved": "2.9.3",
-        "contentHash": "7dBcqlPC2Zc/bsZtXnv8nCWe5h5WsLHszzHtxnpcsVy4MwlD3KQ3wVNoiYBm0a3rzt5hRwAosPvLPhlXrV5lyg==",
+        "requested": "[2.10.0, )",
+        "resolved": "2.10.0",
+        "contentHash": "e+w9vboDR1c+ITfr6gWa9UYAEyglVipASjf+Y8N0oBb2pQG0gbX5G3J3lmw8WFX7sua9oIo/pDQdIWFKTYHkSQ==",
         "dependencies": {
           "XmpCore": "6.1.10.1"
         }
       },
       "Microsoft.AspNetCore.OpenApi": {
         "type": "Direct",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "pptFDPMWyPDDtt68s/HsvLYeHJ0WQtntjyve6ztp/5MrLOEzdZvafYIyWSeErtexIGaB8XGYCnnUK8T/Vn4MwQ==",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "NPHf2gF36awdM8oW1bDNGTuHaDCSoI1ir51LTHdbHDq4pk3T4tEtKXc17cFFmvMnZQNZZ6ZHIYKGj9120ILTbA==",
         "dependencies": {
           "Microsoft.OpenApi": "[2.13.0, 3.0.0)"
         }
       },
       "Microsoft.Data.Sqlite": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "K3hceHG5pxWJ+mytesLiGxmJ988YFrKnMGml0xbq//UWsM79KD8nQ5sBwTSLKgWecT6Saict/jIB8O6lDL0M2g==",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "c5wvzCbCL/1rG0CwWsRxiEyNbOvhWo6SuYbnvXvmjqctxzfQdVeXHhG9Oy0w7Fj2pqZ5nq8qmb/EONffm4lBRg==",
         "dependencies": {
-          "Microsoft.Data.Sqlite.Core": "[11.0.0, 12.0.0-a)",
+          "Microsoft.Data.Sqlite.Core": "[11.0.1, 12.0.0-a)",
           "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
           "SQLitePCLRaw.core": "3.0.5"
         }
@@ -82,8 +82,8 @@
       },
       "Magick.NET.Core": {
         "type": "Transitive",
-        "resolved": "15.1.1",
-        "contentHash": "Jb8ph4BtzabDb9PRjXy1bWJVVZIelcOA1WicWzYgHhHeyzaKXbRgYdEq3DBQmFQgT/tw65oiyVTDee+SN1hX4Q=="
+        "resolved": "15.1.2",
+        "contentHash": "M22/jgdjaHrV4Msda2fv3VHs1WPT1zfSzYtBSd2QBBJR37ovaK+pOEb0WDD3ouKfnaKR7ZyxsTbgbAJ07ARzBA=="
       },
       "Microsoft.AI.DirectML": {
         "type": "Transitive",
@@ -92,8 +92,8 @@
       },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
-        "resolved": "11.0.0",
-        "contentHash": "aWaF2LDjuFZwE9UsAGRYGNyS48xqaXoKPAjwpJI85fsaM/43s5NTRnl4xtqbTGKq8of2M/W8mo7DJk7v4zzHGQ==",
+        "resolved": "11.0.1",
+        "contentHash": "TqjPTtEYDg8y1MtKDZvCaKQCG5cj1t8QwHNPPqNxyQw/tS6waHPZ+an3nGAauQyMEWSmrn99+Q5ueUdVTKorwQ==",
         "dependencies": {
           "SQLitePCLRaw.core": "3.0.5"
         }
@@ -198,11 +198,11 @@
     "net10.0-windows7.0/win-x64": {
       "Magick.NET-Q8-x64": {
         "type": "Direct",
-        "requested": "[15.1.1, )",
-        "resolved": "15.1.1",
-        "contentHash": "QEVGfonCIUkYZXglP1rD3yfwLomDevVe93RoFTpK+74YXV1YpHfymZMLJjakw4No1wU8EwjnHGjt/o77rwwYIg==",
+        "requested": "[15.1.2, )",
+        "resolved": "15.1.2",
+        "contentHash": "c9LyDNPF+POaqUp3DWl0ZrSHMKVnmJTVzCmXL/NCA2eDi7eXXnc2TLIvtoxeMZnQdARNAUAh9kvCyBEx0Fhakg==",
         "dependencies": {
-          "Magick.NET.Core": "15.1.1"
+          "Magick.NET.Core": "15.1.2"
         }
       },
       "Microsoft.ML.OnnxRuntime.DirectML": {

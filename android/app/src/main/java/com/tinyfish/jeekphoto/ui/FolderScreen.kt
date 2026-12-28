@@ -95,7 +95,7 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
     init {
         loadJob = viewModelScope.launch {
             // While the server is still being reached, show last time's copy at once.
-            if (!connection.isConnected) runCatching {
+            if (!connection.isConnected) try {
                 val folder = connection.cached.folders.getFolder(folderId, favoritesParam)
                 val media = connection.cached.folders.getFolderMedia(folderId, favorites = favoritesParam)
                 if (folder.isSuccessful && media.isSuccessful) {
@@ -103,7 +103,7 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
                     items = media.body()?.items ?: emptyList()
                     stale = true
                 }
-            }
+            } catch (_: Throwable) {}
             load(silent = true)
         }
     }

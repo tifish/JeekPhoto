@@ -1076,7 +1076,7 @@ fun LocalPhotosScreen(
                 if (grant != null) {
                     val flags = (if (grant.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
                         (if (grant.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-                    runCatching { context.contentResolver.releasePersistableUriPermission(tree, flags) }
+                    try { context.contentResolver.releasePersistableUriPermission(tree, flags) } catch (_: Throwable) {}
                 }
                 selected = "photos"
                 removing = false

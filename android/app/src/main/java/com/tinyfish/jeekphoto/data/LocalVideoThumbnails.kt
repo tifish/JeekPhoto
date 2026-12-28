@@ -56,13 +56,13 @@ internal class LocalVideoThumbDiskCache(
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         if (bytes.isEmpty()) return null
         // Touch mtime for LRU ordering without blocking on errors.
-        runCatching { file.setLastModified(System.currentTimeMillis()) }
+        try { file.setLastModified(System.currentTimeMillis()) } catch (_: Throwable) {}
         return bytes
     }
 
     fun writeBytes(key: String, bytes: ByteArray) {
         if (bytes.isEmpty()) return
-        runCatching {
+        try {
             directory.mkdirs()
             val target = fileFor(key)
             val temp = File(directory, "${target.name}.tmp")
@@ -72,7 +72,7 @@ internal class LocalVideoThumbDiskCache(
                 temp.delete()
             }
             if (writes.incrementAndGet() % 20 == 0) trimIfNeeded()
-        }
+        } catch (_: Throwable) {}
     }
 
     fun trimIfNeeded() {
@@ -113,12 +113,12 @@ internal class LocalVideoThumbnailFetcher(
         }
 
         val bitmap = extractFirstVideoFrame(context, uri, maxSide) ?: return null
-        runCatching {
+        try {
             val out = java.io.ByteArrayOutputStream()
             if (bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) {
                 diskCache.writeBytes(cacheKey, out.toByteArray())
             }
-        }
+        } catch (_: Throwable) {}
         return ImageFetchResult(
             image = bitmap.asImage(),
             isSampled = true,
@@ -176,7 +176,7 @@ private fun extractFirstVideoFrame(context: Context, uri: Uri, maxSide: Int): Bi
     } catch (_: Exception) {
         null
     } finally {
-        runCatching { retriever.release() }
+        try { retriever.release() } catch (_: Throwable) {}
     }
     if (fromRetriever != null) return fromRetriever
 

@@ -171,14 +171,14 @@ class ServerConnection(
     fun connect() {
         loop?.cancel()
         loop = scope.launch(Dispatchers.IO) {
-            runCatching { selectHost(force = false) }
+            try { selectHost(force = false) } catch (_: Throwable) {}
             while (true) {
                 kotlinx.coroutines.delay(10_000)
                 if (_state.value is ConnectionState.Offline) {
-                    runCatching { selectHost(force = true) }
+                    try { selectHost(force = true) } catch (_: Throwable) {}
                 } else if (_state.value is ConnectionState.Connected) {
                     if (System.currentTimeMillis() - lastGossipAtMs >= PERIODIC_GOSSIP_INTERVAL_MS) {
-                        runCatching { gossipMesh() }
+                        try { gossipMesh() } catch (_: Throwable) {}
                     }
                 }
             }
@@ -194,11 +194,11 @@ class ServerConnection(
     }
 
     private fun shutdownClient(okHttp: OkHttpClient) {
-        runCatching {
+        try {
             okHttp.dispatcher.cancelAll()
             okHttp.connectionPool.evictAll()
             okHttp.dispatcher.executorService.shutdown()
-        }
+        } catch (_: Throwable) {}
     }
 
     /** Re-races the addresses, e.g. after the network changed. */
@@ -295,14 +295,14 @@ class ServerConnection(
         _state.value = ConnectionState.Connected(winner.host, winner.isLan)
         if (settings.lastHost() != winner.host) settings.setLastHost(winner.host)
         updateAdvertisedAddresses(winner.advertisedLanHosts, winner.advertisedPublicHost)
-        scope.launch(Dispatchers.IO) { runCatching { gossipMesh() } }
+        scope.launch(Dispatchers.IO) { try { gossipMesh() } catch (_: Throwable) {} }
     }
 
     /** Triggers a mesh gossip refresh if connected and the last refresh is older than [minIntervalMs]. */
     fun refreshMeshIfStale(minIntervalMs: Long = 30_000L) {
         if (_state.value !is ConnectionState.Connected) return
         if (System.currentTimeMillis() - lastGossipAtMs < minIntervalMs) return
-        scope.launch(Dispatchers.IO) { runCatching { gossipMesh() } }
+        scope.launch(Dispatchers.IO) { try { gossipMesh() } catch (_: Throwable) {} }
     }
 
     suspend fun gossipMesh() {
@@ -541,10 +541,10 @@ object PairingClient {
             }
             throw PairingException("连接不上服务器（${uri.hosts.joinToString()}）：${lastError?.message ?: "未知错误"}")
         } finally {
-            runCatching {
+            try {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
-            }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -656,10 +656,10 @@ object PairingClient {
             }
             throw PairingException("无法连接 ${target.name}：${lastError?.message ?: "未知错误"}")
         } finally {
-            runCatching {
+            try {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
-            }
+            } catch (_: Throwable) {}
         }
     }
 }

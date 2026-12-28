@@ -623,7 +623,7 @@ class PhotoSyncStore(
         }
 
         private fun defaultAutoDismissScheduler(delayMs: Long, action: () -> Unit): () -> Unit {
-            val future = autoDismissExecutor.schedule({ runCatching { action() } }, delayMs, TimeUnit.MILLISECONDS)
+            val future = autoDismissExecutor.schedule({ try { action() } catch (_: Throwable) {} }, delayMs, TimeUnit.MILLISECONDS)
             return { future.cancel(false) }
         }
         const val WORK_MEDIA_WATCH = "photo-sync-media-watch"

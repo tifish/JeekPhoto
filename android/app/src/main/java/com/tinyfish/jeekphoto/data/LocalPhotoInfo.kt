@@ -166,7 +166,7 @@ internal fun readVideoMetadata(context: Context, uri: Uri, useOriginal: Boolean)
     } catch (_: Exception) {
         null
     } finally {
-        runCatching { retriever.release() }
+        try { retriever.release() } catch (_: Throwable) {}
     }
 }
 

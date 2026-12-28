@@ -662,16 +662,16 @@ internal fun ExcludedWifiDialog(
             }
         }
         val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 @Suppress("DEPRECATION")
                 context.registerReceiver(receiver, filter)
             }
-        }
+        } catch (_: Throwable) {}
         onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
+            try { context.unregisterReceiver(receiver) } catch (_: Throwable) {}
         }
     }
 

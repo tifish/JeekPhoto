@@ -120,7 +120,7 @@ class MeshEventClient(
 
     private fun handleEvent(eventType: String, data: String) {
         if (data.isBlank()) return
-        runCatching {
+        try {
             val obj = JSONObject(data)
             when (eventType) {
                 "mesh" -> {
@@ -143,7 +143,7 @@ class MeshEventClient(
                     onDeviceRevoked(parseRevoked(obj.optJSONArray("revoked")))
                 }
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun parseDirectory(array: JSONArray?): List<MeshPeerDto> {

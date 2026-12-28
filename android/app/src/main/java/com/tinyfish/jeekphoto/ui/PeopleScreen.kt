@@ -103,13 +103,13 @@ class PeopleViewModel(private val connection: ServerConnection) : ViewModel() {
     init {
         loadJob = viewModelScope.launch {
             // While the server is still being reached, show last time's copy at once.
-            if (!connection.isConnected) runCatching {
+            if (!connection.isConnected) try {
                 val response = connection.cached.people.getPeople()
                 if (response.isSuccessful) {
                     overview = response.body()
                     stale = true
                 }
-            }
+            } catch (_: Throwable) {}
             load(silent = true)
         }
     }
@@ -255,13 +255,13 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
     init {
         loadJob = viewModelScope.launch {
             // While the server is still being reached, show last time's copy at once.
-            if (!connection.isConnected) runCatching {
+            if (!connection.isConnected) try {
                 val response = if (isGroup) connection.cached.people.getGroupMedia(id.toLong()) else connection.cached.people.getPersonMedia(id)
                 if (response.isSuccessful) {
                     items = response.body()?.items ?: emptyList()
                     stale = true
                 }
-            }
+            } catch (_: Throwable) {}
             load(silent = true)
         }
     }

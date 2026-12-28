@@ -101,13 +101,13 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
     init {
         loadJob = viewModelScope.launch {
             // While the server is still being reached, show last time's copy at once.
-            if (!connection.isConnected) runCatching {
+            if (!connection.isConnected) try {
                 val response = connection.cached.timeline.getDays(favoritesParam)
                 if (response.isSuccessful) {
                     showDays(response.body()?.days ?: emptyList())
                     staleDays = true
                 }
-            }
+            } catch (_: Throwable) {}
             load(silent = true)
         }
     }
@@ -187,10 +187,10 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
     private fun request(month: String) {
         if (!requested.add(month)) return
         viewModelScope.launch {
-            if (loadedMonths[month] != true && !connection.isConnected) runCatching {
+            if (loadedMonths[month] != true && !connection.isConnected) try {
                 val response = connection.cached.timeline.getMonthMedia(month, favoritesParam)
                 if (response.isSuccessful) showMonth(month, response.body()?.items ?: emptyList())
-            }
+            } catch (_: Throwable) {}
             try {
                 val response = connection.timeline.getMonthMedia(month, favoritesParam)
                 if (response.isSuccessful) {

@@ -334,7 +334,7 @@ object AppUpdater {
     private fun finish(context: Context, id: Int?) {
         val saved = prefs(context)
         val savedId = saved.getInt("session", -1)
-        if (id != null) runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+        if (id != null) try { context.packageManager.packageInstaller.abandonSession(id) } catch (_: Throwable) {}
         if (id == null || savedId == id) {
             saved.getString("token", null)?.let { token ->
                 PendingIntent.getActivity(context, savedId, statusIntent(context, token),

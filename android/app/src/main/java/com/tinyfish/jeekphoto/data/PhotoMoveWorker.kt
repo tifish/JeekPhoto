@@ -158,9 +158,9 @@ class PhotoMoveWorker(context: Context, params: WorkerParameters) : CoroutineWor
         }
 
         if (uploadedAny) {
-            runCatching {
+            try {
                 connection.imports.finishImport(ImportFinishRequest(year = current.year, folderName = current.folderName))
-            }
+            } catch (_: Throwable) {}
             store.notifyRemoteLibraryChanged()
         }
 

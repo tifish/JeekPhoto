@@ -117,7 +117,7 @@ class SyncEventClient(
 
     private fun handleEvent(eventType: String, data: String) {
         if (data.isBlank()) return
-        runCatching {
+        try {
             val obj = JSONObject(data)
             when (eventType) {
                 "change" -> {
@@ -187,7 +187,7 @@ class SyncEventClient(
                     onInit(list, phoneSyncEnabled, photoRootConfigured)
                 }
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun parseCategory(name: String): SyncCategory? = when (name) {

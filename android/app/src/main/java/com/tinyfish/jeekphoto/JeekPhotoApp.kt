@@ -268,7 +268,7 @@ class JeekPhotoApp : Application() {
             }
             // If the server merged into a new meshId, fetch the updated meshKey over authenticated gossip.
             if (result.updatedMeshId != null && prevMeshId.isNotBlank() && !result.updatedMeshId.equals(prevMeshId, ignoreCase = true)) {
-                runCatching { conn.gossipMesh() }
+                try { conn.gossipMesh() } catch (_: Throwable) {}
             }
         }
     }
@@ -468,10 +468,10 @@ class JeekPhotoApp : Application() {
                 mediaSyncDebounceJob.getAndSet(job)?.cancel()
             }
         }
-        runCatching {
+        try {
             contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
             contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
-        }
+        } catch (_: Throwable) {}
     }
 
     private val remoteSyncDebounceJob = AtomicReference<Job?>(null)

@@ -98,10 +98,10 @@ object LanPairingClient {
             }
             throw PairingException("无法连接到 ${server.name}：${lastError?.message ?: "网络不可达"}")
         } finally {
-            runCatching {
+            try {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
-            }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -164,10 +164,10 @@ object LanPairingClient {
                 }
             }
         } finally {
-            runCatching {
+            try {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
-            }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -190,10 +190,10 @@ object LanPairingClient {
                 .build()
             runCatching { client.newCall(request).execute().close() }
         } finally {
-            runCatching {
+            try {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
-            }
+            } catch (_: Throwable) {}
         }
     }
 }

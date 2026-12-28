@@ -950,7 +950,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             SyncCategory.SCREENSHOTS -> SyncProgressReport.Category.SCREENSHOTS
             null -> null
         }
-        runCatching {
+        try {
             connection.sync.reportSyncProgress(
                 SyncProgressReport(
                     active = active,
@@ -967,7 +967,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     direction = if (active) direction else SyncProgressReport.Direction.NONE,
                 ),
             )
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun categoryLabel(category: SyncCategory): String = when (category) {

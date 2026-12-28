@@ -175,9 +175,9 @@ object WifiSyncHelper {
         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         if (wm != null && hasWifiSsidPermission(context)) {
             if (triggerScan) {
-                runCatching { wm.startScan() }
+                try { wm.startScan() } catch (_: Throwable) {}
             }
-            runCatching {
+            try {
                 for (result in wm.scanResults.orEmpty()) {
                     val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         result.wifiSsid?.toString()
@@ -188,15 +188,15 @@ object WifiSyncHelper {
                         raw += WifiCandidate(it, WifiCandidateSource.NEARBY, result.level)
                     }
                 }
-            }
+            } catch (_: Throwable) {}
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                runCatching {
+                try {
                     for (cfg in wm.configuredNetworks.orEmpty()) {
                         normalizeWifiSsid(cfg.SSID)?.let {
                             raw += WifiCandidate(it, WifiCandidateSource.SAVED)
                         }
                     }
-                }
+                } catch (_: Throwable) {}
             }
         }
 
@@ -213,12 +213,12 @@ object WifiSyncHelper {
             AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.fromParts("package", context.packageName, null),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        try { context.startActivity(intent) } catch (_: Throwable) {}
     }
 
     fun openLocationSettings(context: Context) {
         val intent = Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        try { context.startActivity(intent) } catch (_: Throwable) {}
     }
 }

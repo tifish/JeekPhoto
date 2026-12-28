@@ -48,7 +48,7 @@ class OfflineApiCache(private val directory: File) : Interceptor {
         if (!response.isSuccessful || response.body.contentType()?.subtype != "json") return response
 
         val bytes = response.body.bytes()
-        runCatching {
+        try {
             directory.mkdirs()
             val temp = File(directory, file.name + ".tmp")
             temp.writeBytes(bytes)
@@ -57,7 +57,7 @@ class OfflineApiCache(private val directory: File) : Interceptor {
                 writesSinceTrim.set(0)
                 trim()
             }
-        }
+        } catch (_: Throwable) {}
         return response.newBuilder().body(bytes.toResponseBody(response.body.contentType())).build()
     }
 

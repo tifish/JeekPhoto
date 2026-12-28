@@ -511,7 +511,7 @@ private suspend fun uploadSyncFileResumable(
             offset = chunkResult.receivedBytes
         }
     } finally {
-        runCatching { input.close() }
+        try { input.close() } catch (_: Throwable) {}
     }
 
     throw IOException("分片上传未完成提交：${item.fileName}")
@@ -655,7 +655,7 @@ private fun pruneStaleDownloadParts(stagingDir: File) {
     val cutoff = System.currentTimeMillis() - SYNC_PART_RETENTION_MS
     stagingDir.listFiles()?.forEach { file ->
         if (file.lastModified() < cutoff) {
-            runCatching { file.delete() }
+            try { file.delete() } catch (_: Throwable) {}
         }
     }
 }
@@ -688,7 +688,7 @@ internal suspend fun renameLocalSyncFile(
                 val newUri = scanFileIntoMediaStore(context, dst)
                 // Remove stale old MediaStore row only when a distinct new URI was indexed.
                 if (newUri != null && newUri.toString() != fromLocal.uri) {
-                    runCatching { context.contentResolver.delete(Uri.parse(fromLocal.uri), null, null) }
+                    try { context.contentResolver.delete(Uri.parse(fromLocal.uri), null, null) } catch (_: Throwable) {}
                 }
                 val actualMtime = dst.lastModified().takeIf { it > 0L } ?: remoteMtimeMs
                 return@withContext LocalSyncItem(
@@ -863,7 +863,7 @@ private suspend fun writeViaMediaStore(
                 val doneValues = ContentValues().apply {
                     put(MediaStore.MediaColumns.DATE_MODIFIED, remoteMtimeMs / 1000L)
                 }
-                runCatching { resolver.update(existingUri, doneValues, null, null) }
+                try { resolver.update(existingUri, doneValues, null, null) } catch (_: Throwable) {}
             }
             val actualMeta = readLocalFileSyncMeta(context, existingUri, fileName)
             return DownloadedLocalFile(
@@ -912,7 +912,7 @@ private suspend fun writeViaMediaStore(
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
                 put(MediaStore.MediaColumns.DATE_MODIFIED, remoteMtimeMs / 1000L)
             }
-            runCatching { resolver.update(insertedUri, doneValues, null, null) }
+            try { resolver.update(insertedUri, doneValues, null, null) } catch (_: Throwable) {}
         }
 
         val actualMeta = readLocalFileSyncMeta(context, insertedUri, fileName)
@@ -923,7 +923,7 @@ private suspend fun writeViaMediaStore(
             remoteMtimeMs = remoteMtimeMs,
         )
     } catch (e: Exception) {
-        runCatching { resolver.delete(insertedUri, null, null) }
+        try { resolver.delete(insertedUri, null, null) } catch (_: Throwable) {}
         throw e
     }
 }
