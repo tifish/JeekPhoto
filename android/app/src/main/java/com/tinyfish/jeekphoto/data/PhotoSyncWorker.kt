@@ -81,7 +81,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     return@withContext Result.success()
                 }
 
-                val deviceId = connection.config.deviceId.ifBlank { "default" }
+                val deviceId = PhotoSyncStore.scopeKey(connection.config)
                 var uploaded = 0
                 var downloaded = 0
                 var deletedRemote = 0

@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -205,6 +206,10 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
                         )
                     }
                     composable(Routes.VIEWER) { entry ->
+                        DisposableEffect(Unit) {
+                            app.setMediaViewerOpen(true)
+                            onDispose { app.setMediaViewerOpen(false) }
+                        }
                         ViewerScreen(onClose = { entry.back() })
                     }
                     composable(Routes.OFFLINE_MANAGER) { entry ->

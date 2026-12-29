@@ -138,6 +138,7 @@ class Settings(private val context: Context) : LanPairingStore {
         val meshId = stringPreferencesKey("mesh_id")
         val meshKey = stringPreferencesKey("mesh_key")
         val meshServers = stringPreferencesKey("mesh_servers")
+        val meshServerTokens = stringPreferencesKey("mesh_server_tokens")
         val meshRevoked = stringPreferencesKey("mesh_revoked")
         val ignoredLanServers = stringPreferencesKey("ignored_lan_servers")
     }
@@ -189,7 +190,9 @@ class Settings(private val context: Context) : LanPairingStore {
 
     suspend fun currentMeshRevoked(): Map<String, Long> = decodeMeshRevoked(data.first()[Keys.meshRevoked])
 
-    suspend fun savePairing(config: PairingConfig) {
+    suspend fun cachedServerTokens(): Map<String, String> = decodeStringMap(data.first()[Keys.meshServerTokens])
+
+    suspend fun savePairing(config: PairingConfig, initialLastHost: String? = null) {
         context.dataStore.edit {
             it[Keys.serverName] = config.serverName
             it[Keys.hosts] = config.hosts.joinToString(",")
@@ -204,7 +207,13 @@ class Settings(private val context: Context) : LanPairingStore {
             if (config.serverDeviceId.isBlank()) it.remove(Keys.serverDeviceId) else it[Keys.serverDeviceId] = config.serverDeviceId
             if (config.meshId.isBlank()) it.remove(Keys.meshId) else it[Keys.meshId] = config.meshId
             if (config.meshKey.isBlank()) it.remove(Keys.meshKey) else it[Keys.meshKey] = config.meshKey
-            it.remove(Keys.lastHost)
+            if (config.token.isNotBlank()) {
+                val tokens = decodeStringMap(it[Keys.meshServerTokens]).toMutableMap()
+                if (config.serverDeviceId.isNotBlank()) tokens[config.serverDeviceId.trim()] = config.token
+                if (config.fingerprint.isNotBlank()) tokens[config.fingerprint.trim().lowercase()] = config.token
+                it[Keys.meshServerTokens] = encodeStringMap(tokens)
+            }
+            if (initialLastHost.isNullOrBlank()) it.remove(Keys.lastHost) else it[Keys.lastHost] = initialLastHost.trim()
         }
     }
 
@@ -252,6 +261,31 @@ class Settings(private val context: Context) : LanPairingStore {
                 if (activeMatch.publicHost.isNotBlank()) prefs[Keys.publicHost] = activeMatch.publicHost
                 if (prefs[Keys.serverDeviceId].isNullOrBlank()) prefs[Keys.serverDeviceId] = activeMatch.deviceId
             }
+
+            // Keep cached per-server tokens in sync: index active server's token and purge revoked servers.
+            val currentTokens = decodeStringMap(prefs[Keys.meshServerTokens]).toMutableMap()
+            var tokensChanged = false
+            val activeTok = prefs[Keys.token].orEmpty()
+            val resolvedServerId = activeMatch?.deviceId?.takeIf { it.isNotBlank() } ?: prefs[Keys.serverDeviceId].orEmpty()
+            if (activeTok.isNotBlank()) {
+                if (resolvedServerId.isNotBlank() && currentTokens[resolvedServerId] != activeTok) {
+                    currentTokens[resolvedServerId] = activeTok
+                    tokensChanged = true
+                }
+                if (activeServerFingerprint.isNotBlank()) {
+                    val fpKey = activeServerFingerprint.trim().lowercase()
+                    if (currentTokens[fpKey] != activeTok) {
+                        currentTokens[fpKey] = activeTok
+                        tokensChanged = true
+                    }
+                }
+            }
+            for (revokedId in outcome.revoked.keys) {
+                if (currentTokens.remove(revokedId) != null) tokensChanged = true
+            }
+            if (tokensChanged) {
+                prefs[Keys.meshServerTokens] = encodeStringMap(currentTokens)
+            }
         }
         return outcome
     }
@@ -281,6 +315,7 @@ class Settings(private val context: Context) : LanPairingStore {
             it.remove(Keys.meshId)
             it.remove(Keys.meshKey)
             it.remove(Keys.meshServers)
+            it.remove(Keys.meshServerTokens)
             it.remove(Keys.meshRevoked)
         }
     }
@@ -603,6 +638,22 @@ class Settings(private val context: Context) : LanPairingStore {
     }
 
     private fun encodeMeshRevoked(map: Map<String, Long>): String =
+        JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()
+
+    private fun decodeStringMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = linkedMapOf<String, String>()
+            for (k in obj.keys()) {
+                val v = obj.optString(k)
+                if (k.isNotBlank() && v.isNotBlank()) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeStringMap(map: Map<String, String>): String =
         JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()
 
     private fun parseSyncDirection(name: String?): SyncDirection =

@@ -151,6 +151,54 @@ fun partitionCandidateHosts(
  *   that newly discovered LAN address right away and switches if reachable.
  * - When [preferLan] is false (pure cellular), external addresses are probed first.
  */
+internal suspend fun selectCurrentServerLan(
+    candidates: HostCandidates,
+    lanTimeoutMs: Long = 2_000L,
+    probeLan: suspend (String) -> ProbeResult?,
+    discoverLanHosts: (suspend () -> List<String>)? = null,
+): Pair<ProbeResult?, Set<String>> {
+    val triedLanKeys = candidates.lanHosts.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+    val lanWinner = raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
+    if (lanWinner != null) return lanWinner to triedLanKeys
+
+    if (discoverLanHosts != null) {
+        val udpLan = runCatching { discoverLanHosts() }.getOrDefault(emptyList())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in triedLanKeys }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+        if (udpLan.isNotEmpty()) {
+            triedLanKeys.addAll(udpLan.map { it.lowercase(Locale.ROOT) })
+            val discoveredWinner = raceHosts(udpLan, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
+            if (discoveredWinner != null) return discoveredWinner to triedLanKeys
+        }
+    }
+    return null to triedLanKeys
+}
+
+internal suspend fun selectCurrentServerExternal(
+    candidates: HostCandidates,
+    triedLanKeys: Set<String>,
+    preferLan: Boolean,
+    lanTimeoutMs: Long = 2_000L,
+    externalTimeoutMs: Long = 10_000L,
+    probeLan: suspend (String) -> ProbeResult?,
+    probeExternal: suspend (String) -> ProbeResult?,
+): ProbeResult? {
+    val externalWinner = raceHosts(candidates.externalHosts, staggerMs = 150L, timeoutMs = externalTimeoutMs, probe = probeExternal)
+        ?: return null
+    if (!preferLan) return externalWinner
+
+    val discoveredLan = externalWinner.advertisedLanHosts
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in triedLanKeys }
+        .distinctBy { it.lowercase(Locale.ROOT) }
+    if (discoveredLan.isNotEmpty()) {
+        val switchedLan = raceHosts(discoveredLan, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
+        if (switchedLan != null) return switchedLan
+    }
+    return externalWinner
+}
+
 suspend fun selectHostTwoStage(
     candidates: HostCandidates,
     preferLan: Boolean,
@@ -161,34 +209,9 @@ suspend fun selectHostTwoStage(
     discoverLanHosts: (suspend () -> List<String>)? = null,
 ): ProbeResult? {
     if (preferLan) {
-        val lanWinner = raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
+        val (lanWinner, triedLanKeys) = selectCurrentServerLan(candidates, lanTimeoutMs, probeLan, discoverLanHosts)
         if (lanWinner != null) return lanWinner
-
-        val triedLanKeys = candidates.lanHosts.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
-        if (discoverLanHosts != null) {
-            val udpLan = runCatching { discoverLanHosts() }.getOrDefault(emptyList())
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in triedLanKeys }
-                .distinctBy { it.lowercase(Locale.ROOT) }
-            if (udpLan.isNotEmpty()) {
-                triedLanKeys.addAll(udpLan.map { it.lowercase(Locale.ROOT) })
-                val discoveredWinner = raceHosts(udpLan, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
-                if (discoveredWinner != null) return discoveredWinner
-            }
-        }
-
-        val externalWinner = raceHosts(candidates.externalHosts, staggerMs = 150L, timeoutMs = externalTimeoutMs, probe = probeExternal)
-            ?: return null
-
-        val discoveredLan = externalWinner.advertisedLanHosts
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in triedLanKeys }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-        if (discoveredLan.isNotEmpty()) {
-            val switchedLan = raceHosts(discoveredLan, staggerMs = 50L, timeoutMs = lanTimeoutMs, probe = probeLan)
-            if (switchedLan != null) return switchedLan
-        }
-        return externalWinner
+        return selectCurrentServerExternal(candidates, triedLanKeys, preferLan = true, lanTimeoutMs, externalTimeoutMs, probeLan, probeExternal)
     } else {
         val externalWinner = raceHosts(candidates.externalHosts, staggerMs = 150L, timeoutMs = externalTimeoutMs, probe = probeExternal)
         if (externalWinner != null) return externalWinner

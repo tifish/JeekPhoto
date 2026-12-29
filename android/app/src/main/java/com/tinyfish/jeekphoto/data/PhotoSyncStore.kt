@@ -160,7 +160,23 @@ class PhotoSyncStore(
      */
     fun ensureDirectoryKey(deviceId: String, category: SyncCategory, directoryKey: String): Boolean = synchronized(lock) {
         val key = baselineKey(deviceId, category)
-        val current = snapshot.categories[key]
+        var current = snapshot.categories[key]
+        // Seamless one-time migration from legacy unscoped "$phoneDeviceId:CATEGORY" key when the
+        // server directoryKey matches, so switching servers never resets either server's baseline.
+        if (current == null && '|' in deviceId) {
+            val legacyDeviceId = deviceId.substringAfterLast('|')
+            val legacyKey = baselineKey(legacyDeviceId, category)
+            val legacy = snapshot.categories[legacyKey]
+            if (legacy != null && (legacy.directoryKey.isEmpty() || legacy.directoryKey == directoryKey)) {
+                val migrated = legacy.copy(directoryKey = directoryKey)
+                val nextCategories = snapshot.categories.toMutableMap()
+                nextCategories.remove(legacyKey)
+                nextCategories[key] = migrated
+                snapshot = snapshot.copy(categories = nextCategories)
+                persist(snapshot)
+                return@synchronized false
+            }
+        }
         if (current != null && current.directoryKey.isNotEmpty() && current.directoryKey != directoryKey) {
             val nextCategories = snapshot.categories.toMutableMap()
             nextCategories[key] = CategorySyncBaseline(directoryKey = directoryKey, entries = emptyMap())
@@ -615,6 +631,16 @@ class PhotoSyncStore(
     companion object {
         const val DEFAULT_COMPLETION_BANNER_TIMEOUT_MS = 4_000L
         const val WORK_IMMEDIATE = "photo-sync-immediate"
+
+        /**
+         * Stable baseline scope key per (server, phoneDeviceId) so auto-switching between home and
+         * office PCs in the same Mesh keeps independent baselines instead of resetting on each switch.
+         */
+        fun scopeKey(config: PairingConfig): String {
+            val dev = config.deviceId.ifBlank { "default" }
+            val srv = config.serverDeviceId.trim().ifEmpty { config.fingerprint.trim().lowercase().take(16) }
+            return if (srv.isEmpty()) dev else "$srv|$dev"
+        }
 
         private val autoDismissExecutor by lazy {
             Executors.newSingleThreadScheduledExecutor { runnable ->

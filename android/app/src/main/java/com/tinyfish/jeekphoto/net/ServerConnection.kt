@@ -56,9 +56,14 @@ class ServerConnection(
     val apiCache: OfflineApiCache,
     private val isLanPreferred: () -> Boolean = { true },
     private val onMeshRevoked: (localRevoked: Boolean, activeServerRevoked: Boolean) -> Unit = { _, _ -> },
+    private val onTryAutoSwitch: suspend (PeerFallbackTier) -> Boolean = { false },
+    private val initialWinner: ProbeResult? = null,
 ) {
     @Volatile
     private var currentConfig: PairingConfig = initialConfig
+
+    @Volatile
+    private var closed: Boolean = false
 
     val config: PairingConfig get() = currentConfig
 
@@ -150,30 +155,49 @@ class ServerConnection(
      * existed stay valid.
      */
 
+    private val serverCacheTag: String
+        get() = currentConfig.fingerprint.trim().lowercase().take(8)
+
+    private fun serverTagParam(): String = serverCacheTag.takeIf { it.isNotEmpty() }?.let { "&s=$it" } ?: ""
+
     /** With [hdr], HDR photos get their Ultra HDR thumbnail (the "缩略图显示 HDR" setting). */
     fun thumbUrl(id: Long, version: Long, hdr: Boolean = false, rev: Int = 0) =
-        "${BASE_URL}api/v1/media/$id/thumb?v=$version" + (if (hdr) "&hdr=true" else "") + revParam(rev)
+        "${BASE_URL}api/v1/media/$id/thumb?v=$version" + (if (hdr) "&hdr=true" else "") + revParam(rev) + serverTagParam()
 
     /** HDR previews got their own URL when they replaced SDR ones, before render counts existed. */
     fun previewUrl(id: Long, version: Long, hdr: Boolean, rev: Int = 0) =
-        "${BASE_URL}api/v1/media/$id/preview?v=$version" + (if (hdr) "&hdr=1" else "") + revParam(rev)
+        "${BASE_URL}api/v1/media/$id/preview?v=$version" + (if (hdr) "&hdr=1" else "") + revParam(rev) + serverTagParam()
 
     /** A face avatar; face ids are never reused, and [version] is the photo's. */
-    fun faceThumbUrl(faceId: Long, version: Long) = "${BASE_URL}api/v1/faces/$faceId/thumb?v=$version"
+    fun faceThumbUrl(faceId: Long, version: Long) = "${BASE_URL}api/v1/faces/$faceId/thumb?v=$version" + serverTagParam()
 
     private fun revParam(rev: Int) = if (rev > 0) "&r=$rev" else ""
-    fun originalUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/original?v=$version"
-    fun videoUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/video?v=$version"
+    fun originalUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/original?v=$version" + serverTagParam()
+    fun videoUrl(id: Long, version: Long) = "${BASE_URL}api/v1/media/$id/video?v=$version" + serverTagParam()
 
     private var loop: Job? = null
+    private var usedInitialWinner = false
 
     /** Starts finding a reachable address, retries every 10s while offline, and refreshes mesh every 5m while connected. */
     fun connect() {
         loop?.cancel()
         loop = scope.launch(Dispatchers.IO) {
-            try { selectHost(force = false) } catch (_: Throwable) {}
-            while (true) {
+            val preselected = if (!usedInitialWinner) {
+                usedInitialWinner = true
+                initialWinner
+            } else {
+                null
+            }
+            if (preselected != null) {
+                selectMutex.withLock {
+                    if (!closed) applyWinner(preselected)
+                }
+            } else {
+                try { selectHost(force = false) } catch (_: Throwable) {}
+            }
+            while (!closed) {
                 kotlinx.coroutines.delay(10_000)
+                if (closed) break
                 if (_state.value is ConnectionState.Offline) {
                     try { selectHost(force = true) } catch (_: Throwable) {}
                 } else if (_state.value is ConnectionState.Connected) {
@@ -187,6 +211,7 @@ class ServerConnection(
 
     /** Stops retrying and releases OkHttp pools/executors; the connection is being replaced. */
     fun close() {
+        closed = true
         loop?.cancel()
         shutdownClient(lanProbeClient)
         shutdownClient(probeClient)
@@ -241,17 +266,23 @@ class ServerConnection(
                 }
                 if (lanWinner != null) {
                     applyWinner(lanWinner)
+                } else if (!closed) {
+                    try {
+                        @Suppress("UNUSED_VARIABLE")
+                        val switched = onTryAutoSwitch(PeerFallbackTier.LAN)
+                    } catch (_: Throwable) {}
                 }
             }
         }
     }
 
     /**
-     * Selects a reachable server address: on Wi-Fi / LAN-capable networks, probes ONLY LAN
-     * addresses first so same-LAN connections never touch the external address, falling back to
-     * external addresses only if no LAN address answers.
+     * Selects a reachable server address: on Wi-Fi / LAN-capable networks, probes current server's
+     * LAN addresses first, then other Mesh servers' LAN addresses, and falls back to external
+     * addresses (current server first, then Mesh peers) only if no LAN server answers.
      */
     suspend fun selectHost(force: Boolean): String = selectMutex.withLock {
+        if (closed) throw IOException("Server switched")
         currentHost?.takeIf { !force }?.let { return it }
         _state.value = ConnectionState.Connecting
         val cfg = currentConfig
@@ -264,15 +295,37 @@ class ServerConnection(
             lastHost = last,
         )
         val preferLan = isLanPreferred()
-        val winner = withContext(Dispatchers.IO) {
-            selectHostTwoStage(
-                candidates = candidates,
-                preferLan = preferLan,
-                probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
-                probeExternal = { host -> probe(host, probeClient, isLan = false) },
-                discoverLanHosts = { LanDiscovery.discoverLanHosts(cfg.fingerprint, timeoutMs = 800) },
-            )
+        val winner: ProbeResult? = withContext(Dispatchers.IO) {
+            if (preferLan) {
+                val (lanWinner, triedLanKeys) = selectCurrentServerLan(
+                    candidates = candidates,
+                    probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
+                    discoverLanHosts = { LanDiscovery.discoverLanHosts(cfg.fingerprint, timeoutMs = 800) },
+                )
+                if (lanWinner != null) return@withContext lanWinner
+                if (onTryAutoSwitch(PeerFallbackTier.LAN)) return@withContext null
+                val extWinner = selectCurrentServerExternal(
+                    candidates = candidates,
+                    triedLanKeys = triedLanKeys,
+                    preferLan = true,
+                    probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
+                    probeExternal = { host -> probe(host, probeClient, isLan = false) },
+                )
+                if (extWinner != null) return@withContext extWinner
+                if (onTryAutoSwitch(PeerFallbackTier.EXTERNAL)) return@withContext null
+                null
+            } else {
+                val extWinner = raceHosts(candidates.externalHosts, staggerMs = 150L, timeoutMs = 10_000L) { host ->
+                    probe(host, probeClient, isLan = false)
+                }
+                if (extWinner != null) return@withContext extWinner
+                if (onTryAutoSwitch(PeerFallbackTier.EXTERNAL)) return@withContext null
+                raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = 2_000L) { host ->
+                    probe(host, lanProbeClient, isLan = true)
+                }
+            }
         }
+        if (closed) throw IOException("Server switched")
         if (winner == null) {
             _state.value = ConnectionState.Offline("无法连接服务器 ${cfg.serverName}")
             val tried = (candidates.lanHosts + candidates.externalHosts).joinToString()
@@ -432,8 +485,10 @@ class ServerConnection(
 
             // While offline, fail at once (offline copies take over); the background loop and
             // network changes reconnect, instead of every request racing the addresses again.
+            if (closed) throw IOException("Server switched")
             if (currentHost == null && _state.value is ConnectionState.Offline) throw IOException("Offline")
             val host = currentHost ?: runBlocking { selectHost(force = false) }
+            if (closed || host.isBlank()) throw IOException("Server switched")
             try {
                 return chain.proceed(rewrite(original, host))
             } catch (e: IOException) {

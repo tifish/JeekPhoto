@@ -127,14 +127,20 @@ public partial class App : Application
         }
     }
 
-    public void ShowBrowser(RemoteConfig config)
+    public void ShowBrowser(RemoteConfig config, bool manualPinned = false)
     {
-        var source = new RemotePhotoSource(config, Program.DataDirectory);
+        var source = new RemotePhotoSource(config, Program.DataDirectory, manualPinnedForCurrentNetwork: manualPinned);
         source.UnpairRequested += () => Dispatcher.UIThread.Post(() => _ = UnpairAsync());
-        source.SwitchServerRequested += next => Dispatcher.UIThread.Post(() => _ = OnPairedAsync(next));
+        source.SwitchServerRequested += (next, isManual) => Dispatcher.UIThread.Post(() => _ = OnPairedAsync(next, manualPinned: isManual, preserveCache: true));
         var session = new BrowserSession(source, Path.Combine(Program.DataDirectory, "Browser.json"));
         var title = $"JeekPhoto · {source.Name}" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
         var browser = new BrowserViewModel(session);
+        source.Connection.SetCanAutoSwitchWhenConnected(() => browser.Viewer is null);
+        browser.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(BrowserViewModel.Viewer) && browser.Viewer is null)
+                source.Connection.CheckPreferLanIfNeeded();
+        };
         var window = new BrowserWindow(browser, title) { Icon = Icon };
         Browser = window;
         var updater = Updater = new ViewerUpdater(source, browser);
@@ -174,7 +180,7 @@ public partial class App : Application
             return;
         }
 
-        Pair = new PairViewModel(OnPairedAsync, () => RemoteConfig.GetOrCreateClientDeviceId(Program.DataDirectory));
+        Pair = new PairViewModel(config => OnPairedAsync(config), () => RemoteConfig.GetOrCreateClientDeviceId(Program.DataDirectory));
         var window = new Window
         {
             Title = Localizer.Get(LocKeys.Pair_WindowTitle) + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : ""),
@@ -197,7 +203,7 @@ public partial class App : Application
         Desktop.MainWindow = window;
     }
 
-    private async Task OnPairedAsync(RemoteConfig config)
+    private async Task OnPairedAsync(RemoteConfig config, bool manualPinned = false, bool preserveCache = false)
     {
         Log.ZLogInformation($"Paired with {config.ServerName} as device {config.DeviceId}");
         // Pairing anew replaces the old server: its cached pictures belong to another library.
@@ -213,14 +219,14 @@ public partial class App : Application
                 await closed.Task;
             }
 
-            if (old is not null && old.Fingerprint != config.Fingerprint)
+            if (!preserveCache && old is not null && old.Fingerprint != config.Fingerprint)
                 DeleteCache();
             config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
             config.Language = old?.Language ?? config.Language;
             config.Theme = old?.Theme ?? config.Theme;
             config.Save(ConfigPath);
             RemoteConfig.SaveClientDeviceId(Program.DataDirectory, config.DeviceId);
-            ShowBrowser(config);
+            ShowBrowser(config, manualPinned: manualPinned);
             PairWindow?.Close();
         }
         finally

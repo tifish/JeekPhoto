@@ -474,6 +474,93 @@ public class MeshSyncTests
     }
 
     [Fact]
+    public async Task MeshAutoSwitch_switches_to_lan_peer_reuses_cached_token_and_respects_manual_pin()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-autoswitch-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            serverA = await StartTestServerAsync(root.FullName, "HomePC");
+            serverB = await StartTestServerAsync(root.FullName, "OfficePC");
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+
+            var viewerConfig = await Pairing.PairAsync(
+                PairingLink.Parse(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri)!,
+                "Laptop-Viewer");
+            var originalTokenA = viewerConfig.Token;
+
+            // Verify LAN vs External candidate partitioning.
+            var officePeer = Assert.Single(MeshAutoSwitch.OtherMeshPeers(viewerConfig));
+            Assert.Equal(serverB.Mesh.DeviceId, officePeer.DeviceId);
+            officePeer.PublicHost = "home.example.com:52187";
+            Assert.Contains($"127.0.0.1:{serverB.Port}", MeshAutoSwitch.PeerCandidatesForTier(officePeer, MeshFallbackTier.Lan));
+            Assert.DoesNotContain("home.example.com:52187", MeshAutoSwitch.PeerCandidatesForTier(officePeer, MeshFallbackTier.Lan));
+            Assert.Equal(["home.example.com:52187"], MeshAutoSwitch.PeerCandidatesForTier(officePeer, MeshFallbackTier.External));
+            officePeer.PublicHost = "";
+
+            // 1) Auto-switch to OfficePC on LAN when no cached token exists for OfficePC yet (uses meshKey).
+            var switchedToOffice = await MeshAutoSwitch.TryFindReachablePeerAsync(
+                viewerConfig,
+                MeshFallbackTier.Lan,
+                "Laptop-Viewer",
+                discoverLanServers: _ => Task.FromResult<IReadOnlyList<LanDiscoveredServer>>([]));
+            Assert.NotNull(switchedToOffice);
+            Assert.Equal(serverB.Mesh.DeviceId, switchedToOffice!.ServerDeviceId);
+            Assert.Equal($"127.0.0.1:{serverB.Port}", switchedToOffice.LastHost);
+
+            // 2) Auto-switch back to HomePC on LAN reuses HomePC's cached token (no token rotation).
+            var switchedBackHome = await MeshAutoSwitch.TryFindReachablePeerAsync(
+                switchedToOffice,
+                MeshFallbackTier.Lan,
+                "Laptop-Viewer",
+                discoverLanServers: _ => Task.FromResult<IReadOnlyList<LanDiscoveredServer>>([]));
+            Assert.NotNull(switchedBackHome);
+            Assert.Equal(serverA.Mesh.DeviceId, switchedBackHome!.ServerDeviceId);
+            Assert.Equal(originalTokenA, switchedBackHome.Token);
+
+            // 3) Manual pin blocks auto-switching while HomePC is unreachable; unpinned connection auto-switches to OfficePC.
+            await serverA.DisposeAsync();
+            serverA = null;
+            var deadHomeConfig = new RemoteConfig
+            {
+                ServerName = "HomePC",
+                Hosts = ["127.0.0.1:1"],
+                LanHosts = ["127.0.0.1:1"],
+                Fingerprint = viewerConfig.Fingerprint,
+                DeviceId = viewerConfig.DeviceId,
+                ServerDeviceId = viewerConfig.ServerDeviceId,
+                MeshId = viewerConfig.MeshId,
+                MeshKey = viewerConfig.MeshKey,
+                MeshServers = [.. switchedToOffice.MeshServers],
+                Token = originalTokenA,
+            };
+
+            var pinnedAutoSwitched = false;
+            using (var pinnedConn = new ServerConnection(deadHomeConfig, () => { }, manualPinnedForCurrentNetwork: true))
+            {
+                pinnedConn.AutoSwitchRequested += _ => pinnedAutoSwitched = true;
+                await Assert.ThrowsAsync<PhotoSourceException>(() => pinnedConn.SelectHostAsync(force: true, CancellationToken.None));
+                Assert.False(pinnedAutoSwitched);
+            }
+
+            var autoSwitchedTcs = new TaskCompletionSource<RemoteConfig>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var autoConn = new ServerConnection(deadHomeConfig, () => { }, manualPinnedForCurrentNetwork: false))
+            {
+                autoConn.AutoSwitchRequested += next => autoSwitchedTcs.TrySetResult(next);
+                var winner = await autoSwitchedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(serverB.Mesh.DeviceId, winner.ServerDeviceId);
+            }
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task Mesh_sse_events_pushes_new_desktop_servers_and_device_revocation()
     {
         var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-sse-");

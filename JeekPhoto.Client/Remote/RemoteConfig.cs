@@ -236,6 +236,19 @@ public sealed class RemoteConfig
         return changed;
     }
 
+    /// <summary>Copies the active server's token into its <see cref="MeshServers"/> entry for fast auto-switch reuse.</summary>
+    public void SyncActiveServerToken()
+    {
+        var activeToken = Token;
+        if (string.IsNullOrEmpty(activeToken))
+            return;
+        var entry = MeshServers.FirstOrDefault(s =>
+            (!string.IsNullOrEmpty(ServerDeviceId) && string.Equals(s.DeviceId, ServerDeviceId, StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrEmpty(Fingerprint) && string.Equals(s.Fingerprint, Fingerprint, StringComparison.OrdinalIgnoreCase)));
+        if (entry is not null && !string.Equals(entry.Token, activeToken, StringComparison.Ordinal))
+            entry.Token = activeToken;
+    }
+
     /// <summary>All known addresses (LAN first, then external/manual).</summary>
     [JsonIgnore]
     public IReadOnlyList<string> AllHosts

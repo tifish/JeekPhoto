@@ -123,6 +123,26 @@ class JeekPhotoApp : Application() {
     @Volatile
     private var latestCallbackWifiSsid: String? = null
 
+    /** Temporarily pins a manually chosen server until the next network/Wi-Fi change. */
+    @Volatile
+    private var manualPinnedForCurrentNetwork: Boolean = false
+
+    @Volatile
+    private var mediaViewerOpen: Boolean = false
+
+    @Volatile
+    private var pendingLanAutoSwitch: Boolean = false
+
+    private val autoSwitchMutex = kotlinx.coroutines.sync.Mutex()
+
+    fun setMediaViewerOpen(open: Boolean) {
+        mediaViewerOpen = open
+        if (!open && pendingLanAutoSwitch) {
+            pendingLanAutoSwitch = false
+            _connection.value?.preferLanIfAvailable()
+        }
+    }
+
     /** Last answers of list requests, for browsing what was seen before without a network. */
     val apiCache: OfflineApiCache by lazy { OfflineApiCache(java.io.File(filesDir, "api-cache")) }
 
@@ -135,6 +155,16 @@ class JeekPhotoApp : Application() {
         GridColumns.count = runBlocking { settings.gridColumnsNow() }
         watchNetwork()
         watchLocalMediaForSync()
+        scope.launch {
+            var wasRunning = false
+            photoSync.status.collect { status ->
+                if (wasRunning && !status.isRunning && pendingLanAutoSwitch) {
+                    pendingLanAutoSwitch = false
+                    _connection.value?.preferLanIfAvailable()
+                }
+                wasRunning = status.isRunning
+            }
+        }
         if (_connection.value != null) {
             if (offline.sets.value.any { !it.isComplete }) OfflineStore.scheduleDownload(this)
             moveQueue.schedulePendingWork(canSilentDeleteAwaiting = canManageMedia())
@@ -144,6 +174,8 @@ class JeekPhotoApp : Application() {
     }
 
     suspend fun pairWith(outcome: com.tinyfish.jeekphoto.net.PairingOutcome) {
+        manualPinnedForCurrentNetwork = false
+        pendingLanAutoSwitch = false
         val config = outcome.config
         settings.savePairing(config)
         settings.mergeMeshDirectory(
@@ -158,7 +190,7 @@ class JeekPhotoApp : Application() {
         refreshSyncSchedule(triggerImmediate = true)
     }
 
-    suspend fun switchToMeshServer(target: com.tinyfish.jeekphoto.data.MeshServerEntry) {
+    suspend fun switchToMeshServer(target: com.tinyfish.jeekphoto.data.MeshServerEntry, isManual: Boolean = true) {
         var current = settings.currentPairing() ?: error("尚未配对任何服务器")
         if (!com.jeektools.sync.MeshTrust.isValidHex64(current.meshKey)) {
             try { _connection.value?.gossipMesh() } catch (_: Throwable) {}
@@ -166,6 +198,10 @@ class JeekPhotoApp : Application() {
         }
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         val outcome = com.tinyfish.jeekphoto.net.PairingClient.meshSwitch(current, target, deviceName)
+        if (isManual) {
+            manualPinnedForCurrentNetwork = true
+            pendingLanAutoSwitch = false
+        }
         syncEvents.stop()
         meshEvents.stop()
         withContext(Dispatchers.IO) { apiCache.clear() }
@@ -183,6 +219,80 @@ class JeekPhotoApp : Application() {
         )
         connect(settings.currentPairing() ?: outcome.config)
         refreshSyncSchedule(triggerImmediate = false)
+    }
+
+    private suspend fun tryAutoSwitchFrom(
+        fromConnection: ServerConnection,
+        tier: com.tinyfish.jeekphoto.net.PeerFallbackTier,
+    ): Boolean {
+        if (manualPinnedForCurrentNetwork) return false
+        if (_connection.value !== fromConnection) return false
+        // When already connected over WAN, defer LAN peer auto-switch while the user is actively viewing
+        // full-screen media or a photo sync run is in progress so nothing is interrupted mid-flight.
+        val isUpgradeWhileConnected = fromConnection.state.value is com.tinyfish.jeekphoto.net.ConnectionState.Connected
+        if (isUpgradeWhileConnected && (mediaViewerOpen || photoSync.status.value.isRunning)) {
+            pendingLanAutoSwitch = true
+            return false
+        }
+        if (!autoSwitchMutex.tryLock()) return false
+        try {
+            if (manualPinnedForCurrentNetwork || _connection.value !== fromConnection) return false
+            val current = settings.currentPairing() ?: fromConnection.config
+            val servers = settings.currentMeshServers()
+            if (servers.size <= 1) return false
+            val tokens = settings.cachedServerTokens()
+            val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+            val candidate = com.tinyfish.jeekphoto.net.MeshAutoSwitch.findReachablePeer(
+                current = current,
+                allServers = servers,
+                cachedTokens = tokens,
+                tier = tier,
+                deviceName = deviceName,
+            ) ?: return false
+            if (manualPinnedForCurrentNetwork || _connection.value !== fromConnection) return false
+            applyAutoSwitchedServer(fromConnection, candidate)
+            return true
+        } finally {
+            autoSwitchMutex.unlock()
+        }
+    }
+
+    private suspend fun applyAutoSwitchedServer(
+        fromConnection: ServerConnection,
+        candidate: com.tinyfish.jeekphoto.net.AutoSwitchCandidate,
+    ) {
+        if (_connection.value !== fromConnection) return
+        pendingLanAutoSwitch = false
+        syncEvents.stop()
+        meshEvents.stop()
+        withContext(Dispatchers.IO) { apiCache.clear() }
+        withContext(Dispatchers.Main) {
+            MediaUpdates.clear()
+            Favorites.clear()
+        }
+        settings.savePairing(candidate.config, initialLastHost = candidate.winningHost)
+        if (candidate.meshDirectory != null || candidate.meshRevoked != null) {
+            settings.mergeMeshDirectory(
+                meshId = candidate.config.meshId,
+                meshKey = candidate.config.meshKey,
+                remoteDirectory = candidate.meshDirectory,
+                remoteRevoked = candidate.meshRevoked,
+                introducerName = candidate.config.serverName,
+                directServerDeviceId = candidate.config.serverDeviceId.ifBlank { null },
+            )
+        }
+        val persisted = settings.currentPairing() ?: candidate.config
+        connect(
+            config = persisted,
+            initialWinner = com.tinyfish.jeekphoto.net.ProbeResult(
+                host = candidate.winningHost,
+                isLan = candidate.isLan,
+                advertisedLanHosts = persisted.lanHosts,
+                advertisedPublicHost = persisted.publicHost.ifBlank { null },
+                photoRootConfigured = candidate.photoRootConfigured,
+            ),
+        )
+        refreshSyncSchedule(triggerImmediate = true, trigger = PhotoSyncStore.TRIGGER_CONNECT)
     }
 
     /** Saves a hand-entered address ("host:port", "" removes it) and reconnects with it. */
@@ -219,10 +329,14 @@ class JeekPhotoApp : Application() {
     private var offlineRefresh: kotlinx.coroutines.Job? = null
     private var lastOfflineRefresh = 0L
 
-    private fun connect(config: PairingConfig) {
+    private fun connect(
+        config: PairingConfig,
+        initialWinner: com.tinyfish.jeekphoto.net.ProbeResult? = null,
+    ) {
         meshEvents.stop()
         _connection.value?.close()
-        val connection = ServerConnection(
+        lateinit var connection: ServerConnection
+        connection = ServerConnection(
             initialConfig = config,
             settings = settings,
             scope = scope,
@@ -231,6 +345,8 @@ class JeekPhotoApp : Application() {
             onMeshRevoked = { localRevoked, activeServerRevoked ->
                 handleMeshRevocation(localRevoked, activeServerRevoked)
             },
+            onTryAutoSwitch = { tier -> tryAutoSwitchFrom(connection, tier) },
+            initialWinner = initialWinner,
         )
         _connection.value = connection
         connection.connect()
@@ -295,7 +411,7 @@ class JeekPhotoApp : Application() {
                         !it.fingerprint.equals(activeFp, ignoreCase = true)
                     }
                     if (fallback != null) {
-                        val switched = runCatching { switchToMeshServer(fallback) }.isSuccess
+                        val switched = runCatching { switchToMeshServer(fallback, isManual = false) }.isSuccess
                         if (switched) return@launch
                     }
                     unpair()
@@ -365,7 +481,11 @@ class JeekPhotoApp : Application() {
 
             fun handleAvailable(network: Network) {
                 val switched = last != null && last != network
-                if (switched) _connection.value?.reconnect()
+                if (switched) {
+                    manualPinnedForCurrentNetwork = false
+                    pendingLanAutoSwitch = false
+                    _connection.value?.reconnect()
+                }
                 last = network
                 if (!isOnWifi()) latestCallbackWifiSsid = null
                 val nowUnmetered = isUnmetered()
@@ -397,7 +517,13 @@ class JeekPhotoApp : Application() {
                 val nowUnmetered = isUnmetered()
                 val nowSsid = currentWifiSsid()
                 val ssidChanged = !nowSsid.equals(lastWifiSsid, ignoreCase = true)
-                if (_connection.value != null && isLanPreferredNetwork()) {
+                if (ssidChanged) {
+                    manualPinnedForCurrentNetwork = false
+                    pendingLanAutoSwitch = false
+                    if (_connection.value != null) {
+                        _connection.value?.reconnect()
+                    }
+                } else if (_connection.value != null && isLanPreferredNetwork()) {
                     _connection.value?.preferLanIfAvailable()
                 }
                 // Edge-trigger only when transitioning onto Wi-Fi or switching Wi-Fi SSIDs; ignore routine RSSI changes!
@@ -419,6 +545,8 @@ class JeekPhotoApp : Application() {
             }
 
             fun handleLost() {
+                manualPinnedForCurrentNetwork = false
+                pendingLanAutoSwitch = false
                 latestCallbackWifiSsid = null
                 lastWifiSsid = null
                 wasUnmetered = false
@@ -496,7 +624,7 @@ class JeekPhotoApp : Application() {
         if (!phoneSyncEnabled) return
         scope.launch {
             val conn = _connection.value ?: return@launch
-            val deviceId = conn.config.deviceId.ifBlank { "default" }
+            val deviceId = PhotoSyncStore.scopeKey(conn.config)
             val syncPhotos = settings.syncPhotosNow()
             val syncScreenshots = settings.syncScreenshotsNow()
             val needsSync = categories.any { cat ->
@@ -519,7 +647,7 @@ class JeekPhotoApp : Application() {
     private fun onRemoteSyncEvent(event: com.tinyfish.jeekphoto.data.RemoteSyncChangeEvent) {
         val conn = _connection.value ?: return
         if (photoSync.isLiveRemotePhoneSyncEnabled() == false) return
-        val deviceId = conn.config.deviceId.ifBlank { "default" }
+        val deviceId = PhotoSyncStore.scopeKey(conn.config)
         if (!photoSync.stageInlineRemoteDelta(deviceId, event)) {
             photoSync.bumpLiveRemoteRevision(event.category, event.revision)
         }

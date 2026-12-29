@@ -23,17 +23,20 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     private const long ApiCacheBytes = 64L << 20;
 
     private readonly string _configPath;
+    private readonly string _serverCacheTag;
     private readonly DiskCache _thumbs;
     private readonly DiskCache _images;
     private readonly DiskCache _lists;
 
-    public RemotePhotoSource(RemoteConfig config, string dataDirectory)
+    public RemotePhotoSource(RemoteConfig config, string dataDirectory, bool manualPinnedForCurrentNetwork = false)
     {
         Config = config;
         _configPath = Path.Combine(dataDirectory, "Pairing.json");
+        _serverCacheTag = config.Fingerprint.Trim().ToLowerInvariant() is { Length: >= 8 } fp ? fp[..8] : "";
         CacheDirectory = Path.Combine(dataDirectory, "Cache");
-        Connection = new ServerConnection(config, SaveConfig);
+        Connection = new ServerConnection(config, SaveConfig, manualPinnedForCurrentNetwork);
         Connection.StatusChanged += () => StatusChanged?.Invoke();
+        Connection.AutoSwitchRequested += next => SwitchServerRequested?.Invoke(next, false);
         _thumbs = new DiskCache(Path.Combine(CacheDirectory, "Thumbs"), () => (long)(CacheLimitBytes * 0.4));
         _images = new DiskCache(Path.Combine(CacheDirectory, "Images"), () => (long)(CacheLimitBytes * 0.6));
         _lists = new DiskCache(Path.Combine(CacheDirectory, "Lists"), () => ApiCacheBytes);
@@ -58,10 +61,10 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
     /// <summary>The user chose to pair again in the settings; the host shows its pairing window.</summary>
     public event Action? UnpairRequested;
 
-    /// <summary>The user switched to another server in the same mesh without re-pairing.</summary>
-    public event Action<RemoteConfig>? SwitchServerRequested;
+    /// <summary>Switched to another server in the same mesh without re-pairing (<c>isManual</c> pins for current network).</summary>
+    public event Action<RemoteConfig, bool>? SwitchServerRequested;
 
-    public void RequestSwitchServer(RemoteConfig nextConfig) => SwitchServerRequested?.Invoke(nextConfig);
+    public void RequestSwitchServer(RemoteConfig nextConfig) => SwitchServerRequested?.Invoke(nextConfig, true);
 
     public void SaveConfig() => Config.Save(_configPath);
 
@@ -84,7 +87,7 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
         CancellationToken cancellationToken) where T : class
     {
-        var key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(path)));
+        var key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes($"{_serverCacheTag}:{path}")));
         try
         {
             using var response = await Connection.SendAsync(host => new HttpRequestMessage(HttpMethod.Get, host + path), cancellationToken: cancellationToken);
@@ -310,7 +313,10 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         };
     }
 
-    private static string CacheKey(ImageRequest request) => $"{request.Kind}-{request.Id}-{request.Version}-{request.ImageRev}";
+    private string CacheKey(ImageRequest request) =>
+        string.IsNullOrEmpty(_serverCacheTag)
+            ? $"{request.Kind}-{request.Id}-{request.Version}-{request.ImageRev}"
+            : $"{_serverCacheTag}-{request.Kind}-{request.Id}-{request.Version}-{request.ImageRev}";
 
     public async Task<Stream?> OpenImageAsync(ImageRequest request, CancellationToken cancellationToken = default)
     {

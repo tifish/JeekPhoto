@@ -155,7 +155,7 @@ fun SyncProgressBanner(
         scope.launch {
             val result = deleteLocalPhotos(context, targets, mediaStore = true, ::requestDeleteConsent)
             if (result.deleted.isNotEmpty()) {
-                val deviceId = connection.config.deviceId.ifBlank { "default" }
+                val deviceId = com.tinyfish.jeekphoto.data.PhotoSyncStore.scopeKey(connection.config)
                 app.photoSync.markPendingLocalDeletesRemoved(deviceId, result.deleted.mapTo(HashSet()) { it.toString() })
                 Toast.makeText(context, "已同步删除手机端 ${result.deleted.size} 个文件", Toast.LENGTH_SHORT).show()
             }

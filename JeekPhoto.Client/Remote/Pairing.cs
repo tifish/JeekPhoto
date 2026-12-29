@@ -89,26 +89,46 @@ public static class Pairing
     /// Automatically authenticates to another server in the same mesh without re-pairing,
     /// using POST /api/v1/mesh/challenge + POST /api/v1/mesh/auth over pinned TLS.
     /// </summary>
-    public static async Task<RemoteConfig> MeshSwitchAsync(
+    public static Task<RemoteConfig> MeshSwitchAsync(
         RemoteConfig current,
         RemoteMeshServer target,
         string deviceName,
         CancellationToken cancellationToken = default)
     {
-        if (!MeshTrust.IsValidHex64(current.MeshKey))
-            throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshNoKey));
-        if (!MeshTrust.IsValidHex64(target.Fingerprint) || target.AllHosts.Count == 0)
-            throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshInvalidTarget));
-
-        var deviceId = MeshTrust.IsValidDeviceId(current.DeviceId) ? current.DeviceId : MeshTrust.GenerateIdHex();
         var orderedHosts = target.AllHosts
             .OrderByDescending(ServerConnection.IsLanHost)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        return MeshSwitchOnHostsAsync(
+            current,
+            target,
+            orderedHosts,
+            deviceName,
+            connectTimeout: TimeSpan.FromSeconds(5),
+            requestTimeout: TimeSpan.FromSeconds(15),
+            cancellationToken);
+    }
 
-        using var client = new HttpClient(ServerConnection.CreateHandler(target.Fingerprint, TimeSpan.FromSeconds(5)))
+    internal static async Task<RemoteConfig> MeshSwitchOnHostsAsync(
+        RemoteConfig current,
+        RemoteMeshServer target,
+        IReadOnlyList<string> orderedHosts,
+        string deviceName,
+        TimeSpan connectTimeout,
+        TimeSpan requestTimeout,
+        CancellationToken cancellationToken = default)
+    {
+        if (!MeshTrust.IsValidHex64(current.MeshKey))
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshNoKey));
+        if (!MeshTrust.IsValidHex64(target.Fingerprint) || orderedHosts.Count == 0)
+            throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshInvalidTarget));
+
+        current.SyncActiveServerToken();
+        var deviceId = MeshTrust.IsValidDeviceId(current.DeviceId) ? current.DeviceId : MeshTrust.GenerateIdHex();
+
+        using var client = new HttpClient(ServerConnection.CreateHandler(target.Fingerprint, connectTimeout))
         {
-            Timeout = TimeSpan.FromSeconds(15),
+            Timeout = requestTimeout,
         };
         Exception? lastError = null;
         foreach (var host in orderedHosts)
@@ -161,6 +181,7 @@ public static class Pairing
                     ServerDeviceId = authed.ServerDeviceId,
                     CacheLimitGb = current.CacheLimitGb,
                     Language = current.Language,
+                    Theme = current.Theme,
                     MeshId = current.MeshId,
                     MeshKey = current.MeshKey,
                     MeshServers = [.. current.MeshServers],

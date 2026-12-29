@@ -8,6 +8,7 @@ using Jeek.Avalonia.Localization;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekTools;
+using JeekTools.Sync;
 using Microsoft.Extensions.Logging;
 using ZLogger;
 
@@ -31,13 +32,19 @@ public sealed class ServerConnection : IDisposable
     private readonly HttpClient _lanProbeClient;
     private readonly HttpClient _probeClient;
     private volatile string? _host;
+    private volatile bool _isLan;
     private volatile bool _tokenRevoked;
+    private volatile bool _manualPinnedForCurrentNetwork;
+    private volatile bool _pendingLanAutoSwitch;
+    private volatile bool _autoSwitchTriggered;
+    private Func<bool>? _canAutoSwitchWhenConnected;
     private ConnectionStatus _status = ConnectionStatus.Connecting;
 
-    public ServerConnection(RemoteConfig config, Action saveConfig)
+    public ServerConnection(RemoteConfig config, Action saveConfig, bool manualPinnedForCurrentNetwork = false)
     {
         _config = config;
         _saveConfig = saveConfig;
+        _manualPinnedForCurrentNetwork = manualPinnedForCurrentNetwork;
         Client = new HttpClient(CreateHandler(config.Fingerprint, TimeSpan.FromSeconds(8)))
         {
             Timeout = Timeout.InfiniteTimeSpan,
@@ -57,6 +64,7 @@ public sealed class ServerConnection : IDisposable
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
         _ = Task.Run(LoopAsync);
     }
 
@@ -72,7 +80,30 @@ public sealed class ServerConnection : IDisposable
     /// <summary>The address in use, "host:port".</summary>
     public string? Host => _host;
 
+    public bool IsLan => _isLan;
+
     public event Action? StatusChanged;
+
+    /// <summary>Fired when automatic Mesh routing found a better reachable desktop server (LAN peer or WAN fallback).</summary>
+    public event Action<RemoteConfig>? AutoSwitchRequested;
+
+    public void SetCanAutoSwitchWhenConnected(Func<bool>? predicate) => _canAutoSwitchWhenConnected = predicate;
+
+    public void CheckPreferLanIfNeeded()
+    {
+        if (!_pendingLanAutoSwitch || _stop.IsCancellationRequested || _autoSwitchTriggered)
+            return;
+        if (_status != ConnectionStatus.Connected || _isLan || _manualPinnedForCurrentNetwork)
+        {
+            _pendingLanAutoSwitch = false;
+            return;
+        }
+        if (_canAutoSwitchWhenConnected?.Invoke() == false)
+            return;
+        _pendingLanAutoSwitch = false;
+        var token = _stop.Token;
+        _ = Task.Run(() => TryPreferLanAsync(token), token);
+    }
 
     /// <summary>A handler that trusts exactly the paired certificate, by its SHA-256, whatever the host name.</summary>
     public static SocketsHttpHandler CreateHandler(string fingerprint, TimeSpan connectTimeout)
@@ -92,7 +123,20 @@ public sealed class ServerConnection : IDisposable
         StatusChanged?.Invoke();
     }
 
-    private void OnNetworkChanged(object? sender, EventArgs e) => Reconnect();
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        _manualPinnedForCurrentNetwork = false;
+        _pendingLanAutoSwitch = false;
+        Reconnect();
+    }
+
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        _manualPinnedForCurrentNetwork = false;
+        _pendingLanAutoSwitch = false;
+        if (e.IsAvailable)
+            Reconnect();
+    }
 
     /// <summary>Races the addresses again now (network changed, user asked).</summary>
     public void Reconnect()
@@ -126,13 +170,22 @@ public sealed class ServerConnection : IDisposable
         {
         }
 
+        var ticks = 0;
         while (!_stop.IsCancellationRequested)
         {
             try
             {
                 await Task.Delay(10_000, _stop.Token);
+                if (_autoSwitchTriggered)
+                    return;
                 if (_status == ConnectionStatus.Offline)
+                {
                     await SelectHostAsync(force: true, _stop.Token);
+                }
+                else if (_status == ConnectionStatus.Connected && !_isLan && !_manualPinnedForCurrentNetwork && ++ticks % 3 == 0)
+                {
+                    await TryPreferLanAsync(_stop.Token);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -144,24 +197,135 @@ public sealed class ServerConnection : IDisposable
         }
     }
 
+    private async Task TryPreferLanAsync(CancellationToken cancellationToken)
+    {
+        if (!await _selectGate.WaitAsync(0, cancellationToken))
+            return;
+        try
+        {
+            if (_autoSwitchTriggered || _status != ConnectionStatus.Connected || _isLan)
+                return;
+            List<string> lanHosts;
+            string fingerprint;
+            lock (_configGate)
+            {
+                (lanHosts, _) = PartitionHosts(_config);
+                fingerprint = _config.Fingerprint;
+            }
+            var lanWinner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, cancellationToken);
+            if (lanWinner is null && MeshTrust.IsValidHex64(fingerprint))
+                lanWinner = await ProbeDiscoveredLanForCurrentAsync(fingerprint, lanHosts, cancellationToken);
+            if (lanWinner is not null)
+            {
+                _host = lanWinner;
+                _isLan = true;
+                lock (_configGate)
+                {
+                    if (!string.Equals(lanWinner, _config.LastHost, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _config.LastHost = lanWinner;
+                        _saveConfig();
+                    }
+                }
+                StatusChanged?.Invoke();
+                return;
+            }
+
+            if (_manualPinnedForCurrentNetwork)
+                return;
+            if (_canAutoSwitchWhenConnected?.Invoke() == false)
+            {
+                _pendingLanAutoSwitch = true;
+                return;
+            }
+            await TryAutoSwitchAsync(MeshFallbackTier.Lan, cancellationToken);
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _selectGate.Release();
+        }
+    }
+
+    private async Task<string?> ProbeDiscoveredLanForCurrentAsync(
+        string fingerprint,
+        List<string> alreadyTried,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var reply = await LanDiscoveryBeacon.ProbeAsync("jeekphoto", fingerprint[..Math.Min(16, fingerprint.Length)], TimeSpan.FromMilliseconds(700), cancellationToken: cancellationToken);
+            if (reply is null || reply.Hosts.Count == 0)
+                return null;
+            var fresh = reply.Hosts
+                .Where(h => IsLanHost(h) && !alreadyTried.Contains(h, StringComparer.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (fresh.Count == 0)
+                return null;
+            return await RaceAsync(fresh, _lanProbeClient, staggerMs: 50, cancellationToken);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<bool> TryAutoSwitchAsync(MeshFallbackTier tier, CancellationToken cancellationToken)
+    {
+        if (_manualPinnedForCurrentNetwork || _autoSwitchTriggered)
+            return false;
+        RemoteConfig snapshot;
+        lock (_configGate)
+        {
+            if (_config.MeshServers.Count <= 1)
+                return false;
+            _config.SyncActiveServerToken();
+            snapshot = _config;
+        }
+
+        var next = await MeshAutoSwitch.TryFindReachablePeerAsync(snapshot, tier, Environment.MachineName, cancellationToken: cancellationToken);
+        if (next is null || _manualPinnedForCurrentNetwork || _autoSwitchTriggered || _stop.IsCancellationRequested)
+            return false;
+        _autoSwitchTriggered = true;
+        AutoSwitchRequested?.Invoke(next);
+        return true;
+    }
+
     /// <summary>The address to use; races them when there is none (or <paramref name="force"/>).</summary>
     public async Task<string> SelectHostAsync(bool force, CancellationToken cancellationToken)
     {
         await _selectGate.WaitAsync(cancellationToken);
         try
         {
+            if (_autoSwitchTriggered)
+                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
             if (!force && _host is { } current)
                 return current;
             SetStatus(ConnectionStatus.Connecting);
             _tokenRevoked = false;
             List<string> lanHosts, externalHosts;
+            string fingerprint;
             lock (_configGate)
+            {
                 (lanHosts, externalHosts) = PartitionHosts(_config);
-            // Stage 1: probe LAN addresses only so a PC on the same LAN never touches the external host.
+                fingerprint = _config.Fingerprint;
+            }
+
+            // Stage 1: probe active server LAN addresses (+ UDP LAN discovery on DHCP IP change).
             var winner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, cancellationToken);
+            if (winner is null && MeshTrust.IsValidHex64(fingerprint))
+                winner = await ProbeDiscoveredLanForCurrentAsync(fingerprint, lanHosts, cancellationToken);
+
+            // Stage 2: probe other Mesh servers on LAN (office/home Wi-Fi auto-switch).
+            if (winner is null && await TryAutoSwitchAsync(MeshFallbackTier.Lan, cancellationToken))
+                throw new OperationCanceledException("Auto-switched to LAN mesh peer.");
+
+            // Stage 3: fall back to active server external addresses.
             if (winner is null)
             {
-                // Stage 2: fall back to external addresses only when no LAN address answered.
                 winner = await RaceAsync(externalHosts, _probeClient, staggerMs: 150, cancellationToken);
                 if (winner is not null)
                 {
@@ -181,9 +345,14 @@ public sealed class ServerConnection : IDisposable
                 }
             }
 
+            // Stage 4: fall back to other Mesh servers' public external addresses.
+            if (winner is null && await TryAutoSwitchAsync(MeshFallbackTier.External, cancellationToken))
+                throw new OperationCanceledException("Auto-switched to external mesh peer.");
+
             if (winner is null)
             {
                 _host = null;
+                _isLan = false;
                 SetStatus(ConnectionStatus.Offline);
                 if (_tokenRevoked)
                     throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
@@ -191,8 +360,10 @@ public sealed class ServerConnection : IDisposable
             }
 
             _host = winner;
+            _isLan = IsLanHost(winner) || lanHosts.Contains(winner, StringComparer.OrdinalIgnoreCase);
             lock (_configGate)
             {
+                _config.SyncActiveServerToken();
                 if (!string.Equals(winner, _config.LastHost, StringComparison.OrdinalIgnoreCase))
                 {
                     _config.LastHost = winner;
@@ -506,7 +677,9 @@ public sealed class ServerConnection : IDisposable
     public void Dispose()
     {
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
         StatusChanged = null;
+        AutoSwitchRequested = null;
         _stop.Cancel();
         Client.Dispose();
         _lanProbeClient.Dispose();
