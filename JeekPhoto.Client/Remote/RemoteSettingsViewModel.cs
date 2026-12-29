@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client.Models;
 using JeekPhoto.Client.ViewModels;
+using JeekTools.Sync;
 using JeekTools.Update;
 
 namespace JeekPhoto.Client.Remote;
@@ -212,6 +213,8 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         Message = Localizer.Get(LocKeys.RemoteSettings_Switching, target.Name);
         try
         {
+            if (!MeshTrust.IsValidHex64(_source.Config.MeshKey))
+                await _source.Connection.RefreshMeshAsync();
             var next = await Pairing.MeshSwitchAsync(_source.Config, target, Environment.MachineName);
             _source.RequestSwitchServer(next);
         }

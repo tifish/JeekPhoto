@@ -305,10 +305,10 @@ class ServerConnection(
         scope.launch(Dispatchers.IO) { try { gossipMesh() } catch (_: Throwable) {} }
     }
 
-    suspend fun gossipMesh() {
+    suspend fun gossipMesh(meshIdOverride: String? = null) {
         gossipMutex.withLock {
             val cfg = currentConfig
-            if (cfg.meshId.isBlank() || cfg.token.isBlank()) return@withLock
+            if (cfg.token.isBlank()) return@withLock
             val localServers = settings.currentMeshServers().map { s ->
                 com.tinyfish.jeekphoto.api.models.MeshPeerDto(
                     deviceId = s.deviceId,
@@ -327,7 +327,7 @@ class ServerConnection(
             }
             val resp = mesh.meshGossip(
                 com.tinyfish.jeekphoto.api.models.MeshGossipRequest(
-                    meshId = cfg.meshId,
+                    meshId = meshIdOverride ?: cfg.meshId,
                     directory = localServers,
                     revoked = localRevoked,
                     senderDeviceId = cfg.deviceId.ifBlank { null },

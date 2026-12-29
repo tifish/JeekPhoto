@@ -153,11 +153,12 @@ internal static class MeshApi
                 if (!device.IsEphemeral && server.Mesh.IsRevoked(device.Id))
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
-                var requestedMeshId = request.MeshId?.Trim();
-                if (!server.Mesh.IsAcceptedMeshId(requestedMeshId))
+                var isServerCaller = string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase);
+                var requestedMeshId = request.MeshId?.Trim() ?? "";
+                var isLegacyBootstrap = !isServerCaller && requestedMeshId.Length == 0;
+                if (!isLegacyBootstrap && !server.Mesh.IsAcceptedMeshId(requestedMeshId))
                     return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
 
-                var isServerCaller = string.Equals(device.Role, "server", StringComparison.OrdinalIgnoreCase);
                 if (isServerCaller)
                 {
                     var introducer = string.IsNullOrWhiteSpace(request.SenderName) ? device.Name : request.SenderName.Trim();
@@ -175,7 +176,7 @@ internal static class MeshApi
                     ServerName: server.Settings.ServerName,
                     Directory: server.Mesh.GetDirectorySnapshot(self, serversOnly: !isServerCaller),
                     Revoked: server.Mesh.GetRevokedSnapshot(),
-                    MeshKey: meshMigrated ? primaryMeshKey : null));
+                    MeshKey: (!isServerCaller || meshMigrated) ? primaryMeshKey : null));
             })
             .WithName("meshGossip")
             .Produces(StatusCodes.Status403Forbidden)

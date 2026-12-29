@@ -352,6 +352,12 @@ public sealed class ServerConnection : IDisposable
         }
     }
 
+    public Task RefreshMeshAsync(CancellationToken cancellationToken = default)
+    {
+        var host = _host;
+        return string.IsNullOrEmpty(host) ? Task.CompletedTask : GossipMeshAsync(host, cancellationToken);
+    }
+
     private async Task GossipMeshAsync(string host, CancellationToken cancellationToken)
     {
         string meshId, token, deviceId;
@@ -359,10 +365,10 @@ public sealed class ServerConnection : IDisposable
         List<MeshRevocationDto> localRevoked;
         lock (_configGate)
         {
-            meshId = _config.MeshId;
+            meshId = _config.MeshId ?? "";
             token = _config.Token;
             deviceId = _config.DeviceId;
-            if (string.IsNullOrEmpty(meshId) || string.IsNullOrEmpty(token))
+            if (string.IsNullOrEmpty(token))
                 return;
             localDir = _config.MeshServers.Select(s => new MeshPeerDto(
                 s.DeviceId, s.Name, "windows", "server", s.Fingerprint, [.. s.LanHosts],

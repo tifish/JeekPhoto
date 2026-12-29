@@ -159,7 +159,11 @@ class JeekPhotoApp : Application() {
     }
 
     suspend fun switchToMeshServer(target: com.tinyfish.jeekphoto.data.MeshServerEntry) {
-        val current = settings.currentPairing() ?: error("尚未配对任何服务器")
+        var current = settings.currentPairing() ?: error("尚未配对任何服务器")
+        if (!com.jeektools.sync.MeshTrust.isValidHex64(current.meshKey)) {
+            try { _connection.value?.gossipMesh() } catch (_: Throwable) {}
+            current = settings.currentPairing() ?: current
+        }
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         val outcome = com.tinyfish.jeekphoto.net.PairingClient.meshSwitch(current, target, deviceName)
         syncEvents.stop()
@@ -254,6 +258,7 @@ class JeekPhotoApp : Application() {
         scope.launch {
             val conn = _connection.value ?: return@launch
             val prevMeshId = conn.config.meshId
+            val hadMeshKey = com.jeektools.sync.MeshTrust.isValidHex64(conn.config.meshKey)
             val result = settings.mergeMeshDirectory(
                 meshId = snapshot.meshId,
                 meshKey = null,
@@ -266,9 +271,12 @@ class JeekPhotoApp : Application() {
                 handleMeshRevocation(result.localDeviceRevoked, result.activeServerRevoked)
                 return@launch
             }
-            // If the server merged into a new meshId, fetch the updated meshKey over authenticated gossip.
-            if (result.updatedMeshId != null && prevMeshId.isNotBlank() && !result.updatedMeshId.equals(prevMeshId, ignoreCase = true)) {
-                try { conn.gossipMesh() } catch (_: Throwable) {}
+            // Fetch meshKey over authenticated gossip if the mesh changed or this client does not have a valid key yet.
+            val meshChanged = result.updatedMeshId != null && !result.updatedMeshId.equals(prevMeshId, ignoreCase = true)
+            if (meshChanged || !hadMeshKey) {
+                try {
+                    conn.gossipMesh(meshIdOverride = prevMeshId.takeIf { meshChanged && it.isNotBlank() })
+                } catch (_: Throwable) {}
             }
         }
     }

@@ -410,6 +410,70 @@ public class MeshSyncTests
     }
 
     [Fact]
+    public async Task Legacy_and_keyless_clients_bootstrap_mesh_key_via_gossip_without_repairing()
+    {
+        var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-legacy-key-");
+        PhotoServer? serverA = null;
+        PhotoServer? serverB = null;
+        try
+        {
+            serverA = await StartTestServerAsync(root.FullName, "PC-A");
+            serverB = await StartTestServerAsync(root.FullName, "PC-B");
+            await serverB.MeshSync.PairWithServerAsync(serverA.CreatePairingOffer([$"127.0.0.1:{serverA.Port}"]).Uri);
+
+            // Simulate a phone paired before Mesh existed (valid Bearer token + legacy 8-char deviceId, no meshId/meshKey).
+            var (legacyDevice, legacyToken) = serverA.Devices.AddOrAuthorize("GVlP1Ygx", "Legacy-Phone", source: "direct", role: "phone");
+            using var clientA = CreatePinnedTestClient(serverA.CertificateFingerprint);
+
+            // 1) Empty meshId bootstrap succeeds for authenticated non-server clients and returns meshId + meshKey + servers.
+            var bootstrap = await GossipAsClientAsync(serverA, legacyToken, "", legacyDevice.Id, legacyDevice.Name);
+            Assert.Equal(serverA.Mesh.MeshId, bootstrap.MeshId);
+            Assert.True(MeshTrust.IsValidHex64(bootstrap.MeshKey));
+            Assert.Contains(bootstrap.Directory, d => d.DeviceId == serverB.Mesh.DeviceId && d.Role == "server");
+
+            // 2) A client that already learned current MeshId (e.g., via SSE) without MeshKey also recovers MeshKey on gossip.
+            var recovery = await GossipAsClientAsync(serverA, legacyToken, serverA.Mesh.MeshId, legacyDevice.Id, legacyDevice.Name);
+            Assert.Equal(serverA.Mesh.MeshId, recovery.MeshId);
+            Assert.Equal(bootstrap.MeshKey, recovery.MeshKey);
+
+            // 3) Using the recovered MeshKey, the legacy phone switches directly to PC-B without re-pairing!
+            var authB = await MeshAuthPhoneAsync(serverB, legacyDevice.Id, legacyDevice.Name, recovery.MeshKey!);
+            Assert.Equal(legacyDevice.Id, authB.DeviceId);
+            Assert.False(string.IsNullOrWhiteSpace(authB.Token));
+
+            // 4) Server role caller with empty MeshId is still rejected (403).
+            var (_, serverToken) = serverA.Devices.AddOrAuthorize(MeshTrust.GenerateIdHex(), "Rogue-Server", source: "direct", role: "server");
+            using (var emptyServerReq = new HttpRequestMessage(HttpMethod.Post, $"https://127.0.0.1:{serverA.Port}/api/v1/mesh/gossip")
+            {
+                Content = JsonContent.Create(new MeshGossipRequest("", [], []), ApiJsonContext.Default.MeshGossipRequest),
+            })
+            {
+                emptyServerReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", serverToken);
+                using var emptyServerResp = await clientA.SendAsync(emptyServerReq);
+                Assert.Equal(HttpStatusCode.Forbidden, emptyServerResp.StatusCode);
+            }
+
+            // 5) Revoked phone with empty MeshId is still rejected (403).
+            serverA.Mesh.RecordRevocation(legacyDevice.Id);
+            using (var revokedReq = new HttpRequestMessage(HttpMethod.Post, $"https://127.0.0.1:{serverA.Port}/api/v1/mesh/gossip")
+            {
+                Content = JsonContent.Create(new MeshGossipRequest("", [], []), ApiJsonContext.Default.MeshGossipRequest),
+            })
+            {
+                revokedReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", legacyToken);
+                using var revokedResp = await clientA.SendAsync(revokedReq);
+                Assert.Equal(HttpStatusCode.Forbidden, revokedResp.StatusCode);
+            }
+        }
+        finally
+        {
+            if (serverA is not null) await serverA.DisposeAsync();
+            if (serverB is not null) await serverB.DisposeAsync();
+            try { root.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task Mesh_sse_events_pushes_new_desktop_servers_and_device_revocation()
     {
         var root = Directory.CreateTempSubdirectory("jeekphoto-mesh-sse-");
