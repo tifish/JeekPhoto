@@ -99,15 +99,15 @@
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <Style Selector="TextBlock.muted">
+    <Style Selector=":is(TextBlock).muted">
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="FontSize" Value="12.5" />
     </Style>
-    <Style Selector="TextBlock.caption">
+    <Style Selector=":is(TextBlock).caption">
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
         <Setter Property="FontSize" Value="11.5" />
     </Style>
-    <Style Selector="TextBlock.errorText">
+    <Style Selector=":is(TextBlock).errorText">
         <Setter Property="Foreground" Value="{DynamicResource DangerTextBrush}" />
     </Style>
 

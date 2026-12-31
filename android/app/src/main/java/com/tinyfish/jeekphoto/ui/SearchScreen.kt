@@ -55,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.SearchResult
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -114,12 +115,26 @@ class SearchViewModel(private val connection: ServerConnection) : ViewModel() {
                 result = response.body()
                 error = null
             } else {
-                error = "搜索失败（HTTP ${response.code()}）"
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull()
+                error = ErrorDiagnostics.formatHttpFailure(
+                    connection = connection,
+                    operation = "搜索照片",
+                    method = "GET",
+                    path = "/api/v1/search",
+                    code = response.code(),
+                    rawErrorBody = raw,
+                ).toCopyText()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (token == searchToken) error = "无法连接服务器 ${connection.config.serverName}。"
+            if (token == searchToken) {
+                error = ErrorDiagnostics.formatConnectionError(
+                    connection = connection,
+                    operation = "搜索照片",
+                    error = e,
+                ).toCopyText()
+            }
         } finally {
             if (token == searchToken) searching = false
         }
@@ -218,7 +233,14 @@ fun SearchContent(
             )
         }
         if (model.searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-        model.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+        model.error?.let { err ->
+            val parts = err.split('\n', limit = 2)
+            DiagnosticErrorCard(
+                summary = parts[0],
+                details = parts.getOrNull(1),
+                modifier = Modifier.padding(12.dp),
+            )
+        }
 
         val result = model.result
         if (model.query.isBlank() || result == null) {

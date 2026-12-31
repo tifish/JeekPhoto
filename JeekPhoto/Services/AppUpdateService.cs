@@ -237,7 +237,11 @@ public sealed class AppUpdateService
                     {
                         State = DesktopUpdateState.Error,
                         LastCompanionSync = latestCompanion,
-                        LastError = desktopError.Message,
+                        LastError = ErrorDiagnostics.Format(
+                            summary: "检查更新失败",
+                            operation: "检查桌面端更新",
+                            error: desktopError,
+                            extra: [("镜像", _snapshot.DisableMirror ? "仅 GitHub" : "CNB + GitHub")]),
                         LastErrorKind = DesktopUpdateErrorKind.Check,
                         LastCheckedAt = now,
                     };
@@ -408,7 +412,12 @@ public sealed class AppUpdateService
         catch (Exception ex)
         {
             Log.ZLogWarning(ex, $"Desktop update download/apply failed: {ex.Message}");
-            UpdateErrorState(ex.Message, effectiveCheck, DesktopUpdateErrorKind.Download);
+            var formatted = ErrorDiagnostics.Format(
+                summary: "下载或安装更新失败",
+                operation: "下载并应用桌面端更新",
+                error: ex,
+                extra: effectiveCheck is null ? null : [("目标版本", $"v{effectiveCheck.Manifest.Version}")]);
+            UpdateErrorState(formatted, effectiveCheck, DesktopUpdateErrorKind.Download);
             throw;
         }
         finally

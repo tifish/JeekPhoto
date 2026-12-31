@@ -14,7 +14,11 @@ import com.tinyfish.jeekphoto.api.models.SyncProgressReport
 import com.tinyfish.jeekphoto.api.models.SyncRenameRequest
 import com.tinyfish.jeekphoto.net.ConnectionState
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
+import com.tinyfish.jeekphoto.util.HttpStatusException
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -77,7 +81,15 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
 
                 if (!LocalPhotos.hasAccess(app)) {
-                    store.finishRun(0, 0, 0, 0, error = "尚未授予手机照片访问权限", showBannerIfIdle = isManual)
+                    val diag = ErrorDiagnostics.formatCustom(
+                        summary = "尚未授予手机照片访问权限",
+                        operation = "检查手机存储权限",
+                        targetName = connection.config.serverName,
+                        network = connection.currentNetworkDescription(),
+                        reason = "LocalPhotos.hasAccess == false（请在系统设置中授予照片与视频读取权限）",
+                        extra = listOf("触发" to if (isManual) "手动同步" else "自动同步 ($trigger)"),
+                    )
+                    store.finishRun(0, 0, 0, 0, error = diag.summary, errorDetail = diag.details, showBannerIfIdle = isManual)
                     return@withContext Result.success()
                 }
 
@@ -87,6 +99,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 var deletedRemote = 0
                 var deletedLocal = 0
                 var bannerStarted = false
+                val currentStage = AtomicReference("初始化同步")
+                val currentCategory = AtomicReference<SyncCategory?>(null)
+                val currentFileName = AtomicReference("")
+                val trackedDone = AtomicInteger(0)
+                val trackedTotal = AtomicInteger(0)
 
                 fun ensureBannerStarted(category: SyncCategory, phase: String) {
                     if (!bannerStarted) {
@@ -144,9 +161,19 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             }
                             liveRemote
                         } else {
+                            currentStage.set("获取同步配置")
                             val configResponse = connection.sync.getSyncConfig()
                             if (!configResponse.isSuccessful || configResponse.body() == null) {
-                                throw IOException("获取电脑同步配置失败（HTTP ${configResponse.code()}）")
+                                val raw = runCatching { configResponse.errorBody()?.string() }.getOrNull()
+                                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(raw)
+                                throw HttpStatusException(
+                                    method = "GET",
+                                    path = "/api/v1/sync/config",
+                                    host = connection.activeHost,
+                                    code = configResponse.code(),
+                                    serverDetail = detail,
+                                    bodySnippet = snippet,
+                                )
                             }
                             val body = configResponse.body()!!
                             val fetched = body.categories.map {
@@ -173,8 +200,10 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     var readyCategories = 0
                     var unconfiguredCount = 0
                     var missingDirError: String? = null
+                    var missingDirDetail: String? = null
 
                     for (category in enabledCategories) {
+                        currentCategory.set(category)
                         if (isStopped || store.cancelRequested) {
                             if (bannerStarted) {
                                 reportServerProgress(connection, active = false, category = category, phase = "已取消", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal)
@@ -187,11 +216,31 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                             continue
                         }
                         if (!catCfg.directoryExists) {
-                            missingDirError = "电脑端“${categoryLabel(category)}”同步目录不存在，请检查磁盘或重新配置"
+                            val diag = ErrorDiagnostics.formatCustom(
+                                summary = "电脑端“${categoryLabel(category)}”同步目录不存在，请检查磁盘或重新配置",
+                                operation = "校验电脑同步目录",
+                                targetName = connection.config.serverName,
+                                host = connection.activeHost,
+                                network = connection.currentNetworkDescription(),
+                                reason = "directoryExists=false (category=${category.value}, directoryKey=${catCfg.directoryKey.ifBlank { "空" }})",
+                                extra = listOf("触发" to if (isManual) "手动同步" else "自动同步 ($trigger)"),
+                            )
+                            missingDirError = diag.summary
+                            missingDirDetail = diag.details
                             continue
                         }
                         if (!catCfg.markerValid) {
-                            missingDirError = "电脑端“${categoryLabel(category)}”目录缺少 .stfolder 标记，已暂停同步以防误删"
+                            val diag = ErrorDiagnostics.formatCustom(
+                                summary = "电脑端“${categoryLabel(category)}”目录缺少 .stfolder 标记，已暂停同步以防误删",
+                                operation = "校验电脑同步目录标记",
+                                targetName = connection.config.serverName,
+                                host = connection.activeHost,
+                                network = connection.currentNetworkDescription(),
+                                reason = "markerValid=false (category=${category.value}, directoryKey=${catCfg.directoryKey.ifBlank { "空" }})",
+                                extra = listOf("触发" to if (isManual) "手动同步" else "自动同步 ($trigger)"),
+                            )
+                            missingDirError = diag.summary
+                            missingDirDetail = diag.details
                             continue
                         }
                         readyCategories++
@@ -251,11 +300,21 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 resolvedRemoteRevision = pcRevision
                             }
                             else -> {
+                                currentStage.set("读取电脑${categoryLabel(category)}清单")
                                 ensureBannerStarted(category, "正在检查${categoryLabel(category)}变更…")
                                 val sinceRev = if (isManual || dirReset) null else catBaseline.lastRemoteRevision.takeIf { it > 0L }
                                 val manifestResp = connection.sync.getSyncManifest(category, sinceRevision = sinceRev, refresh = isManual)
                                 if (!manifestResp.isSuccessful || manifestResp.body() == null) {
-                                    throw IOException("读取电脑${categoryLabel(category)}清单失败（HTTP ${manifestResp.code()}）")
+                                    val raw = runCatching { manifestResp.errorBody()?.string() }.getOrNull()
+                                    val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(raw)
+                                    throw HttpStatusException(
+                                        method = "GET",
+                                        path = "/api/v1/sync/manifest",
+                                        host = connection.activeHost,
+                                        code = manifestResp.code(),
+                                        serverDetail = detail,
+                                        bodySnippet = snippet,
+                                    )
                                 }
                                 val manifest = manifestResp.body()!!
                                 resolvedRemoteRevision = manifest.revision
@@ -433,6 +492,11 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
                             val phaseText = actionPhase(action)
                             val direction = actionDirection(action)
+                            currentCategory.set(cat)
+                            currentStage.set(phaseText)
+                            currentFileName.set(action.fileName)
+                            trackedDone.set(doneActions)
+                            trackedTotal.set(totalActions)
                             stateMutex.withLock { recordProgressLocked(cat, phaseText, action.fileName, direction) }
 
                             when (action) {
@@ -811,6 +875,7 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         deletedRemote = deletedRemote,
                         deletedLocal = deletedLocal,
                         error = missingDirError,
+                        errorDetail = missingDirDetail,
                         showBannerIfIdle = isManual,
                     )
                     Result.success()
@@ -834,14 +899,48 @@ class PhotoSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         }
                         SyncNetworkBlock.None -> Unit
                     }
-                    val msg = e.message?.takeIf { it.isNotBlank() } ?: "同步失败，请检查网络连接"
-                    reportServerProgress(connection, active = false, category = null, phase = "出错", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = msg)
-                    store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = msg, showBannerIfIdle = isManual)
+                    val stage = currentStage.get()
+                    val cat = currentCategory.get()
+                    val file = currentFileName.get()
+                    val done = trackedDone.get()
+                    val total = trackedTotal.get()
+                    val diag = ErrorDiagnostics.format(
+                        operation = stage,
+                        error = e,
+                        targetName = connection.config.serverName,
+                        host = connection.activeHost,
+                        network = connection.currentNetworkDescription(),
+                        extra = buildList {
+                            add("触发" to if (isManual) "手动同步" else "自动同步 ($trigger)")
+                            cat?.let { add("目录" to categoryLabel(it)) }
+                            if (file.isNotBlank()) add("文件" to file)
+                            if (total > 0) add("进度" to "$done/$total (上传$uploaded 下载$downloaded)")
+                        },
+                    )
+                    reportServerProgress(connection, active = false, category = cat, phase = "出错", done = done, total = total, currentFile = file, uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = diag.toCompactReport())
+                    store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = diag.summary, errorDetail = diag.details, showBannerIfIdle = isManual)
                     if (isManual) Result.success() else Result.retry()
                 } catch (e: Exception) {
-                    val msg = e.message?.takeIf { it.isNotBlank() } ?: "同步失败"
-                    reportServerProgress(connection, active = false, category = null, phase = "出错", done = 0, total = 0, currentFile = "", uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = msg)
-                    store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = msg, showBannerIfIdle = isManual)
+                    val stage = currentStage.get()
+                    val cat = currentCategory.get()
+                    val file = currentFileName.get()
+                    val done = trackedDone.get()
+                    val total = trackedTotal.get()
+                    val diag = ErrorDiagnostics.format(
+                        operation = stage,
+                        error = e,
+                        targetName = connection.config.serverName,
+                        host = connection.activeHost,
+                        network = connection.currentNetworkDescription(),
+                        extra = buildList {
+                            add("触发" to if (isManual) "手动同步" else "自动同步 ($trigger)")
+                            cat?.let { add("目录" to categoryLabel(it)) }
+                            if (file.isNotBlank()) add("文件" to file)
+                            if (total > 0) add("进度" to "$done/$total (上传$uploaded 下载$downloaded)")
+                        },
+                    )
+                    reportServerProgress(connection, active = false, category = cat, phase = "出错", done = done, total = total, currentFile = file, uploaded = uploaded, downloaded = downloaded, deletedRemote = deletedRemote, deletedLocal = deletedLocal, error = diag.toCompactReport())
+                    store.finishRun(uploaded, downloaded, deletedRemote, deletedLocal, error = diag.summary, errorDetail = diag.details, showBannerIfIdle = isManual)
                     Result.success()
                 }
             } finally {

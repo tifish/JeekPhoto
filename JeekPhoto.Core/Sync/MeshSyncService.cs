@@ -932,7 +932,7 @@ public sealed class MeshSyncService : IDisposable
         using var client = CreatePinnedClient(link.Fingerprint, TimeSpan.FromSeconds(15));
         var orderedHosts = OrderCandidateHosts(link.Hosts, null);
         string? pairedDeviceId = null;
-        Exception? lastError = null;
+        var attempts = new List<HostAttempt>();
         foreach (var host in orderedHosts)
         {
             try
@@ -943,10 +943,19 @@ public sealed class MeshSyncService : IDisposable
                     ApiJsonContext.Default.PairRequest,
                     cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Forbidden)
-                    throw new InvalidOperationException("配对码已失效或已被使用，请在对方电脑上重新生成。");
+                {
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await response.Content.ReadAsStringAsync(cancellationToken));
+                    throw new InvalidOperationException(ErrorDiagnostics.Format(
+                        summary: "配对码已失效或已被使用，请在对方电脑上重新生成。",
+                        operation: "电脑互联配对 (POST /api/v1/pair)",
+                        target: link.ServerName,
+                        host: host,
+                        extra: [("响应", detail is { Length: > 0 } ? $"HTTP 403: {detail}" : "HTTP 403")]));
+                }
                 if (!response.IsSuccessStatusCode)
                 {
-                    lastError = new HttpRequestException($"HTTP {(int)response.StatusCode} from {host}");
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await response.Content.ReadAsStringAsync(cancellationToken));
+                    attempts.Add(new HostAttempt(host, null, detail is { Length: > 0 } ? $"HTTP {(int)response.StatusCode}: {detail}" : $"HTTP {(int)response.StatusCode}"));
                     continue;
                 }
 
@@ -992,12 +1001,16 @@ public sealed class MeshSyncService : IDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                lastError = ex;
+                attempts.Add(new HostAttempt(host, null, ErrorDiagnostics.DescribeException(ex)));
             }
         }
 
         if (pairedDeviceId is null)
-            throw new InvalidOperationException($"连接不上对方电脑（{string.Join("、", link.Hosts)}）：{lastError?.Message ?? "未知错误"}");
+            throw new InvalidOperationException(ErrorDiagnostics.Format(
+                summary: $"连接不上对方电脑（{string.Join("、", link.Hosts)}）",
+                operation: "电脑互联配对 (POST /api/v1/pair)",
+                target: link.ServerName,
+                attempts: attempts));
 
         // Push back our merged directory and sync metadata immediately; pairing itself already succeeded.
         try
@@ -1072,7 +1085,15 @@ public sealed class MeshSyncService : IDisposable
                 catch (Exception ex)
                 {
                     failed++;
-                    _server.Mesh.UpdatePeerSyncResult(peer.DeviceId, null, "", ex.Message);
+                    var formatted = ex.Message.Contains("时间：", StringComparison.Ordinal)
+                        ? ex.Message
+                        : ErrorDiagnostics.Format(
+                            summary: $"与 {peer.Name} 同步失败",
+                            operation: "电脑互联同步",
+                            error: ex,
+                            target: peer.Name,
+                            host: peer.LastHost);
+                    _server.Mesh.UpdatePeerSyncResult(peer.DeviceId, null, "", formatted);
                     Log.ZLogWarning(ex, $"Mesh sync failed for peer {peer.Name} ({peer.DeviceId})");
                 }
             }
@@ -1218,7 +1239,7 @@ public sealed class MeshSyncService : IDisposable
         CancellationToken cancellationToken)
     {
         var candidates = OrderCandidateHosts(hosts, preferredHost);
-        Exception? lastError = null;
+        var attempts = new List<HostAttempt>();
         foreach (var host in candidates)
         {
             try
@@ -1233,7 +1254,7 @@ public sealed class MeshSyncService : IDisposable
 
                 if (status is >= HttpStatusCode.OK and < HttpStatusCode.MultipleChoices && body is not null)
                     return (body, host, token);
-                lastError = new HttpRequestException($"HTTP {(int)status} from {host}");
+                attempts.Add(new HostAttempt(host, null, $"HTTP {(int)status}"));
             }
             catch (MeshRevokedException)
             {
@@ -1241,11 +1262,15 @@ public sealed class MeshSyncService : IDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                lastError = ex;
+                attempts.Add(new HostAttempt(host, null, ErrorDiagnostics.DescribeException(ex)));
             }
         }
 
-        throw lastError ?? new HttpRequestException($"Could not reach peer {peer.Name}");
+        throw new HttpRequestException(ErrorDiagnostics.Format(
+            summary: $"无法连接互联电脑 {peer.Name}",
+            operation: "电脑互联请求",
+            target: peer.Name,
+            attempts: attempts));
     }
 
     private async Task<(HttpStatusCode Status, T? Response, string Host, string Token)> SendWithMeshAuthRetryAllowNotFoundAsync<T>(
@@ -1258,7 +1283,7 @@ public sealed class MeshSyncService : IDisposable
         CancellationToken cancellationToken)
     {
         var candidates = OrderCandidateHosts(hosts, preferredHost);
-        Exception? lastError = null;
+        var attempts = new List<HostAttempt>();
         foreach (var host in candidates)
         {
             try
@@ -1275,7 +1300,7 @@ public sealed class MeshSyncService : IDisposable
                     return (HttpStatusCode.NotFound, default, host, token);
                 if (status is >= HttpStatusCode.OK and < HttpStatusCode.MultipleChoices && body is not null)
                     return (status, body, host, token);
-                lastError = new HttpRequestException($"HTTP {(int)status} from {host}");
+                attempts.Add(new HostAttempt(host, null, $"HTTP {(int)status}"));
             }
             catch (MeshRevokedException)
             {
@@ -1283,11 +1308,15 @@ public sealed class MeshSyncService : IDisposable
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                lastError = ex;
+                attempts.Add(new HostAttempt(host, null, ErrorDiagnostics.DescribeException(ex)));
             }
         }
 
-        throw lastError ?? new HttpRequestException($"Could not reach peer {peer.Name}");
+        throw new HttpRequestException(ErrorDiagnostics.Format(
+            summary: $"无法连接互联电脑 {peer.Name}",
+            operation: "电脑互联请求",
+            target: peer.Name,
+            attempts: attempts));
     }
 
     private async Task<(int FavChanges, int PeopleChanges, int DbChanges, string Host, string Token)> SyncDatabaseWithPeerAsync(
@@ -1914,7 +1943,7 @@ public sealed class MeshSyncService : IDisposable
         if (acceptedKeys.Count == 0)
             throw new InvalidOperationException("本地网络密钥未初始化。");
 
-        Exception? lastError = null;
+        var attempts = new List<HostAttempt>();
         foreach (var host in hosts)
         {
             foreach (var key in acceptedKeys)
@@ -1930,7 +1959,8 @@ public sealed class MeshSyncService : IDisposable
                         throw new MeshRevokedException("该节点已吊销本机访问权限。");
                     if (!challengeResp.IsSuccessStatusCode)
                     {
-                        lastError = new HttpRequestException($"Challenge HTTP {(int)challengeResp.StatusCode}");
+                        var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await challengeResp.Content.ReadAsStringAsync(cancellationToken));
+                        attempts.Add(new HostAttempt(host, null, detail is { Length: > 0 } ? $"challenge HTTP {(int)challengeResp.StatusCode}: {detail}" : $"challenge HTTP {(int)challengeResp.StatusCode}"));
                         break;
                     }
 
@@ -1964,12 +1994,13 @@ public sealed class MeshSyncService : IDisposable
                         cancellationToken);
                     if (authResp.StatusCode == HttpStatusCode.Forbidden)
                     {
-                        lastError = new InvalidOperationException("网内自动授权校验失败。");
+                        attempts.Add(new HostAttempt(host, null, "auth HTTP 403 (网内自动授权校验失败)"));
                         continue; // try next accepted mesh key
                     }
                     if (!authResp.IsSuccessStatusCode)
                     {
-                        lastError = new HttpRequestException($"MeshAuth HTTP {(int)authResp.StatusCode}");
+                        var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await authResp.Content.ReadAsStringAsync(cancellationToken));
+                        attempts.Add(new HostAttempt(host, null, detail is { Length: > 0 } ? $"auth HTTP {(int)authResp.StatusCode}: {detail}" : $"auth HTTP {(int)authResp.StatusCode}"));
                         break;
                     }
 
@@ -1988,13 +2019,17 @@ public sealed class MeshSyncService : IDisposable
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
-                    lastError = ex;
+                    attempts.Add(new HostAttempt(host, null, ErrorDiagnostics.DescribeException(ex)));
                     break;
                 }
             }
         }
 
-        throw lastError ?? new InvalidOperationException($"无法自动授权连接 {peer.Name}");
+        throw new InvalidOperationException(ErrorDiagnostics.Format(
+            summary: $"无法自动授权连接 {peer.Name}",
+            operation: "网内自动鉴权 (Mesh)",
+            target: peer.Name,
+            attempts: attempts));
     }
 
     private async Task<int> SyncRootDirectoryWithPeerAsync(

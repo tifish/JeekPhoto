@@ -1,12 +1,17 @@
 package com.tinyfish.jeekphoto.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -15,11 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PauseCircleOutline
@@ -49,9 +56,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.data.LocalPhoto
@@ -563,75 +573,141 @@ internal fun MoveQueueBanner(
             .clickable(onClick = onOpenSheet)
             .testTag("moveQueueBanner"),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
-                Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(title, style = MaterialTheme.typography.bodySmall, color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    subtitle?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (failed != null) {
+            val context = LocalContext.current
+            val errLines = (failed.error ?: "点击查看详情并重试").split('\n', limit = 2)
+            val errSummary = errLines[0]
+            val errDetails = errLines.getOrNull(1)?.trim().orEmpty()
+            val copyPayload = failed.error ?: title
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = contentColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    errSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor,
+                    modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
+                )
+                if (errDetails.isNotEmpty()) {
+                    SelectionContainer(Modifier.fillMaxWidth().padding(end = 6.dp, top = 2.dp)) {
+                        Text(
+                            errDetails,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            ),
+                            color = contentColor.copy(alpha = 0.88f),
+                        )
                     }
                 }
-                when {
-                    paused && backgroundJobs.isNotEmpty() -> {
-                        TextButton(
-                            onClick = onResume,
-                            modifier = Modifier.testTag("resumeMoveQueue"),
-                        ) { Text("继续") }
-                        TextButton(
-                            onClick = onOpenSheet,
-                            modifier = Modifier.testTag("moveBannerOpenQueue"),
-                        ) { Text("队列") }
-                    }
-                    running != null || queuedCount > 0 -> {
-                        TextButton(
-                            onClick = onPause,
-                            modifier = Modifier.testTag("pauseMoveQueue"),
-                        ) { Text("暂停") }
-                        TextButton(
-                            onClick = onOpenSheet,
-                            modifier = Modifier.testTag("moveBannerOpenQueue"),
-                        ) { Text("队列") }
-                    }
-                    awaitingDelete != null -> {
-                        if (canOfferSilentDeletePermission) {
-                            TextButton(
-                                onClick = onOpenSilentDeleteSettings,
-                                modifier = Modifier.testTag("moveBannerGrantSilentDelete"),
-                            ) { Text("去开启") }
-                        }
-                        TextButton(
-                            onClick = { onConfirmDelete(awaitingDelete) },
-                            modifier = Modifier.testTag("moveBannerConfirmDelete"),
-                        ) { Text("确认删除") }
-                    }
-                    waitingWifiCount > 0 -> {
-                        TextButton(
-                            onClick = onPause,
-                            modifier = Modifier.testTag("pauseMoveQueue"),
-                        ) { Text("暂停") }
-                        TextButton(
-                            onClick = onOpenSheet,
-                            modifier = Modifier.testTag("moveBannerOpenQueue"),
-                        ) { Text("队列") }
-                    }
-                    failed != null -> TextButton(
-                        onClick = onOpenSheet,
-                        modifier = Modifier.testTag("moveBannerOpenQueue"),
-                    ) { Text("队列") }
-                    else -> IconButton(
-                        onClick = onDismissCompleted,
-                        modifier = Modifier.size(32.dp).testTag("dismissCompletedMoves"),
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("JeekPhoto 移动诊断", copyPayload))
+                            Toast.makeText(context, "已复制诊断信息", Toast.LENGTH_SHORT).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Icon(Icons.Default.Close, "关闭提示", tint = contentColor, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("复制", modifier = Modifier.padding(start = 4.dp))
                     }
+                    TextButton(
+                        onClick = onOpenSheet,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("moveBannerOpenQueue"),
+                    ) { Text("查看队列") }
                 }
             }
-            if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp),
-                )
+        } else {
+            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(title, style = MaterialTheme.typography.bodySmall, color = contentColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        subtitle?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = contentColor.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    when {
+                        paused && backgroundJobs.isNotEmpty() -> {
+                            TextButton(
+                                onClick = onResume,
+                                modifier = Modifier.testTag("resumeMoveQueue"),
+                            ) { Text("继续") }
+                            TextButton(
+                                onClick = onOpenSheet,
+                                modifier = Modifier.testTag("moveBannerOpenQueue"),
+                            ) { Text("队列") }
+                        }
+                        running != null || queuedCount > 0 -> {
+                            TextButton(
+                                onClick = onPause,
+                                modifier = Modifier.testTag("pauseMoveQueue"),
+                            ) { Text("暂停") }
+                            TextButton(
+                                onClick = onOpenSheet,
+                                modifier = Modifier.testTag("moveBannerOpenQueue"),
+                            ) { Text("队列") }
+                        }
+                        awaitingDelete != null -> {
+                            if (canOfferSilentDeletePermission) {
+                                TextButton(
+                                    onClick = onOpenSilentDeleteSettings,
+                                    modifier = Modifier.testTag("moveBannerGrantSilentDelete"),
+                                ) { Text("去开启") }
+                            }
+                            TextButton(
+                                onClick = { onConfirmDelete(awaitingDelete) },
+                                modifier = Modifier.testTag("moveBannerConfirmDelete"),
+                            ) { Text("确认删除") }
+                        }
+                        waitingWifiCount > 0 -> {
+                            TextButton(
+                                onClick = onPause,
+                                modifier = Modifier.testTag("pauseMoveQueue"),
+                            ) { Text("暂停") }
+                            TextButton(
+                                onClick = onOpenSheet,
+                                modifier = Modifier.testTag("moveBannerOpenQueue"),
+                            ) { Text("队列") }
+                        }
+                        else -> IconButton(
+                            onClick = onDismissCompleted,
+                            modifier = Modifier.size(32.dp).testTag("dismissCompletedMoves"),
+                        ) {
+                            Icon(Icons.Default.Close, "关闭提示", tint = contentColor, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 6.dp),
+                    )
+                }
             }
         }
     }
@@ -724,13 +800,20 @@ internal fun MoveQueueSheetContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                job.error?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (job.status == MoveJobStatus.FAILED) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                job.error?.let { errText ->
+                    if (job.status == MoveJobStatus.FAILED || '\n' in errText) {
+                        val lines = errText.split('\n', limit = 2)
+                        DiagnosticErrorCard(
+                            summary = lines[0],
+                            details = lines.getOrNull(1),
+                        )
+                    } else {
+                        Text(
+                            errText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (job.status == MoveJobStatus.RUNNING && job.totalCount > 0) {
                     LinearProgressIndicator(

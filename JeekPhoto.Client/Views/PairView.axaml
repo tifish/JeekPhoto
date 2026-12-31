@@ -50,7 +50,7 @@
             </Border>
             <Border Classes="badge badgeWarning" HorizontalAlignment="Stretch" Padding="12,8"
                     IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                <TextBlock x:Name="ErrorText" Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+                <SelectableTextBlock x:Name="ErrorText" Text="{Binding Error}" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
             </Border>
         </StackPanel>
     </Border>

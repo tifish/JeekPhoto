@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -81,6 +82,10 @@ public sealed class ServerConnection : IDisposable
     public string? Host => _host;
 
     public bool IsLan => _isLan;
+
+    public string? LastDiagnostics => _lastDiagnostics;
+
+    private volatile string? _lastDiagnostics;
 
     public event Action? StatusChanged;
 
@@ -212,9 +217,9 @@ public sealed class ServerConnection : IDisposable
                 (lanHosts, _) = PartitionHosts(_config);
                 fingerprint = _config.Fingerprint;
             }
-            var lanWinner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, cancellationToken);
+            var lanWinner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, isLan: true, attempts: null, cancellationToken);
             if (lanWinner is null && MeshTrust.IsValidHex64(fingerprint))
-                lanWinner = await ProbeDiscoveredLanForCurrentAsync(fingerprint, lanHosts, cancellationToken);
+                lanWinner = await ProbeDiscoveredLanForCurrentAsync(fingerprint, lanHosts, attempts: null, cancellationToken);
             if (lanWinner is not null)
             {
                 _host = lanWinner;
@@ -252,23 +257,28 @@ public sealed class ServerConnection : IDisposable
     private async Task<string?> ProbeDiscoveredLanForCurrentAsync(
         string fingerprint,
         List<string> alreadyTried,
+        ConcurrentBag<HostAttempt>? attempts,
         CancellationToken cancellationToken)
     {
         try
         {
             var reply = await LanDiscoveryBeacon.ProbeAsync("jeekphoto", fingerprint[..Math.Min(16, fingerprint.Length)], TimeSpan.FromMilliseconds(700), cancellationToken: cancellationToken);
             if (reply is null || reply.Hosts.Count == 0)
+            {
+                attempts?.Add(new HostAttempt("局域网发现", true, "未发现同指纹节点"));
                 return null;
+            }
             var fresh = reply.Hosts
                 .Where(h => IsLanHost(h) && !alreadyTried.Contains(h, StringComparer.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (fresh.Count == 0)
                 return null;
-            return await RaceAsync(fresh, _lanProbeClient, staggerMs: 50, cancellationToken);
+            return await RaceAsync(fresh, _lanProbeClient, staggerMs: 50, isLan: true, attempts: attempts, cancellationToken);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            attempts?.Add(new HostAttempt("局域网发现", true, ErrorDiagnostics.DescribeException(ex)));
             return null;
         }
     }
@@ -314,10 +324,12 @@ public sealed class ServerConnection : IDisposable
                 fingerprint = _config.Fingerprint;
             }
 
+            var attempts = new ConcurrentBag<HostAttempt>();
+
             // Stage 1: probe active server LAN addresses (+ UDP LAN discovery on DHCP IP change).
-            var winner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, cancellationToken);
+            var winner = await RaceAsync(lanHosts, _lanProbeClient, staggerMs: 50, isLan: true, attempts: attempts, cancellationToken);
             if (winner is null && MeshTrust.IsValidHex64(fingerprint))
-                winner = await ProbeDiscoveredLanForCurrentAsync(fingerprint, lanHosts, cancellationToken);
+                winner = await ProbeDiscoveredLanForCurrentAsync(fingerprint, lanHosts, attempts, cancellationToken);
 
             // Stage 2: probe other Mesh servers on LAN (office/home Wi-Fi auto-switch).
             if (winner is null && await TryAutoSwitchAsync(MeshFallbackTier.Lan, cancellationToken))
@@ -326,7 +338,7 @@ public sealed class ServerConnection : IDisposable
             // Stage 3: fall back to active server external addresses.
             if (winner is null)
             {
-                winner = await RaceAsync(externalHosts, _probeClient, staggerMs: 150, cancellationToken);
+                winner = await RaceAsync(externalHosts, _probeClient, staggerMs: 150, isLan: false, attempts: attempts, cancellationToken);
                 if (winner is not null)
                 {
                     List<string> newlyDiscoveredLan;
@@ -338,7 +350,7 @@ public sealed class ServerConnection : IDisposable
                     }
                     if (newlyDiscoveredLan.Count > 0)
                     {
-                        var lanWinner = await RaceAsync(newlyDiscoveredLan, _lanProbeClient, staggerMs: 50, cancellationToken);
+                        var lanWinner = await RaceAsync(newlyDiscoveredLan, _lanProbeClient, staggerMs: 50, isLan: true, attempts: attempts, cancellationToken);
                         if (lanWinner is not null)
                             winner = lanWinner;
                     }
@@ -353,12 +365,19 @@ public sealed class ServerConnection : IDisposable
             {
                 _host = null;
                 _isLan = false;
+                var attemptList = attempts.ToList();
+                var baseSummary = _tokenRevoked
+                    ? Localizer.Get(LocKeys.Remote_TokenRevoked)
+                    : Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName);
+                _lastDiagnostics = ErrorDiagnostics.FormatDetails(
+                    operation: "探测服务器地址 (GET /api/v1/status)",
+                    target: _config.ServerName,
+                    attempts: attemptList);
                 SetStatus(ConnectionStatus.Offline);
-                if (_tokenRevoked)
-                    throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
-                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
+                throw new PhotoSourceException($"{baseSummary}\n{_lastDiagnostics}");
             }
 
+            _lastDiagnostics = null;
             _host = winner;
             _isLan = IsLanHost(winner) || lanHosts.Contains(winner, StringComparer.OrdinalIgnoreCase);
             lock (_configGate)
@@ -465,17 +484,23 @@ public sealed class ServerConnection : IDisposable
         return (lan, external);
     }
 
-    private async Task<string?> RaceAsync(IReadOnlyList<string> hosts, HttpClient probeClient, int staggerMs, CancellationToken cancellationToken)
+    private async Task<string?> RaceAsync(
+        IReadOnlyList<string> hosts,
+        HttpClient probeClient,
+        int staggerMs,
+        bool isLan,
+        ConcurrentBag<HostAttempt>? attempts,
+        CancellationToken cancellationToken)
     {
         if (hosts.Count == 0)
             return null;
         using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         race.CancelAfter(TimeSpan.FromSeconds(10));
-        var attempts = hosts.Select((host, index) => ProbeAsync(host, index * staggerMs, probeClient, race.Token)).ToList();
-        while (attempts.Count > 0)
+        var tasks = hosts.Select((host, index) => ProbeAsync(host, index * staggerMs, probeClient, isLan, attempts, race.Token)).ToList();
+        while (tasks.Count > 0)
         {
-            var done = await Task.WhenAny(attempts);
-            attempts.Remove(done);
+            var done = await Task.WhenAny(tasks);
+            tasks.Remove(done);
             if (await done is { } winner)
             {
                 await race.CancelAsync();
@@ -486,7 +511,13 @@ public sealed class ServerConnection : IDisposable
         return null;
     }
 
-    private async Task<string?> ProbeAsync(string host, int delayMs, HttpClient probeClient, CancellationToken cancellationToken)
+    private async Task<string?> ProbeAsync(
+        string host,
+        int delayMs,
+        HttpClient probeClient,
+        bool isLan,
+        ConcurrentBag<HostAttempt>? attempts,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -501,7 +532,14 @@ public sealed class ServerConnection : IDisposable
                 Log.ZLogWarning($"{host} refused this computer's token");
             }
             if (!response.IsSuccessStatusCode)
+            {
+                string? detail = null;
+                try { detail = ErrorDiagnostics.ExtractHttpErrorDetail(await response.Content.ReadAsStringAsync(cancellationToken)); }
+                catch { }
+                var reason = detail is { Length: > 0 } ? $"HTTP {(int)response.StatusCode}: {detail}" : $"HTTP {(int)response.StatusCode}";
+                attempts?.Add(new HostAttempt(host, isLan, reason));
                 return null;
+            }
             try
             {
                 var status = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.ServerStatus, cancellationToken);
@@ -517,8 +555,13 @@ public sealed class ServerConnection : IDisposable
 
             return host;
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            attempts?.Add(new HostAttempt(host, isLan, ErrorDiagnostics.DescribeException(ex)));
             return null;
         }
     }
@@ -609,28 +652,50 @@ public sealed class ServerConnection : IDisposable
     {
         if (_host is null && _status == ConnectionStatus.Offline)
         {
-            if (_tokenRevoked)
-                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
-            throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
+            var baseMsg = _tokenRevoked
+                ? Localizer.Get(LocKeys.Remote_TokenRevoked)
+                : Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName);
+            var diag = _lastDiagnostics;
+            throw new PhotoSourceException(string.IsNullOrWhiteSpace(diag) ? baseMsg : $"{baseMsg}\n{diag}");
         }
         var host = _host ?? await SelectHostAsync(force: false, cancellationToken);
-        var (response, retryable) = await TrySendToAsync(host, build, completion, cancellationToken);
+        var (response, retryable, firstError, reqDesc) = await TrySendToAsync(host, build, completion, cancellationToken);
         if (response is not null)
             return response;
         if (!retryable)
         {
             Reconnect();
-            throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName));
+            throw new PhotoSourceException(ErrorDiagnostics.Format(
+                summary: Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName),
+                operation: $"请求远端接口 ({reqDesc})",
+                error: firstError,
+                target: _config.ServerName,
+                host: host), firstError);
         }
 
-        var next = await SelectHostAsync(force: true, cancellationToken);
+        string next;
+        try
+        {
+            next = await SelectHostAsync(force: true, cancellationToken);
+        }
+        catch (PhotoSourceException) when (firstError is not null)
+        {
+            throw new PhotoSourceException(ErrorDiagnostics.Format(
+                summary: Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName),
+                operation: $"请求远端接口 ({reqDesc})",
+                error: firstError,
+                target: _config.ServerName,
+                host: host,
+                extra: string.IsNullOrWhiteSpace(_lastDiagnostics) ? null : [("重连探测", _lastDiagnostics!)]), firstError);
+        }
+
         return await SendToAsync(next, build, completion, cancellationToken);
     }
 
     private static bool IsIdempotent(HttpMethod method) =>
         method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Put || method == HttpMethod.Options;
 
-    private async Task<(HttpResponseMessage? Response, bool Retryable)> TrySendToAsync(
+    private async Task<(HttpResponseMessage? Response, bool Retryable, Exception? Error, string RequestDesc)> TrySendToAsync(
         string host,
         Func<string, HttpRequestMessage> build,
         HttpCompletionOption completion,
@@ -638,6 +703,7 @@ public sealed class ServerConnection : IDisposable
     {
         using var request = build($"https://{host}");
         var retryable = IsIdempotent(request.Method);
+        var reqDesc = $"{request.Method} {request.RequestUri?.AbsolutePath ?? "/"}";
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.Token);
         try
         {
@@ -645,17 +711,27 @@ public sealed class ServerConnection : IDisposable
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 response.Dispose();
-                throw new PhotoSourceException(Localizer.Get(LocKeys.Remote_TokenRevoked));
+                throw new PhotoSourceException(ErrorDiagnostics.Format(
+                    summary: Localizer.Get(LocKeys.Remote_TokenRevoked),
+                    operation: $"请求远端接口 ({reqDesc})",
+                    target: _config.ServerName,
+                    host: host,
+                    extra: [("响应", "HTTP 401 Unauthorized")]));
             }
 
-            return (response, retryable);
+            return (response, retryable, null, reqDesc);
         }
-        catch (HttpRequestException) when (!cancellationToken.IsCancellationRequested)
+        catch (HttpRequestException ex) when (!cancellationToken.IsCancellationRequested)
         {
             if (retryable)
-                return (null, true);
+                return (null, true, ex, reqDesc);
             Reconnect();
-            throw;
+            throw new PhotoSourceException(ErrorDiagnostics.Format(
+                summary: Localizer.Get(LocKeys.Remote_Unreachable, _config.ServerName),
+                operation: $"请求远端接口 ({reqDesc})",
+                error: ex,
+                target: _config.ServerName,
+                host: host), ex);
         }
     }
 

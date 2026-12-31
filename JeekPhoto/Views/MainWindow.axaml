@@ -196,11 +196,11 @@
                                 </StackPanel>
                             </DockPanel>
 
-                            <TextBlock x:Name="UpdateStatusText"
-                                       Text="{Binding UpdateStatusText}"
-                                       Classes="muted"
-                                       Classes.errorText="{Binding UpdateStatusIsError}"
-                                       TextWrapping="Wrap" />
+                            <SelectableTextBlock x:Name="UpdateStatusText"
+                                                 Text="{Binding UpdateStatusText}"
+                                                 Classes="muted"
+                                                 Classes.errorText="{Binding UpdateStatusIsError}"
+                                                 TextWrapping="Wrap" />
 
                             <ProgressBar x:Name="UpdateProgressBar"
                                          IsVisible="{Binding ShowUpdateProgressBar}"
@@ -259,7 +259,7 @@
                                 <TextBlock x:Name="ImagesText" Text="{Binding ImagesText}" TextWrapping="Wrap" Classes="muted" />
                                 <TextBlock x:Name="ContentText" Text="{Binding ContentText}" TextWrapping="Wrap" Classes="muted" />
                                 <TextBlock x:Name="PeopleText" Text="{Binding PeopleText}" TextWrapping="Wrap" Classes="muted" />
-                                <TextBlock x:Name="SyncText" Text="{Binding SyncText}" TextWrapping="Wrap" Classes="muted" />
+                                <SelectableTextBlock x:Name="SyncText" Text="{Binding SyncText}" TextWrapping="Wrap" Classes="muted" />
                             </StackPanel>
                             <ProgressBar x:Name="SyncStatusProgressBar"
                                          IsVisible="{Binding SyncActive}"
@@ -447,8 +447,8 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock x:Name="MeshMessageText" Text="{Binding MeshMessage}"
-                                       IsVisible="{Binding HasMeshMessage}" TextWrapping="Wrap" Classes="muted" />
+                            <SelectableTextBlock x:Name="MeshMessageText" Text="{Binding MeshMessage}"
+                                                 IsVisible="{Binding HasMeshMessage}" TextWrapping="Wrap" Classes="muted" />
 
                             <Border Background="{DynamicResource SurfaceElevatedBrush}"
                                     BorderBrush="{DynamicResource BorderHairlineBrush}"
@@ -523,11 +523,11 @@
                                         Margin="10,0,0,0" VerticalAlignment="Center" />
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="{loc:Localize Sync_CardPhone}" Classes="sectionTitle" />
-                                    <TextBlock x:Name="SyncTabStatusText"
-                                               Text="{Binding PhoneSyncSummaryText}"
-                                               Classes.errorText="{Binding PhoneSyncSummaryIsError}"
-                                               Classes="caption" TextWrapping="Wrap"
-                                               IsVisible="{Binding PhoneSyncSummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    <SelectableTextBlock x:Name="SyncTabStatusText"
+                                                         Text="{Binding PhoneSyncSummaryText}"
+                                                         Classes.errorText="{Binding PhoneSyncSummaryIsError}"
+                                                         Classes="caption" TextWrapping="Wrap"
+                                                         IsVisible="{Binding PhoneSyncSummaryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                 </StackPanel>
                             </DockPanel>
 
@@ -586,10 +586,10 @@
                                                                     <TextBlock Text="{Binding BadgeText}" FontSize="11" />
                                                                 </Border>
                                                             </WrapPanel>
-                                                            <TextBlock Text="{Binding SyncStatusText}"
-                                                                       IsVisible="{Binding HasSyncStatusText}"
-                                                                       Classes.errorText="{Binding SyncStatusIsError}"
-                                                                       Classes="caption" TextWrapping="Wrap" />
+                                                            <SelectableTextBlock Text="{Binding SyncStatusText}"
+                                                                                 IsVisible="{Binding HasSyncStatusText}"
+                                                                                 Classes.errorText="{Binding SyncStatusIsError}"
+                                                                                 Classes="caption" TextWrapping="Wrap" />
                                                         </StackPanel>
                                                     </DockPanel>
 

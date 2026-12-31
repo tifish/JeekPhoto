@@ -44,13 +44,14 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.tinyfish.jeekphoto.data.QrImageDecoder
 import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
 import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
+import com.tinyfish.jeekphoto.util.DiagnosticError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Pairs by scanning the QR code with the camera, or by reading it from a picture (a forwarded screenshot). */
 @Composable
-fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpenLocalPhotos: () -> Unit) {
+fun PairScreen(busy: Boolean, error: DiagnosticError?, onScanned: (String) -> Unit, onOpenLocalPhotos: () -> Unit) {
     val app = com.tinyfish.jeekphoto.JeekPhotoApp.instance
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,10 +161,31 @@ fun PairScreen(busy: Boolean, error: String?, onScanned: (String) -> Unit, onOpe
                     }
                 }
             }
-            val message = imageError ?: error ?: lanScanMessage
-            if (message != null) {
-                Spacer(Modifier.height(16.dp))
-                Text(message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+            val imgErr = imageError
+            when {
+                imgErr != null -> {
+                    Spacer(Modifier.height(16.dp))
+                    Text(imgErr, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                }
+                error != null -> {
+                    Spacer(Modifier.height(16.dp))
+                    DiagnosticErrorCard(
+                        summary = error.summary,
+                        details = error.details,
+                        summaryTestTag = "pairErrorSummary",
+                        detailsTestTag = "pairErrorDetails",
+                        copyTestTag = "pairErrorCopy",
+                    )
+                }
+                lanScanMessage != null -> {
+                    Spacer(Modifier.height(16.dp))
+                    val lines = lanScanMessage!!.split('\n', limit = 2)
+                    if (lines.size == 2) {
+                        DiagnosticErrorCard(summary = lines[0], details = lines[1])
+                    } else {
+                        Text(lanScanMessage!!, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                    }
+                }
             }
         }
     }

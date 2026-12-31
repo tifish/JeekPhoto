@@ -69,6 +69,8 @@ import com.tinyfish.jeekphoto.data.isWifiSsidExcluded
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
 import com.tinyfish.jeekphoto.net.ConnectionState
+import com.tinyfish.jeekphoto.util.DiagnosticError
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
 import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
 import com.tinyfish.jeekphoto.net.isLocalNetworkPermissionRequired
@@ -117,6 +119,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     var showSwitchPcDialog by remember { mutableStateOf(false) }
     var switchingServerId by remember { mutableStateOf<String?>(null) }
     var meshSwitchMessage by remember { mutableStateOf<String?>(null) }
+    var meshSwitchError by remember { mutableStateOf<DiagnosticError?>(null) }
     var manageMediaGranted by remember { mutableStateOf(canManageMedia()) }
     var localNetworkGranted by remember { mutableStateOf(hasLocalNetworkPermission(context)) }
     val localNetworkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -258,13 +261,24 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
             onSelect = { peer ->
                 switchingServerId = peer.deviceId
                 meshSwitchMessage = "正在切换到 ${peer.name}…"
+                meshSwitchError = null
                 scope.launch {
                     runCatching { app.switchToMeshServer(peer) }
                         .onSuccess {
                             meshSwitchMessage = "已切换到 ${peer.name}。"
+                            meshSwitchError = null
                             showSwitchPcDialog = false
                         }
-                        .onFailure { meshSwitchMessage = "切换失败：${it.message}" }
+                        .onFailure {
+                            meshSwitchMessage = null
+                            meshSwitchError = ErrorDiagnostics.format(
+                                operation = "切换目标电脑",
+                                error = it,
+                                targetName = peer.name,
+                                network = connection.currentNetworkDescription(),
+                            )
+                            showSwitchPcDialog = false
+                        }
                     switchingServerId = null
                 }
             },
@@ -377,6 +391,12 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         meshSwitchMessage?.let { msg ->
                             Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                         }
+                        meshSwitchError?.let { err ->
+                            DiagnosticErrorCard(
+                                summary = "切换失败：${err.summary}",
+                                details = err.details,
+                            )
+                        }
                     }
 
                     if (syncStatus.isRunning) {
@@ -435,27 +455,36 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         }
                         else -> {
                             val isError = !syncStatus.error.isNullOrBlank() && anyCategoryEnabled
-                            val summary = when {
-                                isError -> "上次出错：${syncStatus.error}"
-                                syncStatus.state == SyncRunState.WAITING_WIFI -> {
-                                    val blocked = syncStatus.blockedWifiSsid
-                                    if (!blocked.isNullOrBlank()) "当前 Wi-Fi「$blocked」已设为不同步" else "等待连接 Wi-Fi 后自动同步"
+                            if (isError) {
+                                DiagnosticErrorCard(
+                                    summary = "上次出错：${syncStatus.error}",
+                                    details = syncStatus.errorDetail,
+                                    summaryTestTag = "syncStatusText",
+                                    detailsTestTag = "syncStatusErrorDetails",
+                                    copyTestTag = "syncStatusErrorCopy",
+                                )
+                            } else {
+                                val summary = when {
+                                    syncStatus.state == SyncRunState.WAITING_WIFI -> {
+                                        val blocked = syncStatus.blockedWifiSsid
+                                        if (!blocked.isNullOrBlank()) "当前 Wi-Fi「$blocked」已设为不同步" else "等待连接 Wi-Fi 后自动同步"
+                                    }
+                                    syncStatus.lastSyncAt != null -> {
+                                        val time = Instant.ofEpochMilli(syncStatus.lastSyncAt!!)
+                                            .atZone(ZoneId.systemDefault())
+                                            .format(syncSettingsTimeFormatter)
+                                        "最近同步：$time（${syncStatus.lastSummary ?: "已是最新"}）"
+                                    }
+                                    !anyCategoryEnabled -> "在下方开启「照片」或「截图与录屏」后将自动同步"
+                                    else -> "尚未同步"
                                 }
-                                syncStatus.lastSyncAt != null -> {
-                                    val time = Instant.ofEpochMilli(syncStatus.lastSyncAt!!)
-                                        .atZone(ZoneId.systemDefault())
-                                        .format(syncSettingsTimeFormatter)
-                                    "最近同步：$time（${syncStatus.lastSummary ?: "已是最新"}）"
-                                }
-                                !anyCategoryEnabled -> "在下方开启「照片」或「截图与录屏」后将自动同步"
-                                else -> "尚未同步"
+                                Text(
+                                    summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("syncStatusText"),
+                                )
                             }
-                            Text(
-                                summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("syncStatusText"),
-                            )
                         }
                     }
 

@@ -9,6 +9,7 @@ import com.tinyfish.jeekphoto.net.LanDiscovery
 import com.tinyfish.jeekphoto.net.LanPairPollOutcome
 import com.tinyfish.jeekphoto.net.LanPairingClient
 import com.tinyfish.jeekphoto.net.PairingOutcome
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import java.net.InetAddress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,7 @@ sealed interface LanPairingUiState {
     data class ResultError(
         val server: DiscoveredLanServer,
         val message: String,
+        val details: String? = null,
     ) : LanPairingUiState
 }
 
@@ -272,8 +274,14 @@ class LanPairingCoordinator(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                if (manual) _lastScanMessage.value = "扫描局域网失败，请检查网络连接。"
+            } catch (e: Exception) {
+                if (manual) {
+                    val diag = ErrorDiagnostics.format(
+                        operation = "局域网扫描",
+                        error = e,
+                    )
+                    _lastScanMessage.value = "${diag.summary}\n${diag.details}"
+                }
             } finally {
                 _isScanning.value = false
             }
@@ -388,9 +396,16 @@ class LanPairingCoordinator(
                 throw e
             } catch (e: Exception) {
                 activeSession = null
+                val diag = ErrorDiagnostics.format(
+                    operation = "局域网配对",
+                    error = e,
+                    targetName = server.name,
+                    extra = if (server.hosts.isNotEmpty()) listOf("候选地址" to server.hosts.joinToString()) else emptyList(),
+                )
                 _uiState.value = LanPairingUiState.ResultError(
-                    server,
-                    e.message ?: "发起连接请求失败。",
+                    server = server,
+                    message = diag.summary,
+                    details = diag.details,
                 )
             } finally {
                 if (activeSession == startedSession) {

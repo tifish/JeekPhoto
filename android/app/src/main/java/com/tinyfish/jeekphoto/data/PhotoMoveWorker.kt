@@ -8,6 +8,7 @@ import com.tinyfish.jeekphoto.JeekPhotoApp
 import com.tinyfish.jeekphoto.api.models.ImportFinishRequest
 import com.tinyfish.jeekphoto.api.models.ImportFromSyncRequest
 import com.tinyfish.jeekphoto.api.models.SyncCategory
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -126,18 +127,40 @@ class PhotoMoveWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     return JobOutcome.PAUSED
                 }
                 val message = e.message.orEmpty()
+                val diag = ErrorDiagnostics.format(
+                    operation = "移动照片到电脑",
+                    error = e,
+                    targetName = connection.config.serverName,
+                    host = connection.activeHost,
+                    network = connection.currentNetworkDescription(),
+                    extra = listOf(
+                        "文件" to photo.name,
+                        "目标目录" to "${job.year}/${job.folderName}",
+                    ),
+                )
                 if (isPermanentError(message)) {
-                    store.markFailed(jobId, message.ifBlank { "上传失败" })
+                    store.markFailed(jobId, diag.toCompactReport(420))
                     return JobOutcome.DONE
                 }
                 if (job.wifiOnly && !app.isUnmetered()) {
                     store.markWaitingWifi(jobId)
                     return JobOutcome.WAIT_WIFI
                 }
-                store.markQueuedForRetry(jobId, "网络中断，等待自动重试")
+                store.markQueuedForRetry(jobId, "等待自动重试：${diag.toCompactReport(320)}")
                 return JobOutcome.RETRY
             } catch (e: Exception) {
-                store.markFailed(jobId, e.message?.takeIf { it.isNotBlank() } ?: "上传失败")
+                val diag = ErrorDiagnostics.format(
+                    operation = "移动照片到电脑",
+                    error = e,
+                    targetName = connection.config.serverName,
+                    host = connection.activeHost,
+                    network = connection.currentNetworkDescription(),
+                    extra = listOf(
+                        "文件" to photo.name,
+                        "目标目录" to "${job.year}/${job.folderName}",
+                    ),
+                )
+                store.markFailed(jobId, diag.toCompactReport(420))
                 return JobOutcome.DONE
             }
         }

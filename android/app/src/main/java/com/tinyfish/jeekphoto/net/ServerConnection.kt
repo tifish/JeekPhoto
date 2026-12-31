@@ -14,7 +14,13 @@ import com.tinyfish.jeekphoto.api.apis.TimelineApi
 import com.tinyfish.jeekphoto.api.infrastructure.Serializer
 import com.tinyfish.jeekphoto.data.PairingConfig
 import com.tinyfish.jeekphoto.data.Settings
+import com.tinyfish.jeekphoto.util.DiagnosticPairingException
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
+import com.tinyfish.jeekphoto.util.HostAttempt
+import com.tinyfish.jeekphoto.util.HostRequestException
+import com.tinyfish.jeekphoto.util.ServerUnreachableException
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +46,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 sealed interface ConnectionState {
     data object Connecting : ConnectionState
     data class Connected(val host: String, val isLan: Boolean = isLanHost(host)) : ConnectionState
-    data class Offline(val reason: String) : ConnectionState
+    data class Offline(val reason: String, val details: String? = null) : ConnectionState
 }
 
 /**
@@ -55,6 +61,7 @@ class ServerConnection(
     private val scope: CoroutineScope,
     val apiCache: OfflineApiCache,
     private val isLanPreferred: () -> Boolean = { true },
+    private val describeNetwork: () -> String = { if (isLanPreferred()) "LAN优先" else "外网" },
     private val onMeshRevoked: (localRevoked: Boolean, activeServerRevoked: Boolean) -> Unit = { _, _ -> },
     private val onTryAutoSwitch: suspend (PeerFallbackTier) -> Boolean = { false },
     private val initialWinner: ProbeResult? = null,
@@ -75,6 +82,13 @@ class ServerConnection(
 
     @Volatile
     private var currentHost: String? = null
+
+    @Volatile
+    private var lastOfflineError: ServerUnreachableException? = null
+
+    val activeHost: String? get() = currentHost
+
+    fun currentNetworkDescription(): String = runCatching { describeNetwork() }.getOrDefault("未知网络")
 
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     val state: StateFlow<ConnectionState> = _state
@@ -295,12 +309,20 @@ class ServerConnection(
             lastHost = last,
         )
         val preferLan = isLanPreferred()
+        val networkDesc = currentNetworkDescription()
+        val attempts = Collections.synchronizedList(mutableListOf<HostAttempt>())
+        var lanDiscoveryNote: String? = null
+        var meshFallbackNote: String? = null
         val winner: ProbeResult? = withContext(Dispatchers.IO) {
             if (preferLan) {
                 val (lanWinner, triedLanKeys) = selectCurrentServerLan(
                     candidates = candidates,
-                    probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
-                    discoverLanHosts = { LanDiscovery.discoverLanHosts(cfg.fingerprint, timeoutMs = 800) },
+                    probeLan = { host -> probe(host, lanProbeClient, isLan = true, attempts = attempts) },
+                    discoverLanHosts = {
+                        val found = LanDiscovery.discoverLanHosts(cfg.fingerprint, timeoutMs = 800)
+                        lanDiscoveryNote = if (found.isEmpty()) "未发现同指纹节点" else "发现 ${found.joinToString()}"
+                        found
+                    },
                 )
                 if (lanWinner != null) return@withContext lanWinner
                 if (onTryAutoSwitch(PeerFallbackTier.LAN)) return@withContext null
@@ -308,29 +330,46 @@ class ServerConnection(
                     candidates = candidates,
                     triedLanKeys = triedLanKeys,
                     preferLan = true,
-                    probeLan = { host -> probe(host, lanProbeClient, isLan = true) },
-                    probeExternal = { host -> probe(host, probeClient, isLan = false) },
+                    probeLan = { host -> probe(host, lanProbeClient, isLan = true, attempts = attempts) },
+                    probeExternal = { host -> probe(host, probeClient, isLan = false, attempts = attempts) },
                 )
                 if (extWinner != null) return@withContext extWinner
                 if (onTryAutoSwitch(PeerFallbackTier.EXTERNAL)) return@withContext null
+                meshFallbackNote = "无可切换的在线 Mesh 节点"
                 null
             } else {
                 val extWinner = raceHosts(candidates.externalHosts, staggerMs = 150L, timeoutMs = 10_000L) { host ->
-                    probe(host, probeClient, isLan = false)
+                    probe(host, probeClient, isLan = false, attempts = attempts)
                 }
                 if (extWinner != null) return@withContext extWinner
                 if (onTryAutoSwitch(PeerFallbackTier.EXTERNAL)) return@withContext null
+                meshFallbackNote = "无可切换的在线 Mesh 节点"
                 raceHosts(candidates.lanHosts, staggerMs = 50L, timeoutMs = 2_000L) { host ->
-                    probe(host, lanProbeClient, isLan = true)
+                    probe(host, lanProbeClient, isLan = true, attempts = attempts)
                 }
             }
         }
         if (closed) throw IOException("Server switched")
         if (winner == null) {
-            _state.value = ConnectionState.Offline("无法连接服务器 ${cfg.serverName}")
-            val tried = (candidates.lanHosts + candidates.externalHosts).joinToString()
-            throw IOException("No server address is reachable: $tried")
+            val snapshotAttempts = synchronized(attempts) { attempts.toList() }
+            val unreachable = ServerUnreachableException(
+                serverName = cfg.serverName,
+                networkDesc = networkDesc,
+                attempts = snapshotAttempts,
+                lanDiscoveryNote = lanDiscoveryNote,
+                meshFallbackNote = meshFallbackNote,
+            )
+            lastOfflineError = unreachable
+            val diag = ErrorDiagnostics.format(
+                operation = "连接服务器",
+                error = unreachable,
+                targetName = cfg.serverName,
+                network = networkDesc,
+            )
+            _state.value = ConnectionState.Offline(diag.summary, diag.details)
+            throw unreachable
         }
+        lastOfflineError = null
         applyWinner(winner)
         winner.host
     }
@@ -452,13 +491,24 @@ class ServerConnection(
         }
     }
 
-    private fun probe(host: String, probeOkHttp: OkHttpClient, isLan: Boolean): ProbeResult? = try {
+    private fun probe(
+        host: String,
+        probeOkHttp: OkHttpClient,
+        isLan: Boolean,
+        attempts: MutableList<HostAttempt>? = null,
+    ): ProbeResult? = try {
         val request = Request.Builder()
             .url("https://$host/api/v1/status")
             .header("Authorization", "Bearer ${currentConfig.token}")
             .build()
         probeOkHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
+            if (!response.isSuccessful) {
+                val body = runCatching { response.body.string() }.getOrNull()
+                val (detail, _) = ErrorDiagnostics.extractHttpErrorDetail(body)
+                val reason = if (detail != null) "HTTP ${response.code}: $detail" else "HTTP ${response.code}"
+                attempts?.add(HostAttempt(host = host, isLan = isLan, reason = reason))
+                return null
+            }
             val bodyText = response.body.string()
             val status = runCatching {
                 Serializer.kotlinxSerializationJson.decodeFromString(
@@ -474,7 +524,8 @@ class ServerConnection(
                 photoRootConfigured = status?.photoRootConfigured ?: true,
             )
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        attempts?.add(HostAttempt(host = host, isLan = isLan, reason = ErrorDiagnostics.describeThrowable(e)))
         null
     }
 
@@ -486,7 +537,14 @@ class ServerConnection(
             // While offline, fail at once (offline copies take over); the background loop and
             // network changes reconnect, instead of every request racing the addresses again.
             if (closed) throw IOException("Server switched")
-            if (currentHost == null && _state.value is ConnectionState.Offline) throw IOException("Offline")
+            if (currentHost == null && _state.value is ConnectionState.Offline) {
+                throw lastOfflineError ?: ServerUnreachableException(
+                    serverName = currentConfig.serverName,
+                    networkDesc = currentNetworkDescription(),
+                    attempts = emptyList(),
+                    message = "服务器当前处于离线状态（${currentConfig.serverName}）",
+                )
+            }
             val host = currentHost ?: runBlocking { selectHost(force = false) }
             if (closed || host.isBlank()) throw IOException("Server switched")
             try {
@@ -494,9 +552,36 @@ class ServerConnection(
             } catch (e: IOException) {
                 if (chain.call().isCanceled()) throw e
                 // The address stopped working (left home Wi-Fi, server restarted): race again once.
-                val next = runBlocking { runCatching { selectHost(force = true) }.getOrNull() } ?: throw e
-                if (next == host) throw e
-                return chain.proceed(rewrite(original, next))
+                var reconnectError: Throwable? = null
+                val next = runBlocking {
+                    try {
+                        selectHost(force = true)
+                    } catch (re: Throwable) {
+                        reconnectError = re
+                        null
+                    }
+                }
+                if (next == null || next == host) {
+                    throw HostRequestException(
+                        method = original.method,
+                        path = original.url.encodedPath,
+                        host = host,
+                        cause = e,
+                        reconnectError = reconnectError,
+                    )
+                }
+                try {
+                    return chain.proceed(rewrite(original, next))
+                } catch (retryError: IOException) {
+                    throw HostRequestException(
+                        method = original.method,
+                        path = original.url.encodedPath,
+                        host = host,
+                        cause = e,
+                        retryHost = next,
+                        retryCause = retryError,
+                    )
+                }
             }
         }
 
@@ -546,7 +631,7 @@ object PairingClient {
                     role = "phone",
                 ),
             )
-            var lastError: Exception? = null
+            val attempts = mutableListOf<HostAttempt>()
             // Try LAN addresses first so pairing on the same LAN connects directly without hitting the WAN.
             val orderedHosts = orderPairingHosts(uri.hosts)
             for (host in orderedHosts) {
@@ -584,17 +669,41 @@ object PairingClient {
                                     meshRevoked = paired.meshRevoked.orEmpty(),
                                 )
                             }
-                            response.code == 403 -> throw PairingException("二维码已失效或已被使用，请在电脑上重新生成。")
-                            else -> lastError = IOException("HTTP ${response.code} from $host")
+                            response.code == 403 -> {
+                                val (detail, _) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { response.body.string() }.getOrNull())
+                                val diag = ErrorDiagnostics.formatCustom(
+                                    summary = "二维码已失效或已被使用，请在电脑上重新生成。",
+                                    operation = "扫码配对 (POST /api/v1/pair)",
+                                    targetName = uri.serverName,
+                                    host = host,
+                                    reason = if (detail != null) "HTTP 403: $detail" else "HTTP 403",
+                                )
+                                throw DiagnosticPairingException(diag.summary, diag.details)
+                            }
+                            else -> {
+                                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { response.body.string() }.getOrNull())
+                                val msg = detail ?: snippet
+                                attempts += HostAttempt(
+                                    host = host,
+                                    isLan = isLanHost(host),
+                                    reason = if (msg != null) "HTTP ${response.code}: $msg" else "HTTP ${response.code}",
+                                )
+                            }
                         }
                     }
                 } catch (e: PairingException) {
                     throw e
                 } catch (e: Exception) {
-                    lastError = e
+                    attempts += HostAttempt(host = host, isLan = isLanHost(host), reason = ErrorDiagnostics.describeThrowable(e))
                 }
             }
-            throw PairingException("连接不上服务器（${uri.hosts.joinToString()}）：${lastError?.message ?: "未知错误"}")
+            val diag = ErrorDiagnostics.formatCustom(
+                summary = "无法连接电脑完成配对${uri.serverName.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()}",
+                operation = "扫码配对 (POST /api/v1/pair)",
+                targetName = uri.serverName,
+                attempts = attempts,
+            )
+            throw DiagnosticPairingException(diag.summary, diag.details)
         } finally {
             try {
                 client.connectionPool.evictAll()
@@ -625,7 +734,7 @@ object PairingClient {
             .build()
 
         try {
-            var lastError: Exception? = null
+            val attempts = mutableListOf<HostAttempt>()
             val orderedHosts = target.allHosts
             for (host in orderedHosts) {
                 try {
@@ -643,9 +752,25 @@ object PairingClient {
                                 com.tinyfish.jeekphoto.api.models.MeshChallengeResponse.serializer(),
                                 resp.body.string(),
                             )
-                            resp.code == 403 -> throw PairingException("目标服务器已吊销本机访问权限。")
+                            resp.code == 403 -> {
+                                val (detail, _) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { resp.body.string() }.getOrNull())
+                                val diag = ErrorDiagnostics.formatCustom(
+                                    summary = "目标服务器已吊销本机访问权限。",
+                                    operation = "切换目标电脑 (POST /api/v1/mesh/challenge)",
+                                    targetName = target.name,
+                                    host = host,
+                                    reason = if (detail != null) "HTTP 403: $detail" else "HTTP 403",
+                                )
+                                throw DiagnosticPairingException(diag.summary, diag.details)
+                            }
                             else -> {
-                                lastError = IOException("Challenge HTTP ${resp.code} from $host")
+                                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { resp.body.string() }.getOrNull())
+                                val msg = detail ?: snippet
+                                attempts += HostAttempt(
+                                    host = host,
+                                    isLan = isLanHost(host),
+                                    reason = if (msg != null) "challenge HTTP ${resp.code}: $msg" else "challenge HTTP ${resp.code}",
+                                )
                                 null
                             }
                         }
@@ -699,17 +824,41 @@ object PairingClient {
                                     meshRevoked = authed.meshRevoked,
                                 )
                             }
-                            resp.code == 403 -> throw PairingException("网内自动授权被拒绝，请确认两台设备属于同一网络。")
-                            else -> lastError = IOException("MeshAuth HTTP ${resp.code} from $host")
+                            resp.code == 403 -> {
+                                val (detail, _) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { resp.body.string() }.getOrNull())
+                                val diag = ErrorDiagnostics.formatCustom(
+                                    summary = "网内自动授权被拒绝，请确认两台设备属于同一网络。",
+                                    operation = "切换目标电脑 (POST /api/v1/mesh/auth)",
+                                    targetName = target.name,
+                                    host = host,
+                                    reason = if (detail != null) "HTTP 403: $detail" else "HTTP 403",
+                                )
+                                throw DiagnosticPairingException(diag.summary, diag.details)
+                            }
+                            else -> {
+                                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { resp.body.string() }.getOrNull())
+                                val msg = detail ?: snippet
+                                attempts += HostAttempt(
+                                    host = host,
+                                    isLan = isLanHost(host),
+                                    reason = if (msg != null) "auth HTTP ${resp.code}: $msg" else "auth HTTP ${resp.code}",
+                                )
+                            }
                         }
                     }
                 } catch (e: PairingException) {
                     throw e
                 } catch (e: Exception) {
-                    lastError = e
+                    attempts += HostAttempt(host = host, isLan = isLanHost(host), reason = ErrorDiagnostics.describeThrowable(e))
                 }
             }
-            throw PairingException("无法连接 ${target.name}：${lastError?.message ?: "未知错误"}")
+            val diag = ErrorDiagnostics.formatCustom(
+                summary = "无法切换到目标电脑 ${target.name}",
+                operation = "切换目标电脑 (Mesh 鉴权)",
+                targetName = target.name,
+                attempts = attempts,
+            )
+            throw DiagnosticPairingException(diag.summary, diag.details)
         } finally {
             try {
                 client.connectionPool.evictAll()
@@ -719,4 +868,4 @@ object PairingClient {
     }
 }
 
-class PairingException(message: String) : Exception(message)
+open class PairingException(message: String) : Exception(message)

@@ -50,6 +50,8 @@ import com.tinyfish.jeekphoto.data.LanPairingUiState
 import com.tinyfish.jeekphoto.data.PairingUri
 import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
 import com.tinyfish.jeekphoto.net.PairingClient
+import com.tinyfish.jeekphoto.util.DiagnosticError
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
 import com.tinyfish.jeekphoto.net.isLocalNetworkPermissionRequired
 import kotlinx.coroutines.CancellationException
@@ -87,7 +89,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
     val lanConnectedMessage by app.lanPairing.lastConnectedMessage.collectAsState()
     val scope = rememberCoroutineScope()
     var pairing by remember { mutableStateOf(false) }
-    var pairError by remember { mutableStateOf<String?>(null) }
+    var pairError by remember { mutableStateOf<DiagnosticError?>(null) }
     var localPhotos by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(lanConnectedMessage) {
@@ -100,7 +102,11 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
     fun pair(link: String) {
         val uri = PairingUri.parse(link)
         if (uri == null) {
-            pairError = "这不是 JeekPhoto 的配对二维码。"
+            pairError = ErrorDiagnostics.formatCustom(
+                summary = "这不是 JeekPhoto 的配对二维码。",
+                operation = "解析配对链接",
+                reason = "内容不符合 jeekphoto://pair 格式（长度 ${link.length}）",
+            )
             return
         }
         pairing = true
@@ -113,7 +119,13 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                pairError = e.message ?: e.toString()
+                pairError = ErrorDiagnostics.format(
+                    operation = "扫码配对",
+                    error = e,
+                    targetName = uri.serverName,
+                    network = app.describeActiveNetwork(),
+                    extra = if (uri.hosts.isNotEmpty()) listOf("二维码地址" to uri.hosts.joinToString()) else emptyList(),
+                )
             } finally {
                 pairing = false
             }
@@ -371,10 +383,20 @@ private fun LanPairingDialogs(state: LanPairingUiState) {
                 onDismissRequest = { coordinator.dismissError() },
                 title = { Text("配对未完成") },
                 text = {
-                    Text(
-                        state.message,
-                        modifier = Modifier.testTag("lanPairErrorMessage"),
-                    )
+                    if (!state.details.isNullOrBlank()) {
+                        DiagnosticErrorCard(
+                            summary = state.message,
+                            details = state.details,
+                            summaryTestTag = "lanPairErrorMessage",
+                            detailsTestTag = "lanPairErrorDetails",
+                            copyTestTag = "lanPairErrorCopy",
+                        )
+                    } else {
+                        Text(
+                            state.message,
+                            modifier = Modifier.testTag("lanPairErrorMessage"),
+                        )
+                    }
                 },
                 dismissButton = {
                     TextButton(

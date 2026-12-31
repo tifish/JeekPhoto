@@ -342,6 +342,7 @@ class JeekPhotoApp : Application() {
             scope = scope,
             apiCache = apiCache,
             isLanPreferred = ::isLanPreferredNetwork,
+            describeNetwork = ::describeActiveNetwork,
             onMeshRevoked = { localRevoked, activeServerRevoked ->
                 handleMeshRevocation(localRevoked, activeServerRevoked)
             },
@@ -588,6 +589,28 @@ class JeekPhotoApp : Application() {
     /** True when on a LAN-capable network AND allowed to reach local addresses (Android 17+ LNP). */
     fun isLanPreferredNetwork(): Boolean =
         isLanNetworkTransport() && hasLocalNetworkPermission(this)
+
+    /** Concise network summary for diagnostic error reports (transport + LAN/LNP status). */
+    fun describeActiveNetwork(): String = runCatching {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@runCatching "未知网络"
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+            ?: return@runCatching "无网络连接"
+        val transports = buildList {
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add("以太网")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("蜂窝")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("VPN")
+        }.ifEmpty { listOf("其他网络") }
+        val base = transports.joinToString("+")
+        val lanTransport = isLanNetworkTransport()
+        val hasLnp = hasLocalNetworkPermission(this)
+        when {
+            lanTransport && !hasLnp -> "$base (缺少本地网络权限)"
+            lanTransport -> "$base (LAN优先)"
+            else -> "$base (外网)"
+        }
+    }.getOrDefault("未知网络")
 
     private val mediaSyncDebounceJob = AtomicReference<Job?>(null)
 

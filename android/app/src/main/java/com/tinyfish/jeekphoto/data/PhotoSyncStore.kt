@@ -34,6 +34,9 @@ data class SyncBaselineSnapshot(
     val pendingLocalDeletes: List<PendingLocalDelete> = emptyList(),
     val lastSyncAt: Long? = null,
     val lastSummary: String? = null,
+    val lastError: String? = null,
+    val lastErrorDetail: String? = null,
+    val lastErrorAt: Long? = null,
 )
 
 enum class SyncRunState {
@@ -60,6 +63,8 @@ data class SyncUiStatus(
     val lastSyncAt: Long? = null,
     val lastSummary: String? = null,
     val error: String? = null,
+    val errorDetail: String? = null,
+    val errorAt: Long? = null,
     val showCompletionBanner: Boolean = false,
     val blockedWifiSsid: String? = null,
 ) {
@@ -127,10 +132,17 @@ class PhotoSyncStore(
 
     private val _status = MutableStateFlow(
         SyncUiStatus(
-            state = if (snapshot.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
+            state = when {
+                snapshot.pendingLocalDeletes.isNotEmpty() -> SyncRunState.AWAITING_DELETE
+                !snapshot.lastError.isNullOrBlank() -> SyncRunState.ERROR
+                else -> SyncRunState.IDLE
+            },
             pendingLocalDeletes = snapshot.pendingLocalDeletes,
             lastSyncAt = snapshot.lastSyncAt,
             lastSummary = snapshot.lastSummary,
+            error = snapshot.lastError,
+            errorDetail = snapshot.lastErrorDetail,
+            errorAt = snapshot.lastErrorAt,
         ),
     )
     val status: StateFlow<SyncUiStatus> = _status
@@ -413,6 +425,8 @@ class PhotoSyncStore(
             deletedRemote = 0,
             deletedLocal = 0,
             error = null,
+            errorDetail = null,
+            errorAt = null,
             showCompletionBanner = false,
             blockedWifiSsid = null,
             pendingLocalDeletes = currentPendingDeletes(),
@@ -443,6 +457,8 @@ class PhotoSyncStore(
             deletedRemote = deletedRemote,
             deletedLocal = deletedLocal,
             error = null,
+            errorDetail = null,
+            errorAt = null,
             pendingLocalDeletes = currentPendingDeletes(),
         )
     }
@@ -455,6 +471,8 @@ class PhotoSyncStore(
             phase = if (normalized != null) "当前 Wi-Fi 已设为不同步" else "等待 Wi-Fi",
             currentFile = "",
             error = null,
+            errorDetail = null,
+            errorAt = null,
             showCompletionBanner = false,
             blockedWifiSsid = normalized,
             pendingLocalDeletes = currentPendingDeletes(),
@@ -468,12 +486,26 @@ class PhotoSyncStore(
         deletedLocal: Int,
         error: String?,
         showBannerIfIdle: Boolean,
+        errorDetail: String? = null,
     ) {
         val now = System.currentTimeMillis()
         val summary = formatSummary(uploaded, downloaded, deletedRemote, deletedLocal, error)
         synchronized(lock) {
             if (error == null) {
-                snapshot = snapshot.copy(lastSyncAt = now, lastSummary = summary)
+                snapshot = snapshot.copy(
+                    lastSyncAt = now,
+                    lastSummary = summary,
+                    lastError = null,
+                    lastErrorDetail = null,
+                    lastErrorAt = null,
+                )
+                persist(snapshot)
+            } else {
+                snapshot = snapshot.copy(
+                    lastError = error,
+                    lastErrorDetail = errorDetail,
+                    lastErrorAt = now,
+                )
                 persist(snapshot)
             }
         }
@@ -502,6 +534,8 @@ class PhotoSyncStore(
             lastSyncAt = snapshot.lastSyncAt,
             lastSummary = snapshot.lastSummary ?: summary,
             error = error,
+            errorDetail = if (error != null) errorDetail else null,
+            errorAt = if (error != null) now else null,
             showCompletionBanner = shouldShowCompletionBanner,
             blockedWifiSsid = null,
         )
@@ -521,10 +555,18 @@ class PhotoSyncStore(
     fun dismissBanner() {
         val current = _status.value
         if (current.isRunning) return
-        synchronized(lock) { cancelCompletionBannerTimerLocked() }
+        synchronized(lock) {
+            cancelCompletionBannerTimerLocked()
+            if (snapshot.lastError != null) {
+                snapshot = snapshot.copy(lastError = null, lastErrorDetail = null, lastErrorAt = null)
+                persist(snapshot)
+            }
+        }
         _status.value = current.copy(
             state = if (current.pendingLocalDeletes.isNotEmpty()) SyncRunState.AWAITING_DELETE else SyncRunState.IDLE,
             error = null,
+            errorDetail = null,
+            errorAt = null,
             showCompletionBanner = false,
             blockedWifiSsid = null,
         )
@@ -540,6 +582,8 @@ class PhotoSyncStore(
             phase = "",
             currentFile = "",
             error = null,
+            errorDetail = null,
+            errorAt = null,
             showCompletionBanner = false,
             blockedWifiSsid = null,
         )

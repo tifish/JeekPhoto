@@ -58,6 +58,7 @@ import com.tinyfish.jeekphoto.api.models.FolderSummary
 import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -131,13 +132,28 @@ class FolderViewModel(private val connection: ServerConnection, private val fold
                 stale = folder.isOfflineCopy || media.isOfflineCopy
                 loadedChanges = changes
             } else {
-                val failedCode = if (!folder.isSuccessful) folder.code() else media.code()
-                error = "加载失败（HTTP $failedCode）"
+                val failedResp = if (!folder.isSuccessful) folder else media
+                val failedPath = if (!folder.isSuccessful) "/api/v1/folders/$folderId" else "/api/v1/folders/$folderId/media"
+                val raw = runCatching { failedResp.errorBody()?.string() }.getOrNull()
+                error = ErrorDiagnostics.formatHttpFailure(
+                    connection = connection,
+                    operation = "加载文件夹",
+                    method = "GET",
+                    path = failedPath,
+                    code = failedResp.code(),
+                    rawErrorBody = raw,
+                    extra = listOf("文件夹 ID" to "$folderId"),
+                ).toCopyText()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+            error = ErrorDiagnostics.formatConnectionError(
+                connection = connection,
+                operation = "加载文件夹",
+                error = e,
+                extra = listOf("文件夹 ID" to "$folderId", "提示" to "下拉可以重试"),
+            ).toCopyText()
         } finally {
             loading = false
         }

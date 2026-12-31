@@ -70,6 +70,7 @@ import com.tinyfish.jeekphoto.api.models.PersonSummary
 import com.tinyfish.jeekphoto.api.models.RemoveFacesRequest
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -135,12 +136,25 @@ class PeopleViewModel(private val connection: ServerConnection) : ViewModel() {
                 stale = response.isOfflineCopy
                 loadedChanges = changes
             } else {
-                error = "加载失败（HTTP ${response.code()}）"
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull()
+                error = ErrorDiagnostics.formatHttpFailure(
+                    connection = connection,
+                    operation = "加载人物列表",
+                    method = "GET",
+                    path = "/api/v1/people",
+                    code = response.code(),
+                    rawErrorBody = raw,
+                ).toCopyText()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+            error = ErrorDiagnostics.formatConnectionError(
+                connection = connection,
+                operation = "加载人物列表",
+                error = e,
+                extra = listOf("提示" to "下拉可以重试"),
+            ).toCopyText()
         } finally {
             loading = false
         }
@@ -287,12 +301,27 @@ class PersonViewModel(private val connection: ServerConnection, initialKey: Stri
                     stale = response.isOfflineCopy
                 }
                 response.code() == 404 -> error = if (isGroup) "这一组已经重新分过了，请返回刷新人物列表。" else "没有这个人了。"
-                else -> error = "加载失败（HTTP ${response.code()}）"
+                else -> {
+                    val raw = runCatching { response.errorBody()?.string() }.getOrNull()
+                    error = ErrorDiagnostics.formatHttpFailure(
+                        connection = connection,
+                        operation = "加载人物照片",
+                        method = "GET",
+                        path = if (isGroup) "/api/v1/people/groups/$id/media" else "/api/v1/people/$id/media",
+                        code = response.code(),
+                        rawErrorBody = raw,
+                    ).toCopyText()
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+            error = ErrorDiagnostics.formatConnectionError(
+                connection = connection,
+                operation = "加载人物照片",
+                error = e,
+                extra = listOf("对象" to (if (isGroup) "group:$id" else "person:$id"), "提示" to "下拉可以重试"),
+            ).toCopyText()
         } finally {
             loading = false
         }

@@ -3,6 +3,8 @@ package com.tinyfish.jeekphoto.ui
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,10 +34,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
@@ -74,8 +79,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tinyfish.jeekphoto.JeekPhotoApp
@@ -245,93 +253,162 @@ fun SyncProgressBanner(
                 .clickable { showDetailSheet = true }
                 .testTag("syncProgressBanner"),
         ) {
-            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(model.icon, contentDescription = null, tint = model.content, modifier = Modifier.size(18.dp))
-                    Column(Modifier.weight(1f)) {
+            if (shownStatus.state == SyncRunState.ERROR) {
+                val errSummary = shownStatus.error ?: "请检查网络或电脑同步目录"
+                val errDetails = shownStatus.errorDetail?.trim().orEmpty()
+                val copyPayload = if (errDetails.isNotEmpty()) "$errSummary\n$errDetails" else errSummary
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(model.icon, contentDescription = null, tint = model.content, modifier = Modifier.size(18.dp))
                         Text(
                             model.title,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             color = model.content,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("syncBannerTitle"),
+                            modifier = Modifier.weight(1f).testTag("syncBannerTitle"),
                         )
-                        model.subtitle?.let { sub ->
+                        IconButton(
+                            onClick = { app.photoSync.dismissBanner() },
+                            modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Text(
+                        errSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = model.content,
+                        modifier = Modifier.fillMaxWidth().padding(end = 6.dp).testTag("syncBannerSubtitle"),
+                    )
+                    if (errDetails.isNotEmpty()) {
+                        SelectionContainer(Modifier.fillMaxWidth().padding(end = 6.dp, top = 2.dp)) {
                             Text(
-                                sub,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = model.content.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("syncBannerSubtitle"),
+                                errDetails,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                ),
+                                color = model.content.copy(alpha = 0.88f),
+                                modifier = Modifier.testTag("syncBannerErrorDetails"),
                             )
                         }
                     }
-                    when {
-                        shownStatus.isRunning -> {
-                            IconButton(
-                                onClick = { app.photoSync.requestCancel() },
-                                modifier = Modifier.size(32.dp).testTag("cancelSyncButton"),
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "停止同步", tint = model.content, modifier = Modifier.size(16.dp))
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("JeekPhoto 同步诊断", copyPayload))
+                                Toast.makeText(context, "已复制诊断信息", Toast.LENGTH_SHORT).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("syncBannerCopy"),
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Text("复制", modifier = Modifier.padding(start = 4.dp))
                         }
-                        shownStatus.pendingLocalDeletes.isNotEmpty() -> {
-                            if (canOfferSilentDelete) {
-                                TextButton(
-                                    onClick = { openManageAllFilesSettings(context) },
-                                    modifier = Modifier.testTag("syncBannerGrantSilentDelete"),
-                                ) { Text("去开启") }
-                            }
-                            TextButton(
-                                onClick = { confirmPendingLocalDeletes() },
-                                modifier = Modifier.testTag("syncBannerConfirmDelete"),
-                            ) { Text("确认删除") }
-                        }
-                        shownStatus.state == SyncRunState.WAITING_WIFI -> {
-                            TextButton(
-                                onClick = {
-                                    meteredBlockedSsid = shownStatus.blockedWifiSsid
-                                    showMeteredConfirm = true
-                                },
-                                modifier = Modifier.testTag("syncBannerStartNow"),
-                            ) { Text("立即同步") }
-                            IconButton(
-                                onClick = { app.photoSync.dismissBanner() },
-                                modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        shownStatus.state == SyncRunState.ERROR -> {
-                            TextButton(
-                                onClick = { startSyncRequested() },
-                                modifier = Modifier.testTag("syncBannerRetry"),
-                            ) { Text("重试") }
-                            IconButton(
-                                onClick = { app.photoSync.dismissBanner() },
-                                modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        // Completion notice auto-dismisses after a short delay; no manual close button needed.
-                        else -> Unit
+                        TextButton(
+                            onClick = { showDetailSheet = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("syncBannerDetails"),
+                        ) { Text("详情") }
+                        TextButton(
+                            onClick = { startSyncRequested() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("syncBannerRetry"),
+                        ) { Text("重试") }
                     }
                 }
-                if (model.progress != null) {
-                    if (model.progress < 0f) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                            color = model.content,
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            progress = { model.progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                            color = model.content,
-                        )
+            } else {
+                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(model.icon, contentDescription = null, tint = model.content, modifier = Modifier.size(18.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                model.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = model.content,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("syncBannerTitle"),
+                            )
+                            model.subtitle?.let { sub ->
+                                Text(
+                                    sub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = model.content.copy(alpha = 0.85f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("syncBannerSubtitle"),
+                                )
+                            }
+                        }
+                        when {
+                            shownStatus.isRunning -> {
+                                IconButton(
+                                    onClick = { app.photoSync.requestCancel() },
+                                    modifier = Modifier.size(32.dp).testTag("cancelSyncButton"),
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "停止同步", tint = model.content, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            shownStatus.pendingLocalDeletes.isNotEmpty() -> {
+                                if (canOfferSilentDelete) {
+                                    TextButton(
+                                        onClick = { openManageAllFilesSettings(context) },
+                                        modifier = Modifier.testTag("syncBannerGrantSilentDelete"),
+                                    ) { Text("去开启") }
+                                }
+                                TextButton(
+                                    onClick = { confirmPendingLocalDeletes() },
+                                    modifier = Modifier.testTag("syncBannerConfirmDelete"),
+                                ) { Text("确认删除") }
+                            }
+                            shownStatus.state == SyncRunState.WAITING_WIFI -> {
+                                TextButton(
+                                    onClick = {
+                                        meteredBlockedSsid = shownStatus.blockedWifiSsid
+                                        showMeteredConfirm = true
+                                    },
+                                    modifier = Modifier.testTag("syncBannerStartNow"),
+                                ) { Text("立即同步") }
+                                IconButton(
+                                    onClick = { app.photoSync.dismissBanner() },
+                                    modifier = Modifier.size(32.dp).testTag("dismissSyncBanner"),
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "关闭", tint = model.content, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            // Completion notice auto-dismisses after a short delay; no manual close button needed.
+                            else -> Unit
+                        }
+                    }
+                    if (model.progress != null) {
+                        if (model.progress < 0f) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                color = model.content,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { model.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                color = model.content,
+                            )
+                        }
                     }
                 }
             }
@@ -513,26 +590,34 @@ private fun SyncDetailSheetContent(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
-        Text(
-            buildString {
-                if (status.isRunning) {
-                    append(if (status.total > 0) "正在同步：${status.done}/${status.total}" else status.phase.ifBlank { "正在扫描…" })
-                    if (status.currentFile.isNotBlank()) append(" · ${status.currentFile}")
-                } else if (status.state == SyncRunState.WAITING_WIFI) {
-                    val blocked = status.blockedWifiSsid
-                    append(if (!blocked.isNullOrBlank()) "当前 Wi-Fi「$blocked」已设为不同步" else "等待连接 Wi-Fi 后自动继续")
-                } else if (!status.error.isNullOrBlank()) {
-                    append("上次出错：${status.error}")
-                } else if (status.lastSyncAt != null) {
-                    val time = Instant.ofEpochMilli(status.lastSyncAt).atZone(ZoneId.systemDefault()).format(syncTimeFormatter)
-                    append("最近同步：$time（${status.lastSummary ?: "已是最新"}）")
-                } else {
-                    append("可在同步设置中选择目录、同步方向和网络条件。")
-                }
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (!status.error.isNullOrBlank() && !status.isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!status.error.isNullOrBlank() && !status.isRunning) {
+            DiagnosticErrorCard(
+                summary = "上次出错：${status.error}",
+                details = status.errorDetail,
+                summaryTestTag = "syncSheetErrorSummary",
+                detailsTestTag = "syncSheetErrorDetails",
+                copyTestTag = "syncSheetErrorCopy",
+            )
+        } else {
+            Text(
+                buildString {
+                    if (status.isRunning) {
+                        append(if (status.total > 0) "正在同步：${status.done}/${status.total}" else status.phase.ifBlank { "正在扫描…" })
+                        if (status.currentFile.isNotBlank()) append(" · ${status.currentFile}")
+                    } else if (status.state == SyncRunState.WAITING_WIFI) {
+                        val blocked = status.blockedWifiSsid
+                        append(if (!blocked.isNullOrBlank()) "当前 Wi-Fi「$blocked」已设为不同步" else "等待连接 Wi-Fi 后自动继续")
+                    } else if (status.lastSyncAt != null) {
+                        val time = Instant.ofEpochMilli(status.lastSyncAt).atZone(ZoneId.systemDefault()).format(syncTimeFormatter)
+                        append("最近同步：$time（${status.lastSummary ?: "已是最新"}）")
+                    } else {
+                        append("可在同步设置中选择目录、同步方向和网络条件。")
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

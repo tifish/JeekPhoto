@@ -16,6 +16,8 @@ import com.tinyfish.jeekphoto.api.models.SyncCategory
 import com.tinyfish.jeekphoto.api.models.SyncUploadChunkResponse
 import com.tinyfish.jeekphoto.api.models.SyncUploadResponse
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
+import com.tinyfish.jeekphoto.util.HttpStatusException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -405,8 +407,15 @@ private fun uploadSyncFileSingleShot(
     connection.uploadClient.newCall(request).execute().use { response ->
         val text = response.body.string()
         if (!response.isSuccessful) {
-            val detail = extractSyncProblemDetail(text)
-            throw IOException(detail ?: "服务器返回 HTTP ${response.code}")
+            val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(text)
+            throw HttpStatusException(
+                method = "POST",
+                path = url.encodedPath,
+                host = connection.activeHost,
+                code = response.code,
+                serverDetail = detail,
+                bodySnippet = snippet,
+            )
         }
         return Serializer.kotlinxSerializationJson.decodeFromString(SyncUploadResponse.serializer(), text)
     }
@@ -496,8 +505,15 @@ private suspend fun uploadSyncFileResumable(
             val chunkResult = connection.uploadClient.newCall(request).execute().use { response ->
                 val text = response.body.string()
                 if (!response.isSuccessful) {
-                    val detail = extractSyncProblemDetail(text)
-                    throw IOException(detail ?: "分片上传失败（HTTP ${response.code}）")
+                    val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(text)
+                    throw HttpStatusException(
+                        method = "PUT",
+                        path = chunkUrl.encodedPath,
+                        host = connection.activeHost,
+                        code = response.code,
+                        serverDetail = detail,
+                        bodySnippet = snippet,
+                    )
                 }
                 Serializer.kotlinxSerializationJson.decodeFromString(SyncUploadChunkResponse.serializer(), text)
             }
@@ -550,8 +566,16 @@ private suspend fun downloadSyncFileDirect(
     val request = Request.Builder().url(url).get().build()
     connection.uploadClient.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
-            val detail = extractSyncProblemDetail(response.body.string())
-            throw IOException(detail ?: "下载失败：HTTP ${response.code}")
+            val raw = runCatching { response.body.string() }.getOrNull()
+            val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(raw)
+            throw HttpStatusException(
+                method = "GET",
+                path = url.encodedPath,
+                host = connection.activeHost,
+                code = response.code,
+                serverDetail = detail,
+                bodySnippet = snippet,
+            )
         }
         val remoteMtimeMs = response.header("X-JeekPhoto-LastModifiedMs")?.toLongOrNull() ?: remote.lastModifiedMs
         val expectedBytes = response.body.contentLength().takeIf { it > 0L } ?: remote.size
@@ -607,8 +631,16 @@ private suspend fun downloadSyncFileResumable(
                     partFile.delete()
                     metaFile.delete()
                 }
-                val detail = extractSyncProblemDetail(response.body.string())
-                throw IOException(detail ?: "下载失败：HTTP ${response.code}")
+                val raw = runCatching { response.body.string() }.getOrNull()
+                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(raw)
+                throw HttpStatusException(
+                    method = "GET",
+                    path = url.encodedPath,
+                    host = connection.activeHost,
+                    code = response.code,
+                    serverDetail = detail,
+                    bodySnippet = snippet,
+                )
             }
 
             remoteMtimeMs = response.header("X-JeekPhoto-LastModifiedMs")?.toLongOrNull() ?: remote.lastModifiedMs
@@ -943,13 +975,4 @@ private suspend fun scanFileIntoMediaStore(context: Context, file: File): Uri? =
 private fun sha256Hex(value: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
     return bytes.joinToString("") { "%02x".format(it) }
-}
-
-private fun extractSyncProblemDetail(body: String): String? {
-    if (body.isBlank()) return null
-    return runCatching {
-        val json = Serializer.kotlinxSerializationJson.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject
-        json?.get("detail")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-            ?.takeIf { it.isNotBlank() }
-    }.getOrNull()
 }

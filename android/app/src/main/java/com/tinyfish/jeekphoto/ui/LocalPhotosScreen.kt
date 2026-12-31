@@ -88,6 +88,7 @@ import com.tinyfish.jeekphoto.data.hiddenUrisOf
 import com.tinyfish.jeekphoto.data.openManageAllFilesSettings
 import com.tinyfish.jeekphoto.data.shareLocalPhotos
 import com.tinyfish.jeekphoto.data.supportsSilentMediaDelete
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import com.tinyfish.jeekphoto.net.ServerConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -240,8 +241,13 @@ fun LocalPhotosScreen(
     fun sharePhotos(targets: Set<Uri>) {
         try {
             shareLocalPhotos(context, targets)
-        } catch (_: Exception) {
-            reportActionError("无法分享照片。")
+        } catch (e: Exception) {
+            val diag = ErrorDiagnostics.format(
+                operation = "分享本地照片",
+                error = e,
+                extra = listOf("数量" to "${targets.size}"),
+            )
+            reportActionError(diag.toCopyText())
         }
     }
 
@@ -454,7 +460,12 @@ fun LocalPhotosScreen(
                 actionError = null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                actionError = "无法添加目录，请重新选择：${e.message.orEmpty()}"
+                val diag = ErrorDiagnostics.format(
+                    operation = "添加本地目录",
+                    error = e,
+                    extra = listOf("URI" to uri.toString()),
+                )
+                actionError = diag.toCopyText()
             }
         }
     }
@@ -551,7 +562,11 @@ fun LocalPhotosScreen(
             if (e is CancellationException) throw e
             if (viewerSession == null) closeViewer()
             loadedPhotos = emptyList()
-            error = "无法读取照片。请检查照片权限，或移除此目录后重新添加。"
+            error = ErrorDiagnostics.format(
+                operation = "读取本地相册",
+                error = e,
+                extra = listOf("相册" to "${album.name} (${album.id})", "提示" to "请检查照片权限，或移除此目录后重新添加"),
+            ).toCopyText()
         } finally { loading = false }
     }
     val compactLandscape = isCompactLandscape()
@@ -800,7 +815,14 @@ fun LocalPhotosScreen(
                             }
                         }
                     }
-                    actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+                    actionError?.let { err ->
+                        val lines = err.split('\n', limit = 2)
+                        DiagnosticErrorCard(
+                            summary = lines[0],
+                            details = lines.getOrNull(1),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                     if (builtin && !fullAccess) {
                         Column(Modifier.padding(horizontal = 16.dp)) {
                             Text(if (hasAccess) "仅显示已授权的照片。" else "允许访问手机照片后，即可按天浏览照片和截图。")

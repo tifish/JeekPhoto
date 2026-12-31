@@ -42,6 +42,7 @@ import com.tinyfish.jeekphoto.api.models.MediaItem
 import com.tinyfish.jeekphoto.api.models.DayBucket
 import com.tinyfish.jeekphoto.net.ServerConnection
 import com.tinyfish.jeekphoto.net.isOfflineCopy
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -139,12 +140,25 @@ class TimelineViewModel(private val connection: ServerConnection, val favoritesO
                 error = null
                 loadedChanges = changes
             } else {
-                error = "加载失败（HTTP ${response.code()}）"
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull()
+                error = ErrorDiagnostics.formatHttpFailure(
+                    connection = connection,
+                    operation = "加载时间线",
+                    method = "GET",
+                    path = "/api/v1/timeline/days",
+                    code = response.code(),
+                    rawErrorBody = raw,
+                ).toCopyText()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = "无法连接服务器 ${connection.config.serverName}，下拉可以重试。"
+            error = ErrorDiagnostics.formatConnectionError(
+                connection = connection,
+                operation = "加载时间线",
+                error = e,
+                extra = listOf("提示" to "下拉可以重试"),
+            ).toCopyText()
         } finally {
             loading = false
         }

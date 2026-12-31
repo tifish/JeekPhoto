@@ -17,12 +17,20 @@
                         <TextBlock Grid.Row="1" Text="{loc:Localize RemoteSettings_PairedHosts}" Classes="muted" VerticalAlignment="Top" />
                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PairedHosts}" TextWrapping="Wrap" />
 
-                        <TextBlock Grid.Row="2" Text="{loc:Localize RemoteSettings_Status}" Classes="muted" VerticalAlignment="Center" />
-                        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="10">
-                            <Border Classes="badge">
-                                <TextBlock x:Name="ConnectionText" Text="{Binding ConnectionText}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Grid.Row="2" Text="{loc:Localize RemoteSettings_Status}" Classes="muted" VerticalAlignment="Top" />
+                        <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border Classes="badge">
+                                    <TextBlock x:Name="ConnectionText" Text="{Binding ConnectionText}" FontSize="12" VerticalAlignment="Center" />
+                                </Border>
+                                <Button Content="{loc:Localize TopBar_Reconnect}" FontSize="12.5" Padding="10,4" Command="{Binding ReconnectCommand}" />
+                            </StackPanel>
+                            <Border Classes="badge badgeWarning" HorizontalAlignment="Stretch" Padding="10,8"
+                                    IsVisible="{Binding ConnectionDiagnostics, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <SelectableTextBlock x:Name="ConnectionDiagnosticsText" Text="{Binding ConnectionDiagnostics}"
+                                                     FontFamily="Consolas" FontSize="11.5"
+                                                     Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
                             </Border>
-                            <Button Content="{loc:Localize TopBar_Reconnect}" FontSize="12.5" Padding="10,4" Command="{Binding ReconnectCommand}" />
                         </StackPanel>
 
                         <TextBlock Grid.Row="3" Text="{loc:Localize RemoteSettings_Fingerprint}" Classes="muted" VerticalAlignment="Top" />
@@ -73,9 +81,10 @@
                         <TextBlock x:Name="CacheText" Text="{Binding CacheText}" Classes="muted" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,4,0,0">
-                        <Button x:Name="SaveButton" Content="{loc:Localize RemoteSettings_Save}" Classes="primary" Command="{Binding SaveCommand}" />
-                        <TextBlock x:Name="MessageText" Text="{Binding Message}" Classes="muted" VerticalAlignment="Center" />
+                    <StackPanel Spacing="8" Margin="0,4,0,0">
+                        <Button x:Name="SaveButton" Content="{loc:Localize RemoteSettings_Save}" Classes="primary" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
+                        <SelectableTextBlock x:Name="MessageText" Text="{Binding Message}" Classes="muted" TextWrapping="Wrap"
+                                             IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                 </StackPanel>
             </Border>

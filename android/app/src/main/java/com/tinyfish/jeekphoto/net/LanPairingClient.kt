@@ -7,6 +7,9 @@ import com.tinyfish.jeekphoto.api.models.LanPairStartResponse
 import com.tinyfish.jeekphoto.api.models.LanPairStatusRequest
 import com.tinyfish.jeekphoto.api.models.LanPairStatusResponse
 import com.tinyfish.jeekphoto.data.PairingConfig
+import com.tinyfish.jeekphoto.util.DiagnosticPairingException
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
+import com.tinyfish.jeekphoto.util.HostAttempt
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +62,7 @@ object LanPairingClient {
                     role = "phone",
                 ),
             )
-            var lastError: Exception? = null
+            val attempts = mutableListOf<HostAttempt>()
             for (host in orderPairingHosts(server.hosts)) {
                 try {
                     val request = Request.Builder()
@@ -84,19 +87,60 @@ object LanPairingClient {
                                     expiresAtMs = expiresAtMs,
                                 )
                             }
-                            response.code == 409 -> throw PairingException("电脑正在处理另一台设备的配对请求，请稍后再试。")
-                            response.code == 429 -> throw PairingException("配对请求过于频繁，请稍后再试。")
-                            response.code == 404 -> throw PairingException("该电脑未开放局域网配对，请确认手机与电脑在同一局域网。")
-                            else -> lastError = IOException("HTTP ${response.code} from $host")
+                            response.code == 409 -> {
+                                val diag = ErrorDiagnostics.formatCustom(
+                                    summary = "电脑正在处理另一台设备的配对请求，请稍后再试。",
+                                    operation = "局域网配对 (POST /api/v1/pair/lan/request)",
+                                    targetName = server.name,
+                                    host = host,
+                                    reason = "HTTP 409",
+                                )
+                                throw DiagnosticPairingException(diag.summary, diag.details)
+                            }
+                            response.code == 429 -> {
+                                val diag = ErrorDiagnostics.formatCustom(
+                                    summary = "配对请求过于频繁，请稍后再试。",
+                                    operation = "局域网配对 (POST /api/v1/pair/lan/request)",
+                                    targetName = server.name,
+                                    host = host,
+                                    reason = "HTTP 429",
+                                )
+                                throw DiagnosticPairingException(diag.summary, diag.details)
+                            }
+                            response.code == 404 -> {
+                                val diag = ErrorDiagnostics.formatCustom(
+                                    summary = "该电脑未开放局域网配对，请确认手机与电脑在同一局域网。",
+                                    operation = "局域网配对 (POST /api/v1/pair/lan/request)",
+                                    targetName = server.name,
+                                    host = host,
+                                    reason = "HTTP 404",
+                                )
+                                throw DiagnosticPairingException(diag.summary, diag.details)
+                            }
+                            else -> {
+                                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(runCatching { response.body.string() }.getOrNull())
+                                val msg = detail ?: snippet
+                                attempts += HostAttempt(
+                                    host = host,
+                                    isLan = isLanHost(host),
+                                    reason = if (msg != null) "HTTP ${response.code}: $msg" else "HTTP ${response.code}",
+                                )
+                            }
                         }
                     }
                 } catch (e: PairingException) {
                     throw e
                 } catch (e: Exception) {
-                    lastError = e
+                    attempts += HostAttempt(host = host, isLan = isLanHost(host), reason = ErrorDiagnostics.describeThrowable(e))
                 }
             }
-            throw PairingException("无法连接到 ${server.name}：${lastError?.message ?: "网络不可达"}")
+            val diag = ErrorDiagnostics.formatCustom(
+                summary = "无法连接到 ${server.name}",
+                operation = "局域网配对 (POST /api/v1/pair/lan/request)",
+                targetName = server.name,
+                attempts = attempts,
+            )
+            throw DiagnosticPairingException(diag.summary, diag.details)
         } finally {
             try {
                 client.connectionPool.evictAll()

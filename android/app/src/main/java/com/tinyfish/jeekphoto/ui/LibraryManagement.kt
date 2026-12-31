@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.tinyfish.jeekphoto.api.infrastructure.Serializer
 import com.tinyfish.jeekphoto.api.models.DeleteFolderResponse
 import com.tinyfish.jeekphoto.api.models.DeleteMediaRequest
 import com.tinyfish.jeekphoto.api.models.DeleteMediaResponse
@@ -37,9 +36,9 @@ import com.tinyfish.jeekphoto.api.models.RenameFolderRequest
 import com.tinyfish.jeekphoto.api.models.RenameMediaRequest
 import com.tinyfish.jeekphoto.api.models.RenameMediaResponse
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
+import com.tinyfish.jeekphoto.util.HttpStatusException
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import retrofit2.Response
 
 /** Increments whenever a library rename, move, or delete succeeds so open lists reload. */
@@ -54,26 +53,57 @@ object LibraryChanges {
 
 sealed interface LibraryResult<out T> {
     data class Ok<T>(val value: T) : LibraryResult<T>
-    data class Error(val message: String) : LibraryResult<Nothing>
+    data class Error(val message: String, val details: String? = null) : LibraryResult<Nothing>
 }
 
-private fun <T> parseResponse(response: Response<T>, fallback: String): LibraryResult<T> {
+private fun <T> parseResponse(
+    connection: ServerConnection,
+    response: Response<T>,
+    operation: String,
+    method: String,
+    path: String,
+): LibraryResult<T> {
     if (response.isSuccessful) {
         val body = response.body()
         if (body != null) return LibraryResult.Ok(body)
     }
     val errText = runCatching { response.errorBody()?.string() }.getOrNull()
-    val detail = errText?.takeIf { it.isNotBlank() }?.let { raw ->
-        runCatching {
-            val obj = Serializer.kotlinxSerializationJson.parseToJsonElement(raw) as? JsonObject
-            (obj?.get("detail") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
-        }.getOrNull()
-    }
-    return LibraryResult.Error(detail ?: "$fallback（HTTP ${response.code()}）")
+    val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(errText)
+    val ex = HttpStatusException(
+        method = method,
+        path = path,
+        host = connection.activeHost,
+        code = response.code(),
+        serverDetail = detail,
+        bodySnippet = snippet,
+    )
+    val diag = ErrorDiagnostics.format(
+        operation = operation,
+        error = ex,
+        targetName = connection.config.serverName,
+        host = connection.activeHost,
+        network = connection.currentNetworkDescription(),
+    )
+    return LibraryResult.Error(diag.toCompactReport(320), diag.details)
+}
+
+private fun formatLibraryException(
+    connection: ServerConnection,
+    operation: String,
+    e: Exception,
+): LibraryResult.Error {
+    val diag = ErrorDiagnostics.format(
+        operation = operation,
+        error = e,
+        targetName = connection.config.serverName,
+        host = connection.activeHost,
+        network = connection.currentNetworkDescription(),
+    )
+    return LibraryResult.Error(diag.toCompactReport(320), diag.details)
 }
 
 suspend fun renameMediaOnServer(connection: ServerConnection, id: Long, newName: String): LibraryResult<RenameMediaResponse> = try {
-    val result = parseResponse(connection.media.renameMedia(id, RenameMediaRequest(newName)), "重命名失败")
+    val result = parseResponse(connection, connection.media.renameMedia(id, RenameMediaRequest(newName)), "重命名媒体 #$id", "POST", "/api/v1/media/$id/rename")
     if (result is LibraryResult.Ok) {
         MediaUpdates.put(result.value.item)
         LibraryChanges.notifyChanged()
@@ -82,7 +112,7 @@ suspend fun renameMediaOnServer(connection: ServerConnection, id: Long, newName:
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    LibraryResult.Error(e.message ?: "重命名失败")
+    formatLibraryException(connection, "重命名媒体 #$id", e)
 }
 
 suspend fun moveMediaOnServer(
@@ -92,35 +122,38 @@ suspend fun moveMediaOnServer(
     targetRelativePath: String?,
 ): LibraryResult<MoveMediaResponse> = try {
     val result = parseResponse(
+        connection,
         connection.media.moveMedia(MoveMediaRequest(ids = ids, targetFolderId = targetFolderId, targetRelativePath = targetRelativePath)),
-        "移动失败",
+        "移动 ${ids.size} 项媒体",
+        "POST",
+        "/api/v1/media/move",
     )
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    LibraryResult.Error(e.message ?: "移动失败")
+    formatLibraryException(connection, "移动 ${ids.size} 项媒体", e)
 }
 
 suspend fun deleteMediaOnServer(connection: ServerConnection, ids: List<Long>): LibraryResult<DeleteMediaResponse> = try {
-    val result = parseResponse(connection.media.deleteMedia(DeleteMediaRequest(ids = ids)), "删除失败")
+    val result = parseResponse(connection, connection.media.deleteMedia(DeleteMediaRequest(ids = ids)), "删除 ${ids.size} 项媒体", "POST", "/api/v1/media/delete")
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    LibraryResult.Error(e.message ?: "删除失败")
+    formatLibraryException(connection, "删除 ${ids.size} 项媒体", e)
 }
 
 suspend fun renameFolderOnServer(connection: ServerConnection, id: Long, newName: String): LibraryResult<FolderSummary> = try {
-    val result = parseResponse(connection.folders.renameFolder(id, RenameFolderRequest(newName)), "重命名失败")
+    val result = parseResponse(connection, connection.folders.renameFolder(id, RenameFolderRequest(newName)), "重命名文件夹 #$id", "POST", "/api/v1/folders/$id/rename")
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    LibraryResult.Error(e.message ?: "重命名失败")
+    formatLibraryException(connection, "重命名文件夹 #$id", e)
 }
 
 suspend fun moveFolderOnServer(
@@ -130,25 +163,28 @@ suspend fun moveFolderOnServer(
     targetParentPath: String?,
 ): LibraryResult<FolderSummary> = try {
     val result = parseResponse(
+        connection,
         connection.folders.moveFolder(id, MoveFolderRequest(targetParentFolderId = targetParentFolderId, targetParentPath = targetParentPath)),
-        "移动失败",
+        "移动文件夹 #$id",
+        "POST",
+        "/api/v1/folders/$id/move",
     )
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    LibraryResult.Error(e.message ?: "移动失败")
+    formatLibraryException(connection, "移动文件夹 #$id", e)
 }
 
 suspend fun deleteFolderOnServer(connection: ServerConnection, id: Long): LibraryResult<DeleteFolderResponse> = try {
-    val result = parseResponse(connection.folders.deleteFolder(id), "删除失败")
+    val result = parseResponse(connection, connection.folders.deleteFolder(id), "删除文件夹 #$id", "DELETE", "/api/v1/folders/$id")
     if (result is LibraryResult.Ok) LibraryChanges.notifyChanged()
     result
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
-    LibraryResult.Error(e.message ?: "删除失败")
+    formatLibraryException(connection, "删除文件夹 #$id", e)
 }
 
 @Composable

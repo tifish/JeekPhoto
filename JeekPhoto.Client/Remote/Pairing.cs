@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Jeek.Avalonia.Localization;
+using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 using JeekTools.Sync;
 
@@ -20,7 +21,7 @@ public static class Pairing
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
-        Exception? lastError = null;
+        var attempts = new List<HostAttempt>();
         // Try LAN addresses first so pairing on the same LAN never touches the external network.
         var orderedHosts = link.Hosts
             .OrderByDescending(ServerConnection.IsLanHost)
@@ -36,10 +37,19 @@ public static class Pairing
                     ApiJsonContext.Default.PairRequest,
                     cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Forbidden)
-                    throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_CodeExpired));
+                {
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await response.Content.ReadAsStringAsync(cancellationToken));
+                    throw new PhotoSourceException(ErrorDiagnostics.Format(
+                        summary: Localizer.Get(LocKeys.Pair_CodeExpired),
+                        operation: "配对 (POST /api/v1/pair)",
+                        target: link.ServerName,
+                        host: host,
+                        extra: [("响应", detail is { Length: > 0 } ? $"HTTP 403: {detail}" : "HTTP 403")]));
+                }
                 if (!response.IsSuccessStatusCode)
                 {
-                    lastError = new HttpRequestException($"HTTP {(int)response.StatusCode} from {host}");
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await response.Content.ReadAsStringAsync(cancellationToken));
+                    attempts.Add(new HostAttempt(host, ServerConnection.IsLanHost(host), detail is { Length: > 0 } ? $"HTTP {(int)response.StatusCode}: {detail}" : $"HTTP {(int)response.StatusCode}"));
                     continue;
                 }
 
@@ -78,11 +88,15 @@ public static class Pairing
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                lastError = ex;
+                attempts.Add(new HostAttempt(host, ServerConnection.IsLanHost(host), ErrorDiagnostics.DescribeException(ex)));
             }
         }
 
-        throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_ConnectFailed, string.Join(AppLocalization.ListSeparator, link.Hosts), lastError?.Message ?? Localizer.Get(LocKeys.Common_UnknownError)));
+        throw new PhotoSourceException(ErrorDiagnostics.Format(
+            summary: Localizer.Get(LocKeys.Pair_ConnectFailed, string.Join(AppLocalization.ListSeparator, link.Hosts), attempts.LastOrDefault()?.Reason ?? Localizer.Get(LocKeys.Common_UnknownError)),
+            operation: "配对 (POST /api/v1/pair)",
+            target: link.ServerName,
+            attempts: attempts));
     }
 
     /// <summary>
@@ -130,7 +144,7 @@ public static class Pairing
         {
             Timeout = requestTimeout,
         };
-        Exception? lastError = null;
+        var attempts = new List<HostAttempt>();
         foreach (var host in orderedHosts)
         {
             try
@@ -141,10 +155,19 @@ public static class Pairing
                     ApiJsonContext.Default.MeshChallengeRequest,
                     cancellationToken);
                 if (challengeResp.StatusCode == HttpStatusCode.Forbidden)
-                    throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshRevoked));
+                {
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await challengeResp.Content.ReadAsStringAsync(cancellationToken));
+                    throw new PhotoSourceException(ErrorDiagnostics.Format(
+                        summary: Localizer.Get(LocKeys.Pair_MeshRevoked),
+                        operation: "切换目标电脑 (POST /api/v1/mesh/challenge)",
+                        target: target.Name,
+                        host: host,
+                        extra: [("响应", detail is { Length: > 0 } ? $"HTTP 403: {detail}" : "HTTP 403")]));
+                }
                 if (!challengeResp.IsSuccessStatusCode)
                 {
-                    lastError = new HttpRequestException($"HTTP {(int)challengeResp.StatusCode} from {host}");
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await challengeResp.Content.ReadAsStringAsync(cancellationToken));
+                    attempts.Add(new HostAttempt(host, ServerConnection.IsLanHost(host), detail is { Length: > 0 } ? $"challenge HTTP {(int)challengeResp.StatusCode}: {detail}" : $"challenge HTTP {(int)challengeResp.StatusCode}"));
                     continue;
                 }
 
@@ -158,10 +181,19 @@ public static class Pairing
                     ApiJsonContext.Default.MeshAuthRequest,
                     cancellationToken);
                 if (authResp.StatusCode == HttpStatusCode.Forbidden)
-                    throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshAuthDenied));
+                {
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await authResp.Content.ReadAsStringAsync(cancellationToken));
+                    throw new PhotoSourceException(ErrorDiagnostics.Format(
+                        summary: Localizer.Get(LocKeys.Pair_MeshAuthDenied),
+                        operation: "切换目标电脑 (POST /api/v1/mesh/auth)",
+                        target: target.Name,
+                        host: host,
+                        extra: [("响应", detail is { Length: > 0 } ? $"HTTP 403: {detail}" : "HTTP 403")]));
+                }
                 if (!authResp.IsSuccessStatusCode)
                 {
-                    lastError = new HttpRequestException($"HTTP {(int)authResp.StatusCode} from {host}");
+                    var detail = ErrorDiagnostics.ExtractHttpErrorDetail(await authResp.Content.ReadAsStringAsync(cancellationToken));
+                    attempts.Add(new HostAttempt(host, ServerConnection.IsLanHost(host), detail is { Length: > 0 } ? $"auth HTTP {(int)authResp.StatusCode}: {detail}" : $"auth HTTP {(int)authResp.StatusCode}"));
                     continue;
                 }
 
@@ -200,10 +232,14 @@ public static class Pairing
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                lastError = ex;
+                attempts.Add(new HostAttempt(host, ServerConnection.IsLanHost(host), ErrorDiagnostics.DescribeException(ex)));
             }
         }
 
-        throw new PhotoSourceException(Localizer.Get(LocKeys.Pair_MeshConnectFailed, target.Name, lastError?.Message ?? Localizer.Get(LocKeys.Common_UnknownError)));
+        throw new PhotoSourceException(ErrorDiagnostics.Format(
+            summary: Localizer.Get(LocKeys.Pair_MeshConnectFailed, target.Name, attempts.LastOrDefault()?.Reason ?? Localizer.Get(LocKeys.Common_UnknownError)),
+            operation: "切换目标电脑 (Mesh 鉴权)",
+            target: target.Name,
+            attempts: attempts));
     }
 }

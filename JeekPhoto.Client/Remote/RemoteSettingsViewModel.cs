@@ -133,6 +133,9 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     private string _cacheText = "";
 
     [ObservableProperty]
+    private string? _connectionDiagnostics;
+
+    [ObservableProperty]
     private string? _message;
 
     private void Refresh()
@@ -143,6 +146,9 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
             ConnectionStatus.Connecting => Localizer.Get(LocKeys.Browser_Connecting),
             _ => Localizer.Get(LocKeys.RemoteSettings_Disconnected),
         };
+        ConnectionDiagnostics = _source.Status == ConnectionStatus.Offline
+            ? _source.Connection.LastDiagnostics
+            : null;
         MeshServers.Clear();
         foreach (var s in _source.Config.MeshServers.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
         {

@@ -370,6 +370,17 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun CenterMessage(text: String, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if ("\n时间：" in text) {
+            val parts = text.split('\n', limit = 2)
+            DiagnosticErrorCard(
+                summary = parts[0],
+                details = parts.getOrNull(1),
+                summaryTestTag = "centerErrorSummary",
+                detailsTestTag = "centerErrorDetails",
+                copyTestTag = "centerErrorCopy",
+            )
+        } else {
+            Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

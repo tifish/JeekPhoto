@@ -68,6 +68,8 @@ import com.tinyfish.jeekphoto.net.LOCAL_NETWORK_PERMISSION
 import com.tinyfish.jeekphoto.net.hasLocalNetworkPermission
 import com.tinyfish.jeekphoto.net.isLocalNetworkPermissionRequired
 import com.tinyfish.jeekphoto.update.AppUpdater
+import com.tinyfish.jeekphoto.util.DiagnosticError
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -105,6 +107,7 @@ fun SettingsScreen(
     val syncStatus by app.photoSync.status.collectAsState()
     var switchingServerId by remember { mutableStateOf<String?>(null) }
     var meshSwitchMessage by remember { mutableStateOf<String?>(null) }
+    var meshSwitchError by remember { mutableStateOf<DiagnosticError?>(null) }
     var pcSyncConfig by remember { mutableStateOf<SyncConfigResponse?>(null) }
     val hdrThumbs = LocalHdrThumbs.current
     val scope = rememberCoroutineScope()
@@ -306,16 +309,33 @@ fun SettingsScreen(
                         SyncStatusPill(text = connBadge, isWarning = connWarn)
                     }
                     Text("名称：${connection.config.serverName}", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        when (val s = state) {
-                            is ConnectionState.Connected -> "已连接（${if (s.isLan) "内网" else "外网"}）：${s.host}"
-                            is ConnectionState.Offline -> s.reason
-                            ConnectionState.Connecting -> "正在连接…"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("connectionText"),
-                    )
+                    when (val s = state) {
+                        is ConnectionState.Offline -> {
+                            DiagnosticErrorCard(
+                                summary = s.reason,
+                                details = s.details,
+                                summaryTestTag = "connectionText",
+                                detailsTestTag = "connectionErrorDetails",
+                                copyTestTag = "connectionErrorCopy",
+                            )
+                        }
+                        is ConnectionState.Connected -> {
+                            Text(
+                                "已连接（${if (s.isLan) "内网" else "外网"}）：${s.host}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("connectionText"),
+                            )
+                        }
+                        ConnectionState.Connecting -> {
+                            Text(
+                                "正在连接…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("connectionText"),
+                            )
+                        }
+                    }
                     if (!localNetworkGranted && isLocalNetworkPermissionRequired()) {
                         LocalNetworkPermissionCard(
                             onRequestPermission = { localNetworkLauncher.launch(LOCAL_NETWORK_PERMISSION) },
@@ -371,6 +391,12 @@ fun SettingsScreen(
                         meshSwitchMessage?.let { msg ->
                             Text(msg, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                         }
+                        meshSwitchError?.let { err ->
+                            DiagnosticErrorCard(
+                                summary = "切换失败：${err.summary}",
+                                details = err.details,
+                            )
+                        }
                         otherServers.forEach { peer ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -394,10 +420,22 @@ fun SettingsScreen(
                                     onClick = {
                                         switchingServerId = peer.deviceId
                                         meshSwitchMessage = "正在切换到 ${peer.name}…"
+                                        meshSwitchError = null
                                         scope.launch {
                                             runCatching { app.switchToMeshServer(peer) }
-                                                .onSuccess { meshSwitchMessage = "已切换到 ${peer.name}。" }
-                                                .onFailure { meshSwitchMessage = "切换失败：${it.message}" }
+                                                .onSuccess {
+                                                    meshSwitchMessage = "已切换到 ${peer.name}。"
+                                                    meshSwitchError = null
+                                                }
+                                                .onFailure {
+                                                    meshSwitchMessage = null
+                                                    meshSwitchError = ErrorDiagnostics.format(
+                                                        operation = "切换目标电脑",
+                                                        error = it,
+                                                        targetName = peer.name,
+                                                        network = connection.currentNetworkDescription(),
+                                                    )
+                                                }
                                             switchingServerId = null
                                         }
                                     },
@@ -487,7 +525,7 @@ fun SettingsScreen(
                                 syncRowSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (syncPillWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
+                                maxLines = if (syncPillWarning) 4 else 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }

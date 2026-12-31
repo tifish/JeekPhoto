@@ -110,7 +110,12 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         {
             await using var copy = _lists.Open(key);
             if (copy is null)
-                throw ex as PhotoSourceException ?? new PhotoSourceException(Localizer.Get(LocKeys.Remote_Unreachable, Name), ex);
+                throw ex as PhotoSourceException ?? new PhotoSourceException(ErrorDiagnostics.Format(
+                    summary: Localizer.Get(LocKeys.Remote_Unreachable, Name),
+                    operation: $"拉取远端数据 (GET {path})",
+                    error: ex,
+                    target: Name,
+                    host: Connection.Host), ex);
             return await JsonSerializer.DeserializeAsync(copy, typeInfo, cancellationToken);
         }
     }
@@ -132,32 +137,43 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
         if (!response.IsSuccessStatusCode)
-            throw new PhotoSourceException(await ReadErrorMessageAsync(response));
+            throw new PhotoSourceException(await ReadErrorMessageAsync(response, "POST", path));
         return await response.Content.ReadFromJsonAsync(resultTypeInfo, cancellationToken);
     }
 
-    private static async Task<string> ReadErrorMessageAsync(HttpResponseMessage response)
+    private async Task<string> ReadErrorMessageAsync(HttpResponseMessage response, string? method = null, string? path = null)
     {
+        string? rawBody = null;
+        string? parsedDetail = null;
         try
         {
-            var text = await response.Content.ReadAsStringAsync();
-            if (!string.IsNullOrWhiteSpace(text))
+            rawBody = await response.Content.ReadAsStringAsync();
+            if (!string.IsNullOrWhiteSpace(rawBody))
             {
-                using var doc = JsonDocument.Parse(text);
+                using var doc = JsonDocument.Parse(rawBody);
                 if (doc.RootElement.TryGetProperty("detail", out var detail) && detail.GetString() is { Length: > 0 } message)
-                    return message;
+                    parsedDetail = message;
             }
         }
         catch
         {
         }
 
-        return response.StatusCode switch
+        var summary = parsedDetail ?? response.StatusCode switch
         {
             HttpStatusCode.UnprocessableEntity => Localizer.Get(LocKeys.Remote_UnsupportedOp),
             HttpStatusCode.Conflict => Localizer.Get(LocKeys.Remote_Conflict),
             _ => Localizer.Get(LocKeys.Remote_ServerError, (int)response.StatusCode),
         };
+        var reqMethod = method ?? response.RequestMessage?.Method.Method ?? "HTTP";
+        var reqPath = path ?? response.RequestMessage?.RequestUri?.AbsolutePath ?? "";
+        var snippet = parsedDetail ?? ErrorDiagnostics.ExtractHttpErrorDetail(rawBody);
+        return ErrorDiagnostics.Format(
+            summary: summary,
+            operation: $"远端请求 ({reqMethod} {reqPath})".Trim(),
+            target: Name,
+            host: Connection.Host,
+            extra: [("响应", snippet is { Length: > 0 } ? $"HTTP {(int)response.StatusCode} · {snippet}" : $"HTTP {(int)response.StatusCode}")]);
     }
 
     private static string Favorites(bool favorites, char separator = '?') => favorites ? $"{separator}favorites=true" : "";

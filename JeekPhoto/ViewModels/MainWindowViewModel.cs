@@ -188,7 +188,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPairFailed, ex.Message);
+            var detail = ex.Message.Contains("时间：", StringComparison.Ordinal)
+                ? ex.Message
+                : ErrorDiagnostics.Format(summary: ex.Message, operation: "电脑互联配对", error: ex);
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPairFailed, detail);
         }
         finally
         {
@@ -211,7 +214,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            MeshMessage = Localizer.Get(LocKeys.Sync_MeshSyncError, ex.Message);
+            var detail = ex.Message.Contains("时间：", StringComparison.Ordinal)
+                ? ex.Message
+                : ErrorDiagnostics.Format(summary: ex.Message, operation: "电脑互联全部同步", error: ex);
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshSyncError, detail);
         }
         finally
         {
@@ -229,7 +235,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPeerFailed, ex.Message);
+            var detail = ex.Message.Contains("时间：", StringComparison.Ordinal)
+                ? ex.Message
+                : ErrorDiagnostics.Format(summary: ex.Message, operation: "电脑互联同步", error: ex, target: deviceId);
+            MeshMessage = Localizer.Get(LocKeys.Sync_MeshPeerFailed, detail);
         }
         finally
         {
@@ -1763,7 +1772,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SettingsMessage = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
+            var detail = ErrorDiagnostics.Format(summary: ex.Message, operation: "保存设置", error: ex);
+            SettingsMessage = Localizer.Get(LocKeys.Sync_SaveFailed, detail);
         }
     }
 

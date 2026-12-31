@@ -81,7 +81,19 @@ fun UpdatePrompt() {
         is UpdateState.Failed -> AlertDialog(
             onDismissRequest = AppUpdater::dismiss,
             title = { Text("更新失败") },
-            text = { Text(s.message) },
+            text = {
+                if (!s.details.isNullOrBlank()) {
+                    DiagnosticErrorCard(
+                        summary = s.message,
+                        details = s.details,
+                        summaryTestTag = "updateErrorSummary",
+                        detailsTestTag = "updateErrorDetails",
+                        copyTestTag = "updateErrorCopy",
+                    )
+                } else {
+                    Text(s.message)
+                }
+            },
             confirmButton = { TextButton(onClick = AppUpdater::dismiss) { Text("确定") } },
         )
         UpdateState.UpToDate -> LaunchedEffect(Unit) {

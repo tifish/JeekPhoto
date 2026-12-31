@@ -15,6 +15,8 @@ import com.tinyfish.jeekphoto.BuildConfig
 import com.tinyfish.jeekphoto.MainActivity
 import com.tinyfish.jeekphoto.api.models.AppRelease
 import com.tinyfish.jeekphoto.net.ServerConnection
+import com.tinyfish.jeekphoto.util.ErrorDiagnostics
+import com.tinyfish.jeekphoto.util.HttpStatusException
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -41,7 +43,7 @@ sealed interface UpdateState {
     /** The user has to allow this app to install apps once; then [AppUpdater.install] again. */
     data class NeedsPermission(val file: File) : UpdateState
     data class Installing(val sessionId: Int? = null, val awaitingConfirmation: Boolean = false) : UpdateState
-    data class Failed(val message: String) : UpdateState
+    data class Failed(val message: String, val details: String? = null) : UpdateState
 }
 
 /**
@@ -101,13 +103,41 @@ object AppUpdater {
                 response.code() == 404 -> null
                 response.isSuccessful -> response.body()
                 else -> {
-                    if (manual) _state.value = UpdateState.Failed("无法检查更新：HTTP ${response.code()}")
+                    if (manual) {
+                        val raw = runCatching { response.errorBody()?.string() }.getOrNull()
+                        val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(raw)
+                        val ex = HttpStatusException(
+                            method = "GET",
+                            path = "/api/v1/app",
+                            host = connection.activeHost,
+                            code = response.code(),
+                            serverDetail = detail,
+                            bodySnippet = snippet,
+                        )
+                        val diag = ErrorDiagnostics.format(
+                            operation = "检查更新",
+                            error = ex,
+                            targetName = connection.config.serverName,
+                            host = connection.activeHost,
+                            network = connection.currentNetworkDescription(),
+                        )
+                        _state.value = UpdateState.Failed(diag.summary, diag.details)
+                    }
                     return
                 }
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            if (manual) _state.value = UpdateState.Failed("无法检查更新：${e.message}")
+            if (manual) {
+                val diag = ErrorDiagnostics.format(
+                    operation = "检查更新",
+                    error = e,
+                    targetName = connection.config.serverName,
+                    host = connection.activeHost,
+                    network = connection.currentNetworkDescription(),
+                )
+                _state.value = UpdateState.Failed(diag.summary, diag.details)
+            }
             return
         }
 
@@ -159,7 +189,15 @@ object AppUpdater {
                 _state.value = UpdateState.Idle
                 throw e
             }
-            _state.value = UpdateState.Failed("下载失败：${e.message}")
+            val diag = ErrorDiagnostics.format(
+                operation = "下载更新包 v${release.versionCode}",
+                error = e,
+                targetName = connection.config.serverName,
+                host = connection.activeHost,
+                network = connection.currentNetworkDescription(),
+                extra = listOf("目标版本" to "v${release.versionCode} (${release.propertySize} B)"),
+            )
+            _state.value = UpdateState.Failed(diag.summary, diag.details)
             return
         }
         install(context, target)
@@ -168,7 +206,18 @@ object AppUpdater {
     private suspend fun downloadFromPairedServer(connection: ServerConnection, release: AppRelease, target: File) {
         val request = Request.Builder().url("${ServerConnection.BASE_URL}api/v1/app/apk").build()
         connection.client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            if (!response.isSuccessful) {
+                val raw = runCatching { response.body.string() }.getOrNull()
+                val (detail, snippet) = ErrorDiagnostics.extractHttpErrorDetail(raw)
+                throw HttpStatusException(
+                    method = "GET",
+                    path = "/api/v1/app/apk",
+                    host = connection.activeHost,
+                    code = response.code,
+                    serverDetail = detail,
+                    bodySnippet = snippet,
+                )
+            }
             val digest = MessageDigest.getInstance("SHA-256")
             val total = response.body.contentLength().takeIf { it > 0 } ?: release.propertySize
             var done = 0L
@@ -189,7 +238,9 @@ object AppUpdater {
             }
             val hash = digest.digest().joinToString("") { "%02X".format(it) }
             if (done != release.propertySize || !hash.equals(release.sha256, ignoreCase = true)) {
-                throw IOException("安装包校验失败")
+                throw IOException(
+                    "安装包校验失败（大小 actual=$done expected=${release.propertySize}，SHA256 actual=${hash.take(12)} expected=${release.sha256.take(12)}）",
+                )
             }
         }
     }
@@ -265,7 +316,17 @@ object AppUpdater {
             if (!committed) {
                 withContext(NonCancellable + Dispatchers.IO) { finish(app, sessionId) }
                 _state.value = if (e is CancellationException) UpdateState.Idle
-                    else UpdateState.Failed("安装失败：${e.message}")
+                else {
+                    val diag = ErrorDiagnostics.format(
+                        operation = "安装更新包",
+                        error = e,
+                        extra = listOf(
+                            "文件" to "${file.name} (${file.length()} B)",
+                            "系统" to "Android API ${Build.VERSION.SDK_INT} (${app.packageName})",
+                        ),
+                    )
+                    UpdateState.Failed(diag.summary, diag.details)
+                }
             }
             if (e is CancellationException) throw e
         } finally {
@@ -302,14 +363,27 @@ object AppUpdater {
                 checkNotNull(confirm) { "无法打开安装确认界面" }
                 activity.startActivity(confirm)
             } catch (e: Exception) {
-                complete(activity.applicationContext, id, UpdateState.Failed("安装失败：${e.message}"))
+                val diag = ErrorDiagnostics.format(
+                    operation = "启动系统安装确认",
+                    error = e,
+                    extra = listOf("系统" to "Android API ${Build.VERSION.SDK_INT} (session=$id)"),
+                )
+                complete(activity.applicationContext, id, UpdateState.Failed(diag.summary, diag.details))
             }
         } else {
             val result = when (status) {
                 PackageInstaller.STATUS_SUCCESS -> UpdateState.Idle
                 PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateState.Failed("已取消更新")
-                else -> UpdateState.Failed("安装失败：" +
-                    (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "未知错误"))
+                else -> {
+                    val statusMsg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "未知错误"
+                    val diag = ErrorDiagnostics.formatCustom(
+                        summary = "安装更新失败（状态码 $status）",
+                        operation = "系统安装 APK",
+                        reason = "PackageInstaller status=$status: $statusMsg",
+                        extra = listOf("系统" to "Android API ${Build.VERSION.SDK_INT} (${activity.packageName}, session=$id)"),
+                    )
+                    UpdateState.Failed(diag.summary, diag.details)
+                }
             }
             if (status == PackageInstaller.STATUS_SUCCESS) _available.value = null
             complete(activity.applicationContext, id, result)
