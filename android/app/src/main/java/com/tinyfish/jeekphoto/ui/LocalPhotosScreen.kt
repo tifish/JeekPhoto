@@ -1008,7 +1008,7 @@ fun LocalPhotosScreen(
         AlertDialog(
             onDismissRequest = { needsFolderWrite = false; pendingDeleteJob = null; deletionTargets = arrayListOf() },
             title = { Text("授权删除目录中的照片") },
-            text = { Text("请在系统文件选择器中重新选择“$writeAlbumName”，允许 JeekPhoto 写入此目录。") },
+            text = { Text("请在系统文件选择器中重新选择“$writeAlbumName”，允许极客相册写入此目录。") },
             confirmButton = { TextButton(onClick = {
                 needsFolderWrite = false
                 writeTarget = writeAlbumId

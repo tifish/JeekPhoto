@@ -103,7 +103,7 @@ fun AppRoot(pendingPairLink: String?, onPairLinkConsumed: () -> Unit) {
         val uri = PairingUri.parse(link)
         if (uri == null) {
             pairError = ErrorDiagnostics.formatCustom(
-                summary = "这不是 JeekPhoto 的配对二维码。",
+                summary = "这不是极客相册的配对二维码。",
                 operation = "解析配对链接",
                 reason = "内容不符合 jeekphoto://pair 格式（长度 ${link.length}）",
             )

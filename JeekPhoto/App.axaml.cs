@@ -64,6 +64,7 @@ public partial class App : Application
             };
             McpAdapterInstaller.Install();
             DebugMcpServer.Start();
+            TrayText = AppVersion.FormatTrayBrandText(AppLocalization.AppName);
             if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } trayIcon)
                 trayIcon.ToolTipText = TrayText;
             Program.ActivationRequested += () => Dispatcher.UIThread.Post(ShowMainWindow);
@@ -201,7 +202,7 @@ public partial class App : Application
         // The content model stays loaded only while there are items to recognize.
         SleepGuard.Update(phoneActive || activeSessions.Count > 0 || status.ImageWorkers > 0 || status.Scanning || status.ContentDevice.Length > 0 || status.FaceDevice.Length > 0 || status.FacesGrouping);
 
-        var brand = AppVersion.TrayBrandText;
+        var brand = AppVersion.FormatTrayBrandText(AppLocalization.AppName);
         var activityPaused = status.GenerationPaused || Host.Governor.AllowedParallelism(1) == 0;
         TrayText = !status.ServerEnabled ? Localizer.Get(LocKeys.Tray_StatusServiceDisabled, brand, status.PhotoCount, status.VideoCount)
             : !status.Listening ? Localizer.Get(LocKeys.Tray_StatusNotRunning, brand, status.ListenError)
@@ -372,7 +373,7 @@ public partial class App : Application
         AboutWindow.ShowFor(
             owner ?? ActiveWindowOrNull(),
             AppWindowIcon,
-            appName: "JeekPhoto",
+            appName: AppLocalization.AppName,
             subtitle: Localizer.Get(LocKeys.About_SubtitleServer),
             versionDisplay: AppVersion.DisplayText,
             isDev: AppVersion.IsDev,

@@ -63,7 +63,7 @@ fun UpdatePrompt() {
         is UpdateState.NeedsPermission -> AlertDialog(
             onDismissRequest = AppUpdater::dismiss,
             title = { Text("需要安装权限") },
-            text = { Text("请在打开的设置页里允许 JeekPhoto 安装应用，然后回来点“安装”。") },
+            text = { Text("请在打开的设置页里允许极客相册安装应用，然后回来点“安装”。") },
             confirmButton = { TextButton(onClick = { scope.launch { AppUpdater.install(context, s.file) } }) { Text("安装") } },
             dismissButton = { TextButton(onClick = AppUpdater::dismiss) { Text("取消") } },
         )

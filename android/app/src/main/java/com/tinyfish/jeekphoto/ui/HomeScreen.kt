@@ -59,7 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import com.tinyfish.jeekphoto.R
 import com.tinyfish.jeekphoto.offline.OfflineKind
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tinyfish.jeekphoto.JeekPhotoApp
@@ -263,7 +265,8 @@ fun HomeScreen(
                         if (compactLandscape && selected == HomeTab.SEARCH) {
                             CompactSearchBar(search, Modifier.fillMaxWidth().padding(end = 4.dp))
                         } else {
-                            val title = if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { "JeekPhoto" } else Tabs.first { it.tab == selected }.label
+                            val fallbackTitle = stringResource(R.string.app_name)
+                            val title = if (selected == HomeTab.FOLDERS) connection.config.serverName.ifBlank { fallbackTitle } else Tabs.first { it.tab == selected }.label
                             Text(
                                 if (favoritesOnly && selected in FilteredTabs) "$title · 收藏" else title,
                                 style = if (compactLandscape) MaterialTheme.typography.titleMedium else LocalTextStyle.current,

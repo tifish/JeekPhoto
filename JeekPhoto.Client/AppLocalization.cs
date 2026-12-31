@@ -23,6 +23,10 @@ public static class AppLocalization
     public static bool IsChinese =>
         Localizer.Language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
 
+    public static string AppName => Localizer.Get(LocKeys.App_Name);
+
+    public static string ViewerAppName => Localizer.Get(LocKeys.App_ViewerName);
+
     public static string ListSeparator => IsChinese ? "、" : ", ";
 
     public static string CommaSeparator => IsChinese ? "，" : ", ";

@@ -51,7 +51,7 @@ object LanDiscovery {
             timeoutMs = timeoutMs,
             discoveryPort = discoveryPort,
             targetAddress = targetAddress,
-            defaultName = "JeekPhoto 电脑",
+            defaultName = "极客相册电脑",
         ).mapNotNull { server ->
             val hosts = orderPairingHosts(server.hosts.filter { isLanHost(it) })
             if (hosts.isEmpty()) null

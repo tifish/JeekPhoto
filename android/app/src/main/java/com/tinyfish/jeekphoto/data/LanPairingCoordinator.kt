@@ -267,7 +267,7 @@ class LanPairingCoordinator(
                     if (manual) _lastScanMessage.value = null
                 } else if (manual) {
                     _lastScanMessage.value = if (discovered.isEmpty()) {
-                        "未发现局域网内的 JeekPhoto 电脑。"
+                        "未发现局域网内的极客相册电脑。"
                     } else {
                         "局域网内的电脑均已配对或已忽略。"
                     }

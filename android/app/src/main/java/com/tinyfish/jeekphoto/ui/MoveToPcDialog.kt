@@ -626,7 +626,7 @@ internal fun MoveQueueBanner(
                     TextButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("JeekPhoto 移动诊断", copyPayload))
+                            cm?.setPrimaryClip(ClipData.newPlainText("极客相册 移动诊断", copyPayload))
                             Toast.makeText(context, "已复制诊断信息", Toast.LENGTH_SHORT).show()
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),

@@ -133,7 +133,7 @@ public partial class App : Application
         source.UnpairRequested += () => Dispatcher.UIThread.Post(() => _ = UnpairAsync());
         source.SwitchServerRequested += (next, isManual) => Dispatcher.UIThread.Post(() => _ = OnPairedAsync(next, manualPinned: isManual, preserveCache: true));
         var session = new BrowserSession(source, Path.Combine(Program.DataDirectory, "Browser.json"));
-        var title = $"JeekPhoto · {source.Name}" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
+        var title = FormatBrowserTitle(source.Name);
         var browser = new BrowserViewModel(session);
         source.Connection.SetCanAutoSwitchWhenConnected(() => browser.Viewer is null);
         browser.PropertyChanged += (_, args) =>
@@ -235,12 +235,18 @@ public partial class App : Application
         }
     }
 
+    private static string FormatBrowserTitle(string serverName) =>
+        $"{AppLocalization.ViewerAppName} · {serverName}" + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
+
     private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
     {
         if (PairWindow is { } pairWindow)
             pairWindow.Title = Localizer.Get(LocKeys.Pair_WindowTitle) + (Program.IsDebugBuild ? $" [Debug {Program.InstanceId}]" : "");
-        if (Browser?.Browser is { } vm)
+        if (Browser is { } browser)
         {
+            if (Source is { } source)
+                browser.Title = FormatBrowserTitle(source.Name);
+            var vm = browser.Browser;
             if (vm.MobileDownloadAction is { } mobileDl)
                 vm.MobileDownloadAction = mobileDl with { Label = Localizer.Get(LocKeys.Tray_MobileDownload) };
             if (vm.AboutAction is { } about)
@@ -253,7 +259,7 @@ public partial class App : Application
         AboutWindow.ShowFor(
             owner,
             Icon,
-            appName: "JeekPhotoViewer",
+            appName: AppLocalization.ViewerAppName,
             subtitle: Localizer.Get(LocKeys.About_SubtitleViewer),
             versionDisplay: ViewerUpdater.DisplayVersion,
             isDev: ViewerUpdater.IsDev,

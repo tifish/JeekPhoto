@@ -21,7 +21,10 @@ public static class AppVersion
     public static string DisplayText { get; } = UpdateVersion.FormatVersionDisplay(Major, BuildTime);
 
     /// <summary>Tray icon brand prefix: includes dev build timestamp only on dev builds.</summary>
-    public static string TrayBrandText { get; } = IsDev && !string.IsNullOrEmpty(BuildTimeText)
-        ? $"JeekPhoto (dev {BuildTimeText})"
-        : "JeekPhoto";
+    public static string TrayBrandText { get; } = FormatTrayBrandText("JeekPhoto");
+
+    /// <summary>Formats a localized tray icon brand prefix, including dev build timestamp only on dev builds.</summary>
+    public static string FormatTrayBrandText(string brandName) => IsDev && !string.IsNullOrEmpty(BuildTimeText)
+        ? $"{brandName} (dev {BuildTimeText})"
+        : brandName;
 }

@@ -158,4 +158,27 @@ public sealed class LocalizationTests
         Assert.Contains("检查更新失败", checkText);
         Assert.Contains("v154", checkText);
     }
+
+    [Fact]
+    public void BrandNames_UseChineseInZhAndEnglishInEn()
+    {
+        AppLocalization.Initialize("en");
+        Assert.Equal("JeekPhoto", AppLocalization.AppName);
+        Assert.Equal("JeekPhotoViewer", AppLocalization.ViewerAppName);
+        Assert.StartsWith("JeekPhoto", AppVersion.FormatTrayBrandText(AppLocalization.AppName));
+        Assert.Equal("JeekPhoto Server", Localizer.Get(LocKeys.Main_WindowTitle));
+        Assert.Equal("JeekPhoto · Browse Photos", Localizer.Get(LocKeys.Browser_WindowTitle));
+        Assert.Equal("About JeekPhoto…", Localizer.Get(LocKeys.Tray_About));
+
+        AppLocalization.ApplyLanguage("zh");
+        Assert.Equal("极客相册", AppLocalization.AppName);
+        Assert.Equal("极客相册浏览端", AppLocalization.ViewerAppName);
+        Assert.StartsWith("极客相册", AppVersion.FormatTrayBrandText(AppLocalization.AppName));
+        Assert.Equal("极客相册 照片服务", Localizer.Get(LocKeys.Main_WindowTitle));
+        Assert.Equal("极客相册 服务控制中心", Localizer.Get(LocKeys.Main_HeroTitle));
+        Assert.Equal("极客相册 · 浏览照片", Localizer.Get(LocKeys.Browser_WindowTitle));
+        Assert.Equal("极客相册 · 远程浏览", Localizer.Get(LocKeys.Browser_RemoteWindowTitle));
+        Assert.Equal("极客相册浏览端 · 配对", Localizer.Get(LocKeys.Pair_WindowTitle));
+        Assert.Equal("关于极客相册…", Localizer.Get(LocKeys.Tray_About));
+    }
 }

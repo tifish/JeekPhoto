@@ -100,18 +100,18 @@ internal static class DownloadPageApi
                <ol>
                  <li>下载后打开安装包。第一次安装时，按提示允许浏览器“安装未知应用”。</li>
                  <li>浏览器提示“文件可能有害”时选择保留，这是因为它不是从应用商店下载的。</li>
-                 <li>装好后打开 JeekPhoto，扫描电脑上的配对二维码。</li>
+                 <li>装好后打开极客相册，扫描电脑上的配对二维码。</li>
                </ol>
                """;
         if (server.WindowsClient.Current() is { Release: var pc })
         {
             body += $"""
-                <h2>电脑客户端</h2>
+                <h2>电脑客户端（极客相册浏览端）</h2>
                 <p class="meta">版本 {pc.VersionCode} · {pc.Size / 1024.0 / 1024:0.0} MB · Windows 10 及以上（64 位）</p>
                 <a class="button" href="{basePath}/{ZipName}">下载电脑客户端</a>
                 <ol>
                   <li>解压到一个固定的文件夹，运行 JeekPhotoViewer.exe。以后有新版本时它会自己更新。</li>
-                  <li>在装有 JeekPhoto 的电脑上打开“设备 → 配对新手机…”，点“复制配对链接”，粘贴到客户端里。</li>
+                  <li>在装有极客相册的电脑上打开“设备 → 配对新手机…”，点“复制配对链接”，粘贴到客户端里。</li>
                 </ol>
                 """;
         }
@@ -124,7 +124,7 @@ internal static class DownloadPageApi
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="robots" content="noindex">
-            <title>安装 JeekPhoto</title>
+            <title>安装极客相册</title>
             <style>
               body { font-family: system-ui, sans-serif; margin: 0; padding: 32px 24px; max-width: 520px; line-height: 1.6;
                      color: #1c1b1f; background: #fffbfe; }
@@ -138,7 +138,7 @@ internal static class DownloadPageApi
             </style>
             </head>
             <body>
-            <h1>JeekPhoto 手机端</h1>
+            <h1>极客相册 手机端</h1>
             <p class="meta">浏览电脑“{{name}}”上的照片</p>
             {{body}}
             </body>

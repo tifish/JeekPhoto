@@ -7,7 +7,7 @@
     <TrayIcon.Icons>
         <TrayIcons>
             <TrayIcon Icon="/Assets/Icon.ico"
-                      ToolTipText="JeekPhoto"
+                      ToolTipText="{loc:Localize App_Name}"
                       Clicked="OnTrayIconClicked">
                 <TrayIcon.Menu>
                     <NativeMenu>

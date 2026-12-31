@@ -119,9 +119,7 @@ for ($i = 0; $i -lt $rawArgs.Length; $i++) {
 
 if ($ViewerMode) {
     $AppName = 'JeekPhotoViewer'
-    $DisplayName = 'JeekPhotoViewer'
     $ExeName = 'JeekPhotoViewer.exe'
-    $ShortcutName = 'JeekPhotoViewer'
     $ManifestFileName = 'viewer-latest.json'
     $DefaultPackageFileName = 'JeekPhotoViewer-win-x64.zip'
     if (-not $InstallDirSpecified) {
@@ -143,9 +141,19 @@ function T {
     return $En
 }
 
+if ($ViewerMode) {
+    $DisplayName = T '极客相册浏览端' 'JeekPhotoViewer'
+    $ShortcutName = T '极客相册浏览端' 'JeekPhotoViewer'
+    $LegacyShortcutNames = @('JeekPhotoViewer', '极客相册浏览端') | Where-Object { $_ -ne $ShortcutName }
+} else {
+    $DisplayName = T '极客相册' 'JeekPhoto'
+    $ShortcutName = T '极客相册' 'JeekPhoto'
+    $LegacyShortcutNames = @('JeekPhoto', '极客相册') | Where-Object { $_ -ne $ShortcutName }
+}
+
 if ($ShowHelp) {
     Write-Host (T `
-        "$DisplayName Windows 一键安装脚本`n`n用法: install.cmd [选项]`n  -InstallDir, --dir <路径>    指定安装目录（默认: %LOCALAPPDATA%\Programs\$AppName）`n  -Source, --source <模式>     下载源: auto（默认自动测速）| cnb（腾讯 CNB）| github`n  -NoLaunch, --no-launch       安装后不自动启动程序`n  -NoShortcuts, --no-shortcuts 不创建快捷方式`n  -NoDesktopShortcut           不创建桌面快捷方式`n  -NoStartMenuShortcut         不创建开始菜单快捷方式`n  -Viewer, --viewer            安装独立远程客户端 JeekPhotoViewer`n  -NoPause, --no-pause         出错时不暂停等待按键`n  -Lang zh|en                  指定输出语言" `
+        "$DisplayName Windows 一键安装脚本`n`n用法: install.cmd [选项]`n  -InstallDir, --dir <路径>    指定安装目录（默认: %LOCALAPPDATA%\Programs\$AppName）`n  -Source, --source <模式>     下载源: auto（默认自动测速）| cnb（腾讯 CNB）| github`n  -NoLaunch, --no-launch       安装后不自动启动程序`n  -NoShortcuts, --no-shortcuts 不创建快捷方式`n  -NoDesktopShortcut           不创建桌面快捷方式`n  -NoStartMenuShortcut         不创建开始菜单快捷方式`n  -Viewer, --viewer            安装独立远程客户端（极客相册浏览端）`n  -NoPause, --no-pause         出错时不暂停等待按键`n  -Lang zh|en                  指定输出语言" `
         "$DisplayName Windows Installer`n`nUsage: install.cmd [options]`n  -InstallDir, --dir <path>    Install directory (default: %LOCALAPPDATA%\Programs\$AppName)`n  -Source, --source <mode>     Mirror: auto (default speed test) | cnb (Tencent CNB) | github`n  -NoLaunch, --no-launch       Do not launch $DisplayName after install`n  -NoShortcuts, --no-shortcuts Do not create shortcuts`n  -NoDesktopShortcut           Do not create Desktop shortcut`n  -NoStartMenuShortcut         Do not create Start Menu shortcut`n  -Viewer, --viewer            Install standalone remote viewer (JeekPhotoViewer)`n  -NoPause, --no-pause         Do not pause on error`n  -Lang zh|en                  Override output language")
     exit 0
 }
@@ -640,6 +648,26 @@ function New-Shortcut {
     }
 }
 
+function Remove-LegacyShortcut {
+    param(
+        [string]$ShortcutPath,
+        [string]$ExpectedTargetPath
+    )
+    if (-not (Test-Path -LiteralPath $ShortcutPath)) { return }
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $existing = $shell.CreateShortcut($ShortcutPath)
+        $existingTarget = [string]$existing.TargetPath
+        if (-not [string]::IsNullOrWhiteSpace($existingTarget) -and
+            [string]::Equals([IO.Path]::GetFullPath($existingTarget), [IO.Path]::GetFullPath($ExpectedTargetPath), [StringComparison]::OrdinalIgnoreCase)) {
+            Remove-Item -LiteralPath $ShortcutPath -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+    } finally {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+    }
+}
+
 $tempRoot = Join-Path $env:TEMP ("$AppName-Install-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $exitCode = 0
 
@@ -860,6 +888,9 @@ try {
             if ($startMenuDir) {
                 $lnk = Join-Path $startMenuDir "$ShortcutName.lnk"
                 New-Shortcut -ShortcutPath $lnk -TargetPath $targetExe -WorkingDirectory $InstallDir
+                foreach ($legacyName in $LegacyShortcutNames) {
+                    Remove-LegacyShortcut -ShortcutPath (Join-Path $startMenuDir "$legacyName.lnk") -ExpectedTargetPath $targetExe
+                }
                 $createdShortcuts += (T '开始菜单' 'Start Menu')
             }
         } catch {
@@ -872,6 +903,9 @@ try {
             if ($desktopDir) {
                 $lnk = Join-Path $desktopDir "$ShortcutName.lnk"
                 New-Shortcut -ShortcutPath $lnk -TargetPath $targetExe -WorkingDirectory $InstallDir
+                foreach ($legacyName in $LegacyShortcutNames) {
+                    Remove-LegacyShortcut -ShortcutPath (Join-Path $desktopDir "$legacyName.lnk") -ExpectedTargetPath $targetExe
+                }
                 $createdShortcuts += (T '桌面' 'Desktop')
             }
         } catch {
