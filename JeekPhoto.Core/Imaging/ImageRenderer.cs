@@ -110,7 +110,7 @@ public sealed class ImageRenderer
         try
         {
             using var stream = Image.Thumbnail(fullPath, size, height: size, size: Enums.Size.Down);
-            return stream.CopyMemory();
+            return CopyMemoryWithGainmap(stream);
         }
         catch (VipsException)
         {
@@ -124,8 +124,40 @@ public sealed class ImageRenderer
         var jpeg = RawPreview.Extract(fullPath) ?? throw new InvalidDataException("No embedded preview in RAW file.");
         // The embedded preview carries no orientation of its own; the RAW's tag applies.
         using var stream = Image.ThumbnailBuffer(jpeg, size, height: size, size: Enums.Size.Down, noRotate: true);
-        using var memory = stream.CopyMemory();
+        using var memory = CopyMemoryWithGainmap(stream);
         return Orient(memory, media.Orientation);
+    }
+
+    /// <summary>
+    /// Materializes both the primary image and any attached Ultra HDR gain map into memory before
+    /// <paramref name="stream"/> is disposed. With libvips' operation cache disabled, disposing the
+    /// thumbnail stream frees the upstream uhdrload gainmap-data buffer while a shallow-copied lazy
+    /// gainmap pipeline still points at it, causing an access violation during uhdrsave.
+    /// </summary>
+    private static Image CopyMemoryWithGainmap(Image stream)
+    {
+        var memory = stream.CopyMemory();
+        try
+        {
+            using var gainmap = stream.Gainmap;
+            if (gainmap is null)
+                return memory;
+
+            using var gainmapMemory = gainmap.CopyMemory();
+            var updated = memory.Mutate(m =>
+            {
+                if (m.Contains("gainmap-data"))
+                    m.Remove("gainmap-data");
+                m.Set(GValue.ImageType, "gainmap", gainmapMemory);
+            });
+            memory.Dispose();
+            return updated;
+        }
+        catch
+        {
+            memory.Dispose();
+            throw;
+        }
     }
 
     private static Image LoadWithMagick(string fullPath, int size)
