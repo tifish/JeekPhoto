@@ -80,14 +80,17 @@ public class UpdateVersionAndPayloadTests
             File.WriteAllText(paths.SettingsFile, """{"PhotoRoot":"D:\\Photo"}""");
             var legacyLoaded = ServerSettings.Load(paths);
             Assert.Equal(ServerSettings.DefaultUpdateCheckIntervalHours, legacyLoaded.UpdateCheckIntervalHours);
+            Assert.True(legacyLoaded.AutoDownloadUpdates);
             Assert.False(legacyLoaded.DisableUpdateMirror);
 
             legacyLoaded.UpdateCheckIntervalHours = 24;
+            legacyLoaded.AutoDownloadUpdates = false;
             legacyLoaded.DisableUpdateMirror = true;
             legacyLoaded.Save(paths);
 
             var reloaded = ServerSettings.Load(paths);
             Assert.Equal(24, reloaded.UpdateCheckIntervalHours);
+            Assert.False(reloaded.AutoDownloadUpdates);
             Assert.True(reloaded.DisableUpdateMirror);
         }
         finally

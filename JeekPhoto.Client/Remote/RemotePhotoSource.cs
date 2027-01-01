@@ -66,6 +66,18 @@ public sealed class RemotePhotoSource : IPhotoSource, IBrowserSettingsProvider
 
     public void RequestSwitchServer(RemoteConfig nextConfig) => SwitchServerRequested?.Invoke(nextConfig, true);
 
+    /// <summary>Raised when the user toggles automatic update downloads in remote settings.</summary>
+    public event Action<bool>? AutoDownloadUpdatesChanged;
+
+    public void SetAutoDownloadUpdates(bool enabled)
+    {
+        if (Config.AutoDownloadUpdates == enabled)
+            return;
+        Config.AutoDownloadUpdates = enabled;
+        SaveConfig();
+        AutoDownloadUpdatesChanged?.Invoke(enabled);
+    }
+
     public void SaveConfig() => Config.Save(_configPath);
 
     public string Name => Config.ServerName.Length > 0 ? Config.ServerName : "JeekPhoto";

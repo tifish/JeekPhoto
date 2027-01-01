@@ -132,6 +132,12 @@
                                 Command="{Binding UnpairCommand}" VerticalAlignment="Center" />
                     </Grid>
                     <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" />
+                    <StackPanel Spacing="4">
+                        <CheckBox x:Name="AutoDownloadUpdatesCheckBox" IsChecked="{Binding AutoDownloadUpdates}"
+                                  Content="{loc:Localize Settings_AutoDownloadUpdates}" />
+                        <TextBlock Text="{loc:Localize Settings_ViewerAutoDownloadUpdatesHint}" Classes="muted" TextWrapping="Wrap" Margin="28,0,0,0" />
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" />
                     <DockPanel>
                         <TextBlock Text="{loc:Localize RemoteSettings_ClientVersion}" Classes="muted" VerticalAlignment="Center" />
                         <TextBlock x:Name="VersionText" Text="{Binding VersionText}" Classes="muted" HorizontalAlignment="Right" VerticalAlignment="Center" />

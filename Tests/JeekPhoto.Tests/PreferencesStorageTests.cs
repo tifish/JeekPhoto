@@ -43,6 +43,7 @@ public sealed class PreferencesStorageTests : IDisposable
             Language = "en",
             Theme = "light",
             UpdateCheckIntervalHours = 24,
+            AutoDownloadUpdates = false,
             DisableUpdateMirror = true,
         }.Save(legacyPaths);
 
@@ -51,6 +52,7 @@ public sealed class PreferencesStorageTests : IDisposable
         Assert.Equal("en", roaming.Language);
         Assert.Equal("light", roaming.Theme);
         Assert.Equal(24, roaming.UpdateCheckIntervalHours);
+        Assert.False(roaming.AutoDownloadUpdates);
         Assert.True(roaming.DisableUpdateMirror);
         Assert.True(File.Exists(Path.Combine(_userRoamingConfig, "settings.json")));
     }
@@ -69,6 +71,7 @@ public sealed class PreferencesStorageTests : IDisposable
         Assert.Equal(portableConfig, snap.ActiveRoamingConfigDir);
         Assert.Equal("zh", store.Roaming.Language);
         Assert.Equal("dark", store.Roaming.Theme);
+        Assert.True(store.Roaming.AutoDownloadUpdates);
     }
 
     [Fact]

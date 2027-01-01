@@ -52,10 +52,11 @@ public static class DebugMcpContract
             "Check CNB + GitHub fixed latest channel for desktop updates and independently sync the PC's local Android companion APK even when the desktop check fails.",
             new() { ["manual"] = Prop("boolean", "Allow checking even on dev builds (default true).") }),
         Tool("update_ui_probe",
-            "Inspect or trigger the tray update menu item and management window Software Update card state (status, click_tray_update, check_from_main_window).",
+            "Inspect or trigger the tray update menu item, management window Software Update card, auto-download toggle, and idle gate state.",
             new()
             {
-                ["action"] = Prop("string", "status (default), click_tray_update, or check_from_main_window."),
+                ["action"] = Prop("string", "status (default), click_tray_update, check_only, or set_auto_download."),
+                ["enabled"] = Prop("boolean", "For set_auto_download: true or false."),
             }),
         Tool("show_pairing_window", "Open the management window and the pairing QR code window.", new()),
         Tool("show_browser",

@@ -10,6 +10,7 @@ using JeekPhoto.Client;
 using JeekPhoto.Client.Remote;
 using JeekPhoto.Client.ViewModels;
 using JeekPhoto.Client.Views;
+using JeekPhoto.Core;
 using JeekTools;
 using JeekTools.Update;
 using Microsoft.Extensions.Logging;
@@ -144,7 +145,9 @@ public partial class App : Application
         };
         var window = new BrowserWindow(browser, title) { Icon = Icon };
         Browser = window;
-        var updater = Updater = new ViewerUpdater(source, browser);
+        var updater = Updater = new ViewerUpdater(source, browser, CaptureIdleState);
+        source.AutoDownloadUpdatesChanged += enabled => updater.SetAutoDownloadUpdates(enabled);
+        source.Offline.Changed += () => _ = updater.TryAutoApplyIfIdleAsync();
         browser.MobileDownloadAction = new PageAction(Localizer.Get(LocKeys.Tray_MobileDownload), () =>
         {
             MobileDownloadWindow.ShowFor(window, Icon, ViewerUpdater.CreateMobileDownloadResolver());
@@ -155,8 +158,16 @@ public partial class App : Application
             ShowAbout(window, updater);
             return Task.CompletedTask;
         });
-        // Once per run, after the server first answers; Debug builds only when asked.
-        var checkedForUpdate = Program.IsDebugBuild || ViewerUpdater.IsDev;
+        // Check once after first connect and periodically every 6h; Debug/dev builds only when asked.
+        var skipAutoCheck = Program.IsDebugBuild || ViewerUpdater.IsDev;
+        var checkedForUpdate = skipAutoCheck;
+        DispatcherTimer? updateTimer = null;
+        if (!skipAutoCheck)
+        {
+            updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+            updateTimer.Tick += (_, _) => _ = updater.CheckAsync();
+            updateTimer.Start();
+        }
         source.StatusChanged += () =>
         {
             if (checkedForUpdate || source.Status != ConnectionStatus.Connected)
@@ -166,6 +177,7 @@ public partial class App : Application
         };
         window.Closed += (_, _) =>
         {
+            updateTimer?.Stop();
             if (ReferenceEquals(Browser, window))
                 Browser = null;
         };
@@ -229,6 +241,7 @@ public partial class App : Application
             config.CacheLimitGb = old?.CacheLimitGb ?? config.CacheLimitGb;
             config.Language = old?.Language ?? config.Language;
             config.Theme = old?.Theme ?? config.Theme;
+            config.AutoDownloadUpdates = old?.AutoDownloadUpdates ?? config.AutoDownloadUpdates;
             config.Save(ConfigPath);
             RemoteConfig.SaveClientDeviceId(Program.DataDirectory, config.DeviceId);
             ShowBrowser(config, manualPinned: manualPinned);
@@ -238,6 +251,24 @@ public partial class App : Application
         {
             Desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
         }
+    }
+
+    private ViewerAutoUpdateIdleState CaptureIdleState()
+    {
+        var hasBrowser = Browser is { IsVisible: true }
+            || Desktop.Windows.OfType<BrowserWindow>().Any(w => w.IsVisible);
+        var hasOtherDialog = PairWindow is { IsVisible: true }
+            || AboutWindow.Current is { IsVisible: true }
+            || Desktop.Windows.Any(w => w is not BrowserWindow && w.IsVisible);
+        var offlineDownloading = Source?.Offline.IsDownloading == true;
+        var videoPlaying = JeekPhoto.Client.Controls.VideoPlayer.HasActivePlayback;
+        return new ViewerAutoUpdateIdleState(
+            AutoDownloadEnabled: Source?.Config.AutoDownloadUpdates ?? true,
+            IsDevBuild: ViewerUpdater.IsDev,
+            BrowserWindowOpen: hasBrowser,
+            PairOrDialogWindowOpen: hasOtherDialog,
+            OfflineDownloadActive: offlineDownloading,
+            VideoPlaybackActive: videoPlaying);
     }
 
     private static string FormatBrowserTitle(string serverName) =>

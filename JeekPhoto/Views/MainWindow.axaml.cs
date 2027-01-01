@@ -211,7 +211,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            await App.ApplyAvailableUpdateAsync(this);
+            await App.ApplyAvailableUpdateAsync();
         }
         catch (Exception ex)
         {

@@ -123,6 +123,9 @@ public sealed class OfflineStore : IDisposable
     /// <summary>The item being downloaded, for the progress line.</summary>
     public string? Activity { get; private set; }
 
+    /// <summary>Whether an offline download is actively transferring media.</summary>
+    public bool IsDownloading => Activity is not null;
+
     public IReadOnlyList<OfflineSet> Sets
     {
         get

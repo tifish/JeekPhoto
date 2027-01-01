@@ -497,6 +497,7 @@ internal static class DebugMcpServer
                     ["roamingLanguage"] = roaming.Language,
                     ["roamingTheme"] = roaming.Theme,
                     ["roamingUpdateIntervalHours"] = roaming.UpdateCheckIntervalHours,
+                    ["roamingAutoDownloadUpdates"] = roaming.AutoDownloadUpdates,
                     ["roamingDisableUpdateMirror"] = roaming.DisableUpdateMirror,
                 };
                 if (switchResult is not null)
@@ -654,16 +655,27 @@ internal static class DebugMcpServer
         {
             var action = args["action"]?.GetValue<string>() ?? "status";
             if (string.Equals(action, "click_tray_update", StringComparison.OrdinalIgnoreCase))
-                await Dispatcher.UIThread.InvokeAsync(() => CurrentApp.TriggerTrayUpdateActionAsync(showPromptIfAvailable: false));
-            else if (string.Equals(action, "check_from_main_window", StringComparison.OrdinalIgnoreCase))
+                await Dispatcher.UIThread.InvokeAsync(() => CurrentApp.TriggerTrayUpdateActionAsync(autoApply: false));
+            else if (string.Equals(action, "check_only", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(action, "check_from_main_window", StringComparison.OrdinalIgnoreCase))
             {
                 await Dispatcher.UIThread.InvokeAsync(async () =>
                 {
                     CurrentApp.ShowMainWindow(selectStatusTab: true);
-                    if ((CurrentApp.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow?.DataContext is MainWindowViewModel vm)
-                        await vm.CheckForUpdatesCommand.ExecuteAsync(null);
+                    await CurrentApp.Host.Updater.CheckWithCompanionAsync(manual: true);
                 });
             }
+            else if (string.Equals(action, "set_auto_download", StringComparison.OrdinalIgnoreCase))
+            {
+                var enabled = args["enabled"]?.GetValue<bool>()
+                    ?? throw new ArgumentException("enabled is required for set_auto_download.");
+                await CurrentApp.Host.UpdateSettingsAsync(s => s.AutoDownloadUpdates = enabled);
+            }
+
+            var serverStatus = await Task.Run(Server.GetStatus);
+            var activeSyncCount = SyncStatusFormatter.BuildActiveSessions(
+                Server.Sync.GetStatuses(),
+                Server.MeshSync.GetActiveSyncs()).Count;
 
             var info = await OnUiAsync(() =>
             {
@@ -671,20 +683,32 @@ internal static class DebugMcpServer
                 var snap = CurrentApp.Host.Updater.Snapshot;
                 var mainWin = (CurrentApp.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as MainWindow;
                 var vm = mainWin?.DataContext as MainWindowViewModel;
+                var idleState = CurrentApp.CaptureAutoUpdateIdleState(serverStatus, activeSyncCount);
+                var idleDecision = AutoUpdateIdlePolicy.EvaluateDesktopServer(idleState);
+                var blockReasons = new JsonArray();
+                foreach (var r in idleDecision.Reasons)
+                    blockReasons.Add(r.ToString());
                 return new JsonObject
                 {
                     ["state"] = snap.State.ToString(),
                     ["hasAvailableUpdate"] = snap.HasAvailableUpdate,
+                    ["isReadyToInstall"] = snap.IsReadyToInstall,
+                    ["isApplying"] = snap.IsApplying,
                     ["availableVersion"] = snap.Available?.Manifest.DisplayVersion,
+                    ["deferredReason"] = snap.DeferredReason.ToString(),
                     ["lastError"] = snap.LastError,
                     ["lastErrorKind"] = snap.LastErrorKind.ToString(),
                     ["lastCheckedAt"] = snap.LastCheckedAt?.ToString("O"),
+                    ["autoDownloadUpdates"] = Server.Settings.AutoDownloadUpdates,
                     ["disableMirror"] = snap.DisableMirror,
                     ["intervalHours"] = Server.Settings.UpdateCheckIntervalHours,
+                    ["idleCanAutoInstall"] = idleDecision.CanAutoInstall,
+                    ["idleBlockReasons"] = blockReasons,
                     ["trayMenuHeader"] = trayItem?.Header,
                     ["trayMenuEnabled"] = trayItem?.IsEnabled,
                     ["trayText"] = CurrentApp.TrayText,
                     ["mainWindowOpen"] = mainWin is { IsVisible: true },
+                    ["mainWindowAutoDownloadChecked"] = vm?.AutoDownloadUpdates,
                     ["mainWindowUpdateStatus"] = vm?.UpdateStatusText,
                     ["mainWindowUpdateBadgeVisible"] = vm?.HasAvailableUpdate,
                     ["mainWindowUpdateBadgeText"] = vm?.UpdateBadgeText,

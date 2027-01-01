@@ -32,7 +32,7 @@ public sealed class AppHost
         Preferences.RoamingSettingsReloaded += OnRoamingSettingsReloaded;
         VideoPlayer.ActivePlaybackChanged += Governor.SetLocalPlaybackActive;
         Models = new ModelInstaller(Paths, Server);
-        Updater = new AppUpdateService(Paths, settings.DisableUpdateMirror);
+        Updater = new AppUpdateService(Paths, settings.DisableUpdateMirror, settings.AutoDownloadUpdates);
         Server.RefreshAppUpdateAsync = EnsureFreshCompanionApkForPhoneAsync;
     }
 
@@ -95,7 +95,7 @@ public sealed class AppHost
                 if (syncPreferences)
                     Preferences.SyncFromServerSettings(settings);
                 await Server.ApplySettingsAsync(settings);
-                Updater.Configure(Server.Settings.DisableUpdateMirror);
+                Updater.Configure(Server.Settings.DisableUpdateMirror, Server.Settings.AutoDownloadUpdates);
                 if (Server.Settings.ServerEnabled && Server.IsRunning && (!wasRunning || previousPort != Server.Port))
                     EnsureFirewall();
             }).ConfigureAwait(false);

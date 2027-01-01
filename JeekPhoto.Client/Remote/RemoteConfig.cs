@@ -99,6 +99,9 @@ public sealed class RemoteConfig
     /// <summary>UI theme preference: "" (follow system), "light", or "dark".</summary>
     public string Theme { get; set; } = "";
 
+    /// <summary>When true, automatically download updates in the background and install when idle.</summary>
+    public bool AutoDownloadUpdates { get; set; } = true;
+
     /// <summary>The device token, DPAPI-protected, base64.</summary>
     public string ProtectedToken { get; set; } = "";
 

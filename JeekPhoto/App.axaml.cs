@@ -25,7 +25,9 @@ public partial class App : Application
 {
     private static readonly ILogger Log = LogManager.CreateLogger(nameof(App));
     private static readonly TimeSpan StartupUpdateCheckDelay = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan AutoUpdateClientActivityCooldown = TimeSpan.FromMinutes(2);
     private bool _exiting;
+    private int _idleApplyCheckInFlight;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly DispatcherTimer _companionSyncTimer = new() { Interval = TimeSpan.FromMinutes(30) };
     private readonly DispatcherTimer _updateCheckTimer = new();
@@ -131,6 +133,7 @@ public partial class App : Application
                 (window.DataContext as IDisposable)?.Dispose();
                 if (ReferenceEquals(Desktop.MainWindow, window))
                     Desktop.MainWindow = null;
+                _ = EvaluateIdleAutoUpdateAsync();
             };
         }
 
@@ -219,10 +222,18 @@ public partial class App : Application
             : Localizer.Get(LocKeys.Tray_StatusIdle, brand, status.PhotoCount, status.VideoCount);
         if (phoneActive)
             TrayText += Localizer.Get(LocKeys.Tray_StatusPhoneActiveSuffix);
-        if (Host.Updater.Available is { } availableUpdate)
+        var updateSnapshot = Host.Updater.Snapshot;
+        if (updateSnapshot.IsReadyToInstall && updateSnapshot.StagedUpdate is { } stagedUpdate)
+            TrayText += Localizer.Get(LocKeys.Tray_StatusUpdateReadySuffix, stagedUpdate.DisplayVersion);
+        else if (updateSnapshot.IsDownloading && updateSnapshot.Available is { } downloadingUpdate)
+            TrayText += Localizer.Get(LocKeys.Tray_StatusUpdateDownloadingSuffix, downloadingUpdate.Manifest.DisplayVersion);
+        else if (updateSnapshot.Available is { } availableUpdate)
             TrayText += Localizer.Get(LocKeys.Tray_StatusUpdateAvailableSuffix, availableUpdate.Manifest.DisplayVersion);
         if (TrayIcon.GetIcons(this)?.FirstOrDefault() is { } icon)
             icon.ToolTipText = TrayText;
+
+        if (updateSnapshot.IsReadyToInstall)
+            _ = EvaluateIdleAutoUpdateAsync(status, activeSessions.Count);
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
@@ -243,8 +254,7 @@ public partial class App : Application
                 vm.MobileDownloadAction = mobile with { Label = Localizer.Get(LocKeys.TopBar_MobileDownloadTip) };
             if (vm.AboutAction is { } about)
                 vm.AboutAction = about with { Label = Localizer.Get(LocKeys.TopBar_AboutTip) };
-            if (Host.Updater.Available is { } available && vm.Update is not null)
-                vm.Update = CreateBrowserUpdateAction(available);
+            RefreshBrowserUpdateAction(Host.Updater.Snapshot);
             RefreshBrowserSyncIndicator();
         }
     });
@@ -303,6 +313,7 @@ public partial class App : Application
         {
             if (ReferenceEquals(CurrentLanPairingWindow, window))
                 CurrentLanPairingWindow = null;
+            _ = EvaluateIdleAutoUpdateAsync();
         };
         window.Show();
         if (window.WindowState == WindowState.Minimized)
@@ -329,6 +340,7 @@ public partial class App : Application
         {
             if (ReferenceEquals(CurrentFolderSetupWindow, window))
                 CurrentFolderSetupWindow = null;
+            _ = EvaluateIdleAutoUpdateAsync();
         };
         window.Show();
         if (window.WindowState == WindowState.Minimized)
@@ -372,8 +384,10 @@ public partial class App : Application
             Host);
 
     /// <summary>Opens the About &amp; Update dialog.</summary>
-    public AboutWindow ShowAbout(Window? owner = null) =>
-        AboutWindow.ShowFor(
+    public AboutWindow ShowAbout(Window? owner = null)
+    {
+        var wasOpen = AboutWindow.Current is not null;
+        var window = AboutWindow.ShowFor(
             owner ?? ActiveWindowOrNull(),
             AppWindowIcon,
             appName: AppLocalization.AppName,
@@ -383,6 +397,10 @@ public partial class App : Application
             buildTimeText: AppVersion.BuildTimeText,
             checkUpdateAsync: CheckUpdateForAboutAsync,
             openMobileDownload: () => ShowMobileDownload(AboutWindow.Current));
+        if (!wasOpen)
+            window.Closed += (_, _) => _ = EvaluateIdleAutoUpdateAsync();
+        return window;
+    }
 
     private Window? ActiveWindowOrNull() =>
         Browser is { IsVisible: true } browser ? browser
@@ -396,6 +414,8 @@ public partial class App : Application
         AppLocalization.ApplyLanguage(Host.Server.Settings.Language);
         AppTheme.ApplyTheme(Host.Server.Settings.Theme);
         ConfigureUpdateCheckTimer();
+        if (Host.Server.Settings.AutoDownloadUpdates && Host.Updater.Snapshot.IsReadyToInstall)
+            _ = EvaluateIdleAutoUpdateAsync();
     });
 
     private void ConfigureUpdateCheckTimer()
@@ -487,6 +507,11 @@ public partial class App : Application
             item.Header = Localizer.Get(LocKeys.Tray_CheckingUpdates);
             item.IsEnabled = false;
         }
+        else if (snapshot.IsApplying)
+        {
+            item.Header = Localizer.Get(LocKeys.Tray_Applying);
+            item.IsEnabled = false;
+        }
         else if (snapshot.IsDownloading)
         {
             var progress = snapshot.DownloadProgress;
@@ -500,6 +525,11 @@ public partial class App : Application
                 item.Header = Localizer.Get(LocKeys.Tray_Updating);
             }
             item.IsEnabled = false;
+        }
+        else if (snapshot.IsReadyToInstall && snapshot.StagedUpdate is { } staged)
+        {
+            item.Header = Localizer.Get(LocKeys.Tray_UpdateReady, staged.DisplayVersion);
+            item.IsEnabled = true;
         }
         else if (snapshot.Available is { } available)
         {
@@ -518,44 +548,127 @@ public partial class App : Application
         if (_exiting)
             return;
         RefreshTrayUpdateMenuItem(snapshot);
+        RefreshBrowserUpdateAction(snapshot);
+        if (snapshot.IsReadyToInstall)
+            _ = EvaluateIdleAutoUpdateAsync();
     });
 
     private void OnUpdateAvailableChanged(UpdateCheckResult? available) => Dispatcher.UIThread.Post(() =>
     {
         if (_exiting)
             return;
-        if (Browser?.Browser is { } vm)
-            vm.Update = available is not null ? CreateBrowserUpdateAction(available) : null;
+        RefreshBrowserUpdateAction(Host.Updater.Snapshot);
         _ = UpdateBackgroundStateAsync();
     });
 
-    private PageAction CreateBrowserUpdateAction(UpdateCheckResult check) =>
-        new(Localizer.Get(LocKeys.Update_ActionLabel, check.Manifest.DisplayVersion), () =>
-        {
-            ShowAbout(Browser);
-            return Task.CompletedTask;
-        });
-
-    public async Task ApplyAvailableUpdateAsync(Window? owner, UpdateCheckResult? specific = null)
+    private void RefreshBrowserUpdateAction(DesktopUpdateSnapshot snapshot)
     {
-        var check = specific ?? Host.Updater.Available;
-        if (check is null || Host.Updater.Snapshot.IsDownloading)
+        if (Browser?.Browser is not { } vm)
+            return;
+        vm.Update = CreateBrowserUpdateAction(snapshot);
+    }
+
+    private PageAction? CreateBrowserUpdateAction(DesktopUpdateSnapshot snapshot)
+    {
+        if (snapshot.IsReadyToInstall && snapshot.StagedUpdate is { } staged)
+        {
+            return new PageAction(Localizer.Get(LocKeys.Update_ActionReadyLabel, staged.DisplayVersion), () =>
+            {
+                _ = ApplyAvailableUpdateAsync();
+                return Task.CompletedTask;
+            });
+        }
+
+        if (snapshot.IsDownloading && snapshot.Available is { } downloading)
+        {
+            var progress = snapshot.DownloadProgress;
+            var label = progress?.TotalBytes is > 0
+                ? Localizer.Get(LocKeys.Tray_UpdatingPct, (int)Math.Round(Math.Clamp((double)progress.ReceivedBytes / progress.TotalBytes.Value, 0, 1) * 100))
+                : Localizer.Get(LocKeys.Update_DownloadingToast, downloading.Manifest.DisplayVersion);
+            return new PageAction(label, () =>
+            {
+                ShowMainWindow(selectStatusTab: true);
+                return Task.CompletedTask;
+            });
+        }
+
+        if (snapshot.Available is { } available)
+        {
+            return new PageAction(Localizer.Get(LocKeys.Update_ActionLabel, available.Manifest.DisplayVersion), () =>
+            {
+                ShowMainWindow(selectStatusTab: true);
+                _ = ApplyAvailableUpdateAsync(available);
+                return Task.CompletedTask;
+            });
+        }
+
+        return null;
+    }
+
+    internal DesktopAutoUpdateIdleState CaptureAutoUpdateIdleState(ServerStatus status, int activeSyncCount)
+    {
+        var hasVisibleBrowser = Browser is { IsVisible: true }
+            || Desktop.Windows.OfType<BrowserWindow>().Any(w => w.IsVisible);
+        var hasVisibleInteractive = Desktop.MainWindow is { IsVisible: true }
+            || AboutWindow.Current is { IsVisible: true }
+            || ServerMobileDownloadWindow.Current is { IsVisible: true }
+            || CurrentLanPairingWindow is { IsVisible: true }
+            || CurrentFolderSetupWindow is { IsVisible: true }
+            || Desktop.Windows.Any(w => w is not BrowserWindow && w.IsVisible);
+        var clientActive = Host.Server.ActiveApiRequests > 0
+            || (Host.Server.LastPhoneRequest is { } lastReq && DateTimeOffset.Now - lastReq < AutoUpdateClientActivityCooldown);
+
+        return new DesktopAutoUpdateIdleState(
+            AutoDownloadEnabled: Host.Server.Settings.AutoDownloadUpdates,
+            IsDevBuild: AppVersion.IsDev,
+            BrowserWindowOpen: hasVisibleBrowser,
+            InteractiveWindowOpen: hasVisibleInteractive,
+            Scanning: status.Scanning,
+            ActiveImageWorkers: status.ImageWorkers,
+            VideoConversionActive: Host.Server.Videos?.IsConverting == true,
+            ContentIndexingActive: status.ContentDevice.Length > 0,
+            FaceProcessingActive: status.FaceDevice.Length > 0 || status.FacesGrouping,
+            SyncActive: activeSyncCount > 0,
+            ClientRequestActive: clientActive,
+            ModelInstallActive: Host.Models.Running,
+            CompanionApkSyncActive: Host.Updater.IsCompanionSyncing);
+    }
+
+    internal async Task EvaluateIdleAutoUpdateAsync(ServerStatus? precomputedStatus = null, int? precomputedActiveSyncCount = null)
+    {
+        if (_exiting || !Host.Server.Settings.AutoDownloadUpdates || !Host.Updater.Snapshot.IsReadyToInstall)
+            return;
+        if (Interlocked.CompareExchange(ref _idleApplyCheckInFlight, 1, 0) != 0)
             return;
 
-        var dialogOwner = owner ?? Desktop.MainWindow as Window ?? ActiveWindowOrNull();
-        if (dialogOwner is { IsVisible: true })
+        try
         {
-            var prompt = AppVersion.IsDev
-                ? Localizer.Get(LocKeys.Update_ConfirmDevPrompt, check.Manifest.DisplayVersion)
-                : Localizer.Get(LocKeys.Update_ConfirmPrompt, check.Manifest.DisplayVersion);
-            var confirmed = await Dialogs.ConfirmAsync(
-                dialogOwner,
-                Localizer.Get(LocKeys.Update_ConfirmTitle),
-                prompt,
-                Localizer.Get(LocKeys.About_ApplyBtn));
-            if (!confirmed)
+            var status = precomputedStatus ?? await Task.Run(Host.Server.GetStatus);
+            var activeSyncCount = precomputedActiveSyncCount ?? SyncStatusFormatter.BuildActiveSessions(
+                Host.Server.Sync.GetStatuses(),
+                Host.Server.MeshSync.GetActiveSyncs()).Count;
+
+            if (_exiting || !Host.Updater.Snapshot.IsReadyToInstall)
                 return;
+
+            var idleState = await Dispatcher.UIThread.InvokeAsync(() => CaptureAutoUpdateIdleState(status, activeSyncCount));
+            await Host.Updater.TryAutoApplyIfIdleAsync(idleState, PrepareForSelfUpdateAsync);
         }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Idle auto-update evaluation failed: {ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _idleApplyCheckInFlight, 0);
+        }
+    }
+
+    public async Task ApplyAvailableUpdateAsync(UpdateCheckResult? specific = null)
+    {
+        var check = specific ?? Host.Updater.Available;
+        if (check is null || Host.Updater.Snapshot.IsApplying)
+            return;
 
         try
         {
@@ -571,24 +684,48 @@ public partial class App : Application
         }
     }
 
-    internal async Task TriggerTrayUpdateActionAsync(bool showPromptIfAvailable = true)
+    public async Task ManualCheckAndUpdateAsync()
+    {
+        if (_exiting || Host.Updater.Snapshot.IsBusy)
+            return;
+
+        try
+        {
+            await Host.Updater.ManualCheckAndUpdateAsync(PrepareForSelfUpdateAsync);
+        }
+        catch (OperationCanceledException)
+        {
+            Log.ZLogInformation($"Manual desktop update cancelled by user");
+        }
+        catch (Exception ex)
+        {
+            Log.ZLogWarning(ex, $"Manual desktop update failed");
+        }
+    }
+
+    internal async Task TriggerTrayUpdateActionAsync(bool autoApply = true)
     {
         if (_exiting)
             return;
 
         ShowMainWindow(selectStatusTab: true);
         var snapshot = Host.Updater.Snapshot;
-        if (snapshot.IsChecking || snapshot.IsDownloading)
+        if (snapshot.IsBusy)
             return;
 
-        if (snapshot.Available is { } available)
+        if (!autoApply)
         {
-            if (showPromptIfAvailable)
-                await ApplyAvailableUpdateAsync(Desktop.MainWindow, available);
+            await Host.Updater.CheckWithCompanionAsync(manual: true);
             return;
         }
 
-        await Host.Updater.CheckWithCompanionAsync(manual: true);
+        if (snapshot.Available is { } available)
+        {
+            await ApplyAvailableUpdateAsync(available);
+            return;
+        }
+
+        await ManualCheckAndUpdateAsync();
     }
 
     private async Task<AboutUpdateInfo> CheckUpdateForAboutAsync(CancellationToken ct)
@@ -706,9 +843,7 @@ public partial class App : Application
                         ShowAbout(Browser);
                         return Task.CompletedTask;
                     }),
-                    Update = Host.Updater.Available is { } available
-                        ? CreateBrowserUpdateAction(available)
-                        : null,
+                    Update = CreateBrowserUpdateAction(Host.Updater.Snapshot),
                 };
                 window = new BrowserWindow(vm, DebugInstanceContext.DecorateTitle(Localizer.Get(LocKeys.Browser_WindowTitle)))
                 {
@@ -723,6 +858,7 @@ public partial class App : Application
             {
                 if (ReferenceEquals(Browser, window))
                     Browser = null;
+                _ = EvaluateIdleAutoUpdateAsync();
             };
             Browser = window;
             RefreshBrowserSyncIndicator();

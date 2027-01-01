@@ -305,12 +305,20 @@ public sealed class PhotoServer : IAsyncDisposable
     public AccessGuard Guard { get; } = new();
 
     private long _lastPhoneRequestTicks;
+    private int _activeApiRequests;
 
     /// <summary>When a paired phone last made a request; drives the sleep guard.</summary>
     public DateTimeOffset? LastPhoneRequest =>
         Interlocked.Read(ref _lastPhoneRequestTicks) is var ticks and > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero).ToLocalTime() : null;
 
+    /// <summary>Number of authenticated non-SSE client HTTP requests currently in flight.</summary>
+    public int ActiveApiRequests => Volatile.Read(ref _activeApiRequests);
+
     internal void MarkPhoneRequest() => Interlocked.Exchange(ref _lastPhoneRequestTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+    internal void BeginApiRequest() => Interlocked.Increment(ref _activeApiRequests);
+
+    internal void EndApiRequest() => Interlocked.Decrement(ref _activeApiRequests);
 
     /// <summary>
     /// A pairing QR code payload. <paramref name="hosts"/> overrides the advertised addresses

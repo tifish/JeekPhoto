@@ -245,7 +245,18 @@ internal static class PairingApi
                     context.Items[DeviceContextKey] = device;
                     if (device.Id != "ephemeral")
                         server.MarkPhoneRequest();
-                    await next(context);
+                    var trackRequest = !IsLongLivedEventStream(path);
+                    if (trackRequest)
+                        server.BeginApiRequest();
+                    try
+                    {
+                        await next(context);
+                    }
+                    finally
+                    {
+                        if (trackRequest)
+                            server.EndApiRequest();
+                    }
                     return;
                 }
             }
@@ -267,6 +278,10 @@ internal static class PairingApi
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         });
     }
+
+    private static bool IsLongLivedEventStream(PathString path) =>
+        path.Value is { Length: > 0 } value
+        && value.EndsWith("/events", StringComparison.OrdinalIgnoreCase);
 
     private static string Address(HttpContext context)
     {

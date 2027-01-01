@@ -20,6 +20,7 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
     private readonly BrowserViewModel _browser;
     private bool _updatingLanguage;
     private bool _updatingTheme;
+    private bool _updatingAutoDownload;
 
     public RemoteSettingsViewModel(RemotePhotoSource source, BrowserViewModel browser)
     {
@@ -31,6 +32,7 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         _selectedLanguageIndex = AppLocalization.LanguageCodeToIndex(source.Config.Language);
         _themeOptions = AppTheme.BuildThemeOptions();
         _selectedThemeIndex = AppTheme.ThemeCodeToIndex(source.Config.Theme);
+        _autoDownloadUpdates = source.Config.AutoDownloadUpdates;
         _source.StatusChanged += () => Dispatcher.UIThread.Post(Refresh);
         Refresh();
     }
@@ -98,6 +100,16 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
         AppLocalization.ApplyLanguage(code);
     }
 
+    [ObservableProperty]
+    private bool _autoDownloadUpdates = true;
+
+    partial void OnAutoDownloadUpdatesChanged(bool value)
+    {
+        if (_updatingAutoDownload)
+            return;
+        _source.SetAutoDownloadUpdates(value);
+    }
+
     public string ServerName => _source.Name;
 
     public string PairedHosts => string.Join(AppLocalization.ListSeparator, _source.Config.Hosts);
@@ -140,6 +152,15 @@ public sealed partial class RemoteSettingsViewModel : ObservableObject
 
     private void Refresh()
     {
+        _updatingAutoDownload = true;
+        try
+        {
+            AutoDownloadUpdates = _source.Config.AutoDownloadUpdates;
+        }
+        finally
+        {
+            _updatingAutoDownload = false;
+        }
         ConnectionText = _source.Status switch
         {
             ConnectionStatus.Connected => Localizer.Get(LocKeys.RemoteSettings_Connected, _source.Connection.Host),

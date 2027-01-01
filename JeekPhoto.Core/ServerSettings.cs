@@ -54,6 +54,9 @@ public sealed class ServerSettings
     /// <summary>Automatic update check interval in hours (6 = every 6h, 24 = daily, 168 = weekly, 0 = never).</summary>
     public int UpdateCheckIntervalHours { get; set; } = DefaultUpdateCheckIntervalHours;
 
+    /// <summary>When true, automatically download updates in the background and install when idle.</summary>
+    public bool AutoDownloadUpdates { get; set; } = true;
+
     /// <summary>When true, disable Tencent CNB mirror and check/download updates from GitHub only.</summary>
     public bool DisableUpdateMirror { get; set; }
 

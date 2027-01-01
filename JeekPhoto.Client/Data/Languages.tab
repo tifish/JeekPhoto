@@ -49,8 +49,10 @@ Tray_OpenLogs	Open Logs Folder	打开日志目录
 Tray_CheckUpdates	Check for Updates	检查更新
 Tray_CheckingUpdates	Checking for Updates…	正在检查更新…
 Tray_UpdateAvailable	Update to {0}…	发现新版本 {0}，立即更新…
+Tray_UpdateReady	Restart to Update ({0})	新版本 {0} 已就绪，立即重启更新
 Tray_Updating	Downloading Update…	正在下载更新…
 Tray_UpdatingPct	Downloading Update ({0}%)…	正在下载更新（{0}%）…
+Tray_Applying	Installing Update…	正在安装更新…
 Tray_About	About JeekPhoto…	关于极客相册…
 Tray_Exit	Exit	退出
 Tray_StatusServiceDisabled	{0} · {1:N0} photos, {2:N0} videos (Server port disabled)	{0} · 照片 {1:N0}，视频 {2:N0}（服务端口已关闭）
@@ -69,6 +71,8 @@ Tray_StatusFacesGrouping	{0} · Grouping faces	{0} · 正在给人脸分组
 Tray_StatusIdle	{0} · {1:N0} photos, {2:N0} videos	{0} · 照片 {1:N0}，视频 {2:N0}
 Tray_StatusPhoneActiveSuffix	 (Phone accessing)	（手机正在访问）
 Tray_StatusUpdateAvailableSuffix	 · Update {0} available	 · 有新版本 {0}
+Tray_StatusUpdateDownloadingSuffix	 · Downloading update {0}	 · 正在下载更新 {0}
+Tray_StatusUpdateReadySuffix	 · Update {0} ready	 · 新版本 {0} 已就绪
 Nav_Folders	Folders	文件夹
 Nav_FoldersTip	Folders (Ctrl+1)	文件夹（Ctrl+1）
 Nav_Timeline	Timeline	时间
@@ -416,6 +420,8 @@ Update_SourceCnb	Tencent CNB Mirror	腾讯 CNB 镜像
 Update_SourcePairedServer	Paired Server	已配对服务器
 Update_ActionLabel	Update to {0}	更新到 {0}
 Update_ActionLabelV	Update to v{0}	更新到 v{0}
+Update_ActionReadyLabel	Restart to {0}	重启更新到 {0}
+Update_ActionReadyLabelV	Restart to v{0}	重启更新到 v{0}
 Update_CompanionUpdated	Local Android APK updated automatically to {0}.	本地手机端安装包已自动更新到 {0}。
 Update_CompanionUpToDate	Local Android APK is already up to date ({0}).	本地手机端安装包已是最新 {0}。
 Update_DesktopCheckFailedWithApk	PC update check failed ({0}). {1}	PC 端检查更新失败（{0}）。{1}
@@ -433,10 +439,25 @@ Update_NotConnected	Not connected to server.	未连接服务器。
 Update_HashMismatch	Downloaded file checksum mismatch. Please try again later.	下载的文件校验失败，请稍后再试。
 Update_IncompletePackage	Update package is incomplete.	安装包不完整。
 Update_AlreadyDownloading	An update download is already in progress.	已有更新正在下载中。
-Update_ConfirmTitle	Install Update	安装更新
-Update_ConfirmPrompt	Download and install JeekPhoto {0} now? The server will restart briefly after downloading.	是否立即下载并安装极客相册 {0}？下载完成后服务将短暂重启以完成更新。
-Update_ConfirmDevPrompt	Download and replace this dev build with release {0} now? The server will restart briefly after downloading.	当前为开发版，是否立即下载并覆盖升级到正式版 {0}？下载完成后服务将短暂重启。
 Update_ApplyWithVersion	Download & Update ({0})	下载并更新（{0}）
+Update_InstallNowWithVersion	Restart & Update ({0})	立即重启更新（{0}）
+Update_ReadyAutoHint	Update {0} is downloaded and ready. It will install automatically once the browser window is closed and background tasks are idle.	新版本 {0} 已下载就绪，将在未打开浏览界面且无后台操作时自动完成更新。
+Update_ReadyDeferredHint	Update {0} is downloaded and ready. Waiting for idle to install ({1}).	新版本 {0} 已下载就绪，等待空闲时自动更新（当前：{1}）。
+Update_ReadyManualHint	Update {0} is downloaded and ready. Click "Restart & Update" to install now.	新版本 {0} 已下载就绪，点击“立即重启更新”即可安装。
+Update_ApplyingStatus	Saving state and installing update {0}…	正在保存状态并安装更新 {0}，即将重启…
+Update_BlockBrowserOpen	browser window open	浏览窗口已打开
+Update_BlockInteractiveWindow	management or dialog window open	管理窗口或弹窗已打开
+Update_BlockScanning	scanning photo library	正在扫描照片库
+Update_BlockImageGen	generating thumbnails	正在生成缩略图
+Update_BlockVideoConvert	converting videos	正在转换视频
+Update_BlockContentIndex	indexing photo content	正在识别画面内容
+Update_BlockFaceProcess	detecting or grouping faces	正在识别或聚类人脸
+Update_BlockSync	syncing devices	正在同步设备
+Update_BlockClientRequest	remote device active	手机或远程设备正在访问
+Update_BlockModelInstall	installing AI models	正在安装 AI 模型
+Update_BlockCompanionSync	syncing mobile APK	正在同步手机安装包
+Update_BlockOfflineDownload	downloading offline media	正在下载离线内容
+Update_BlockVideoPlayback	playing video	正在播放视频
 Update_LastCheckedSuffix	 (checked at {0})	（上次检查 {0}）
 MobileDl_Title	Scan to Download Mobile App (Android)	扫码下载手机端 (Android)
 MobileDl_ProbingHeadline	Testing Tencent CNB and GitHub download speeds to pick the faster QR link…	正在测试腾讯 CNB 与 GitHub 下载速度，自动选择更快的扫码地址…
@@ -548,6 +569,7 @@ Main_QuickMobileDl	Scan to Download Mobile…	扫码下载手机端…
 Main_QuickAbout	About & Updates…	关于与检查更新…
 Main_CardUpdate	Software Update	软件更新
 Main_UpdateBadgeAvailable	New: {0}	新版本 {0}
+Main_UpdateBadgeReady	Ready: {0}	已就绪 {0}
 Main_UpdateIdleRelease	Auto-check: {0}. Click "Check for Updates" to check now.	自动检查：{0}。也可点击“检查更新”立即检测。
 Main_UpdateIdleDev	Dev build skips automatic updates. Click "Check for Updates" to check the latest release.	开发版默认跳过自动更新，点击“检查更新”可手动检查线上最新版。
 Main_CardNetwork	Network & Security	网络服务与安全
@@ -774,6 +796,9 @@ Settings_UpdateWeekly	Weekly	每周
 Settings_UpdateNever	Never	从不
 Settings_UpdateChannelHint	Checks Tencent CNB Mirror and GitHub in parallel.	并行检查腾讯 CNB 镜像与 GitHub（固定 latest 通道）。
 Settings_UpdateChannelGitHubOnly	Using GitHub only (mirror disabled).	当前仅使用 GitHub 检查与下载更新。
+Settings_AutoDownloadUpdates	Automatically download updates	自动下载更新
+Settings_AutoDownloadUpdatesHint	Downloads updates in the background and installs automatically when the browser window is closed and no background tasks are running. When turned off, new versions are only notified without automatic download or install.	检测到新版本后自动在后台下载，并在未打开浏览界面且无后台操作时自动完成更新；关闭后仅提示新版本，不自动下载或安装。
+Settings_ViewerAutoDownloadUpdatesHint	Downloads updates in the background and installs automatically when idle (no browser window open and no offline downloads running). When turned off, new versions are only notified.	检测到新版本后自动在后台下载，并在未打开浏览界面且无离线下载等后台任务时自动完成更新；关闭后仅提示新版本。
 Settings_DisableUpdateMirror	Disable mirror (use GitHub only)	禁用镜像（仅使用 GitHub）
 Settings_ServerEnabled	Enable PC network server port (on by default for phone access, sync, and QR download)	启用 PC 网络服务端口（默认开启，供手机连接、同步和扫码下载；可随时手工关闭）
 Settings_AutoStart	Start automatically on Windows sign-in (auto-restart every minute on crash)	登录 Windows 时自动启动（意外退出后每分钟自动重启）

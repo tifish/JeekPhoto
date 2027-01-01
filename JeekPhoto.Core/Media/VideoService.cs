@@ -58,6 +58,9 @@ public sealed class VideoService : IDisposable
 
     public bool Paused { get; set; }
 
+    /// <summary>Whether at least one ffmpeg video conversion is currently running.</summary>
+    public bool IsConverting => !_progress.IsEmpty;
+
     public void Start() => _worker = Task.Run(() => LoopAsync(_stop.Token));
 
     public void Wake()

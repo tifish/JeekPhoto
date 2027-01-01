@@ -867,6 +867,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             UpdateIntervalOptions = BuildUpdateIntervalOptions();
             SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(Server.Settings.UpdateCheckIntervalHours);
+            AutoDownloadUpdates = Server.Settings.AutoDownloadUpdates;
             DisableUpdateMirror = Server.Settings.DisableUpdateMirror;
         }
         finally
@@ -1161,6 +1162,9 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private int _selectedUpdateIntervalIndex;
 
     [ObservableProperty]
+    private bool _autoDownloadUpdates = true;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(UpdateChannelHintText))]
     private bool _disableUpdateMirror;
 
@@ -1203,16 +1207,22 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _isUpdateDownloading;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdate))]
+    [NotifyPropertyChangedFor(nameof(CanApplyUpdate))]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateProgressBar))]
+    private bool _isUpdateApplying;
+
+    [ObservableProperty]
     private bool _updateProgressIndeterminate = true;
 
     [ObservableProperty]
     private double _updateProgressValue;
 
-    public bool CanCheckUpdate => !IsUpdateChecking && !IsUpdateDownloading;
+    public bool CanCheckUpdate => !IsUpdateChecking && !IsUpdateDownloading && !IsUpdateApplying;
 
-    public bool CanApplyUpdate => HasAvailableUpdate && !IsUpdateChecking && !IsUpdateDownloading;
+    public bool CanApplyUpdate => HasAvailableUpdate && !IsUpdateChecking && !IsUpdateDownloading && !IsUpdateApplying;
 
-    public bool ShowUpdateProgressBar => IsUpdateChecking || IsUpdateDownloading;
+    public bool ShowUpdateProgressBar => IsUpdateChecking || IsUpdateDownloading || IsUpdateApplying;
 
     partial void OnSelectedUpdateIntervalIndexChanged(int value)
     {
@@ -1223,6 +1233,15 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         _ = _host.UpdateSettingsAsync(s => s.UpdateCheckIntervalHours = hours);
         RefreshUpdateState(_host.Updater.Snapshot);
+    }
+
+    partial void OnAutoDownloadUpdatesChanged(bool value)
+    {
+        if (_loadingUpdateSettings)
+            return;
+        if (Server.Settings.AutoDownloadUpdates == value)
+            return;
+        _ = _host.UpdateSettingsAsync(s => s.AutoDownloadUpdates = value);
     }
 
     partial void OnDisableUpdateMirrorChanged(bool value)
@@ -1239,7 +1258,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         if (!CanCheckUpdate)
             return;
-        await _host.Updater.CheckWithCompanionAsync(manual: true);
+        if (Avalonia.Application.Current is App app)
+            await app.ManualCheckAndUpdateAsync();
+        else
+            await _host.Updater.CheckWithCompanionAsync(manual: true);
     }
 
     [RelayCommand]
@@ -1255,13 +1277,18 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         IsUpdateChecking = snapshot.IsChecking;
         IsUpdateDownloading = snapshot.IsDownloading;
+        IsUpdateApplying = snapshot.IsApplying;
         HasAvailableUpdate = snapshot.Available is not null;
         UpdateStatusIsError = snapshot.State == DesktopUpdateState.Error;
 
         if (snapshot.Available is { } available)
         {
-            UpdateBadgeText = Localizer.Get(LocKeys.Main_UpdateBadgeAvailable, available.Manifest.DisplayVersion);
-            ApplyUpdateButtonText = Localizer.Get(LocKeys.Update_ApplyWithVersion, available.Manifest.DisplayVersion);
+            UpdateBadgeText = snapshot.IsReadyToInstall
+                ? Localizer.Get(LocKeys.Main_UpdateBadgeReady, available.Manifest.DisplayVersion)
+                : Localizer.Get(LocKeys.Main_UpdateBadgeAvailable, available.Manifest.DisplayVersion);
+            ApplyUpdateButtonText = snapshot.IsReadyToInstall
+                ? Localizer.Get(LocKeys.Update_InstallNowWithVersion, available.Manifest.DisplayVersion)
+                : Localizer.Get(LocKeys.Update_ApplyWithVersion, available.Manifest.DisplayVersion);
             UpdateNotesText = available.Manifest.Notes ?? "";
         }
         else
@@ -1269,6 +1296,14 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             UpdateBadgeText = "";
             ApplyUpdateButtonText = Localizer.Get(LocKeys.About_ApplyBtn);
             UpdateNotesText = "";
+        }
+
+        if (snapshot.IsApplying)
+        {
+            UpdateProgressIndeterminate = true;
+            var ver = snapshot.StagedUpdate?.DisplayVersion ?? snapshot.Available?.Manifest.DisplayVersion ?? "";
+            UpdateStatusText = Localizer.Get(LocKeys.Update_ApplyingStatus, ver);
+            return;
         }
 
         if (snapshot.IsDownloading)
@@ -1308,6 +1343,24 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         if (snapshot.State == DesktopUpdateState.Error)
         {
             UpdateStatusText = FormatErrorStatus(snapshot);
+            return;
+        }
+
+        if (snapshot.IsReadyToInstall && snapshot.StagedUpdate is { } staged)
+        {
+            if (!snapshot.AutoDownloadEnabled)
+            {
+                UpdateStatusText = Localizer.Get(LocKeys.Update_ReadyManualHint, staged.DisplayVersion);
+            }
+            else if (snapshot.DeferredReason != AutoUpdateBlockReason.None
+                && AppLocalization.AutoUpdateBlockReasonLabel(snapshot.DeferredReason) is { Length: > 0 } reasonLabel)
+            {
+                UpdateStatusText = Localizer.Get(LocKeys.Update_ReadyDeferredHint, staged.DisplayVersion, reasonLabel);
+            }
+            else
+            {
+                UpdateStatusText = Localizer.Get(LocKeys.Update_ReadyAutoHint, staged.DisplayVersion);
+            }
             return;
         }
 
@@ -1474,6 +1527,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadingTheme = false;
         _loadingUpdateSettings = true;
         SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(settings.UpdateCheckIntervalHours);
+        AutoDownloadUpdates = settings.AutoDownloadUpdates;
         DisableUpdateMirror = settings.DisableUpdateMirror;
         _loadingUpdateSettings = false;
         OnPropertyChanged(nameof(UpdateChannelHintText));
@@ -1911,6 +1965,7 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             _loadingTheme = false;
             _loadingUpdateSettings = true;
             SelectedUpdateIntervalIndex = ServerSettings.UpdateIntervalHoursToIndex(Server.Settings.UpdateCheckIntervalHours);
+            AutoDownloadUpdates = Server.Settings.AutoDownloadUpdates;
             DisableUpdateMirror = Server.Settings.DisableUpdateMirror;
             _loadingUpdateSettings = false;
             OnPropertyChanged(nameof(UpdateChannelHintText));

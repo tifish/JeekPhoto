@@ -907,6 +907,11 @@
                                     <TextBlock Grid.Column="2" x:Name="UpdateChannelHintText" Text="{Binding UpdateChannelHintText}"
                                                VerticalAlignment="Center" Classes="muted" TextWrapping="Wrap" />
                                 </Grid>
+                                <CheckBox x:Name="AutoDownloadUpdatesCheckBox" IsChecked="{Binding AutoDownloadUpdates}"
+                                          Content="{loc:Localize Settings_AutoDownloadUpdates}" />
+                                <TextBlock x:Name="AutoDownloadUpdatesHintText"
+                                           Text="{loc:Localize Settings_AutoDownloadUpdatesHint}"
+                                           Classes="muted" TextWrapping="Wrap" Margin="28,-4,0,0" />
                                 <CheckBox x:Name="DisableUpdateMirrorCheckBox" IsChecked="{Binding DisableUpdateMirror}"
                                           Content="{loc:Localize Settings_DisableUpdateMirror}" />
                                 <Border Height="1" Background="{DynamicResource BorderHairlineBrush}" Margin="0,2" />

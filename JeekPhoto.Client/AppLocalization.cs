@@ -1,5 +1,6 @@
 using System.Globalization;
 using Jeek.Avalonia.Localization;
+using JeekPhoto.Core;
 using JeekPhoto.Core.Api;
 
 namespace JeekPhoto.Client;
@@ -124,6 +125,24 @@ public static class AppLocalization
             _ => sourceName,
         };
     }
+
+    public static string AutoUpdateBlockReasonLabel(AutoUpdateBlockReason reason) => reason switch
+    {
+        AutoUpdateBlockReason.BrowserWindowOpen => Localizer.Get(LocKeys.Update_BlockBrowserOpen),
+        AutoUpdateBlockReason.InteractiveWindowOpen => Localizer.Get(LocKeys.Update_BlockInteractiveWindow),
+        AutoUpdateBlockReason.Scanning => Localizer.Get(LocKeys.Update_BlockScanning),
+        AutoUpdateBlockReason.ImageGenerationActive => Localizer.Get(LocKeys.Update_BlockImageGen),
+        AutoUpdateBlockReason.VideoConversionActive => Localizer.Get(LocKeys.Update_BlockVideoConvert),
+        AutoUpdateBlockReason.ContentIndexingActive => Localizer.Get(LocKeys.Update_BlockContentIndex),
+        AutoUpdateBlockReason.FaceProcessingActive => Localizer.Get(LocKeys.Update_BlockFaceProcess),
+        AutoUpdateBlockReason.SyncActive => Localizer.Get(LocKeys.Update_BlockSync),
+        AutoUpdateBlockReason.ClientRequestActive => Localizer.Get(LocKeys.Update_BlockClientRequest),
+        AutoUpdateBlockReason.ModelInstallActive => Localizer.Get(LocKeys.Update_BlockModelInstall),
+        AutoUpdateBlockReason.CompanionApkSyncActive => Localizer.Get(LocKeys.Update_BlockCompanionSync),
+        AutoUpdateBlockReason.OfflineDownloadActive => Localizer.Get(LocKeys.Update_BlockOfflineDownload),
+        AutoUpdateBlockReason.VideoPlaybackActive => Localizer.Get(LocKeys.Update_BlockVideoPlayback),
+        _ => "",
+    };
 
     public static string CategoryLabel(SyncCategory category) => category switch
     {

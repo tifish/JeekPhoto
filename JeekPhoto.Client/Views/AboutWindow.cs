@@ -34,6 +34,7 @@ public sealed class AboutWindow : Window
     private readonly ProgressBar _progressBar;
     private readonly Button _checkButton;
     private readonly Button _applyButton;
+    private readonly Button _cancelButton;
     private readonly Button _mobileDownloadButton;
 
     private CancellationTokenSource? _cts;
@@ -174,6 +175,9 @@ public sealed class AboutWindow : Window
         _applyButton.Classes.Add("primary");
         _applyButton.Click += async (_, _) => await ApplyAsync();
 
+        _cancelButton = new Button { Name = "CancelUpdateButton", Content = Localizer.Get(LocKeys.Common_Cancel), IsVisible = false };
+        _cancelButton.Click += (_, _) => CancelPending();
+
         _mobileDownloadButton = new Button
         {
             Name = "AboutMobileDownloadButton",
@@ -194,6 +198,7 @@ public sealed class AboutWindow : Window
         };
         actionRow.Children.Add(_checkButton);
         actionRow.Children.Add(_applyButton);
+        actionRow.Children.Add(_cancelButton);
         actionRow.Children.Add(_mobileDownloadButton);
 
         var footer = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
@@ -252,6 +257,7 @@ public sealed class AboutWindow : Window
         var token = _cts.Token;
         _pendingApply = null;
         _applyButton.IsVisible = false;
+        _cancelButton.IsVisible = true;
         _notesText.IsVisible = false;
         _checkButton.IsEnabled = false;
         _progressBar.IsVisible = true;
@@ -264,7 +270,6 @@ public sealed class AboutWindow : Window
             if (token.IsCancellationRequested)
                 return;
 
-            _progressBar.IsVisible = false;
             _statusText.Text = result.Summary;
             if (!string.IsNullOrWhiteSpace(result.Notes))
             {
@@ -275,11 +280,16 @@ public sealed class AboutWindow : Window
             if (result.HasUpdate && result.ApplyAsync is not null)
             {
                 _pendingApply = result.ApplyAsync;
-                _applyButton.IsVisible = true;
+                await RunApplyAsync(result.ApplyAsync, token);
+                return;
             }
+
+            _progressBar.IsVisible = false;
         }
         catch (OperationCanceledException)
         {
+            _progressBar.IsVisible = false;
+            _statusText.Text = Localizer.Get(LocKeys.About_Cancelled);
         }
         catch (Exception ex)
         {
@@ -288,7 +298,9 @@ public sealed class AboutWindow : Window
         }
         finally
         {
+            _cancelButton.IsVisible = false;
             _checkButton.IsEnabled = true;
+            _applyButton.IsEnabled = _pendingApply is not null;
         }
     }
 
@@ -302,6 +314,24 @@ public sealed class AboutWindow : Window
         var token = _cts.Token;
         _checkButton.IsEnabled = false;
         _applyButton.IsEnabled = false;
+        _cancelButton.IsVisible = true;
+        try
+        {
+            await RunApplyAsync(apply, token);
+        }
+        finally
+        {
+            _cancelButton.IsVisible = false;
+            _checkButton.IsEnabled = true;
+            _applyButton.IsEnabled = _pendingApply is not null;
+        }
+    }
+
+    private async Task RunApplyAsync(
+        Func<IProgress<UpdateDownloadProgress>, CancellationToken, Task> apply,
+        CancellationToken token)
+    {
+        _applyButton.IsVisible = false;
         _progressBar.IsVisible = true;
         _progressBar.IsIndeterminate = true;
         _statusText.Text = Localizer.Get(LocKeys.About_DownloadingSelect);
@@ -331,16 +361,16 @@ public sealed class AboutWindow : Window
         catch (OperationCanceledException)
         {
             _statusText.Text = Localizer.Get(LocKeys.About_Cancelled);
+            _applyButton.IsVisible = _pendingApply is not null;
         }
         catch (Exception ex)
         {
             _statusText.Text = Localizer.Get(LocKeys.About_UpdateFailed, ex.Message);
+            _applyButton.IsVisible = _pendingApply is not null;
         }
         finally
         {
             _progressBar.IsVisible = false;
-            _checkButton.IsEnabled = true;
-            _applyButton.IsEnabled = _pendingApply is not null;
         }
     }
 

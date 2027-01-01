@@ -31,6 +31,9 @@ public sealed class RoamingSettings
     /// <summary>Automatic update check interval in hours (6, 24, 168, or 0).</summary>
     public int UpdateCheckIntervalHours { get; set; } = ServerSettings.DefaultUpdateCheckIntervalHours;
 
+    /// <summary>When true, automatically download updates in the background and install when idle.</summary>
+    public bool AutoDownloadUpdates { get; set; } = true;
+
     /// <summary>When true, disable Tencent CNB mirror and use GitHub only.</summary>
     public bool DisableUpdateMirror { get; set; }
 }
@@ -197,6 +200,7 @@ public sealed class AppPreferencesStore : IDisposable
         target.Language = roaming.Language;
         target.Theme = roaming.Theme;
         target.UpdateCheckIntervalHours = roaming.UpdateCheckIntervalHours;
+        target.AutoDownloadUpdates = roaming.AutoDownloadUpdates;
         target.DisableUpdateMirror = roaming.DisableUpdateMirror;
     }
 
@@ -207,6 +211,7 @@ public sealed class AppPreferencesStore : IDisposable
             r.Language = source.Language;
             r.Theme = source.Theme;
             r.UpdateCheckIntervalHours = source.UpdateCheckIntervalHours;
+            r.AutoDownloadUpdates = source.AutoDownloadUpdates;
             r.DisableUpdateMirror = source.DisableUpdateMirror;
         });
     }
@@ -548,6 +553,7 @@ public sealed class AppPreferencesStore : IDisposable
                     Language = legacy.Language,
                     Theme = legacy.Theme,
                     UpdateCheckIntervalHours = legacy.UpdateCheckIntervalHours,
+                    AutoDownloadUpdates = legacy.AutoDownloadUpdates,
                     DisableUpdateMirror = legacy.DisableUpdateMirror,
                 };
                 NormalizeRoaming(roaming);
@@ -687,6 +693,7 @@ public sealed class AppPreferencesStore : IDisposable
         string.Equals(a.Language, b.Language, StringComparison.OrdinalIgnoreCase)
         && string.Equals(a.Theme, b.Theme, StringComparison.OrdinalIgnoreCase)
         && a.UpdateCheckIntervalHours == b.UpdateCheckIntervalHours
+        && a.AutoDownloadUpdates == b.AutoDownloadUpdates
         && a.DisableUpdateMirror == b.DisableUpdateMirror;
 
     private static MachineSettings CloneMachine(MachineSettings value) =>
