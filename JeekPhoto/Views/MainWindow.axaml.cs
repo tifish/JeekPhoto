@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        WindowPlacement.Attach(this);
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -256,6 +257,7 @@ public partial class MainWindow : Window
         if (_pairing is { } open)
         {
             open.RenewIfUnusable();
+            WindowPlacement.Clamp(open, this);
             open.Activate();
             return open;
         }

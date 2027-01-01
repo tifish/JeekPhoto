@@ -153,11 +153,12 @@ public static class ShortcutsWindow
             Name = "ShortcutsWindow",
             Title = Localizer.Get(LocKeys.Shortcuts_Title),
             Width = 660,
-            Height = 760,
+            Height = 620,
             ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = scroller,
         };
+        WindowPlacement.Attach(window);
         window.KeyDown += (_, e) =>
         {
             if (e.KeyModifiers != KeyModifiers.None)

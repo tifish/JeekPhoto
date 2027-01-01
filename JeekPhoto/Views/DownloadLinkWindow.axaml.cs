@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using QRCoder;
 
@@ -21,6 +22,7 @@ public partial class DownloadLinkWindow : Window
     public DownloadLinkWindow()
     {
         InitializeComponent();
+        WindowPlacement.Attach(this);
         Closed += (_, _) =>
         {
             QrImage.Source = null;

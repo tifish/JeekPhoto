@@ -1578,8 +1578,13 @@ internal static class DebugMcpServer
             sb.AppendLine($"Windows ({desktop.Windows.Count}):");
             foreach (var window in desktop.Windows)
             {
+                var screen = window.Screens?.ScreenFromWindow(window) ?? window.Screens?.Primary;
+                var screenInfo = screen is null
+                    ? ""
+                    : $" WorkingArea={screen.WorkingArea} Scaling={screen.Scaling}";
                 sb.AppendLine($"- {window.GetType().Name} \"{window.Title}\" Visible={window.IsVisible} " +
-                              $"State={window.WindowState} ClientSize={window.ClientSize}");
+                              $"State={window.WindowState} Position={window.Position} ClientSize={window.ClientSize} " +
+                              $"FrameSize={window.FrameSize}{screenInfo}");
             }
         }
 
@@ -2502,6 +2507,7 @@ internal static class DebugMcpServer
         if (_remoteBrowser.WindowState == WindowState.Minimized)
             _remoteBrowser.WindowState = WindowState.Normal;
         _remoteBrowser.Show();
+        WindowPlacement.Clamp(_remoteBrowser);
         _remoteBrowser.Activate();
         return true;
     }

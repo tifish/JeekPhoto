@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using QRCoder;
@@ -23,6 +24,7 @@ public partial class PairingWindow : Window
     public PairingWindow()
     {
         InitializeComponent();
+        WindowPlacement.Attach(this);
     }
 
     public PairingWindow(PhotoServer server) : this()

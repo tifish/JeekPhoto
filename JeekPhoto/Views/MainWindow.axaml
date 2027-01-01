@@ -8,7 +8,7 @@
         Icon="/Assets/Icon.ico"
         Title="{Binding Title}"
         Background="{DynamicResource SurfaceCanvasBrush}"
-        Width="920" Height="700"
+        Width="920" Height="620"
         MinWidth="720" MinHeight="500"
         WindowStartupLocation="CenterScreen">
 

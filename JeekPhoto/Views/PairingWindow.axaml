@@ -8,17 +8,18 @@
         Width="480" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
-    <StackPanel Margin="22" Spacing="14">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="20" Spacing="12">
         <StackPanel Spacing="3">
             <TextBlock Text="{loc:Localize PairingWin_Title}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
             <TextBlock Text="{loc:Localize PairingWin_Guide}"
                        Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
 
-        <Border Classes="card" Padding="18" HorizontalAlignment="Stretch">
-            <StackPanel Spacing="10" HorizontalAlignment="Center">
-                <Border Background="White" Padding="14" HorizontalAlignment="Center" CornerRadius="10">
-                    <Image x:Name="QrImage" Width="280" Height="280" RenderOptions.BitmapInterpolationMode="None" />
+        <Border Classes="card" Padding="14" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                <Border Background="White" Padding="12" HorizontalAlignment="Center" CornerRadius="10">
+                    <Image x:Name="QrImage" Width="220" Height="220" RenderOptions.BitmapInterpolationMode="None" />
                 </Border>
                 <Border Classes="badge badgeInfo" HorizontalAlignment="Center">
                     <TextBlock x:Name="ExpiryText" FontSize="12" HorizontalAlignment="Center" />
@@ -48,4 +49,5 @@
             </StackPanel>
         </DockPanel>
     </StackPanel>
+    </ScrollViewer>
 </Window>

@@ -103,6 +103,7 @@ public partial class App : Application
             return;
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
+        WindowPlacement.Clamp(window);
         window.Activate();
     }
 
@@ -190,6 +191,7 @@ public partial class App : Application
             Icon = Icon,
             Content = new PairView { DataContext = Pair },
         };
+        WindowPlacement.Attach(window);
         window.Closed += (_, _) =>
         {
             if (ReferenceEquals(PairWindow, window))

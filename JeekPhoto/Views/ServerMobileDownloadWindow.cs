@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -8,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Services;
 using JeekTools.Update;
@@ -58,6 +60,7 @@ public sealed class ServerMobileDownloadWindow : Window
         {
             if (_open.WindowState == WindowState.Minimized)
                 _open.WindowState = WindowState.Normal;
+            WindowPlacement.Clamp(_open, owner);
             _open.Activate();
             return _open;
         }
@@ -162,8 +165,8 @@ public sealed class ServerMobileDownloadWindow : Window
         _qrImage = new Image
         {
             Name = "QrImage",
-            Width = 228,
-            Height = 228,
+            Width = 200,
+            Height = 200,
             Stretch = Stretch.Uniform,
         };
         RenderOptions.SetBitmapInterpolationMode(_qrImage, BitmapInterpolationMode.None);
@@ -240,22 +243,28 @@ public sealed class ServerMobileDownloadWindow : Window
         };
         _closeButton.Click += (_, _) => Close();
 
-        Content = new StackPanel
+        Content = new ScrollViewer
         {
-            Margin = new Thickness(20),
-            Spacing = 8,
-            Children =
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new StackPanel
             {
-                _headline,
-                _versionBadge,
-                _progressBar,
-                statusCard,
-                _serviceBlockedSection,
-                _qrSection,
-                _closeButton,
+                Margin = new Thickness(20),
+                Spacing = 8,
+                Children =
+                {
+                    _headline,
+                    _versionBadge,
+                    _progressBar,
+                    statusCard,
+                    _serviceBlockedSection,
+                    _qrSection,
+                    _closeButton,
+                },
             },
         };
 
+        WindowPlacement.Attach(this);
         _host.Updater.CompanionApk.StateChanged += OnCompanionStateChanged;
         Closed += (_, _) => Cleanup();
         Opened += (_, _) => InitializeView();

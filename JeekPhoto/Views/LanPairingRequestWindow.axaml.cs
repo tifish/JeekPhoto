@@ -3,6 +3,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekTools.Sync;
@@ -23,6 +24,7 @@ public partial class LanPairingRequestWindow : Window
     public LanPairingRequestWindow()
     {
         InitializeComponent();
+        WindowPlacement.Attach(this);
     }
 
     public LanPairingRequestWindow(

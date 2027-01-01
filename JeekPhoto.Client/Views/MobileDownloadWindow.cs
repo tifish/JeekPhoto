@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -55,6 +56,7 @@ public sealed class MobileDownloadWindow : Window
         {
             if (_open.WindowState == WindowState.Minimized)
                 _open.WindowState = WindowState.Normal;
+            WindowPlacement.Clamp(_open, owner);
             _open.Activate();
             return _open;
         }
@@ -125,8 +127,8 @@ public sealed class MobileDownloadWindow : Window
         _qrImage = new Image
         {
             Name = "QrImage",
-            Width = 228,
-            Height = 228,
+            Width = 200,
+            Height = 200,
             Stretch = Stretch.Uniform,
         };
         RenderOptions.SetBitmapInterpolationMode(_qrImage, BitmapInterpolationMode.None);
@@ -217,21 +219,27 @@ public sealed class MobileDownloadWindow : Window
         footer.Children.Add(_closeButton);
         footer.Children.Add(_localPageButton);
 
-        Content = new StackPanel
+        Content = new ScrollViewer
         {
-            Margin = new Thickness(20),
-            Spacing = 8,
-            Children =
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new StackPanel
             {
-                _headline,
-                _versionBadge,
-                _progressBar,
-                probeCard,
-                _qrSection,
-                footer,
+                Margin = new Thickness(20),
+                Spacing = 8,
+                Children =
+                {
+                    _headline,
+                    _versionBadge,
+                    _progressBar,
+                    probeCard,
+                    _qrSection,
+                    footer,
+                },
             },
         };
 
+        WindowPlacement.Attach(this);
         Closed += (_, _) => Cleanup();
         Opened += (_, _) => StartProbe();
     }

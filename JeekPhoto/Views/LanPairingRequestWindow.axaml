@@ -9,6 +9,7 @@
         CanResize="False"
         Topmost="True"
         WindowStartupLocation="CenterScreen">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="22" Spacing="14">
         <StackPanel Spacing="4">
             <TextBlock Text="{loc:Localize LanPair_Headline}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
@@ -55,4 +56,5 @@
             </StackPanel>
         </DockPanel>
     </StackPanel>
+    </ScrollViewer>
 </Window>

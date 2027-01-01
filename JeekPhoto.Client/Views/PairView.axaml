@@ -6,6 +6,7 @@
              x:Class="JeekPhoto.Client.Views.PairView"
              x:DataType="r:PairViewModel"
              Background="{DynamicResource SurfaceCanvasBrush}">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <Border Classes="card" MaxWidth="580" Padding="28" CornerRadius="14"
             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
         <StackPanel Spacing="16">
@@ -54,4 +55,5 @@
             </Border>
         </StackPanel>
     </Border>
+    </ScrollViewer>
 </UserControl>

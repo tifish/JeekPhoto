@@ -3,6 +3,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Jeek.Avalonia.Localization;
 using JeekPhoto.Client;
+using JeekPhoto.Client.Views;
 using JeekPhoto.Core;
 using JeekPhoto.Core.Security;
 using JeekPhoto.Services;
@@ -24,6 +25,7 @@ public partial class DeviceSyncFolderSetupWindow : Window
     public DeviceSyncFolderSetupWindow()
     {
         InitializeComponent();
+        WindowPlacement.Attach(this);
     }
 
     public DeviceSyncFolderSetupWindow(AppHost host, PairedDevice device) : this()

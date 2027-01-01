@@ -10,11 +10,12 @@ public sealed class BrowserWindow : Window
     public BrowserWindow(BrowserViewModel browser, string title)
     {
         Title = title;
-        Width = 1320;
-        Height = 880;
+        Width = 1200;
+        Height = 720;
         MinWidth = 640;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowPlacement.Attach(this);
         DataContext = browser;
         Content = new BrowserView { Name = "Browser" };
         Closed += (_, _) => browser.Dispose();

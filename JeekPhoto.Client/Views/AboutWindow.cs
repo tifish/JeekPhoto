@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -55,6 +56,7 @@ public sealed class AboutWindow : Window
         {
             if (_open.WindowState == WindowState.Minimized)
                 _open.WindowState = WindowState.Normal;
+            WindowPlacement.Clamp(_open, owner);
             _open.Activate();
             return _open;
         }
@@ -213,23 +215,29 @@ public sealed class AboutWindow : Window
         };
         infoCard.Classes.Add("card");
 
-        Content = new StackPanel
+        Content = new ScrollViewer
         {
-            Margin = new Thickness(20),
-            Spacing = 10,
-            Children =
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new StackPanel
             {
-                nameText,
-                subtitleText,
-                infoCard,
-                _statusText,
-                _progressBar,
-                _notesText,
-                actionRow,
-                footer,
+                Margin = new Thickness(20),
+                Spacing = 10,
+                Children =
+                {
+                    nameText,
+                    subtitleText,
+                    infoCard,
+                    _statusText,
+                    _progressBar,
+                    _notesText,
+                    actionRow,
+                    footer,
+                },
             },
         };
 
+        WindowPlacement.Attach(this);
         Closed += (_, _) => CancelPending();
     }
 

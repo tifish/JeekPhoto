@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -40,6 +41,7 @@ public static class Dialogs
             RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
         };
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
+        WindowPlacement.Attach(dialog);
 
         var buttonRow = new WrapPanel
         {
@@ -72,15 +74,20 @@ public static class Dialogs
             buttonRow.Children.Add(btn);
         }
 
-        dialog.Content = new StackPanel
+        dialog.Content = new ScrollViewer
         {
-            Margin = new Thickness(22),
-            Spacing = 14,
-            Children =
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new StackPanel
             {
-                new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, LineHeight = 20 },
-                buttonRow,
+                Margin = new Thickness(22),
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, LineHeight = 20 },
+                    buttonRow,
+                },
             },
         };
 
@@ -129,6 +136,7 @@ public static class Dialogs
             RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
         };
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
+        WindowPlacement.Attach(dialog);
 
         var daySummary = AppLocalization.FormatOrganizeDaySummary(items.Select(i => i.TakenAt));
         var summaryText = new TextBlock
@@ -463,6 +471,7 @@ public static class Dialogs
             RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
         };
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
+        WindowPlacement.Attach(dialog);
 
         var pathBox = new TextBox
         {
@@ -606,6 +615,7 @@ public static class Dialogs
             RequestedThemeVariant = parentWindow?.RequestedThemeVariant,
         };
         dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("SurfaceCanvasBrush"));
+        WindowPlacement.Attach(dialog);
         var box = input is null ? null : new TextBox { Text = input, Name = "PromptBox" };
         var ok = new Button { Content = okText, Name = "DialogOkButton", IsDefault = true };
         var isDanger = okText.Contains("删除") || okText.Contains("忘记") || okText.Contains("重新配对") || okText.Contains("吊销") || okText.Contains("断开")
@@ -645,7 +655,12 @@ public static class Dialogs
             buttonRow.Children.Add(cancel);
         buttonRow.Children.Add(ok);
         panel.Children.Add(buttonRow);
-        dialog.Content = panel;
+        dialog.Content = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = panel,
+        };
         dialog.Opened += (_, _) =>
         {
             box?.Focus();
