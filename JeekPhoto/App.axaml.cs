@@ -307,6 +307,7 @@ public partial class App : Application
         window.Show();
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
+        WindowPlacement.Clamp(window);
         window.Activate();
     }
 
@@ -332,6 +333,7 @@ public partial class App : Application
         window.Show();
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
+        WindowPlacement.Clamp(window);
         window.Activate();
     }
 

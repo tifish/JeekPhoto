@@ -219,4 +219,76 @@ public class WindowPlacementTests
         Assert.Equal(600, emptyWork.ClientHeight);
         Assert.Equal(new PixelPoint(12, 34), emptyWork.Position);
     }
+
+    [Theory]
+    [InlineData(1920, 1008, 1.5, 24, 58, 1200, 720, 48, -65)]
+    [InlineData(1920, 1032, 1.75, 28, 68, 1200, 720, -100, -135)]
+    [InlineData(2560, 1344, 2.0, 32, 78, 1200, 720, 64, -87)]
+    [InlineData(3840, 2016, 3.0, 48, 117, 1200, 720, 96, -130)]
+    [InlineData(1528, 1080, 1.5, 24, 58, 1200, 720, -150, -40)]
+    public void ClampBoundsPixels_uses_exact_physical_frame_overhead_across_dpi_scales(
+        int workWidthPx,
+        int workHeightPx,
+        double scaling,
+        int frameExtraWPx,
+        int frameExtraHPx,
+        double desiredW,
+        double desiredH,
+        int desiredX,
+        int desiredY)
+    {
+        var work = new PixelRect(0, 0, workWidthPx, workHeightPx);
+        var result = WindowPlacement.ClampBoundsPixels(
+            work,
+            scaling,
+            desiredW,
+            desiredH,
+            new PixelPoint(desiredX, desiredY),
+            new PixelSize(frameExtraWPx, frameExtraHPx));
+
+        var outerW = (int)Math.Ceiling(result.ClientWidth * scaling) + frameExtraWPx;
+        var outerH = (int)Math.Ceiling(result.ClientHeight * scaling) + frameExtraHPx;
+
+        Assert.True(outerW <= work.Width, $"Outer width {outerW} > work width {work.Width}");
+        Assert.True(outerH <= work.Height, $"Outer height {outerH} > work height {work.Height}");
+        Assert.True(result.Position.X >= work.X);
+        Assert.True(result.Position.Y >= work.Y);
+        Assert.True(result.Position.X + outerW <= work.Right);
+        Assert.True(result.Position.Y + outerH <= work.Bottom);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1008, 48, -65, 1824, 1139, 48, 0, 1824, 1008)]
+    [InlineData(160, 0, 1528, 1080, 40, -120, 1216, 759, 160, 0, 1216, 759)]
+    [InlineData(0, 48, 1920, 1032, 300, 0, 1216, 759, 300, 48, 1216, 759)]
+    [InlineData(0, -1080, 1920, 1008, 200, -1200, 1216, 759, 200, -1080, 1216, 759)]
+    [InlineData(3840, 540, 1920, 1032, 3700, 400, 1216, 759, 3840, 540, 1216, 759)]
+    [InlineData(0, 0, 1920, 1008, 900, 500, 1216, 759, 704, 249, 1216, 759)]
+    public void ClampOuterRectToWorkingArea_keeps_win32_outer_frame_inside_rcWork(
+        int workX, int workY, int workW, int workH,
+        int rectX, int rectY, int rectW, int rectH,
+        int expectedX, int expectedY, int expectedW, int expectedH)
+    {
+        var work = new PixelRect(workX, workY, workW, workH);
+        var actual = new PixelRect(rectX, rectY, rectW, rectH);
+        var clamped = WindowPlacement.ClampOuterRectToWorkingArea(actual, work);
+
+        Assert.Equal(new PixelRect(expectedX, expectedY, expectedW, expectedH), clamped);
+        Assert.True(clamped.X >= work.X);
+        Assert.True(clamped.Y >= work.Y);
+        Assert.True(clamped.Right <= work.Right);
+        Assert.True(clamped.Bottom <= work.Bottom);
+    }
+
+    [Fact]
+    public void CenterInWorkingArea_never_places_title_bar_above_top_edge()
+    {
+        var work = new PixelRect(160, 48, 1528, 1032);
+
+        var fits = WindowPlacement.CenterInWorkingArea(work, new PixelSize(1216, 759));
+        Assert.Equal(new PixelPoint(160 + (1528 - 1216) / 2, 48 + (1032 - 759) / 2), fits);
+
+        var oversized = WindowPlacement.CenterInWorkingArea(work, new PixelSize(1800, 1400));
+        Assert.Equal(new PixelPoint(160, 48), oversized);
+    }
 }

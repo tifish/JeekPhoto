@@ -177,6 +177,9 @@ public partial class App : Application
     {
         if (PairWindow is { } open)
         {
+            if (open.WindowState == WindowState.Minimized)
+                open.WindowState = WindowState.Normal;
+            WindowPlacement.Clamp(open);
             open.Activate();
             return;
         }
