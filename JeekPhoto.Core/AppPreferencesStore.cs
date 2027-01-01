@@ -14,6 +14,12 @@ public sealed class MachineSettings
 
     /// <summary>Base directory chosen by the user for CustomDirectory mode (without the trailing Config folder).</summary>
     public string CustomConfigDirectory { get; set; } = "";
+
+    /// <summary>Whether the management main window was last maximized.</summary>
+    public bool MainWindowMaximized { get; set; }
+
+    /// <summary>Whether the photo browser window was last maximized.</summary>
+    public bool BrowserWindowMaximized { get; set; }
 }
 
 /// <summary>
@@ -214,6 +220,40 @@ public sealed class AppPreferencesStore : IDisposable
             r.AutoDownloadUpdates = source.AutoDownloadUpdates;
             r.DisableUpdateMirror = source.DisableUpdateMirror;
         });
+    }
+
+    public MachineSettings UpdateMachine(Action<MachineSettings> mutate)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var candidate = CloneMachine(_machine);
+            mutate(candidate);
+            NormalizeMachine(candidate);
+
+            if (MachineEquals(candidate, _machine) && File.Exists(MachineSettingsPath))
+                return CloneMachine(_machine);
+
+            Directory.CreateDirectory(_localConfigDir);
+            if (JsonSettingsFile.TryMergeAndWrite(
+                MachineSettingsPath,
+                _machineBaseline,
+                candidate,
+                NormalizeMachine,
+                forceAllLocal: false,
+                CoreJsonContext.Default.MachineSettings,
+                out var merged))
+            {
+                _machine = merged;
+                _machineBaseline = CloneMachine(merged);
+            }
+            else
+            {
+                _machine = candidate;
+            }
+
+            return CloneMachine(_machine);
+        }
     }
 
     public RoamingSettings UpdateRoaming(Action<RoamingSettings> mutate)
@@ -688,6 +728,12 @@ public sealed class AppPreferencesStore : IDisposable
         settings.Theme = ServerSettings.NormalizeTheme(settings.Theme);
         settings.UpdateCheckIntervalHours = ServerSettings.NormalizeUpdateCheckIntervalHours(settings.UpdateCheckIntervalHours);
     }
+
+    private static bool MachineEquals(MachineSettings a, MachineSettings b) =>
+        a.StorageLocation == b.StorageLocation
+        && string.Equals(a.CustomConfigDirectory, b.CustomConfigDirectory, StringComparison.OrdinalIgnoreCase)
+        && a.MainWindowMaximized == b.MainWindowMaximized
+        && a.BrowserWindowMaximized == b.BrowserWindowMaximized;
 
     private static bool RoamingEquals(RoamingSettings a, RoamingSettings b) =>
         string.Equals(a.Language, b.Language, StringComparison.OrdinalIgnoreCase)

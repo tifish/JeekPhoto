@@ -730,6 +730,7 @@ internal static class DebugMcpServer
             await OnUiAsync(() => CurrentApp.ShowBrowser());
             return ToolText("Browser window shown.");
         });
+        host.AddTool("window_state_probe", WindowStateProbeAsync);
         host.AddTool("click_tray_icon", async _ =>
         {
             var result = await OnUiAsync(ClickTrayIconOnUi);
@@ -2494,6 +2495,107 @@ internal static class DebugMcpServer
         }
 
         return ToolText(sb.ToString());
+    }
+
+    private static async Task<JsonObject> WindowStateProbeAsync(JsonObject args)
+    {
+        var which = (args["window"]?.GetValue<string>() ?? "main").Trim().ToLowerInvariant();
+        if (which is not ("main" or "browser"))
+            throw new ArgumentException($"Unknown window '{which}'. Expected 'main' or 'browser'.");
+        var action = (args["action"]?.GetValue<string>() ?? "status").Trim().ToLowerInvariant();
+
+        Window? FindWindow() => which == "main"
+            ? Desktop?.MainWindow as MainWindow
+            : CurrentApp.Browser;
+
+        if (action == "show")
+        {
+            await OnUiAsync(() =>
+            {
+                if (which == "main")
+                    CurrentApp.ShowMainWindow();
+                else
+                    CurrentApp.ShowBrowser();
+                return true;
+            });
+            await Task.Delay(150);
+        }
+        else if (action == "close")
+        {
+            var closed = await OnUiAsync(() =>
+            {
+                if (FindWindow() is not { } win)
+                    return Task.CompletedTask;
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                win.Closed += (_, _) => tcs.TrySetResult();
+                win.Close();
+                return tcs.Task;
+            });
+            await closed.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        else if (action is "maximize" or "normal" or "minimize" or "fullscreen")
+        {
+            var target = action switch
+            {
+                "maximize" => WindowState.Maximized,
+                "normal" => WindowState.Normal,
+                "minimize" => WindowState.Minimized,
+                "fullscreen" => WindowState.FullScreen,
+                _ => throw new ArgumentException($"Unknown action '{action}'."),
+            };
+            await OnUiAsync(() =>
+            {
+                var win = FindWindow()
+                    ?? throw new InvalidOperationException($"{which} window is not open; call with action='show' first.");
+                win.WindowState = target;
+                return true;
+            });
+            await Task.Delay(150);
+        }
+        else if (action != "status")
+        {
+            throw new ArgumentException($"Unknown action '{action}'.");
+        }
+
+        var result = await OnUiAsync(() =>
+        {
+            var win = FindWindow();
+            var screen = win is null ? null : (win.Screens?.ScreenFromWindow(win) ?? win.Screens?.Primary);
+            bool? insideWorkingArea = null;
+            if (win is { IsVisible: true, WindowState: WindowState.Normal } && screen is not null)
+            {
+                var work = screen.WorkingArea;
+                var scaling = screen.Scaling > 0 && double.IsFinite(screen.Scaling) ? screen.Scaling : 1.0;
+                var frame = win.FrameSize ?? win.ClientSize;
+                var outerW = (int)Math.Ceiling(frame.Width * scaling);
+                var outerH = (int)Math.Ceiling(frame.Height * scaling);
+                var pos = win.Position;
+                insideWorkingArea = pos.X >= work.X
+                    && pos.Y >= work.Y
+                    && pos.X + outerW <= work.Right
+                    && pos.Y + outerH <= work.Bottom;
+            }
+            var machine = CurrentApp.Host.Preferences.Machine;
+            return new JsonObject
+            {
+                ["window"] = which == "main" ? "MainWindow" : "BrowserWindow",
+                ["isOpen"] = win is not null,
+                ["isVisible"] = win?.IsVisible == true,
+                ["windowState"] = win?.WindowState.ToString(),
+                ["restoreState"] = win is null ? null : WindowMaximizedTracker.GetRestoreState(win).ToString(),
+                ["position"] = win?.Position.ToString(),
+                ["clientSize"] = win?.ClientSize.ToString(),
+                ["frameSize"] = win?.FrameSize?.ToString(),
+                ["workingArea"] = screen?.WorkingArea.ToString(),
+                ["scaling"] = screen?.Scaling,
+                ["insideWorkingArea"] = insideWorkingArea,
+                ["savedMainWindowMaximized"] = machine.MainWindowMaximized,
+                ["savedBrowserWindowMaximized"] = machine.BrowserWindowMaximized,
+                ["machineSettingsPath"] = CurrentApp.Host.Preferences.MachineSettingsPath,
+                ["activeRoamingSettingsPath"] = CurrentApp.Host.Preferences.ActiveRoamingSettingsPath,
+            };
+        });
+        return ToolText(result.ToJsonString(PrettyOptions));
     }
 
     private static string? _debugToken;

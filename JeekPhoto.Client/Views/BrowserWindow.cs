@@ -34,6 +34,7 @@ public sealed class BrowserWindow : Window
         if (_closing)
             return;
         _closing = true;
+        WindowMaximizedTracker.FreezeAndFlush(this);
         try
         {
             if (Browser.Viewer is { } viewer)

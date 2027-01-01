@@ -8,6 +8,7 @@ namespace JeekPhoto.Client;
     WriteIndented = true,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(BrowserSettings))]
+[JsonSerializable(typeof(LocalWindowPreferences))]
 [JsonSerializable(typeof(RemoteConfig))]
 [JsonSerializable(typeof(StagedUpdateRecord))]
 internal partial class ClientJsonContext : JsonSerializerContext;

@@ -53,6 +53,9 @@ public partial class App : Application
 
     private static string ConfigPath => RemotePhotoSource.ConfigPath(Program.DataDirectory);
 
+    private readonly LocalWindowPreferencesStore _windowPreferences =
+        new(new SettingsStorage(Program.SettingsStorageAppName).MachineSettingsPath);
+
     private static WindowIcon? _cachedIcon;
 
     private static WindowIcon Icon
@@ -102,8 +105,7 @@ public partial class App : Application
         var window = (Window?)Browser ?? PairWindow;
         if (window is null)
             return;
-        if (window.WindowState == WindowState.Minimized)
-            window.WindowState = WindowState.Normal;
+        WindowMaximizedTracker.RestoreIfMinimized(window);
         WindowPlacement.Clamp(window);
         window.Activate();
     }
@@ -144,6 +146,10 @@ public partial class App : Application
                 source.Connection.CheckPreferLanIfNeeded();
         };
         var window = new BrowserWindow(browser, title) { Icon = Icon };
+        WindowMaximizedTracker.Attach(
+            window,
+            _windowPreferences.BrowserWindowMaximized,
+            _windowPreferences.SetBrowserWindowMaximized);
         Browser = window;
         var updater = Updater = new ViewerUpdater(source, browser, CaptureIdleState);
         source.AutoDownloadUpdatesChanged += enabled => updater.SetAutoDownloadUpdates(enabled);
@@ -181,7 +187,7 @@ public partial class App : Application
             if (ReferenceEquals(Browser, window))
                 Browser = null;
         };
-        window.Show();
+        WindowMaximizedTracker.ShowAndRestore(window);
         Desktop.MainWindow = window;
     }
 

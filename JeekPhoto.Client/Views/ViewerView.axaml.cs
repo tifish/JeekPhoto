@@ -47,6 +47,8 @@ public partial class ViewerView : UserControl
 
     private TopLevel? _window;
 
+    private WindowState _stateBeforeFullScreen = WindowState.Normal;
+
     private ViewerViewModel? Vm => DataContext as ViewerViewModel;
 
     private ViewerViewModel? _subscribed;
@@ -135,6 +137,9 @@ public partial class ViewerView : UserControl
         _window?.AddHandler(KeyDownEvent, OnKeyDownTunnel, RoutingStrategies.Tunnel);
         if (_window is Window win)
         {
+            _stateBeforeFullScreen = win.WindowState == WindowState.FullScreen
+                ? WindowMaximizedTracker.GetRestoreState(win)
+                : (win.WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal);
             win.PositionChanged += OnWindowPositionChanged;
             win.PropertyChanged += OnWindowPropertyChanged;
         }
@@ -164,7 +169,7 @@ public partial class ViewerView : UserControl
         HdrBackPopup.IsOpen = false;
         // Leaving full screen with the viewer.
         if ((attachedWindow ?? e.RootVisual as TopLevel) is Window { WindowState: WindowState.FullScreen } window)
-            window.WindowState = WindowState.Normal;
+            ExitFullScreen(window);
     }
 
     private void OnWindowPositionChanged(object? sender, PixelPointEventArgs e)
@@ -179,7 +184,14 @@ public partial class ViewerView : UserControl
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
         if (e.Property == Window.WindowStateProperty)
+        {
+            if (e.NewValue is WindowState.FullScreen
+                && e.OldValue is WindowState oldState and (WindowState.Normal or WindowState.Maximized))
+            {
+                _stateBeforeFullScreen = oldState;
+            }
             UpdateChromeLayout();
+        }
     }
 
     private void OnImageSingleClicked()
@@ -359,7 +371,7 @@ public partial class ViewerView : UserControl
                 break;
             case Key.Escape:
                 if (TopLevel.GetTopLevel(this) is Window { WindowState: WindowState.FullScreen } window)
-                    window.WindowState = WindowState.Normal;
+                    ExitFullScreen(window);
                 else
                     vm.CloseCommand.Execute(null);
                 break;
@@ -518,7 +530,27 @@ public partial class ViewerView : UserControl
 
     private void ToggleFullScreen()
     {
-        if (TopLevel.GetTopLevel(this) is Window window)
-            window.WindowState = window.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+        if (TopLevel.GetTopLevel(this) is not Window window)
+            return;
+        if (window.WindowState == WindowState.FullScreen)
+        {
+            ExitFullScreen(window);
+        }
+        else
+        {
+            _stateBeforeFullScreen = window.WindowState == WindowState.Maximized
+                ? WindowState.Maximized
+                : WindowState.Normal;
+            window.WindowState = WindowState.FullScreen;
+        }
+    }
+
+    private void ExitFullScreen(Window window)
+    {
+        var target = _stateBeforeFullScreen == WindowState.Maximized
+            ? WindowState.Maximized
+            : WindowState.Normal;
+        _stateBeforeFullScreen = WindowState.Normal;
+        window.WindowState = target;
     }
 }

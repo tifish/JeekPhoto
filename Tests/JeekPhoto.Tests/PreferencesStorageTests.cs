@@ -273,4 +273,95 @@ public sealed class PreferencesStorageTests : IDisposable
         Assert.Equal("en", verify.Roaming.Language);
         Assert.Equal("light", verify.Roaming.Theme);
     }
+
+    [Fact]
+    public void UpdateMachine_PersistsWindowMaximizedState_WithoutTouchingRoamingSettings()
+    {
+        using var store = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        store.UpdateMachine(m =>
+        {
+            m.MainWindowMaximized = true;
+            m.BrowserWindowMaximized = true;
+        });
+
+        Assert.True(File.Exists(store.MachineSettingsPath));
+        Assert.False(File.Exists(store.ActiveRoamingSettingsPath));
+
+        var machineJson = File.ReadAllText(store.MachineSettingsPath);
+        Assert.Contains("\"MainWindowMaximized\": true", machineJson, StringComparison.Ordinal);
+        Assert.Contains("\"BrowserWindowMaximized\": true", machineJson, StringComparison.Ordinal);
+
+        using var restarted = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        Assert.True(restarted.Machine.MainWindowMaximized);
+        Assert.True(restarted.Machine.BrowserWindowMaximized);
+
+        restarted.UpdateMachine(m => m.BrowserWindowMaximized = false);
+        using var verify = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        Assert.True(verify.Machine.MainWindowMaximized);
+        Assert.False(verify.Machine.BrowserWindowMaximized);
+    }
+
+    [Fact]
+    public async Task WindowMaximizedState_SurvivesStorageLocationSwitch_AndIsNotCopiedToRoaming()
+    {
+        using var store = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        store.UpdateRoaming(r => r.Theme = "dark");
+        store.UpdateMachine(m =>
+        {
+            m.MainWindowMaximized = true;
+            m.BrowserWindowMaximized = true;
+        });
+
+        var customBase = Path.Combine(_root, "CustomWinState");
+        var result = await store.SwitchStorageLocationAsync(
+            StorageLocation.CustomDirectory,
+            customBase,
+            moveExistingFiles: true);
+
+        Assert.True(result.Success);
+        var roamingJson = File.ReadAllText(Path.Combine(customBase, "Config", "settings.json"));
+        Assert.DoesNotContain("WindowMaximized", roamingJson, StringComparison.Ordinal);
+
+        using var reopened = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        Assert.True(reopened.Machine.MainWindowMaximized);
+        Assert.True(reopened.Machine.BrowserWindowMaximized);
+        Assert.Equal("dark", reopened.Roaming.Theme);
+    }
+
+    [Fact]
+    public void UpdateMachine_ThreeWayMerge_PreservesConcurrentChanges()
+    {
+        using var storeA = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        storeA.UpdateMachine(m => m.MainWindowMaximized = false);
+
+        using var storeB = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        storeA.UpdateMachine(m => m.MainWindowMaximized = true);
+        storeB.UpdateMachine(m => m.BrowserWindowMaximized = true);
+
+        using var verify = new AppPreferencesStore(_localConfig, _userRoamingConfig, _programDir);
+        Assert.True(verify.Machine.MainWindowMaximized);
+        Assert.True(verify.Machine.BrowserWindowMaximized);
+    }
+
+    [Fact]
+    public void LocalWindowPreferencesStore_PersistsBrowserWindowMaximized_AndHandlesCorruptFile()
+    {
+        var path = Path.Combine(_localConfig, "viewer-settings.json");
+        var store = new JeekPhoto.Client.LocalWindowPreferencesStore(path);
+        Assert.False(store.BrowserWindowMaximized);
+
+        store.SetBrowserWindowMaximized(true);
+        Assert.True(File.Exists(path));
+
+        var reopened = new JeekPhoto.Client.LocalWindowPreferencesStore(path);
+        Assert.True(reopened.BrowserWindowMaximized);
+
+        reopened.SetBrowserWindowMaximized(false);
+        var verify = new JeekPhoto.Client.LocalWindowPreferencesStore(path);
+        Assert.False(verify.BrowserWindowMaximized);
+
+        File.WriteAllText(path, "{not valid json");
+        var afterCorrupt = new JeekPhoto.Client.LocalWindowPreferencesStore(path);
+        Assert.False(afterCorrupt.BrowserWindowMaximized);
+    }
 }

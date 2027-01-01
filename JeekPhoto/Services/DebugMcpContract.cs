@@ -64,6 +64,13 @@ public static class DebugMcpContract
             "capture it with Tools\\WindowShot.ps1 (the screenshot tool garbles its drawn grids). With remote=true, opens a second browser that goes " +
             "through this server's HTTPS API like another computer (visual root RemoteBrowser).",
             new() { ["remote"] = Prop("boolean", "Browse over HTTPS (loopback, pinned certificate, debug token) instead of in process.") }),
+        Tool("window_state_probe",
+            "Inspect or drive MainWindow/Browser window state (status, show, close, maximize, normal, minimize, fullscreen) and report persisted machine-local maximized settings.",
+            new()
+            {
+                ["window"] = Prop("string", "'main' (default) or 'browser'."),
+                ["action"] = Prop("string", "status (default), show, close, maximize, normal, minimize, or fullscreen."),
+            }),
         Tool("click_tray_icon",
             "Simulate clicking the system tray icon through its real Clicked callback and report whether the browser or management window is visible.",
             new()),

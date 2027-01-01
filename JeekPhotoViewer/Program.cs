@@ -26,6 +26,11 @@ internal static class Program
 
     public static string InstanceId { get; } = McpPipeNames.InstanceId(AppContext.BaseDirectory);
 
+    /// <summary>App name for JeekTools.SettingsStorage; Debug instances isolate their local Config folder per worktree.</summary>
+    public static string SettingsStorageAppName => IsDebugBuild
+        ? $"JeekPhotoViewer.Debug.{InstanceId}"
+        : "JeekPhotoViewer";
+
     /// <summary>A pairing link from the command line (a jeekphoto:// link clicked somewhere).</summary>
     public static string? StartLink { get; private set; }
 

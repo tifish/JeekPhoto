@@ -122,6 +122,10 @@ public partial class App : Application
             try
             {
                 window = new MainWindow { DataContext = new MainWindowViewModel(Host) };
+                WindowMaximizedTracker.Attach(
+                    window,
+                    Host.Preferences.Machine.MainWindowMaximized,
+                    maximized => Host.Preferences.UpdateMachine(m => m.MainWindowMaximized = maximized));
             }
             finally
             {
@@ -139,11 +143,7 @@ public partial class App : Application
 
         if (selectStatusTab)
             window.ShowStatus();
-        window.Show();
-        if (window.WindowState == WindowState.Minimized)
-            window.WindowState = WindowState.Normal;
-        WindowPlacement.Clamp(window);
-        window.Activate();
+        WindowMaximizedTracker.ShowAndRestore(window);
     }
 
     private bool _updatingState;
@@ -849,6 +849,10 @@ public partial class App : Application
                 {
                     Icon = AppWindowIcon,
                 };
+                WindowMaximizedTracker.Attach(
+                    window,
+                    Host.Preferences.Machine.BrowserWindowMaximized,
+                    maximized => Host.Preferences.UpdateMachine(m => m.BrowserWindowMaximized = maximized));
             }
             finally
             {
@@ -864,11 +868,7 @@ public partial class App : Application
             RefreshBrowserSyncIndicator();
         }
 
-        window.Show();
-        if (window.WindowState == WindowState.Minimized)
-            window.WindowState = WindowState.Normal;
-        WindowPlacement.Clamp(window);
-        window.Activate();
+        WindowMaximizedTracker.ShowAndRestore(window);
         return window;
     }
 

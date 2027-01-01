@@ -79,7 +79,7 @@ public static class WindowPlacement
 
         window.ScalingChanged += (_, _) =>
         {
-            if (!window.IsVisible || window.WindowState != WindowState.Normal)
+            if (!window.IsVisible || !ShouldClamp(window.WindowState))
                 return;
             if (OperatingSystem.IsWindows() && Win32.IsLeftMouseButtonDown())
                 return;
@@ -90,7 +90,7 @@ public static class WindowPlacement
         {
             if (e.Property == Window.WindowStateProperty
                 && window.IsVisible
-                && window.WindowState == WindowState.Normal)
+                && ShouldClamp(window.WindowState))
             {
                 SchedulePostLayoutClamp(window, metrics);
             }
@@ -107,13 +107,16 @@ public static class WindowPlacement
         }
     }
 
+    /// <summary>Returns whether working-area clamping should apply for <paramref name="state"/>.</summary>
+    public static bool ShouldClamp(WindowState state) => state == WindowState.Normal;
+
     /// <summary>Re-clamps an already-created window to its current (or owner's) screen working area.</summary>
     public static void Clamp(Window window, Window? owner = null)
     {
         var metrics = Metrics.GetValue(window, static w => new WindowMetrics(w));
         var useOwnerScreen = owner is not null || window.WindowStartupLocation == WindowStartupLocation.CenterOwner;
         ClampCore(window, owner ?? window.Owner as Window, useOwnerScreen, metrics, enforceWin32Bounds: true);
-        if (window.IsVisible)
+        if (window.IsVisible && ShouldClamp(window.WindowState))
             SchedulePostLayoutClamp(window, metrics);
     }
 
@@ -253,7 +256,7 @@ public static class WindowPlacement
 
         EventHandler handler = (_, _) =>
         {
-            if (!window.IsVisible || window.WindowState != WindowState.Normal)
+            if (!window.IsVisible || !ShouldClamp(window.WindowState))
                 return;
             if (OperatingSystem.IsWindows() && Win32.IsLeftMouseButtonDown())
                 return;
@@ -280,7 +283,7 @@ public static class WindowPlacement
         Dispatcher.UIThread.Post(() =>
         {
             metrics.PostLayoutScheduled = false;
-            if (!window.IsVisible || window.WindowState != WindowState.Normal)
+            if (!window.IsVisible || !ShouldClamp(window.WindowState))
                 return;
             if (OperatingSystem.IsWindows() && Win32.IsLeftMouseButtonDown())
                 return;
@@ -290,7 +293,7 @@ public static class WindowPlacement
 
     private static void ClampSizeBeforeShow(Window window, Window? owner, WindowMetrics metrics)
     {
-        if (metrics.IsClamping || window.WindowState != WindowState.Normal)
+        if (metrics.IsClamping || !ShouldClamp(window.WindowState))
             return;
 
         var useOwnerScreen = owner is not null && window.WindowStartupLocation == WindowStartupLocation.CenterOwner;
@@ -338,7 +341,7 @@ public static class WindowPlacement
         WindowMetrics metrics,
         bool enforceWin32Bounds)
     {
-        if (metrics.IsClamping || window.WindowState != WindowState.Normal)
+        if (metrics.IsClamping || !ShouldClamp(window.WindowState))
             return;
         if (OperatingSystem.IsWindows() && Win32.IsMinimizedOrMaximized(window))
             return;

@@ -291,4 +291,61 @@ public class WindowPlacementTests
         var oversized = WindowPlacement.CenterInWorkingArea(work, new PixelSize(1800, 1400));
         Assert.Equal(new PixelPoint(160, 48), oversized);
     }
+
+    [Theory]
+    [InlineData(Avalonia.Controls.WindowState.Normal, true)]
+    [InlineData(Avalonia.Controls.WindowState.Maximized, false)]
+    [InlineData(Avalonia.Controls.WindowState.Minimized, false)]
+    [InlineData(Avalonia.Controls.WindowState.FullScreen, false)]
+    public void ShouldClamp_only_applies_to_normal_state(Avalonia.Controls.WindowState state, bool expected)
+    {
+        Assert.Equal(expected, WindowPlacement.ShouldClamp(state));
+    }
+
+    [Fact]
+    public void WindowMaximizedState_preserves_maximized_across_minimize_fullscreen_and_freeze()
+    {
+        var writes = new List<bool>();
+        var tracker = new WindowMaximizedState(initiallyMaximized: false, writes.Add);
+
+        tracker.OnWindowStateChanged(Avalonia.Controls.WindowState.Maximized);
+        Assert.True(tracker.IsMaximized);
+        Assert.Equal(Avalonia.Controls.WindowState.Maximized, tracker.RestoreState);
+        Assert.Equal([true], writes);
+
+        // Minimizing or entering fullscreen must not erase or overwrite the maximized state.
+        tracker.OnWindowStateChanged(Avalonia.Controls.WindowState.Minimized);
+        tracker.OnWindowStateChanged(Avalonia.Controls.WindowState.FullScreen);
+        Assert.True(tracker.IsMaximized);
+        Assert.Equal(Avalonia.Controls.WindowState.Maximized, tracker.RestoreState);
+        Assert.Equal([true], writes);
+
+        // Teardown freeze blocks subsequent Normal transitions (e.g. leaving fullscreen during close).
+        tracker.FreezeAndFlush();
+        tracker.OnWindowStateChanged(Avalonia.Controls.WindowState.Normal);
+        Assert.True(tracker.IsMaximized);
+        Assert.Equal([true], writes);
+    }
+
+    [Fact]
+    public void WindowMaximizedState_tracks_normal_restore_and_fullscreen_without_false_positives()
+    {
+        var writes = new List<bool>();
+        var normalTracker = new WindowMaximizedState(initiallyMaximized: false, writes.Add);
+        normalTracker.OnWindowStateChanged(Avalonia.Controls.WindowState.FullScreen);
+        normalTracker.OnWindowStateChanged(Avalonia.Controls.WindowState.Minimized);
+        normalTracker.FreezeAndFlush();
+        Assert.False(normalTracker.IsMaximized);
+        Assert.Empty(writes);
+
+        var maxWrites = new List<bool>();
+        var maxTracker = new WindowMaximizedState(initiallyMaximized: true, maxWrites.Add);
+        Assert.True(maxTracker.IsMaximized);
+        maxTracker.OnWindowStateChanged(Avalonia.Controls.WindowState.Maximized);
+        Assert.Empty(maxWrites);
+        maxTracker.OnWindowStateChanged(Avalonia.Controls.WindowState.Normal);
+        Assert.False(maxTracker.IsMaximized);
+        Assert.Equal(Avalonia.Controls.WindowState.Normal, maxTracker.RestoreState);
+        Assert.Equal([false], maxWrites);
+    }
 }
