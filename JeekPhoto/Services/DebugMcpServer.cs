@@ -1639,6 +1639,17 @@ internal static class DebugMcpServer
                         await page.LoadAsync(silent: false);
                     break;
                 }
+                case "open_folder":
+                {
+                    var folderId = args["folderId"]?.GetValue<long>() ?? 0;
+                    var favorites = args["favorites"]?.GetValue<bool>() ?? browser.FavoritesOnly;
+                    if (browser.FavoritesOnly != favorites)
+                        browser.ToggleFavoritesCommand.Execute(null);
+                    browser.OpenFolder(folderId);
+                    if (browser.Page is { } folderPage)
+                        await folderPage.LoadAsync(silent: false);
+                    break;
+                }
                 case "select_phone_device":
                 {
                     var deviceId = args["deviceId"]?.GetValue<string>() ?? throw new ArgumentException("deviceId is required.");
@@ -2072,6 +2083,35 @@ internal static class DebugMcpServer
                 };
             }
 
+            JsonObject? folderObj = null;
+            if (browser.Page is JeekPhoto.Client.ViewModels.FolderPageViewModel folderVm)
+            {
+                var firstIds = new JsonArray();
+                for (var i = 0; i < Math.Min(10, folderVm.Items.Count); i++)
+                {
+                    if (folderVm.Items.ItemAt(i) is { } fi)
+                        firstIds.Add(fi.Id);
+                }
+                var childIds = new JsonArray();
+                foreach (var child in folderVm.Detail?.Children ?? [])
+                    childIds.Add(child.Id);
+                folderObj = new JsonObject
+                {
+                    ["folderId"] = folderVm.FolderId,
+                    ["favoritesOnly"] = folderVm.FavoritesOnly,
+                    ["directCount"] = folderVm.Detail?.Folder.MediaCount,
+                    ["totalCount"] = folderVm.Detail?.Folder.TotalCount,
+                    ["childFolderCount"] = folderVm.Cards.Count,
+                    ["childFolderIds"] = childIds,
+                    ["mediaCount"] = folderVm.Items.Count,
+                    ["sectionItemCount"] = folderVm.Sections.Sum(sec => sec.Count),
+                    ["mediaHeader"] = folderVm.MediaHeader,
+                    ["emptyText"] = folderVm.EmptyText,
+                    ["error"] = folderVm.Error,
+                    ["firstItemIds"] = firstIds,
+                };
+            }
+
             var organizeBtn = FindDescendantByName(win, "OrganizeButton") as Control;
             return new JsonObject
             {
@@ -2093,6 +2133,7 @@ internal static class DebugMcpServer
                 ["phonePhotosTooltip"] = browser.PhonePhotosTooltip,
                 ["syncedPhoneCount"] = browser.SyncedPhoneCount,
                 ["isPhoneSyncActive"] = browser.IsPhoneSyncActive,
+                ["folder"] = folderObj,
                 ["phonePhotos"] = phonePhotosObj,
                 ["windowState"] = win.WindowState.ToString(),
                 ["contextMenu"] = contextMenuProbe,
