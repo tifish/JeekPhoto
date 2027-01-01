@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -338,14 +339,44 @@ public partial class MainWindow : Window
 
     private static App App => (App)Avalonia.Application.Current!;
 
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (Vm is { } vm)
+            _ = vm.CommitPhotoRootAsync(PhotoRootBox.Text ?? "");
+        base.OnClosing(e);
+    }
+
     private async void OnBrowsePhotoRoot(object? sender, RoutedEventArgs e)
     {
         try
         {
             if (Vm is { } vm && await PickFolderAsync(Localizer.Get(LocKeys.Main_PickPhotoRoot), vm.PhotoRoot) is { } path)
-                vm.PhotoRoot = path;
+                await vm.ApplyPhotoRootAsync(path);
         }
         catch (Exception ex) { Log.ZLogWarning(ex, $"Pick photo root failed"); }
+    }
+
+    private async void OnPhotoRootKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+            return;
+        e.Handled = true;
+        try
+        {
+            if (Vm is { } vm)
+                await vm.CommitPhotoRootAsync(PhotoRootBox.Text ?? "");
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Save photo root failed"); }
+    }
+
+    private async void OnPhotoRootLostFocus(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Vm is { } vm)
+                await vm.CommitPhotoRootAsync(PhotoRootBox.Text ?? "");
+        }
+        catch (Exception ex) { Log.ZLogWarning(ex, $"Save photo root failed"); }
     }
 
     private async void OnBrowseCacheDirectory(object? sender, RoutedEventArgs e)

@@ -924,6 +924,10 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private int _photoRootSaveVersion;
+    private int _inFlightPhotoRootVersion;
+    private string? _inFlightPhotoRoot;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPhotoRoot))]
     private string _photoRoot = "";
@@ -931,25 +935,117 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool HasPhotoRoot => !string.IsNullOrWhiteSpace(PhotoRoot);
 
     [ObservableProperty]
-    private string _clearRootError = "";
+    [NotifyPropertyChangedFor(nameof(HasPhotoRootMessage))]
+    private string _photoRootMessage = "";
+
+    public bool HasPhotoRootMessage => !string.IsNullOrWhiteSpace(PhotoRootMessage);
+
+    [ObservableProperty]
+    private bool _photoRootMessageIsError;
 
     [RelayCommand]
-    private async Task ClearPhotoRootAsync()
+    private Task ClearPhotoRootAsync()
     {
-        ClearRootError = "";
         PhotoRoot = "";
+        return SavePhotoRootCoreAsync("", rollbackOnFailure: true);
+    }
+
+    public Task ApplyPhotoRootAsync(string path)
+    {
+        PhotoRoot = path;
+        return SavePhotoRootCoreAsync(path, rollbackOnFailure: true);
+    }
+
+    public Task CommitPhotoRootAsync(string? rawText = null)
+    {
+        var candidate = rawText ?? PhotoRoot;
+        if (!string.Equals(PhotoRoot, candidate, StringComparison.Ordinal))
+            PhotoRoot = candidate;
+        var rawRoot = candidate.Trim();
+        var currentSaved = Server.Settings.PhotoRoot.Trim();
+
+        if (_inFlightPhotoRoot is not null && _inFlightPhotoRootVersion == _photoRootSaveVersion)
+        {
+            if (string.Equals(_inFlightPhotoRoot, rawRoot, StringComparison.Ordinal))
+                return Task.CompletedTask;
+        }
+        else if (rawRoot.Length == 0 && currentSaved.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+        else
+        {
+            var normalized = ServerSettings.NormalizePhotoRoot(rawRoot);
+            if (rawRoot.Length > 0 && normalized.Length > 0
+                && string.Equals(normalized, ServerSettings.NormalizePhotoRoot(currentSaved), StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.CompletedTask;
+            }
+        }
+
+        return SavePhotoRootCoreAsync(rawRoot, rollbackOnFailure: false);
+    }
+
+    private async Task SavePhotoRootCoreAsync(string input, bool rollbackOnFailure)
+    {
+        var rawRoot = input.Trim();
+        var root = ServerSettings.NormalizePhotoRoot(rawRoot);
+        var version = ++_photoRootSaveVersion;
+
+        if (rawRoot.Length > 0 && root.Length == 0)
+        {
+            if (rollbackOnFailure)
+                PhotoRoot = Server.Settings.PhotoRoot;
+            PhotoRootMessageIsError = true;
+            PhotoRootMessage = Localizer.Get(LocKeys.Settings_InvalidPhotoRoot);
+            return;
+        }
+
+        _inFlightPhotoRoot = rawRoot;
+        _inFlightPhotoRootVersion = version;
         try
         {
-            await _host.UpdateSettingsAsync(s => s.PhotoRoot = "", syncPreferences: false);
+            await _host.UpdateSettingsAsync(s => s.PhotoRoot = root, syncPreferences: false);
+            if (_disposed || version != _photoRootSaveVersion)
+                return;
+            if (string.Equals(PhotoRoot.Trim(), rawRoot, StringComparison.Ordinal))
+            {
+                if (PhotoRoot != root)
+                    PhotoRoot = root;
+                PhotoRootMessageIsError = false;
+                PhotoRootMessage = Localizer.Get(LocKeys.Settings_SavedAt, $"{DateTime.Now:HH:mm:ss}");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && root.Length > 0 && !Directory.Exists(root))
+        {
+            if (_disposed || version != _photoRootSaveVersion)
+                return;
+            if (rollbackOnFailure)
+                PhotoRoot = Server.Settings.PhotoRoot;
+            PhotoRootMessageIsError = true;
+            PhotoRootMessage = Localizer.Get(LocKeys.Settings_RootCreationFailed);
         }
         catch (Exception ex)
         {
-            PhotoRoot = Server.Settings.PhotoRoot;
-            ClearRootError = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
+            if (_disposed || version != _photoRootSaveVersion)
+                return;
+            if (rollbackOnFailure)
+                PhotoRoot = Server.Settings.PhotoRoot;
+            PhotoRootMessageIsError = true;
+            PhotoRootMessage = Localizer.Get(LocKeys.Sync_SaveFailed, ex.Message);
+        }
+        finally
+        {
+            if (_inFlightPhotoRootVersion == version)
+                _inFlightPhotoRoot = null;
         }
     }
 
-    partial void OnPhotoRootChanged(string value) => ClearRootError = "";
+    partial void OnPhotoRootChanged(string value)
+    {
+        PhotoRootMessage = "";
+        PhotoRootMessageIsError = false;
+    }
 
     [ObservableProperty]
     private string _cacheDirectory = "";
@@ -1761,6 +1857,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
                     settings.SetDevicePhoneSyncFolders(id, photos, screenshots);
             });
             LoadSettings(Server.Settings);
+            PhotoRootMessage = "";
+            PhotoRootMessageIsError = false;
             RefreshPairedDevices();
             RefreshSyncStatus();
             await RefreshStatusAsync();
@@ -1794,7 +1892,8 @@ public partial class MainWindowViewModel : ObservableObject, IDisposable
             // Refresh only changed paths so an immediate save leaves unrelated drafts intact.
             var previous = _lastSettings;
             var current = _lastSettings = Server.Settings;
-            if (current.PhotoRoot != previous.PhotoRoot)
+            if (current.PhotoRoot != previous.PhotoRoot
+                && string.Equals(PhotoRoot.Trim(), previous.PhotoRoot.Trim(), StringComparison.Ordinal))
                 PhotoRoot = current.PhotoRoot;
             if (current.CacheDirectory != previous.CacheDirectory)
                 CacheDirectory = current.CacheDirectory;

@@ -512,6 +512,89 @@ internal static class DebugMcpServer
             });
             return ToolText(payload.ToJsonString(PrettyOptions));
         });
+        host.AddTool("photo_root_probe", async args =>
+        {
+            var action = (args["action"]?.GetValue<string>() ?? "status").Trim().ToLowerInvariant();
+            var path = args["path"]?.GetValue<string>() ?? "";
+            var showSettings = args["showSettings"]?.GetValue<bool>() == true;
+            var needWait = false;
+
+            await OnUiAsync(async () =>
+            {
+                if (showSettings && action != "close")
+                    CurrentApp.ShowSettings(section: "root");
+
+                var mw = Desktop?.MainWindow as Views.MainWindow;
+                var vm = mw?.DataContext as ViewModels.MainWindowViewModel;
+                switch (action)
+                {
+                    case "status":
+                        break;
+                    case "apply":
+                        if (vm is null) throw new InvalidOperationException("MainWindow is not open.");
+                        await vm.ApplyPhotoRootAsync(path);
+                        break;
+                    case "type_enter":
+                        if (mw is null) throw new InvalidOperationException("MainWindow is not open.");
+                        mw.PhotoRootBox.Text = path;
+                        mw.PhotoRootBox.RaiseEvent(new Avalonia.Input.KeyEventArgs
+                        {
+                            RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                            Key = Avalonia.Input.Key.Enter,
+                            Source = mw.PhotoRootBox,
+                        });
+                        needWait = true;
+                        break;
+                    case "type_blur":
+                        if (mw is null) throw new InvalidOperationException("MainWindow is not open.");
+                        mw.PhotoRootBox.Text = path;
+                        mw.PhotoRootBox.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs
+                        {
+                            RoutedEvent = Avalonia.Input.InputElement.LostFocusEvent,
+                            Source = mw.PhotoRootBox,
+                        });
+                        needWait = true;
+                        break;
+                    case "type_close":
+                        if (mw is null) throw new InvalidOperationException("MainWindow is not open.");
+                        mw.PhotoRootBox.Text = path;
+                        mw.Close();
+                        needWait = true;
+                        break;
+                    case "clear":
+                        if (vm is null) throw new InvalidOperationException("MainWindow is not open.");
+                        await vm.ClearPhotoRootCommand.ExecuteAsync(null);
+                        break;
+                    case "close":
+                        mw?.Close();
+                        break;
+                    default:
+                        throw new ArgumentException($"Unknown action: {action}");
+                }
+            }).Unwrap();
+
+            if (needWait)
+                await Task.Delay(350);
+
+            var payload = await OnUiAsync(() =>
+            {
+                var mw = Desktop?.MainWindow as Views.MainWindow;
+                var vm = mw?.DataContext as ViewModels.MainWindowViewModel;
+                return new JsonObject
+                {
+                    ["action"] = action,
+                    ["mainWindowOpen"] = mw is not null,
+                    ["vmPhotoRoot"] = vm?.PhotoRoot,
+                    ["boxText"] = mw?.PhotoRootBox.Text,
+                    ["message"] = vm?.PhotoRootMessage,
+                    ["messageIsError"] = vm?.PhotoRootMessageIsError,
+                    ["serverPhotoRoot"] = CurrentApp.Host.Server.Settings.PhotoRoot,
+                    ["diskPhotoRoot"] = ServerSettings.Load(CurrentApp.Host.Paths).PhotoRoot,
+                    ["photoRootConfigured"] = CurrentApp.Host.Server.IsPhotoRootConfigured,
+                };
+            });
+            return ToolText(payload.ToJsonString(PrettyOptions));
+        });
         host.AddTool("show_about_window", async _ =>
         {
             var info = await OnUiAsync(() =>

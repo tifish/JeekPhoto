@@ -37,13 +37,15 @@ public sealed class PhotoRootTests : IDisposable
             using var vm = new MainWindowViewModel(host);
             using (File.OpenRead(paths.SettingsFile)) // Block atomic replacement on Windows.
                 await vm.ClearPhotoRootCommand.ExecuteAsync(null);
-            Assert.NotEmpty(vm.ClearRootError);
+            Assert.NotEmpty(vm.PhotoRootMessage);
+            Assert.True(vm.PhotoRootMessageIsError);
             Assert.Equal(root, vm.PhotoRoot);
             Assert.Equal(root, ServerSettings.Load(paths).PhotoRoot);
 
             await Task.WhenAll(vm.ClearPhotoRootCommand.ExecuteAsync(null),
                 host.UpdateSettingsAsync(s => s.PhoneSyncEnabled = false));
-            Assert.Empty(vm.ClearRootError);
+            Assert.False(vm.PhotoRootMessageIsError);
+            Assert.NotEmpty(vm.PhotoRootMessage);
             var saved = ServerSettings.Load(paths);
             Assert.Empty(saved.PhotoRoot);
             Assert.False(saved.PhoneSyncEnabled);
@@ -77,7 +79,7 @@ public sealed class PhotoRootTests : IDisposable
                 vm.Port = "invalid";
                 vm.PhoneSyncDeviceFolders[0].PhotosDirectory = "unsaved";
                 await vm.ClearPhotoRootCommand.ExecuteAsync(null);
-                Assert.Empty(vm.ClearRootError);
+                Assert.False(vm.PhotoRootMessageIsError);
                 Assert.Empty(vm.PhotoRoot);
                 Assert.Equal("unsaved", vm.PhoneSyncDeviceFolders[0].PhotosDirectory);
             }
@@ -140,6 +142,111 @@ public sealed class PhotoRootTests : IDisposable
         Assert.Equal(next.PhotoRoot, server.Library!.Root);
         Assert.Null(server.Library.State.LastError);
         Assert.False(Directory.Exists(ServerSettings.GetDefaultPhonePhotosDirectory(next.PhotoRoot)));
+    }
+
+    [Fact]
+    public async Task Applying_and_committing_photo_root_saves_immediately_without_clobbering_other_drafts()
+    {
+        var paths = new AppPaths(_temp.FullName);
+        var initial = Path.Combine(_temp.FullName, "initial");
+        var picked = Path.Combine(_temp.FullName, "picked");
+        var typed = Path.Combine(_temp.FullName, "typed");
+        var phone = Path.Combine(_temp.FullName, "phone");
+        new ServerSettings
+        {
+            PhotoRoot = initial,
+            ServerEnabled = false,
+            DeviceSyncFolders = [new DeviceSyncConfig { DeviceId = "dev1", PhotosDirectory = phone }],
+        }.Save(paths);
+
+        var host = OpenHost(paths);
+        try
+        {
+            host.Server.Devices.AddOrAuthorize("dev1", "Pixel 10", role: "phone");
+            using (var vm = new MainWindowViewModel(host))
+            {
+                vm.Port = "invalid";
+                vm.PhoneSyncDeviceFolders[0].PhotosDirectory = "unsaved";
+
+                // Folder picker selection persists immediately without saving unrelated drafts.
+                await vm.ApplyPhotoRootAsync(picked);
+                Assert.False(vm.PhotoRootMessageIsError);
+                Assert.NotEmpty(vm.PhotoRootMessage);
+                Assert.Equal(picked, vm.PhotoRoot);
+                Assert.Equal(picked, ServerSettings.Load(paths).PhotoRoot);
+                Assert.Equal(0, ServerSettings.Load(paths).Port);
+                Assert.Equal("unsaved", vm.PhoneSyncDeviceFolders[0].PhotosDirectory);
+                Assert.Equal(phone, ServerSettings.Load(paths).ResolvePhoneSyncDirectory("dev1", SyncCategory.Photos));
+
+                // Manual invalid edit reports an error and keeps the previous persisted root.
+                await vm.CommitPhotoRootAsync("relative");
+                Assert.True(vm.PhotoRootMessageIsError);
+                Assert.NotEmpty(vm.PhotoRootMessage);
+                Assert.Equal("relative", vm.PhotoRoot);
+                Assert.Equal(picked, ServerSettings.Load(paths).PhotoRoot);
+
+                // Manual valid edit (with trailing separator) normalizes and saves immediately.
+                await vm.CommitPhotoRootAsync(typed + Path.DirectorySeparatorChar);
+                Assert.False(vm.PhotoRootMessageIsError);
+                Assert.NotEmpty(vm.PhotoRootMessage);
+                Assert.Equal(typed, vm.PhotoRoot);
+                Assert.Equal(typed, ServerSettings.Load(paths).PhotoRoot);
+                Assert.True(Directory.Exists(typed));
+
+                // Commit unchanged path is a no-op and does not overwrite a cleared message.
+                vm.PhotoRootMessage = "";
+                await vm.CommitPhotoRootAsync(typed);
+                Assert.Empty(vm.PhotoRootMessage);
+
+                // Failed pick rolls back to the saved root and shows an error.
+                var blocked = Path.Combine(_temp.FullName, "blocked");
+                File.WriteAllText(blocked, "not a dir");
+                await vm.ApplyPhotoRootAsync(blocked);
+                Assert.True(vm.PhotoRootMessageIsError);
+                Assert.NotEmpty(vm.PhotoRootMessage);
+                Assert.Equal(typed, vm.PhotoRoot);
+                Assert.Equal(typed, ServerSettings.Load(paths).PhotoRoot);
+
+                // Failed manual commit keeps the draft so the user can fix it without losing input.
+                await vm.CommitPhotoRootAsync(blocked);
+                Assert.True(vm.PhotoRootMessageIsError);
+                Assert.NotEmpty(vm.PhotoRootMessage);
+                Assert.Equal(blocked, vm.PhotoRoot);
+                Assert.Equal(typed, ServerSettings.Load(paths).PhotoRoot);
+
+                // Clearing manually persists empty string.
+                await vm.CommitPhotoRootAsync("");
+                Assert.False(vm.PhotoRootMessageIsError);
+                Assert.Empty(vm.PhotoRoot);
+                Assert.Empty(ServerSettings.Load(paths).PhotoRoot);
+            }
+
+            // Reopening the ViewModel sees the persisted empty root, then setting a valid root survives restart.
+            using (var reopened = new MainWindowViewModel(host))
+            {
+                Assert.Empty(reopened.PhotoRoot);
+                await reopened.CommitPhotoRootAsync(picked);
+                Assert.Equal(picked, ServerSettings.Load(paths).PhotoRoot);
+            }
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+
+        var restarted = OpenHost(paths);
+        try
+        {
+            await restarted.Server.StartAsync();
+            using var vm = new MainWindowViewModel(restarted);
+            Assert.Equal(picked, vm.PhotoRoot);
+            Assert.True(vm.HasPhotoRoot);
+            Assert.Equal(phone, restarted.Server.Settings.ResolvePhoneSyncDirectory("dev1", SyncCategory.Photos));
+        }
+        finally
+        {
+            await restarted.StopAsync();
+        }
     }
 
     [Fact]

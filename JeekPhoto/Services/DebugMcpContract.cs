@@ -163,6 +163,14 @@ public static class DebugMcpContract
                 ["deletePortable"] = Prop("boolean", "For action='switch' leaving portable without moving: delete <ProgramDir>\\Config (default false)."),
                 ["showSettings"] = Prop("boolean", "Open the Management window on the Settings tab after the action."),
             }),
+        Tool("photo_root_probe",
+            "Inspect or drive the Photo Root setting in MainWindow (apply, type_enter, type_blur, type_close, clear, close) and compare UI, server, and Settings.json state.",
+            new()
+            {
+                ["action"] = Prop("string", "status (default), apply, type_enter, type_blur, type_close, clear, or close."),
+                ["path"] = Prop("string", "Path value for apply, type_enter, type_blur, or type_close."),
+                ["showSettings"] = Prop("boolean", "Open the Settings tab scrolled to the Photo Root card first (default false)."),
+            }),
         Tool("pair_viewer",
             "Start this worktree's standalone viewer (bin\\Viewer\\JeekPhotoViewer.exe) with a fresh pairing link for this server over loopback; " +
             "it pairs at once. The link is never returned. Then use Tools\\DebugMcp.ps1 -Viewer to drive it. Defaults to an ephemeral in-memory " +

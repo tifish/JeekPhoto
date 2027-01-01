@@ -697,7 +697,7 @@ Settings_ShowAllDevices	Show All ({0})	展开全部（{0}）
 Settings_NoDevices	No paired devices yet. Click "Pair New Device…" above to scan the QR code.	尚未配对设备。点击上方“配对新设备…”扫码完成配对。
 Settings_DeviceFolderSummary	Folders: {0}	同步目录：{0}
 Settings_CardRoot	Photo Root Folder	照片根目录
-Settings_RootHint	Clear takes effect immediately and keeps your files. With no root, only phone folders sync. Save other path edits below. Missing folders are created automatically. Desktop root sync skips nested phone folders.	点击“清空”立即生效，保留原文件，仅同步手机目录。其他路径修改请在下方保存。目录不存在时自动创建，桌面端同步根目录时会排除其中的手机目录。
+Settings_RootHint	Picking, clearing, or finishing an edit (Enter, leaving the field, or closing the window) saves immediately and keeps your files. With no root, only phone folders sync. Missing folders are created automatically. Desktop root sync skips nested phone folders.	选择、清空或输入完成（回车、离开输入框或关闭窗口）后立即自动保存，保留原文件。留空时仅同步手机目录；目录不存在时自动创建，桌面端同步根目录时会排除其中的手机目录。
 Settings_InvalidPhotoRoot	Enter a valid absolute path for the root folder, such as D:\Photo, or leave empty.	请输入有效的根目录绝对路径（例如 D:\Photo），或留空不使用根目录。
 Settings_RootCreationFailed	Could not create the root folder. Check that the drive is available, the path is not a file and you have write access.	无法创建根目录。请检查磁盘是否可用、是否存在同名文件，以及是否有写入权限。
 Settings_OpenRootFailed	Could not create or open the root folder: {0}	无法创建或打开根目录：{0}
